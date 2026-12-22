@@ -102,6 +102,55 @@ function byteLength(value: unknown): number {
   }
 }
 
+/** A file answer as it is sealed: the visitor's name, and the type and size of the verified object. */
+export interface SealedFile {
+  readonly name: string;
+  readonly type: string;
+  readonly size: number;
+}
+
+/** One checked file of a submission, with the facts step 10a verified for it (never the request's). */
+export interface CheckedFile {
+  readonly fieldKey: string;
+  readonly name: string;
+  readonly contentType: string;
+  readonly sizeBytes: number;
+}
+
+/**
+ * Puts each checked file's sealed entry into the sealed object of its field's class (spec step 11):
+ * a child's entry into the one `childAnswers` blob only, a restricted field's into `restricted`, and
+ * any other into `confidential`. Nothing else changes, and nothing is sealed for a file not checked.
+ */
+export function sealFileEntries(
+  checked: ValidatedSubmission,
+  definition: FormDefinition,
+  files: readonly CheckedFile[],
+): ValidatedSubmission {
+  if (files.length === 0) {
+    return checked;
+  }
+  const classes = new Map(answerableFields(definition).map((field) => [field.key, classOf(field)]));
+  const confidential: Record<string, unknown> = { ...checked.confidential };
+  const restricted: Record<string, unknown> = { ...checked.restricted };
+  const childAnswers: Record<string, unknown> | null =
+    checked.childAnswers === null ? null : { ...checked.childAnswers };
+  for (const file of files) {
+    const entry: SealedFile = { name: file.name, type: file.contentType, size: file.sizeBytes };
+    if (checked.isChild) {
+      if (childAnswers === null) {
+        throw new FormsError("invalid_input");
+      }
+      childAnswers[file.fieldKey] = entry;
+    } else if (classes.get(file.fieldKey) === "restricted") {
+      restricted[file.fieldKey] = entry;
+    } else {
+      confidential[file.fieldKey] = entry;
+    }
+  }
+  return { ...checked, confidential, restricted, childAnswers };
+}
+
 /** Splits a full name at the first space. Null unless both parts exist. */
 export function splitFullName(fullName: string): { first: string; last: string } | null {
   const trimmed = fullName.trim();

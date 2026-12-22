@@ -30,6 +30,7 @@ Sensitive: **yes** (AGENTS.md §2: tenancy through a signed-out public write and
 - A18 (2026-12-21, Task 15 review): tests that a refused file's rows are discarded, that not_ready and invalid_input are refusals, and that a claimed token or one with a submission is refused at 10a; the 10a catch logs the error class only.
 - A19 (2026-12-21, Tasks 14-16 review): a two-file-field test of the claim order; the claim is refused when the returned file id differs from the one checked at 10a; a step 11 statement timeout answers 503.
 - A21 (2026-12-22, from the project owner): PR #156 merged migration `0058_mobile_family_members` at journal index 57. Following docs/work-split.md, this branch deleted its `0057` migration, snapshot and journal entry, merged `main` and generated the migration again: it is now `0059_form_submission_files` (journal index 58, a later date), with the same hand edits. Where this plan or the spec says migration `0057`, read `0059`.
+- A20 (2026-12-21, Task 17): prepareAttach returns the verified content type and size, and the files service gains deleteUploadSource (uploads/<id> only, best effort, no transaction open); both reach the forms routes through FormFilesPort. Files: modules/core/files (service and tests), modules/features/forms/infrastructure/ports.ts, apps/api/src/forms-files-port.ts.
 
 ## Shape
 

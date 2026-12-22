@@ -2,7 +2,12 @@ import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
-import type { FormClock, FormFilesPort } from "./ports.js";
+import type {
+  FormClock,
+  FormFilesPort,
+  FormUploadSourceOutcome,
+  VerifiedFormFile,
+} from "./ports.js";
 import { requireScope, requireUuid, type FormScope } from "./scope.js";
 
 /** How long an upload token is good for after it is issued (spec: token life 1 hour). */
@@ -66,6 +71,10 @@ export interface FormFiles {
    * transaction, then sweeps the port with the same limit. Returns how many rows were released.
    */
   releaseFiles(scope: FormScope, options: { limit: number }): Promise<number>;
+  /** The verified facts of a checked file, for the save (A20). Relayed from the files port unchanged. */
+  prepareAttach(scope: FormScope, fileId: string): Promise<VerifiedFormFile>;
+  /** The source delete after a save (A20). Relayed from the files port; it never throws. */
+  deleteUploadSource(scope: FormScope, fileId: string): Promise<FormUploadSourceOutcome>;
 }
 
 interface TokenRow {
@@ -135,6 +144,16 @@ export function createFormFiles(deps: {
         }
         return toToken(row);
       });
+    },
+
+    async prepareAttach(scope, fileId) {
+      requireScope(scope);
+      return port.prepareAttach(scope, requireUuid(fileId));
+    },
+
+    async deleteUploadSource(scope, fileId) {
+      requireScope(scope);
+      return port.deleteUploadSource(scope, requireUuid(fileId));
     },
 
     async readToken(scope, tokenId) {

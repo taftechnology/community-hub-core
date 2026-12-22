@@ -11,12 +11,14 @@ import {
   createPlaintextDirectSql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
-import { FilesError, type FilesService } from "@community-hub/files";
+import { FilesError, fileKey, type FilesService } from "@community-hub/files";
 import {
   CLAIM_SQL,
   createEnquiriesRepository,
   createFormsRepository,
   type FormDefinition,
+  readSubmissionKeyIn,
+  SEAL_LABELS,
   STEP11_TIMEOUT_SQL,
 } from "@community-hub/forms";
 import { suspendCommunity } from "@community-hub/tenancy";
@@ -1710,5 +1712,354 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     // The two statements withAppTransaction runs for the scope come first; then the step's own.
     expect(seen.slice(0, 2).every((text) => text.includes("'app."))).toBe(true);
     expect(seen[2]).toBe(STEP11_TIMEOUT_SQL);
+  });
+
+  // Task 17 (A20): the sealed file entries, the claims, the source delete and the sentinel sweep.
+  // The file name in these tests is synthetic; the store and the rows are the harness's own.
+  const SENTINEL_NAME = "SENTINEL-FU67-name.pdf";
+
+  type FileRuledKeys = { name: string; choose: string; dob: string; file: string };
+  type FileRuled = {
+    slug: string;
+    formId: string;
+    versionId: string;
+    version: number;
+    keys: FileRuledKeys;
+  };
+  type SealedRow = {
+    id: string;
+    reference: string;
+    is_minor: boolean;
+    answers: Uint8Array | null;
+    answers_restricted: Uint8Array | null;
+    child_answers: Uint8Array | null;
+    text: string;
+  };
+
+  /**
+   * A form with a name, a choice, a date of birth shown only for choice "a", and one file field. The
+   * file is shown only for choice "a" when `fileWhenA` is set; `fileClass` puts it in restricted.
+   */
+  async function fileRuled(
+    w: World,
+    options: { fileWhenA?: boolean; fileClass?: "confidential" | "restricted" } = {},
+  ): Promise<FileRuled> {
+    const keys: FileRuledKeys = { name: newId(), choose: newId(), dob: newId(), file: newId() };
+    const showWhenA = { field: keys.choose, operator: "equals" as const, values: ["a"] };
+    const definition: FormDefinition = {
+      confirmationMessage: "Thank you. We have received your message.",
+      fields: [
+        { key: keys.name, type: "name", label: "Your name", required: true, width: "full" },
+        {
+          key: keys.choose,
+          type: "radio",
+          label: "Choose",
+          required: false,
+          width: "full",
+          options: [
+            { value: "a", label: "A" },
+            { value: "b", label: "B" },
+          ],
+        },
+        {
+          key: keys.dob,
+          type: "date",
+          label: "Date of birth",
+          required: false,
+          width: "half",
+          dateKind: "date_of_birth",
+          visibleWhen: showWhenA,
+        },
+        {
+          key: keys.file,
+          type: "file",
+          label: "Attachment",
+          required: false,
+          width: "full",
+          ...(options.fileClass === undefined ? {} : { classification: options.fileClass }),
+          ...(options.fileWhenA === true ? { visibleWhen: showWhenA } : {}),
+        },
+      ],
+    };
+    const forms = createFormsRepository({ sql: app as never, clock: h.clock });
+    const created = await forms.createForm(w.scope, {
+      actorUserId: newId(),
+      title: "File ruled form",
+      definition,
+      settings: { saveContacts: false, confirmationFieldKey: null },
+    });
+    const published = await forms.publish(w.scope, {
+      formId: created.id,
+      expectedRowVersion: created.rowVersion,
+    });
+    return {
+      slug: created.slug,
+      formId: created.id,
+      versionId: published.published?.id ?? "",
+      version: published.published?.number ?? 1,
+      keys,
+    };
+  }
+
+  function asFileForm(r: FileRuled) {
+    return {
+      slug: r.slug,
+      formId: r.formId,
+      versionId: r.versionId,
+      version: r.version,
+      nameKey: r.keys.name,
+      fileKey: r.keys.file,
+    };
+  }
+
+  function fileRuledBody(
+    w: World,
+    r: FileRuled,
+    answers: Record<string, unknown>,
+    over: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    return {
+      community: w.scope.communityId,
+      form: r.slug,
+      version: r.version,
+      token: newId(),
+      turnstile_token: "synthetic-token",
+      under_18: false,
+      answers: { [r.keys.name]: { first: "Sentinel", last: "Alpha" }, ...answers },
+      ...over,
+    };
+  }
+
+  /** The stored row of one reference, with its sealed bytes and the whole clear row as text. */
+  async function sealedRowOf(scope: Scope, reference: string): Promise<SealedRow> {
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const rows = await tx<SealedRow[]>`
+        select s.id::text as id, s.reference, s.is_minor, s.answers, s.answers_restricted,
+               s.child_answers, to_jsonb(s)::text as text
+        from app.form_submissions s
+        where s.reference = ${reference}`;
+      const row = rows[0];
+      if (row === undefined) {
+        throw new Error("no submission row for the reference");
+      }
+      return row;
+    });
+  }
+
+  /** Opens an adult's sealed object (the community key) the way the harness's sealer does. */
+  async function openSealed(
+    scope: Scope,
+    row: SealedRow,
+    label: string,
+    bytes: Uint8Array | null,
+  ): Promise<Record<string, unknown>> {
+    if (bytes === null) {
+      throw new Error("the object is not sealed on this row");
+    }
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const session = await h.sealer.openExisting(tx);
+      if (session === null) {
+        throw new Error("the community has no key");
+      }
+      const plain = await session.open({ label, rowId: row.id, bytes: new Uint8Array(bytes) });
+      return JSON.parse(plain) as Record<string, unknown>;
+    });
+  }
+
+  /** Opens a child's `child_answers` with the submission's own key, as the one View route does. */
+  async function openChildSealed(scope: Scope, row: SealedRow): Promise<Record<string, unknown>> {
+    if (row.child_answers === null) {
+      throw new Error("a child's answers are not sealed on this row");
+    }
+    const bytes = new Uint8Array(row.child_answers);
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const key = await readSubmissionKeyIn(tx, row.id);
+      const session = await h.sealer.openExisting(tx);
+      if (key === null || session === null) {
+        throw new Error("the child's key is missing");
+      }
+      const plain = await session.openUnderSubmissionKey({
+        submissionId: row.id,
+        keyId: key.keyId,
+        parentKeyId: key.parentKeyId,
+        wrapped: key.wrapped,
+        label: SEAL_LABELS.child,
+        bytes,
+      });
+      return JSON.parse(plain) as Record<string, unknown>;
+    });
+  }
+
+  it("FU-22 a file under_18 true with every date of birth hidden is sealed in child_answers only", async () => {
+    reset();
+    const w = await aWorld("file-child");
+    const r = await fileRuled(w);
+    const up = await h.uploadFile(w.scope, asFileForm(r), pdfBytes());
+    const answer = await h.post(
+      fileRuledBody(
+        w,
+        r,
+        { [r.keys.choose]: "b", [r.keys.file]: { upload: up.token, name: "child-tax.pdf" } },
+        { under_18: true },
+      ),
+    );
+    expect(answer.status).toBe(201);
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    expect(row.is_minor).toBe(true);
+    expect(row.answers).toBeNull();
+    expect(row.answers_restricted).toBeNull();
+    const child = await openChildSealed(w.scope, row);
+    expect(child[r.keys.file]).toEqual({
+      name: "child-tax.pdf",
+      type: "application/pdf",
+      size: 2048,
+    });
+    expect(child).not.toHaveProperty(r.keys.dob);
+  });
+
+  it("FU-48 a hidden file field's token is ignored and stays unclaimed, and its file is not checked", async () => {
+    reset();
+    const w = await aWorld("hidden-file");
+    const r = await fileRuled(w, { fileWhenA: true });
+    const up = await h.uploadFile(w.scope, asFileForm(r), pdfBytes(), { fieldKey: r.keys.file });
+    const answer = await h.post(
+      fileRuledBody(w, r, {
+        [r.keys.choose]: "b",
+        [r.keys.file]: { upload: up.token, name: "hidden.pdf" },
+      }),
+    );
+    expect(answer.status).toBe(201);
+    const link = await linkOf(w.scope, up.token);
+    expect(link?.claimed_at ?? null).toBeNull();
+    expect(link?.submission_id ?? null).toBeNull();
+    expect(await fileStatusOf(w.scope, link?.file_id ?? "")).toBe("pending");
+    expect(h.store.objects.has(up.key)).toBe(true);
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    const adult = await openSealed(w.scope, row, SEAL_LABELS.answers, row.answers);
+    expect(adult).not.toHaveProperty(r.keys.file);
+    expect(row.text).not.toContain("hidden.pdf");
+  });
+
+  it("FU-50 a child's file is claimed in the submission's transaction and sealed in child_answers only", async () => {
+    reset();
+    const { w, form } = await fileWorld("child-seal");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const answer = await h.post(h.fileBody(w.scope, form, up.token, { under_18: true }));
+    expect(answer.status).toBe(201);
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    expect(row.is_minor).toBe(true);
+    expect(row.answers).toBeNull();
+    const child = await openChildSealed(w.scope, row);
+    expect(child[form.fileKey]).toEqual({ name: "tax.pdf", type: "application/pdf", size: 2048 });
+    const link = await linkOf(w.scope, up.token);
+    expect(link?.submission_id).toBe(row.id);
+    expect(link?.claimed_at).not.toBeNull();
+    expect(row.text).not.toContain("tax.pdf");
+  });
+
+  it("FU-60 the sealed size is the verified object's size, not the size the upload declared", async () => {
+    reset();
+    const { w, form } = await fileWorld("true-values");
+    // The upload declares 2,048 bytes; the object that arrives is 3,000 bytes, and that is what is sealed.
+    const up = await h.uploadFile(w.scope, form, pdfBytes(3000), { declaredSize: 2048 });
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(answer.status).toBe(201);
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    const adult = await openSealed(w.scope, row, SEAL_LABELS.answers, row.answers);
+    expect(adult[form.fileKey]).toEqual({ name: "tax.pdf", type: "application/pdf", size: 3000 });
+  });
+
+  it("FU-61 a restricted file field is sealed in answers_restricted and not in answers", async () => {
+    reset();
+    const w = await aWorld("restricted-file");
+    const r = await fileRuled(w, { fileClass: "restricted" });
+    const up = await h.uploadFile(w.scope, asFileForm(r), pdfBytes());
+    const answer = await h.post(
+      fileRuledBody(w, r, { [r.keys.file]: { upload: up.token, name: "restricted.pdf" } }),
+    );
+    expect(answer.status).toBe(201);
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    const restricted = await openSealed(
+      w.scope,
+      row,
+      SEAL_LABELS.restricted,
+      row.answers_restricted,
+    );
+    expect(restricted[r.keys.file]).toEqual({
+      name: "restricted.pdf",
+      type: "application/pdf",
+      size: 2048,
+    });
+    const confidential = await openSealed(w.scope, row, SEAL_LABELS.answers, row.answers);
+    expect(confidential).not.toHaveProperty(r.keys.file);
+  });
+
+  it("FU-73 the uploads/ copy is deleted after a successful submit and the files/ copy is kept", async () => {
+    reset();
+    const { w, form } = await fileWorld("source-delete");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    h.store.calls.length = 0;
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(answer.status).toBe(201);
+    const fileId = (await linkOf(w.scope, up.token))?.file_id ?? "";
+    expect(h.store.objects.has(up.key)).toBe(false);
+    expect(h.store.objects.has(fileKey(w.scope, fileId))).toBe(true);
+    expect(h.store.callsOf("delete").map((c) => c.args)).toEqual([{ key: up.key }]);
+  });
+
+  it("FU-67 a sentinel file name is in no log line, error body, audit row, clear column or store key, even when the source delete fails", async () => {
+    reset();
+    const { w, form } = await fileWorld("sentinel");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(
+      w.scope,
+      form,
+      up.token,
+      {},
+      {
+        [form.fileKey]: { upload: up.token, name: SENTINEL_NAME },
+      },
+    );
+    // The source delete fails after the commit: the answer is still 201 and the failure is logged by class.
+    h.store.calls.length = 0;
+    h.store.failOn.add("delete");
+    let answer: Answer;
+    try {
+      answer = await h.post(body);
+    } finally {
+      h.store.failOn.delete("delete");
+    }
+    expect(answer.status).toBe(201);
+    expect(h.logs.some((l) => l.message === "forms_upload_source_failed")).toBe(true);
+    // The name is there, sealed, so the sweep below is not vacuous.
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    const adult = await openSealed(w.scope, row, SEAL_LABELS.answers, row.answers);
+    expect(adult[form.fileKey]).toEqual({
+      name: SENTINEL_NAME,
+      type: "application/pdf",
+      size: 2048,
+    });
+    const link = await withAppTransaction(app as never, w.scope, async (tx) => {
+      const rows = await tx<{ text: string }[]>`
+        select to_jsonb(l)::text as text from app.form_submission_files l where l.id = ${up.token}::uuid`;
+      return rows[0]?.text ?? "";
+    });
+    const audit = await direct<
+      { text: string }[]
+    >`select to_jsonb(a)::text as text from app.audit_events a`;
+    const everything = [
+      JSON.stringify(h.logs),
+      JSON.stringify(h.deferredLogs),
+      JSON.stringify(h.fileLogger.events),
+      answer.text,
+      ...h.store.calls.map((c) => JSON.stringify(c)),
+      ...[...h.store.objects.keys()],
+      ...(await h.submissionRows(w.scope)).map((r) => r.text),
+      link,
+      ...audit.map((r) => r.text),
+    ];
+    for (const text of everything) {
+      expect(text).not.toContain(SENTINEL_NAME);
+    }
   });
 });

@@ -120,9 +120,12 @@ export {
   type RateLimitRule,
 } from "../infrastructure/rate-limit.js";
 export {
+  sealFileEntries,
   splitFullName,
   validateSubmission,
+  type CheckedFile,
   type MappedValues,
+  type SealedFile,
   type ValidatedSubmission,
   type ValidatedUpload,
 } from "../domain/answers.js";
@@ -154,7 +157,9 @@ export type {
   FormRecipientPort,
   FormSealer,
   FormSealSession,
+  FormUploadSourceOutcome,
   SubmissionSeal,
+  VerifiedFormFile,
 } from "../infrastructure/ports.js";
 export {
   FORM_TOKEN_LIFE_MS,

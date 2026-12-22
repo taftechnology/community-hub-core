@@ -15,8 +15,10 @@ import {
   type FormScope,
   type FormSealer,
   type FormsRateLimiter,
+  sealFileEntries,
   type SubmissionsRepository,
   type ValidatedUpload,
+  type VerifiedFormFile,
 } from "@community-hub/forms";
 import { FileRejected, FilesError, type FilesService } from "@community-hub/files";
 import { getRequestContext } from "@community-hub/kernel";
@@ -457,6 +459,8 @@ export async function submitPublicForm(
       return { kind: "invalid_answers", fields: files.fields };
     }
     claims = files.claims;
+    // The sealed entries are made from the verified facts of each file, before the save.
+    checked = sealFileEntries(checked, form.version.definition, files.claims);
     await deps.afterFilesChecked?.();
   }
   // 11: one transaction, one open of the community keys.
@@ -521,6 +525,8 @@ export async function submitPublicForm(
   const stored = outcome.value;
   // 12 and 13: contact saving, then mail, after the answer and only for a new submission.
   if (!stored.inserted.replay) {
+    // After the commit, best effort: a failure is logged by class and never fails the answer.
+    await removeUploadSources(deps, scope, claims);
     const job = {
       scope,
       submissionId: stored.inserted.id,
@@ -556,6 +562,11 @@ type FileClaim = {
   readonly token: string;
   readonly fieldKey: string;
   readonly fileId: string;
+  /** The name the visitor typed: sealed, and logged nowhere. */
+  readonly name: string;
+  /** The type and size of the verified object (step 10a), never the request's. */
+  readonly contentType: string;
+  readonly sizeBytes: number;
 };
 
 type FilesStep =
@@ -662,6 +673,36 @@ async function discardRefused(
 }
 
 /**
+ * After the commit, best effort (spec, step 11): the `uploads/` source of each claimed file is deleted,
+ * through the files port in its own short call. A failure is logged by its class only, and the
+ * one-day lifecycle rule is the backstop. Nothing here can fail the answer.
+ */
+async function removeUploadSources(
+  deps: Pick<FormsPublicDeps, "checkout" | "files" | "now" | "log">,
+  scope: FormScope,
+  claims: readonly FileClaim[],
+): Promise<void> {
+  const files = deps.files;
+  if (files === undefined) {
+    return;
+  }
+  for (const claim of claims) {
+    try {
+      const outcome = await deps.checkout("app", (sql) =>
+        createFormFilesFor(sql as Parameters<typeof createFormFilesFor>[0], files(sql), {
+          now: deps.now,
+        }).deleteUploadSource(scope, claim.fileId),
+      );
+      if (!outcome.ok) {
+        deps.log("forms_upload_source_failed", { errorClass: outcome.errorClass });
+      }
+    } catch (error) {
+      deps.log("forms_upload_source_failed", { errorClass: errorClassOf(error) });
+    }
+  }
+}
+
+/**
  * Step 10a (spec): a replay is answered first, before any file is looked at; then each token row is
  * read in one short transaction and must fit this form, version and field; then each object is
  * checked, in parallel, with no connection held across an S3 call. A refused file answers 422 with
@@ -706,14 +747,19 @@ async function checkSubmissionFiles(
       }
       checked.push({ upload, row });
     }
+    // The verified facts of each file that passed, by file id: the sealed entry is made from them.
+    const verified = new Map<string, VerifiedFormFile>();
     const settled = await Promise.allSettled(
       checked.map(async ({ row }): Promise<"ok" | "refused"> => {
         try {
-          await deps.checkout("app", async (sql) => {
+          const facts = await deps.checkout("app", async (sql) => {
             const service = files(sql);
             await service.completeUpload(input.scope, { kind: "visitor" }, row.fileId);
-            await service.prepareAttach(input.scope, row.fileId, "form_attachment");
+            return createFormFilesFor(sql as Parameters<typeof createFormFilesFor>[0], service, {
+              now: deps.now,
+            }).prepareAttach(input.scope, row.fileId);
           });
+          verified.set(row.fileId, facts);
           return "ok";
         } catch (error) {
           if (error instanceof FileRejected) {
@@ -744,11 +790,20 @@ async function checkSubmissionFiles(
     }
     return {
       kind: "ok",
-      claims: checked.map(({ upload, row }) => ({
-        token: upload.token,
-        fieldKey: upload.fieldKey,
-        fileId: row.fileId,
-      })),
+      claims: checked.map(({ upload, row }) => {
+        const facts = verified.get(row.fileId);
+        if (facts === undefined) {
+          throw new FormsError("unavailable");
+        }
+        return {
+          token: upload.token,
+          fieldKey: upload.fieldKey,
+          fileId: row.fileId,
+          name: upload.name,
+          contentType: facts.contentType,
+          sizeBytes: facts.sizeBytes,
+        };
+      }),
     };
   };
   try {

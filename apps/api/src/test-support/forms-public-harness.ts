@@ -714,6 +714,8 @@ export function createHarness(options: HarnessOptions) {
     state,
     logs,
     deferredLogs,
+    /** The files service's own log events: ids, outcomes and error classes only. */
+    fileLogger,
     deferred,
     sealer,
     start,

@@ -1390,6 +1390,8 @@ describe("form attachments: the visitor actor (Task 7)", () => {
     await service.completeUpload(scope, visitor, pending);
     await expect(service.prepareAttach(scope, pending, "form_attachment")).resolves.toEqual({
       fileId: pending,
+      contentType: "application/pdf",
+      sizeBytes: 4096,
     });
     const discarded = await visitorUpload();
     await service.completeUpload(scope, visitor, discarded);
@@ -1781,5 +1783,93 @@ describe("form attachments: content checks, ranged reads and the ETag (Task 10)"
       ).rejects.toThrow("fake_range_invalid");
     }
     expect(store.callsOf("readRange")).toHaveLength(before);
+  });
+});
+
+describe("form attachments: verified facts and the source delete (Task 17, A20)", () => {
+  const visitor: FileActor = { kind: "visitor" };
+
+  /** A visitor's upload declared at `declared` bytes, with `bytes` put under its key, and completed. */
+  async function completedUpload(
+    bytes: Uint8Array,
+    declared: number,
+    contentType = "application/pdf",
+    target = scope,
+  ): Promise<string> {
+    const created = await service.createUpload(target, visitor, {
+      purpose: "form_attachment",
+      contentType,
+      size: declared,
+    });
+    store.put(uploadKey(target, created.uploadId), bytes);
+    await service.completeUpload(target, visitor, created.uploadId);
+    return created.uploadId;
+  }
+
+  it("FU-20 prepareAttach returns the verified size and type, not the size the upload declared", async () => {
+    const id = await completedUpload(pdfBytes(3000), 2048);
+    const expected = { fileId: id, contentType: "application/pdf", sizeBytes: 3000 };
+    await expect(service.prepareAttach(scope, id, "form_attachment")).resolves.toEqual(expected);
+    // A second call, once the copy exists (the ready path), returns the same verified facts.
+    await expect(service.prepareAttach(scope, id, "form_attachment")).resolves.toEqual(expected);
+
+    const png = new Uint8Array(PNG);
+    const picture = await completedUpload(png, 2048, "image/png");
+    await expect(service.prepareAttach(scope, picture, "form_attachment")).resolves.toEqual({
+      fileId: picture,
+      contentType: "image/png",
+      sizeBytes: png.length,
+    });
+  });
+
+  it("FU-20 deleteUploadSource deletes only uploads/<id> of a file of its scope", async () => {
+    const id = await completedUpload(pdfBytes(), 4096);
+    await service.prepareAttach(scope, id, "form_attachment");
+    expect(store.objects.has(uploadKey(scope, id))).toBe(true);
+    expect(store.objects.has(fileKey(scope, id))).toBe(true);
+    store.calls.length = 0;
+
+    await expect(service.deleteUploadSource(scope, id)).resolves.toEqual({ ok: true });
+
+    expect(store.objects.has(uploadKey(scope, id))).toBe(false);
+    expect(store.objects.has(fileKey(scope, id))).toBe(true);
+    expect(store.callsOf("delete").map((c) => c.args)).toEqual([{ key: uploadKey(scope, id) }]);
+  });
+
+  it("FU-20 deleteUploadSource refuses another community's file id and deletes nothing", async () => {
+    const theirs = await completedUpload(pdfBytes(), 4096, "application/pdf", otherCommunity);
+    store.calls.length = 0;
+
+    const outcome = await service.deleteUploadSource(scope, theirs);
+
+    expect(outcome.ok).toBe(false);
+    expect(store.callsOf("delete")).toEqual([]);
+    expect(store.objects.has(uploadKey(otherCommunity, theirs))).toBe(true);
+  });
+
+  it("FU-20 deleteUploadSource runs its store delete with no transaction open", async () => {
+    const tracked = trackTransactions(app);
+    const spy = new SpyStore(() => tracked.open.count > 0);
+    store = spy;
+    service = createFilesService({ sql: tracked.sql, store: spy, cdn, logger, now: () => clock });
+    const id = await completedUpload(pdfBytes(), 4096);
+    spy.deletesInTransaction.length = 0;
+
+    await expect(service.deleteUploadSource(scope, id)).resolves.toEqual({ ok: true });
+
+    expect(spy.deletesInTransaction).toEqual([false]);
+  });
+
+  it("FU-20 deleteUploadSource never throws: a failed delete answers a class and keeps the object", async () => {
+    const id = await completedUpload(pdfBytes(), 4096);
+    store.failOn.add("delete");
+
+    const outcome = await service.deleteUploadSource(scope, id);
+
+    expect(outcome).toEqual({ ok: false, errorClass: "Error" });
+    expect(store.objects.has(uploadKey(scope, id))).toBe(true);
+    const events = logger.events.filter((e) => e.event === "files.upload.source_failed");
+    expect(events).toHaveLength(1);
+    expect(JSON.stringify(logger.events)).not.toContain("fake_delete_failed");
   });
 });

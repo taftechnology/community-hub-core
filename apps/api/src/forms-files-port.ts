@@ -24,6 +24,14 @@ export function createFormFilesPort(files: FilesService): FormFilesPort {
       ),
     purgeDiscarded: (scope, fileIds) =>
       files.purgeDiscarded({ orgId: scope.orgId, communityId: scope.communityId }, fileIds),
+    prepareAttach: (scope, fileId) =>
+      files.prepareAttach(
+        { orgId: scope.orgId, communityId: scope.communityId },
+        fileId,
+        "form_attachment",
+      ),
+    deleteUploadSource: (scope, fileId) =>
+      files.deleteUploadSource({ orgId: scope.orgId, communityId: scope.communityId }, fileId),
   };
 }
 

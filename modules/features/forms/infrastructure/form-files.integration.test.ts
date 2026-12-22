@@ -49,6 +49,17 @@ class FakeFormFilesPort implements FormFilesPort {
     this.calls.push({ op: "discard", scope, fileId, inTransaction: probe[0]?.one === 1 });
   }
 
+  async prepareAttach(
+    _scope: Scope,
+    fileId: string,
+  ): Promise<{ fileId: string; contentType: string; sizeBytes: number }> {
+    return { fileId, contentType: "application/pdf", sizeBytes: 1 };
+  }
+
+  async deleteUploadSource(): Promise<{ ok: true }> {
+    return { ok: true };
+  }
+
   async sweepStale(scope: Scope, options: { limit: number; now: Date }): Promise<number> {
     this.calls.push({ op: "sweepStale", scope, limit: options.limit, now: options.now });
     return 0;

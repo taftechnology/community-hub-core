@@ -99,6 +99,20 @@ export interface CreatedUpload {
   readonly post: PresignedPost;
 }
 
+/**
+ * The facts of a checked file, read from its `files` row (A20): the content type that the signature
+ * check matched and the size of the object that was checked. Never the values a request declared.
+ */
+export interface VerifiedFile {
+  readonly fileId: string;
+  readonly contentType: string;
+  readonly sizeBytes: number;
+}
+
+/** The outcome of removing an upload's source object. It never throws: a failure is its class. */
+export type UploadSourceOutcome =
+  { readonly ok: true } | { readonly ok: false; readonly errorClass: string };
+
 export type Scope = KeyScope;
 
 /**
@@ -414,12 +428,20 @@ export function createFilesService(deps: FilesServiceDeps) {
     return row.id;
   }
 
-  /** Runs before the save transaction. The only S3 work of an attach lives here. */
+  /** The verified facts of a row: the type its signature matched and the size of the checked object. */
+  function verifiedOf(row: FileRow): VerifiedFile {
+    return { fileId: row.id, contentType: row.content_type, sizeBytes: Number(row.size_bytes) };
+  }
+
+  /**
+   * Runs before the save transaction. The only S3 work of an attach lives here. Returns the verified
+   * facts of the row it checked (A20), so a caller seals what was verified, never what was declared.
+   */
   async function prepareAttach(
     scope: Scope,
     fileId: string,
     purpose: FilePurpose,
-  ): Promise<{ fileId: string }> {
+  ): Promise<VerifiedFile> {
     assertScope(scope);
     const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, fileId, false));
     if (row === null) {
@@ -432,7 +454,7 @@ export function createFilesService(deps: FilesServiceDeps) {
       throw new FilesError("not_ready");
     }
     if (row.status === "ready") {
-      return { fileId: row.id };
+      return verifiedOf(row);
     }
 
     if (row.etag === null || row.etag === "") {
@@ -442,7 +464,7 @@ export function createFilesService(deps: FilesServiceDeps) {
     const target = fileKey(scope, row.id);
     const present = await store.head(target);
     if (present.status === "found") {
-      return { fileId: row.id };
+      return verifiedOf(row);
     }
 
     const source = uploadKey(scope, row.id);
@@ -475,7 +497,33 @@ export function createFilesService(deps: FilesServiceDeps) {
       });
       throw new FilesError("store_failed");
     }
-    return { fileId: row.id };
+    return verifiedOf(row);
+  }
+
+  /**
+   * Removes the `uploads/<id>` source of a file of this scope, after its save has copied it (A20).
+   * Only that object: never `files/<id>`. The file is looked up by id in a short read, which is the
+   * scope check (another community's id finds nothing and deletes nothing). The store delete runs
+   * with no transaction open. It never throws: a failure is answered as its class and logged by class.
+   */
+  async function deleteUploadSource(scope: Scope, fileId: string): Promise<UploadSourceOutcome> {
+    try {
+      assertScope(scope);
+      const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, fileId, false));
+      if (row === null) {
+        return { ok: false, errorClass: "not_found" };
+      }
+      await store.delete(uploadKey(scope, row.id));
+      return { ok: true };
+    } catch (error) {
+      log({
+        event: "files.upload.source_failed",
+        fileId,
+        outcome: "error",
+        errorClass: errorClass(error),
+      });
+      return { ok: false, errorClass: errorClass(error) };
+    }
   }
 
   /** Runs inside the save transaction. Makes no S3 call. */
@@ -893,6 +941,7 @@ export function createFilesService(deps: FilesServiceDeps) {
     createUpload,
     completeUpload,
     prepareAttach,
+    deleteUploadSource,
     claimForAttach,
     discard,
     sweepStale,

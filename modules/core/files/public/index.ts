@@ -39,6 +39,8 @@ export {
   type UserFileActor,
   type VisitorFileActor,
   type FilesServiceDeps,
+  type UploadSourceOutcome,
+  type VerifiedFile,
 } from "../infrastructure/files-service.js";
 export type {
   ByteRange,

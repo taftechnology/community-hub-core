@@ -101,4 +101,25 @@ export interface FormFilesPort {
   sweepStale(scope: FormScope, options: { limit: number; now: Date }): Promise<number>;
   /** Removes exactly these files, which the caller has already marked. */
   purgeDiscarded(scope: FormScope, fileIds: readonly string[]): Promise<number>;
+  /**
+   * The verified facts of a checked file: its content type (the one its signature matched) and the
+   * size of the object that was checked. Refused as the files service refuses (A20).
+   */
+  prepareAttach(scope: FormScope, fileId: string): Promise<VerifiedFormFile>;
+  /**
+   * Removes the `uploads/` source of a file the save has claimed. Never throws: a failure is answered
+   * as its error class (A20).
+   */
+  deleteUploadSource(scope: FormScope, fileId: string): Promise<FormUploadSourceOutcome>;
 }
+
+/** The verified facts of one checked file, as the files service reads them from its row. */
+export interface VerifiedFormFile {
+  readonly fileId: string;
+  readonly contentType: string;
+  readonly sizeBytes: number;
+}
+
+/** The outcome of a source delete: `ok`, or the class of the failure (never a message). */
+export type FormUploadSourceOutcome =
+  { readonly ok: true } | { readonly ok: false; readonly errorClass: string };
