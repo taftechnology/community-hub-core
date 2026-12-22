@@ -1547,6 +1547,7 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     const up = await h.uploadFile(w.scope, form, pdfBytes());
     const body = h.fileBody(w.scope, form, up.token);
     h.state.afterFilesChecked = barrier(2);
+    h.store.calls.length = 0;
     let answers: Answer[] = [];
     try {
       answers = await Promise.all([h.post(body), h.post(body)]);
@@ -1559,6 +1560,8 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect((await rowsOf(w)).submissions).toBe(1);
     const submission = await onlySubmissionId(w.scope);
     expect((await linkOf(w.scope, up.token))?.submission_id).toBe(submission);
+    // Only the inserting request deletes the source; the replay deletes nothing (A20, step 13).
+    expect(h.store.callsOf("delete").map((c) => c.args)).toEqual([{ key: up.key }]);
   });
 
   it("FU-75 a released token cannot be claimed again at step 11; the link and the file are unchanged", async () => {
@@ -2007,6 +2010,36 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect(h.store.callsOf("delete").map((c) => c.args)).toEqual([{ key: up.key }]);
   });
 
+  /**
+   * Every place a file name could leak, as text: the logs, the answer body, the store's calls and keys,
+   * the submission row's clear columns, the file's link row and the audit rows. Each entry is searched.
+   */
+  async function sentinelSweep(
+    scope: Scope,
+    answer: { readonly text: string },
+    token: string,
+  ): Promise<string[]> {
+    const link = await withAppTransaction(app as never, scope, async (tx) => {
+      const rows = await tx<{ text: string }[]>`
+        select to_jsonb(l)::text as text from app.form_submission_files l where l.id = ${token}::uuid`;
+      return rows[0]?.text ?? "";
+    });
+    const audit = await direct<
+      { text: string }[]
+    >`select to_jsonb(a)::text as text from app.audit_events a`;
+    return [
+      JSON.stringify(h.logs),
+      JSON.stringify(h.deferredLogs),
+      JSON.stringify(h.fileLogger.events),
+      answer.text,
+      ...h.store.calls.map((c) => JSON.stringify(c)),
+      ...[...h.store.objects.keys()],
+      ...(await h.submissionRows(scope)).map((r) => r.text),
+      link,
+      ...audit.map((r) => r.text),
+    ];
+  }
+
   it("FU-67 a sentinel file name is in no log line, error body, audit row, clear column or store key, even when the source delete fails", async () => {
     reset();
     const { w, form } = await fileWorld("sentinel");
@@ -2039,26 +2072,46 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
       type: "application/pdf",
       size: 2048,
     });
-    const link = await withAppTransaction(app as never, w.scope, async (tx) => {
-      const rows = await tx<{ text: string }[]>`
-        select to_jsonb(l)::text as text from app.form_submission_files l where l.id = ${up.token}::uuid`;
-      return rows[0]?.text ?? "";
+    for (const text of await sentinelSweep(w.scope, answer, up.token)) {
+      expect(text).not.toContain(SENTINEL_NAME);
+    }
+  });
+
+  it("FU-67 a child's sentinel file name is in no log line, error body, audit row, clear column or store key", async () => {
+    reset();
+    const { w, form } = await fileWorld("sentinel-child");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(
+      w.scope,
+      form,
+      up.token,
+      { under_18: true },
+      {
+        [form.fileKey]: { upload: up.token, name: SENTINEL_NAME },
+      },
+    );
+    // The same failing source delete as the adult test: the answer is 201 and the failure is logged by class.
+    h.store.calls.length = 0;
+    h.store.failOn.add("delete");
+    let answer: Answer;
+    try {
+      answer = await h.post(body);
+    } finally {
+      h.store.failOn.delete("delete");
+    }
+    expect(answer.status).toBe(201);
+    expect(h.logs.some((l) => l.message === "forms_upload_source_failed")).toBe(true);
+    // The name is there, sealed in child_answers, so the sweep below is not vacuous.
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    expect(row.is_minor).toBe(true);
+    expect(row.answers).toBeNull();
+    const child = await openChildSealed(w.scope, row);
+    expect(child[form.fileKey]).toEqual({
+      name: SENTINEL_NAME,
+      type: "application/pdf",
+      size: 2048,
     });
-    const audit = await direct<
-      { text: string }[]
-    >`select to_jsonb(a)::text as text from app.audit_events a`;
-    const everything = [
-      JSON.stringify(h.logs),
-      JSON.stringify(h.deferredLogs),
-      JSON.stringify(h.fileLogger.events),
-      answer.text,
-      ...h.store.calls.map((c) => JSON.stringify(c)),
-      ...[...h.store.objects.keys()],
-      ...(await h.submissionRows(w.scope)).map((r) => r.text),
-      link,
-      ...audit.map((r) => r.text),
-    ];
-    for (const text of everything) {
+    for (const text of await sentinelSweep(w.scope, answer, up.token)) {
       expect(text).not.toContain(SENTINEL_NAME);
     }
   });

@@ -1847,6 +1847,23 @@ describe("form attachments: verified facts and the source delete (Task 17, A20)"
     expect(store.objects.has(uploadKey(otherCommunity, theirs))).toBe(true);
   });
 
+  it("FU-20 deleteUploadSource refuses another organisation's file id and deletes nothing", async () => {
+    // A second organisation with its own community and its own completed upload.
+    const elsewhere = await createScope(platform);
+    try {
+      const theirs = await completedUpload(pdfBytes(), 4096, "application/pdf", elsewhere);
+      store.calls.length = 0;
+
+      const outcome = await service.deleteUploadSource(scope, theirs);
+
+      expect(outcome.ok).toBe(false);
+      expect(store.callsOf("delete")).toEqual([]);
+      expect(store.objects.has(uploadKey(elsewhere, theirs))).toBe(true);
+    } finally {
+      await cleanScope(direct, elsewhere);
+    }
+  });
+
   it("FU-20 deleteUploadSource runs its store delete with no transaction open", async () => {
     const tracked = trackTransactions(app);
     const spy = new SpyStore(() => tracked.open.count > 0);
