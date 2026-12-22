@@ -72,7 +72,7 @@ The route follows the spec's order of checks and answer table exactly. It does n
 
 **Tests first (integration, real database):**
 
-- Every row of the spec's answer table, with the exact status and body, including a 9 KiB body (400, empty, from the server) and an 8 KiB body that fails the schema (422).
+- Every row of the spec's answer table, with the exact status and body, including a 9 KiB body (413, empty, from the server) and an 8 KiB body that fails the schema (422).
 - Order: a body that fails the schema is 422 before Turnstile is called; `Going`, `Not Going` and `attending` are 422 on `status`; with no rate-limit key or no client address, 503 before Turnstile or a limiter is called; a failed Turnstile is 403 and neither `servePublicRead` nor the target read ran (spies); Turnstile unavailable is 503.
 - Target: an event that is a draft, not yet published, ended, without `require_rsvp`, deleted, of another community, or unknown, and a community without `module.forms` or in billing read-only, each answers the same 404 body; a suspended community or one without `mobile.listing` answers not-available.
 - Limits: the 11th website-or-app RSVP in a minute from one address and community is 429 (shared `engagement.rsvp`); the 7th app guest RSVP is 429 (`engagement.app_guest_rsvp`); a refused target still counts.
