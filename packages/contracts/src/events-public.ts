@@ -131,3 +131,40 @@ export const publicEventRsvpTurnstileFailed = z
   .object({ error: z.literal("turnstile_failed") })
   .strict();
 export type PublicEventRsvpTurnstileFailed = z.infer<typeof publicEventRsvpTurnstileFailed>;
+
+// ---- POST /mobile-app/events/{id}/guest-rsvp (the app, community hosts) ----------------------------
+
+/**
+ * The app's four status labels (A10d3a), the only words the guest RSVP accepts. The route maps each
+ * to the lower-case status the RSVP rows hold.
+ */
+export const APP_GUEST_RSVP_STATUSES = ["Attending", "Maybe", "Pending", "Declined"] as const;
+export type AppGuestRsvpStatus = (typeof APP_GUEST_RSVP_STATUSES)[number];
+
+/**
+ * A guest RSVP from the app. The event is the path's id and the community is the host, so neither is
+ * in the body (a body that carries one is refused). Name, email and phone follow the website's
+ * rules. `under_18` has no default. The Turnstile token comes from the check page.
+ */
+export const appGuestRsvpRequest = z
+  .object({
+    name,
+    email,
+    phone: phone.optional(),
+    status: z.enum(APP_GUEST_RSVP_STATUSES),
+    under_18: z.boolean(),
+    turnstile_token: z.string().min(1).max(PUBLIC_RSVP_TURNSTILE_TOKEN_MAX),
+  })
+  .strict();
+export type AppGuestRsvpRequest = z.infer<typeof appGuestRsvpRequest>;
+
+/** The field names a 422 may name, in this order. Anything else a caller sends is never echoed. */
+export const APP_GUEST_RSVP_FIELD_NAMES = [
+  "name",
+  "email",
+  "phone",
+  "status",
+  "under_18",
+  "turnstile_token",
+] as const;
+export type AppGuestRsvpFieldName = (typeof APP_GUEST_RSVP_FIELD_NAMES)[number];

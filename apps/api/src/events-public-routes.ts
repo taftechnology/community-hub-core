@@ -152,7 +152,7 @@ const REQUEST_FIELD_OF_KEY = new Map<string, PublicRsvpFieldName>([
   ["under_18", "under_18"],
 ]);
 
-function invalidFieldsOf(error: FormsError): PublicRsvpFieldName[] {
+export function invalidFieldsOf(error: FormsError): PublicRsvpFieldName[] {
   const named = new Set<PublicRsvpFieldName>();
   for (const key of error.fields) {
     const field = REQUEST_FIELD_OF_KEY.get(key);
@@ -217,7 +217,7 @@ class Repeated extends Error {
   }
 }
 
-function errorClassOf(error: unknown): string {
+export function errorClassOf(error: unknown): string {
   if (typeof error === "object" && error !== null && "constructor" in error) {
     const name = (error as { constructor?: { name?: unknown } }).constructor?.name;
     if (typeof name === "string" && name.length > 0) {
