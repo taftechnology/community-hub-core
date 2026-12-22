@@ -159,7 +159,7 @@ describe("forms staff routes in the production table", () => {
 });
 
 describe("enquiries routes in the production table", () => {
-  it("pin 90: the seven enquiries routes are POST tenant routes, six reads and one write, with no id or path parameter", () => {
+  it("pin 90: the eight enquiries routes are POST tenant routes, seven reads and one write, with no id or path parameter", () => {
     const routes = productionRoutes(serviceEnv(), pem).filter((r) =>
       r.pattern.startsWith("/v1/enquiries/"),
     );
@@ -170,6 +170,7 @@ describe("enquiries routes in the production table", () => {
       "POST /v1/enquiries/get tenant read",
       "POST /v1/enquiries/export tenant read",
       "POST /v1/enquiries/delete tenant write",
+      "POST /v1/enquiries/attachment/open tenant read",
       "POST /v1/enquiries/child-field/view tenant read",
     ]);
     for (const route of routes) {

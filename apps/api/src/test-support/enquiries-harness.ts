@@ -167,7 +167,7 @@ export async function createEnquiriesHarness(
             origins: createOriginsRepository({ sql: sql as typeof app }),
           }),
         }),
-        ...enquiriesRoutes({ ...staffDeps, ports: enquiriesPorts }),
+        ...enquiriesRoutes({ ...staffDeps, ports: enquiriesPorts, files: h.deps.files }),
         ...enquiriesChildViewRoutes({ ...staffDeps, sealer: h.sealer }),
         ...(extra === undefined ? [] : extra({ staffDeps })),
       ],

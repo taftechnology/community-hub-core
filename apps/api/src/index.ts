@@ -1015,6 +1015,10 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
       ports: (sql) => {
         const typed = sql as unknown as Parameters<typeof createEnquiriesRepository>[0]["sql"];
         return {

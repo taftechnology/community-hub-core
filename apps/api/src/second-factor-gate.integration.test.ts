@@ -1248,6 +1248,13 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     { hostname: API_HOSTNAME, body: { communitySlug: slug, submissionId: ZERO_UUID } },
   ],
   [
+    "POST /v1/enquiries/attachment/open",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, submissionId: ZERO_UUID, fieldKey: ZERO_UUID },
+    },
+  ],
+  [
     "POST /v1/enquiries/child-field/view",
     {
       hostname: API_HOSTNAME,

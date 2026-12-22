@@ -3,12 +3,14 @@ import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import {
   ENQUIRIES_EXPORT_LEFT_OUT_HEADER,
   ENQUIRIES_EXPORT_TRUNCATED_HEADER,
+  enquiriesAttachmentOpenRequest,
   enquiriesDeleteBody,
   enquiriesExportBody,
   enquiriesGetBody,
   enquiriesListBody,
   enquiriesRecentBody,
   enquiriesSummaryBody,
+  type EnquiriesAttachmentOpenResponse,
   type EnquiriesDeleteResponse,
   type EnquiriesGetResponse,
   type EnquiriesListResponse,
@@ -31,6 +33,12 @@ import {
   type FormScope,
   type SubmissionsRepository,
 } from "@community-hub/forms";
+import {
+  FilesError,
+  dispositionFor,
+  downloadExtensionFor,
+  type FilesService,
+} from "@community-hub/files";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import { findCommunityBySlug } from "@community-hub/tenancy";
@@ -46,6 +54,9 @@ import { empty } from "./people-routes.js";
 type EnquiriesSql = Parameters<typeof readSession>[0];
 
 const DENIED = "forms.permission.denied";
+const OPENED = "forms.attachment.opened";
+// The adult link lasts five minutes (spec D3, the files service's OPEN_EXPIRES_SECONDS).
+const ATTACHMENT_LINK_SECONDS = 300;
 const VIEW = "enquiries.view";
 const EXPORT = "enquiries.export";
 const RESTRICTED_READ = "people.restricted.read";
@@ -76,6 +87,8 @@ export type EnquiriesRouteDeps = {
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
   ports: (sql: EnquiriesSql) => EnquiriesPorts;
+  /** The files service for the attachment open. Absent (no files variables): the open answers 503. */
+  files?: ((sql: EnquiriesSql) => FilesService) | undefined;
 };
 
 function presentedHostname(request: Request): string | undefined {
@@ -212,6 +225,16 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
     await withAppTransaction(sql, scope, (tx) =>
       record(tx, userId, DENIED, [scope.orgId, scope.communityId]),
     );
+  }
+
+  /** A refusal about one submission: its own transaction, the submission id as the only id. */
+  async function denySubmission(
+    sql: EnquiriesSql,
+    scope: FormScope,
+    userId: string,
+    submissionId: string,
+  ): Promise<void> {
+    await withAppTransaction(sql, scope, (tx) => record(tx, userId, DENIED, [submissionId]));
   }
 
   type Work<T> = (input: {
@@ -474,6 +497,77 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
       },
     );
 
+  /**
+   * An adult's attachment: one short link, in the same order as the other reads (hostname, JSON,
+   * session, body, entitlement, `enquiries.view`), then the lookup. A child's submission answers
+   * the same 404 as an unknown id, but is the one 404 that writes a denial row (A22). A restricted
+   * field also needs `people.restricted.read`. The audit row commits before the link is returned.
+   */
+  const attachment = (request: Request, context: RouteContext): Promise<Response> => {
+    const filesFor = deps.files;
+    if (filesFor === undefined) {
+      return Promise.resolve(finish(request, empty(503)));
+    }
+    return handle(
+      request,
+      context,
+      enquiriesAttachmentOpenRequest,
+      [VIEW],
+      async ({ body, userId, scope, sql, ports }) => {
+        const found = await ports.enquiries.attachment(scope, body.submissionId, body.fieldKey);
+        if (found.kind === "none") {
+          return empty(404);
+        }
+        if (found.kind === "child") {
+          await denySubmission(sql, scope, userId, body.submissionId);
+          return empty(404);
+        }
+        if (found.restricted) {
+          const canRead = await withAppTransaction(sql, scope, (tx) =>
+            holdsPermission(tx, userId, RESTRICTED_READ),
+          );
+          if (!canRead) {
+            await deny(sql, scope, userId);
+            return empty(403);
+          }
+        }
+        const extension = downloadExtensionFor(found.contentType);
+        if (extension === null) {
+          // Every type a file field accepts has an extension; a type without one is a fault.
+          throw new FormsError("unavailable");
+        }
+        // The fixed name: the reference and the field's number, never the visitor's file name.
+        const filename = `${found.reference}-${found.fieldNumber}.${extension}`;
+        let url: string;
+        try {
+          url = await filesFor(sql).openUrl(scope, found.fileId, "inline", {
+            purpose: "form_attachment",
+            expiresSeconds: ATTACHMENT_LINK_SECONDS,
+            filename,
+            cacheControl: "no-store",
+          });
+        } catch (error) {
+          // The service refuses a file that is not ready: no link, and the refusal is audited.
+          if (error instanceof FilesError && error.code === "not_ready") {
+            await denySubmission(sql, scope, userId, body.submissionId);
+            return empty(404);
+          }
+          throw error;
+        }
+        // The audit row commits before the link leaves the server: ids only.
+        await withAppTransaction(sql, scope, (tx) =>
+          record(tx, userId, OPENED, [body.submissionId, found.fileId]),
+        );
+        const response: EnquiriesAttachmentOpenResponse = {
+          url,
+          disposition: dispositionFor(found.contentType, "inline"),
+          expires_in: ATTACHMENT_LINK_SECONDS,
+        };
+        return answer(response);
+      },
+    );
+  };
+
   const read = "read" as const;
   const write = "write" as const;
   return [
@@ -500,6 +594,13 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
       surface: "tenant",
       billing: write,
       handle: remove,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/attachment/open`,
+      surface: "tenant",
+      billing: read,
+      handle: attachment,
     },
   ];
 }

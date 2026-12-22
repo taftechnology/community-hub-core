@@ -243,6 +243,7 @@ POST /v1/enquiries/recent tenant read
 POST /v1/enquiries/get tenant read
 POST /v1/enquiries/export tenant read
 POST /v1/enquiries/delete tenant write
+POST /v1/enquiries/attachment/open tenant read
 POST /v1/enquiries/child-field/view tenant read
 POST /v1/certifications/list tenant read
 POST /v1/certifications/read tenant read

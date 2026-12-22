@@ -26,6 +26,8 @@ defineAuditAction("forms.submissions.exported");
 defineAuditPurpose("forms.submissions.exported");
 defineAuditAction("forms.child_field.viewed");
 defineAuditPurpose("forms.child_field.viewed");
+defineAuditAction("forms.attachment.opened");
+defineAuditPurpose("forms.attachment.opened");
 // The View's own purpose is named apart from its action, as the people View's is.
 defineAuditPurpose("forms.child_view.field");
 
@@ -96,10 +98,12 @@ export {
   type SubmissionsRepository,
 } from "../infrastructure/submissions.js";
 export {
+  ATTACHMENT_LOOKUP_SQL,
   createEnquiriesRepository,
   parseSearch,
   ENQUIRY_PAGE_SIZE,
   type EnquiriesRepository,
+  type EnquiryAttachment,
   type EnquiryCursor,
   type EnquiryExport,
   type EnquiryExportHooks,

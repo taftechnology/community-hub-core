@@ -563,6 +563,22 @@ export type EnquiriesDeleteResponse = z.infer<typeof enquiriesDeleteResponse>;
 export const enquiriesChildFieldViewResponse = z.object({ value: z.unknown() }).strict();
 export type EnquiriesChildFieldViewResponse = z.infer<typeof enquiriesChildFieldViewResponse>;
 
+/** An adult's attachment open: the submission and the file field of that submission. */
+export const enquiriesAttachmentOpenRequest = z
+  .object({ communitySlug, submissionId: uuid, fieldKey: uuid })
+  .strict();
+export type EnquiriesAttachmentOpenRequest = z.infer<typeof enquiriesAttachmentOpenRequest>;
+
+/** The short link: inline only for a PDF or a raster image; `expires_in` is the link's lifetime. */
+export const enquiriesAttachmentOpenResponse = z
+  .object({
+    url: z.string().min(1),
+    disposition: z.enum(["inline", "attachment"]),
+    expires_in: z.literal(300),
+  })
+  .strict();
+export type EnquiriesAttachmentOpenResponse = z.infer<typeof enquiriesAttachmentOpenResponse>;
+
 /** The refusal codes of the child View that a client can act on. */
 export const enquiriesChildFieldViewRefusal = z
   .object({ code: z.enum(["recovery_session", "fresh_required"]) })
