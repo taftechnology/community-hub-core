@@ -15,6 +15,7 @@ import {
 } from "@community-hub/contracts/forms";
 import * as forms from "@community-hub/forms";
 import { newId } from "@community-hub/db";
+import { allocateNewCommunity } from "@community-hub/entitlements";
 import { createPerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -703,6 +704,10 @@ describe("enquiries staff routes real-database integration", { timeout: 300_000 
     let restricted: { id: string; reference: string; fieldKey: string };
     let child: { id: string; reference: string; fieldKey: string };
     let noFile: { id: string; fieldKey: string };
+    let restrictedBare: { id: string; fieldKey: string };
+    let sibling: Scope;
+    let sibSlug: string;
+    let sibViewer: Session;
 
     const open = (
       session: Session | undefined,
@@ -802,6 +807,30 @@ describe("enquiries staff routes real-database integration", { timeout: 300_000 
       return actorId === undefined ? rows : rows.filter((r) => r.actor_id === actorId);
     }
 
+    /** Whether the app role may insert audit rows, read from the catalogue (the revoke is checked). */
+    async function auditInsertGranted(): Promise<boolean> {
+      const rows = await t.direct<{ ok: boolean }[]>`
+        select has_table_privilege('app', 'app.audit_events', 'INSERT') as ok
+      `;
+      return rows[0]!.ok;
+    }
+
+    /** A second community in the same organisation: its own id, nothing else shared with the first. */
+    async function siblingCommunity(orgId: string): Promise<Scope> {
+      const communityId = newId();
+      await t.platform`
+        insert into platform.communities (id, organisation_id, slug, region)
+        values (${communityId}::uuid, ${orgId}::uuid, ${`sib-${communityId.slice(-12)}`}, 'au')
+      `;
+      // The plan was assigned before this community existed: it gets the organisation's keys now.
+      await allocateNewCommunity(t.platform as never, {
+        organisationId: orgId,
+        communityId,
+        now: CLOCK,
+      });
+      return { orgId, communityId };
+    }
+
     async function fileIdOf(submissionId: string): Promise<string> {
       const rows = await t.direct<{ file_id: string }[]>`
         select file_id::text as file_id from app.form_submission_files
@@ -852,6 +881,14 @@ describe("enquiries staff routes real-database integration", { timeout: 300_000 
       child = await submitFile(aw, adultForm, { child: true });
       const bare = await submitWithoutFile(aw, adultForm);
       noFile = { id: bare.id, fieldKey: bare.fieldKey };
+      const restrictedNoFile = await submitWithoutFile(aw, restrictedForm);
+      restrictedBare = { id: restrictedNoFile.id, fieldKey: restrictedForm.fileKey };
+      sibling = await siblingCommunity(aw.scope.orgId);
+      sibSlug = await t.slugOf(sibling);
+      // The organisation's owner bootstraps once, so the sibling's viewer is granted by the first admin.
+      sibViewer = await t.withRole(sibling, astaff.admin, "sibling-viewer", {
+        permissions: ["enquiries.view"],
+      });
     }, 300_000);
 
     // ---- the role, the restricted field and the child (pins 62, 63, 64) ---------------------
@@ -887,6 +924,28 @@ describe("enquiries staff routes real-database integration", { timeout: 300_000 
       expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
     });
 
+    it("FU-63 a restricted field with no file gets the same 403 as one with a file, and each writes one denial row", async () => {
+      resetSpies();
+      const before = (await auditFor(aw.scope, DENIED_ACTION, astaff.viewer.userId)).length;
+      const withFile = await open(astaff.viewer, restricted.id, restricted.fieldKey);
+      const withoutFile = await open(astaff.viewer, restrictedBare.id, restrictedBare.fieldKey);
+      expect(withFile.status).toBe(403);
+      expect(withoutFile.status).toBe(403);
+      expect(withoutFile.text).toBe(withFile.text);
+      expect(withoutFile.headers.get("content-type")).toBe(withFile.headers.get("content-type"));
+      expect((await auditFor(aw.scope, DENIED_ACTION, astaff.viewer.userId)).length).toBe(
+        before + 2,
+      );
+      expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
+      // A holder of the restricted read sees no refusal: the field has no file, so it is a 404.
+      const reader = await open(
+        astaff.restrictedReader,
+        restrictedBare.id,
+        restrictedBare.fieldKey,
+      );
+      expect(reader.status).toBe(404);
+    });
+
     // ---- the audit row and the link (pins 65, 66) -------------------------------------------
 
     it("FU-65 one ids-only forms.attachment.opened row per open: submission and file ids, no name, no URL", async () => {
@@ -905,6 +964,37 @@ describe("enquiries staff routes real-database integration", { timeout: 300_000 
       expect(row.target_ids).toEqual([adult.id, await fileIdOf(adult.id)]);
       expect(row.text).not.toContain(SENTINEL_FILE);
       expect(row.text).not.toContain(SIGNED_URL);
+    });
+
+    it("FU-65 a failing denial write answers 500 with no URL", async () => {
+      resetSpies();
+      await t.direct`revoke insert on app.audit_events from app`;
+      try {
+        expect(await auditInsertGranted()).toBe(false);
+        // No enquiries.view: the refusal's own denial row is the write that fails.
+        const answer = await open(astaff.none, adult.id, adult.fieldKey);
+        expect(answer.status).toBe(500);
+        expect(answer.text).toBe("");
+        expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
+      } finally {
+        await t.direct`grant insert on app.audit_events to app`;
+      }
+      expect(await auditInsertGranted()).toBe(true);
+    });
+
+    it("FU-65 a failing forms.attachment.opened write answers 500 with no URL and no store presign", async () => {
+      resetSpies();
+      await t.direct`revoke insert on app.audit_events from app`;
+      try {
+        expect(await auditInsertGranted()).toBe(false);
+        const answer = await open(astaff.restrictedReader, adult.id, adult.fieldKey);
+        expect(answer.status).toBe(500);
+        expect(answer.text).toBe("");
+        expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
+      } finally {
+        await t.direct`grant insert on app.audit_events to app`;
+      }
+      expect(await auditInsertGranted()).toBe(true);
     });
 
     it("FU-66 the link lasts 300 seconds, is inline for a PDF, is named with the reference and the verified extension, and is no-store", async () => {
@@ -967,6 +1057,23 @@ describe("enquiries staff routes real-database integration", { timeout: 300_000 
       expect(answer.status).toBe(404);
       expect(answer.text).toBe("");
       expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
+    });
+
+    it("FU-68 a submission of another community in the same organisation answers the uniform 404, with no URL and no denial row", async () => {
+      resetSpies();
+      const orgBefore = (await t.auditRows(aw.scope.orgId, DENIED_ACTION)).length;
+      // The caller holds enquiries.view in the sibling community; the id belongs to the first one.
+      const control = await t.post(
+        `${BASE}/summary`,
+        { communitySlug: sibSlug },
+        sibViewer.accessToken,
+      );
+      expect(control.status).toBe(200);
+      const answer = await open(sibViewer, adult.id, adult.fieldKey, sibSlug);
+      expect(answer.status).toBe(404);
+      expect(answer.text).toBe("");
+      expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
+      expect((await t.auditRows(aw.scope.orgId, DENIED_ACTION)).length).toBe(orgBefore);
     });
 
     it("FU-77 a link row with no live submission (released) gets no URL: 404, and no open row", async () => {

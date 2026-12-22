@@ -150,6 +150,8 @@ interface ListDbRow {
 export type EnquiryAttachment =
   | { readonly kind: "none" }
   | { readonly kind: "child" }
+  /** A file field of an adult's submission with no live link. Its restricted flag still counts. */
+  | { readonly kind: "unlinked"; readonly restricted: boolean }
   | {
       readonly kind: "found";
       readonly reference: string;
@@ -157,6 +159,8 @@ export type EnquiryAttachment =
       readonly fieldNumber: number;
       readonly fileId: string;
       readonly contentType: string;
+      /** The file's status. Only `ready` is opened. */
+      readonly status: string;
       readonly restricted: boolean;
     };
 
@@ -167,7 +171,7 @@ export type EnquiryAttachment =
  */
 export const ATTACHMENT_LOOKUP_SQL = `
   select s.reference, s.is_minor, v.definition,
-         l.file_id::text as file_id, f.content_type
+         l.file_id::text as file_id, f.content_type, f.status as file_status
   from app.form_submissions s
   join app.form_versions v
     on v.org_id = s.org_id and v.community_id = s.community_id and v.id = s.version_id
@@ -433,6 +437,7 @@ export function createEnquiriesRepository(deps: {
             definition: FormDefinition;
             file_id: string | null;
             content_type: string | null;
+            file_status: string | null;
           }[]
         >(ATTACHMENT_LOOKUP_SQL, [submissionId, fieldKey]);
         const row = rows[0];
@@ -447,13 +452,13 @@ export function createEnquiriesRepository(deps: {
         const fields = answerableFields(row.definition);
         const index = fields.findIndex((field) => field.key === fieldKey);
         const field = fields[index];
-        if (
-          field === undefined ||
-          field.type !== "file" ||
-          row.file_id === null ||
-          row.content_type === null
-        ) {
+        if (field === undefined || field.type !== "file") {
           return { kind: "none" };
+        }
+        // The restricted flag comes from the form definition, so it is known with or without a file.
+        const restricted = classOf(field) === "restricted";
+        if (row.file_id === null || row.content_type === null || row.file_status === null) {
+          return { kind: "unlinked", restricted };
         }
         return {
           kind: "found",
@@ -461,7 +466,8 @@ export function createEnquiriesRepository(deps: {
           fieldNumber: index + 1,
           fileId: row.file_id,
           contentType: row.content_type,
-          restricted: classOf(field) === "restricted",
+          status: row.file_status,
+          restricted,
         };
       });
     },

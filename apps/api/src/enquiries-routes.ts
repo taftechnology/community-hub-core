@@ -501,7 +501,9 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
    * An adult's attachment: one short link, in the same order as the other reads (hostname, JSON,
    * session, body, entitlement, `enquiries.view`), then the lookup. A child's submission answers
    * the same 404 as an unknown id, but is the one 404 that writes a denial row (A22). A restricted
-   * field also needs `people.restricted.read`. The audit row commits before the link is returned.
+   * field also needs `people.restricted.read`, decided from the field before the file is looked at,
+   * so a file and no file answer the same 403. The audit row commits before the link is signed; a
+   * file that is not ready is refused here, before the audit row, so no open is recorded for it.
    */
   const attachment = (request: Request, context: RouteContext): Promise<Response> => {
     const filesFor = deps.files;
@@ -531,6 +533,13 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
             return empty(403);
           }
         }
+        if (found.kind === "unlinked") {
+          return empty(404);
+        }
+        if (found.status !== "ready") {
+          await denySubmission(sql, scope, userId, body.submissionId);
+          return empty(404);
+        }
         const extension = downloadExtensionFor(found.contentType);
         if (extension === null) {
           // Every type a file field accepts has an extension; a type without one is a fault.
@@ -538,6 +547,11 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
         }
         // The fixed name: the reference and the field's number, never the visitor's file name.
         const filename = `${found.reference}-${found.fieldNumber}.${extension}`;
+        // The audit row commits before any link is signed: ids only. A failed write throws here,
+        // so no URL is made and the store is not asked for one.
+        await withAppTransaction(sql, scope, (tx) =>
+          record(tx, userId, OPENED, [body.submissionId, found.fileId]),
+        );
         let url: string;
         try {
           url = await filesFor(sql).openUrl(scope, found.fileId, "inline", {
@@ -547,17 +561,13 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
             cacheControl: "no-store",
           });
         } catch (error) {
-          // The service refuses a file that is not ready: no link, and the refusal is audited.
+          // The service still refuses a file that stopped being ready since the check above.
           if (error instanceof FilesError && error.code === "not_ready") {
             await denySubmission(sql, scope, userId, body.submissionId);
             return empty(404);
           }
           throw error;
         }
-        // The audit row commits before the link leaves the server: ids only.
-        await withAppTransaction(sql, scope, (tx) =>
-          record(tx, userId, OPENED, [body.submissionId, found.fileId]),
-        );
         const response: EnquiriesAttachmentOpenResponse = {
           url,
           disposition: dispositionFor(found.contentType, "inline"),
