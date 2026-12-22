@@ -673,6 +673,154 @@ describe("FormBuilder", () => {
       await settle();
     }, 60_000);
   });
+  describe("show-when rules (pins 19, 20, 21)", () => {
+    const COLOUR_K = "00000000-0000-4000-8000-0000000000f1";
+    const NOTE_K = "00000000-0000-4000-8000-0000000000f2";
+    const SHAPE_K = "00000000-0000-4000-8000-0000000000f3";
+    const plain = { required: false, width: "full", classification: "confidential" };
+    const ruled = {
+      fields: [
+        {
+          key: COLOUR_K,
+          type: "dropdown",
+          label: "Colour",
+          ...plain,
+          options: [
+            { value: "red", label: "Red" },
+            { value: "blue", label: "Blue" },
+          ],
+        },
+        {
+          key: NOTE_K,
+          type: "text",
+          label: "Note",
+          ...plain,
+          visibleWhen: { field: COLOUR_K, operator: "equals", values: ["red"] },
+        },
+        {
+          key: SHAPE_K,
+          type: "dropdown",
+          label: "Shape",
+          ...plain,
+          classification: "restricted",
+          options: [{ value: "round", label: "Round" }],
+        },
+      ],
+      confirmationMessage: "Thank you.",
+    };
+    const restrictedFirst = {
+      fields: [
+        { ...ruled.fields[2], key: SHAPE_K },
+        { ...ruled.fields[0] },
+        { ...ruled.fields[1] },
+      ],
+      confirmationMessage: "Thank you.",
+    };
+    const canvasSettings = () => within(canvas());
+    const orderOf = () => canvasLabels();
+
+    it("FU-20 a move that puts a dependant above its source is refused, and the order does not change", async () => {
+      await openEdit(ruled);
+      expect(orderOf()).toEqual(["Colour", "Note", "Shape"]);
+      fireEvent.click(screen.getByRole("button", { name: "Move up, Note" }));
+      expect(orderOf()).toEqual(["Colour", "Note", "Shape"]);
+      expect(
+        screen.getByRole("link", { name: /Note: "Note" is shown only when "Colour" is answered/ }),
+      ).toBeTruthy();
+    });
+
+    it("FU-20 a move that puts a source below its dependant is refused, naming the dependant", async () => {
+      await openEdit(ruled);
+      fireEvent.click(screen.getByRole("button", { name: "Move down, Colour" }));
+      expect(orderOf()).toEqual(["Colour", "Note", "Shape"]);
+      expect(
+        screen.getByRole("link", { name: /Colour: "Colour" is the source for "Note"/ }),
+      ).toBeTruthy();
+    });
+
+    it("a move that keeps every source before its dependant is applied", async () => {
+      await openEdit(ruled);
+      fireEvent.click(screen.getByRole("button", { name: "Move down, Note" }));
+      expect(orderOf()).toEqual(["Colour", "Shape", "Note"]);
+    });
+
+    it("FU-20 deleting an option a rule names is refused, and the option stays", async () => {
+      await openEdit(ruled);
+      fireEvent.click(screen.getByRole("button", { name: "Edit Colour" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove option 1" }));
+      expect((screen.getByLabelText("Option 1 label") as HTMLInputElement).value).toBe("Red");
+      expect(screen.getByRole("link", { name: /named by the rule on "Note"/ })).toBeTruthy();
+    });
+
+    it("FU-20 deleting a source that a rule names is refused, and the field stays", async () => {
+      await openEdit(ruled);
+      fireEvent.click(screen.getByRole("button", { name: "Edit Colour" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete field" }));
+      const dialog = screen.getByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete field" }));
+      expect(orderOf()).toEqual(["Colour", "Note", "Shape"]);
+      expect(
+        screen.getByRole("link", { name: /Remove its rule before deleting "Colour"/ }),
+      ).toBeTruthy();
+    });
+
+    it("FU-21 a restricted field is not listed as a source, and a later field is not listed either", async () => {
+      await openEdit(restrictedFirst);
+      fireEvent.click(screen.getByRole("button", { name: "Edit Note" }));
+      const offered = [
+        ...(screen.getByLabelText("Show this only when") as HTMLSelectElement).options,
+      ];
+      expect(offered.map((option) => option.textContent)).toEqual(["Always shown", "Colour"]);
+      fireEvent.click(screen.getByRole("button", { name: "Edit Colour" }));
+      const later = [
+        ...(screen.getByLabelText("Show this only when") as HTMLSelectElement).options,
+      ];
+      expect(later.map((option) => option.textContent)).toEqual(["Always shown"]);
+    });
+
+    it("the canvas marks a field with a rule as Conditional", async () => {
+      await openEdit(ruled);
+      expect(canvasSettings().getAllByText("Conditional")).toHaveLength(1);
+    });
+
+    it("the preview hides a dependant until its source answer matches", async () => {
+      await openEdit(ruled);
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+      const preview = screen.getByRole("region", { name: "Preview" });
+      expect(within(preview).queryByText("Note")).toBeNull();
+      fireEvent.change(within(preview).getByLabelText("Colour"), { target: { value: "red" } });
+      expect(within(preview).getByText("Note")).toBeTruthy();
+      fireEvent.change(within(preview).getByLabelText("Colour"), { target: { value: "blue" } });
+      expect(within(preview).queryByText("Note")).toBeNull();
+    });
+
+    it("the saved draft carries the rule in the stored shape", async () => {
+      const { api } = await openEdit(ruled);
+      fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+      await waitFor(() => expect(api.bodies(SAVE_DRAFT)).toHaveLength(1));
+      const sent = lastBody(api, SAVE_DRAFT).definition as {
+        fields: { key: string; visibleWhen?: unknown }[];
+      };
+      expect(sent.fields[1]).toMatchObject({
+        key: NOTE_K,
+        visibleWhen: { field: COLOUR_K, operator: "equals", values: ["red"] },
+      });
+      expect(sent.fields[0]!.visibleWhen).toBeUndefined();
+    });
+
+    it("FU-19 the rule panel and the refusal summary have no axe violation, in light and dark", async () => {
+      await openEdit(ruled);
+      fireEvent.click(screen.getByRole("button", { name: "Edit Note" }));
+      fireEvent.click(screen.getByRole("button", { name: "Move up, Note" }));
+      for (const theme of ["light", "dark"]) {
+        document.documentElement.dataset.theme = theme;
+        const result = await axe.run(document.body, pageRules);
+        expect(result.violations, theme).toEqual([]);
+      }
+      await settle();
+    }, 60_000);
+  });
+
   describe("form settings and recipients (pin 107, settings half)", () => {
     it("Save draft sends the settings and the picked staff with the draft", async () => {
       const { api } = await openEdit(stored, {

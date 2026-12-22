@@ -14,6 +14,17 @@ import { useBlocker } from "react-router";
 
 import { useCommunity } from "./community";
 import { controlId, FormFieldPanel, type UsedMappings } from "./form-field-panel";
+import { FormPreview, type PreviewAnswers } from "./form-preview";
+import {
+  checkChange,
+  checkMove,
+  checkRemove,
+  everyField,
+  labelOf,
+  mapField,
+  sourcesFor,
+  type Refusal,
+} from "./form-rules";
 import { FormSettings } from "./form-settings";
 import {
   createFormDraft,
@@ -71,7 +82,10 @@ const FIELD_ERRORS: Readonly<Record<string, string>> = {
   invalid_definition:
     "This field needs attention. Check its label, its options and its contact mapping.",
   form_limit: "This field has too many options or columns.",
+  rule_invalid: "Choose at least one answer for this rule, or choose Always shown.",
 };
+
+const RULE_ERROR = "This show-when rule needs attention. Check the question it depends on.";
 
 export interface FormBuilderProps {
   /** The form to edit, or null for a new one. */
@@ -83,31 +97,6 @@ export interface FormBuilderProps {
 // ---- Pure helpers over the field tree -------------------------------------------------------
 
 type Fields = readonly BuilderField[];
-
-function everyField(fields: Fields): BuilderField[] {
-  return fields.flatMap((field) => [field, ...everyField(field.fields)]);
-}
-
-function mapField(
-  fields: Fields,
-  key: string,
-  change: (field: BuilderField) => BuilderField | null,
-): BuilderField[] {
-  const out: BuilderField[] = [];
-  for (const field of fields) {
-    if (field.key === key) {
-      const next = change(field);
-      if (next !== null) {
-        out.push(next);
-      }
-      continue;
-    }
-    out.push(
-      field.fields.length > 0 ? { ...field, fields: mapField(field.fields, key, change) } : field,
-    );
-  }
-  return out;
-}
 
 /** A copy of a field, and of everything inside it, with new keys. */
 function cloneField(field: BuilderField, top: boolean): BuilderField {
@@ -156,10 +145,6 @@ function ownerOf(fields: Fields, key: string): string | null {
   return null;
 }
 
-function labelOf(field: BuilderField): string {
-  return field.label === "" ? FIELD_TYPE_LABELS[field.type] : field.label;
-}
-
 function nameOf(fields: Fields, key: string): string {
   for (const field of everyField(fields)) {
     if (field.key === key) {
@@ -187,164 +172,6 @@ function usedBy(fields: Fields, except: string): UsedMappings {
     }
   }
   return used;
-}
-
-// ---- Preview, drawn from state ---------------------------------------------------------------
-
-function previewId(key: string): string {
-  return `pv-${key}`;
-}
-
-function PreviewField({ field }: { field: BuilderField }) {
-  const id = previewId(field.key);
-  const help = field.help === "" ? {} : { help: field.help };
-  const label = (
-    <>
-      {labelOf(field)}
-      {field.required ? <span aria-hidden="true"> *</span> : null}
-    </>
-  );
-  const helpLine =
-    field.help === "" ? null : <p className="m-0 text-sm text-muted-foreground">{field.help}</p>;
-  switch (field.type) {
-    case "title": {
-      const Tag = `h${String(Math.min(6, (field.layout.size ?? 2) + 1))}` as "h2";
-      return (
-        <Tag className="m-0 font-semibold" style={{ textAlign: field.layout.align ?? "left" }}>
-          {labelOf(field)}
-        </Tag>
-      );
-    }
-    case "section":
-      return (
-        <fieldset className="grid gap-3 rounded-lg border border-border p-3">
-          <legend className="px-1 font-semibold">{labelOf(field)}</legend>
-          <div
-            className="grid gap-3"
-            style={{
-              gridTemplateColumns: `repeat(${String(field.layout.columns ?? 1)}, minmax(0, 1fr))`,
-            }}
-          >
-            {field.fields.map((inner) => (
-              <PreviewField key={inner.key} field={inner} />
-            ))}
-          </div>
-        </fieldset>
-      );
-    case "name":
-      return (
-        <fieldset className="grid gap-2">
-          <legend className="font-semibold">{label}</legend>
-          {helpLine}
-          <Input aria-label={`${labelOf(field)}, first name`} disabled placeholder="First name" />
-          <Input aria-label={`${labelOf(field)}, last name`} disabled placeholder="Last name" />
-        </fieldset>
-      );
-    case "textarea":
-      return (
-        <Field label={labelOf(field)} {...help}>
-          <Textarea id={id} disabled placeholder={field.placeholder} />
-        </Field>
-      );
-    case "dropdown":
-      return (
-        <Field label={labelOf(field)} {...help}>
-          <Select id={id} disabled>
-            <option>Choose…</option>
-            {field.options.map((option) => (
-              <option key={option.id}>{option.label}</option>
-            ))}
-          </Select>
-        </Field>
-      );
-    case "radio":
-    case "checkbox":
-      return (
-        <fieldset className="grid gap-2">
-          <legend className="font-semibold">{label}</legend>
-          {helpLine}
-          {(field.options.length > 0
-            ? field.options
-            : [{ id: "single", label: labelOf(field) }]
-          ).map((option) => (
-            <label key={option.id} className="flex items-center gap-2 text-sm">
-              <input type={field.type} name={id} disabled />
-              <span>{option.label}</span>
-            </label>
-          ))}
-        </fieldset>
-      );
-    case "consent":
-      return (
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" disabled />
-          <span>{label}</span>
-        </label>
-      );
-    case "repeater":
-      return (
-        <fieldset className="grid gap-2">
-          <legend className="font-semibold">{label}</legend>
-          {helpLine}
-          <div className="grid gap-2 sm:grid-cols-2">
-            {field.columns.map((column) => (
-              <Field key={column.key} label={column.label}>
-                {column.type === "dropdown" ? (
-                  <Select id={previewId(column.key)} disabled>
-                    <option>Choose…</option>
-                    {column.options.map((option) => (
-                      <option key={option.id}>{option.label}</option>
-                    ))}
-                  </Select>
-                ) : (
-                  <Input
-                    id={previewId(column.key)}
-                    disabled
-                    type={
-                      column.type === "date" ? "date" : column.type === "number" ? "number" : "text"
-                    }
-                  />
-                )}
-              </Field>
-            ))}
-          </div>
-        </fieldset>
-      );
-    case "date":
-      return (
-        <Field label={labelOf(field)} {...help}>
-          <Input id={id} type="date" disabled />
-        </Field>
-      );
-    default:
-      return (
-        <Field label={labelOf(field)} {...help}>
-          <Input
-            id={id}
-            disabled
-            type={field.type === "email" ? "email" : field.type === "phone" ? "tel" : "text"}
-            placeholder={field.placeholder}
-          />
-        </Field>
-      );
-  }
-}
-
-function Preview(props: { title: string; description: string; fields: Fields }) {
-  return (
-    <section
-      aria-label="Preview"
-      className="grid gap-4 rounded-lg border border-border bg-card p-4"
-    >
-      <h2 className="m-0 text-xl font-semibold">
-        {props.title === "" ? "Untitled form" : props.title}
-      </h2>
-      {props.description === "" ? null : <p className="m-0">{props.description}</p>}
-      {props.fields.map((field) => (
-        <PreviewField key={field.key} field={field} />
-      ))}
-    </section>
-  );
 }
 
 // ---- The screen ----------------------------------------------------------------------------
@@ -378,6 +205,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   const [fieldErrors, setFieldErrors] = useState<Readonly<Record<string, FieldError>>>({});
   const [errorStamp, setErrorStamp] = useState(0);
   const [focusId, setFocusId] = useState<string | null>(null);
+  // The answers in the preview. They are not part of the draft, so they are not saved or compared.
+  const [answers, setAnswers] = useState<PreviewAnswers>({});
   // What was last saved (or read). A new form starts from the empty one, so it is not changed yet.
   const [baseline, setBaseline] = useState(() =>
     editingId === null
@@ -516,8 +345,38 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     setMessage("");
   }
 
+  /** Puts the refusals on the summary, each on the element it names, and changes nothing. */
+  function refuse(refusals: readonly Refusal[]) {
+    setFieldErrors((current) => ({
+      ...current,
+      ...Object.fromEntries(
+        refusals.map((refusal) => [refusal.key, { code: "rule", message: refusal.message }]),
+      ),
+    }));
+    setErrorStamp((stamp) => stamp + 1);
+  }
+
+  /** Applies a whole new definition, unless a show-when rule would break. */
+  function changeChecked(
+    next: readonly BuilderField[],
+    check: (after: readonly BuilderField[]) => Refusal[],
+  ) {
+    const refusals = check(next);
+    if (refusals.length > 0) {
+      refuse(refusals);
+      return;
+    }
+    changeDefinition(next);
+  }
+
   function changeField(next: BuilderField) {
-    changeDefinition(mapField(fields, next.key, () => next));
+    const after = mapField(fields, next.key, () => next);
+    const refusals = checkChange(fields, after);
+    if (refusals.length > 0) {
+      refuse(refusals);
+      return;
+    }
+    changeDefinition(after);
     // A field that was changed is no longer the one the service refused.
     const keys = new Set([next.key, ...next.columns.map((column) => column.key)]);
     if (Object.keys(fieldErrors).some((key) => keys.has(key))) {
@@ -553,17 +412,26 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     if (deleteKey === null) {
       return;
     }
-    changeDefinition(mapField(fields, deleteKey, () => null));
+    const after = mapField(fields, deleteKey, () => null);
+    const refusals = checkRemove(fields, after);
+    setDeleteKey(null);
+    if (refusals.length > 0) {
+      refuse(refusals);
+      return;
+    }
+    changeDefinition(after);
     if (selectedKey === deleteKey) {
       setSelectedKey(null);
     }
-    setDeleteKey(null);
   }
 
   function showFieldErrors(code: string, keys: readonly string[]) {
     const next: Record<string, FieldError> = {};
+    const message =
+      FIELD_ERRORS[code] ??
+      (code.startsWith("rule_") ? RULE_ERROR : FIELD_ERRORS.invalid_definition!);
     for (const key of keys) {
-      next[key] = { code, message: FIELD_ERRORS[code] ?? FIELD_ERRORS.invalid_definition! };
+      next[key] = { code, message };
     }
     setFieldErrors(next);
     setErrorStamp((stamp) => stamp + 1);
@@ -694,6 +562,17 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     onLeave();
   }
 
+  /** The earlier fields the rule may name, and the one it names now even if it is no longer allowed. */
+  function sourceChoices(field: BuilderField): BuilderField[] {
+    const choices = sourcesFor(fields, field.key);
+    const named = field.visibleWhen?.field;
+    const current =
+      named === undefined ? undefined : everyField(fields).find((item) => item.key === named);
+    return current !== undefined && !choices.some((item) => item.key === current.key)
+      ? [...choices, current]
+      : choices;
+  }
+
   const errorList = Object.entries(fieldErrors);
   const errorsByKey = Object.fromEntries(
     errorList.map(([key, error]) => [key, error.message]),
@@ -728,6 +607,11 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       const content: ReactNode = (
         <span className="inline-flex items-center gap-2">
           <span>{FIELD_TYPE_LABELS[field.type]}</span>
+          {field.visibleWhen !== undefined ? (
+            <span className="rounded-md border border-border px-1.5 text-xs text-muted-foreground">
+              Conditional
+            </span>
+          ) : null}
           <Button
             type="button"
             variant="outline"
@@ -859,7 +743,15 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       </div>
 
       {previewing ? (
-        <Preview title={title} description={description} fields={fields} />
+        <FormPreview
+          title={title}
+          description={description}
+          fields={fields}
+          answers={answers}
+          onAnswer={(key, value) => {
+            setAnswers((current) => ({ ...current, [key]: value }));
+          }}
+        />
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-[14rem_minmax(0,1fr)_minmax(0,22rem)]">
           <Panel title="Add a field" level={2}>
@@ -911,7 +803,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
                   label="Form fields"
                   items={canvasItems(fields)}
                   onReorder={(ids) => {
-                    changeDefinition(reorder(fields, ids));
+                    const next = reorder(fields, ids);
+                    changeChecked(next, (after) => checkMove(fields, after));
                   }}
                 />
               )}
@@ -923,12 +816,11 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
                     label={`Fields in ${labelOf(section)}`}
                     items={canvasItems(section.fields)}
                     onReorder={(ids) => {
-                      changeDefinition(
-                        mapField(fields, section.key, (current) => ({
-                          ...current,
-                          fields: reorder(current.fields, ids),
-                        })),
-                      );
+                      const next = mapField(fields, section.key, (current) => ({
+                        ...current,
+                        fields: reorder(current.fields, ids),
+                      }));
+                      changeChecked(next, (after) => checkMove(fields, after));
                     }}
                   />
                 ))}
@@ -945,6 +837,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
               field={selected}
               usedMappings={usedBy(fields, selected.key)}
               errors={errorsByKey}
+              sources={sourceChoices(selected)}
               onChange={changeField}
               onDuplicate={duplicateSelected}
               onDelete={() => {

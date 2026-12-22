@@ -1,4 +1,13 @@
-import { Button, Field, Input, Panel, Select, SortableList, Switch } from "@community-hub/ui";
+import {
+  Button,
+  Checkbox,
+  Field,
+  Input,
+  Panel,
+  Select,
+  SortableList,
+  Switch,
+} from "@community-hub/ui";
 import type { ReactNode } from "react";
 
 import {
@@ -16,10 +25,13 @@ import {
   type BuilderField,
   type BuilderLayout,
   type BuilderOption,
+  type BuilderRule,
   type ColumnType,
   type ContactMapping,
   type DateKind,
 } from "./forms-api";
+import { labelOf, ruleOperatorFor, ruleValuesFor } from "./form-rules";
+import { OPERATOR_WORDS } from "./rule-labels";
 
 // The properties of one field of a form, for the builder. Everything is controlled: the panel holds
 // no state of its own and hands each change up as a whole new field. A date field and a repeating
@@ -46,6 +58,8 @@ export interface FormFieldPanelProps {
   readonly usedMappings: UsedMappings;
   /** Messages by field or column key. */
   readonly errors: Readonly<Record<string, string>>;
+  /** The earlier fields this one may name in its show-when rule (the builder decides which). */
+  readonly sources?: readonly BuilderField[];
   readonly onChange: (next: BuilderField) => void;
   readonly onDuplicate: () => void;
   readonly onDelete: () => void;
@@ -322,10 +336,74 @@ function LayoutSelect(props: {
   );
 }
 
+/** "Show this only when": one earlier source, and the answers that show the field. */
+function RuleEditor(props: {
+  readonly field: BuilderField;
+  readonly sources: readonly BuilderField[];
+  readonly onChange: (rule: BuilderRule | undefined) => void;
+}) {
+  const { field, sources, onChange } = props;
+  const rule = field.visibleWhen;
+  const source = rule === undefined ? undefined : sources.find((item) => item.key === rule.field);
+  return (
+    <div className="grid gap-3 border-t border-border pt-3">
+      <Field label="Show this only when">
+        <Select
+          id={controlId(field.key, "ruleSource")}
+          value={rule?.field ?? ""}
+          onChange={(event) => {
+            const next = sources.find((item) => item.key === event.target.value);
+            onChange(
+              next === undefined
+                ? undefined
+                : { field: next.key, operator: ruleOperatorFor(next), values: [] },
+            );
+          }}
+        >
+          <option value="">Always shown</option>
+          {sources.map((item) => (
+            <option key={item.key} value={item.key}>
+              {labelOf(item)}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {rule !== undefined && source !== undefined ? (
+        <fieldset className="grid gap-2">
+          <legend className="text-sm font-semibold">
+            {`Answer ${OPERATOR_WORDS[ruleOperatorFor(source)]} one of these`}
+          </legend>
+          {ruleValuesFor(source).map((option) => (
+            <Checkbox
+              key={option.value}
+              label={option.label}
+              checked={rule.values.includes(option.value)}
+              onChange={(event) => {
+                const values = ruleValuesFor(source)
+                  .map((item) => item.value)
+                  .filter((value) =>
+                    value === option.value ? event.target.checked : rule.values.includes(value),
+                  );
+                onChange({ field: source.key, operator: ruleOperatorFor(source), values });
+              }}
+            />
+          ))}
+          {rule.values.length === 0 ? (
+            <p className="m-0 text-sm text-muted-foreground">
+              Choose at least one answer, or choose Always shown.
+            </p>
+          ) : null}
+        </fieldset>
+      ) : null}
+    </div>
+  );
+}
+
 export function FormFieldPanel({
   field,
   usedMappings,
   errors,
+  sources = [],
   onChange,
   onDuplicate,
   onDelete,
@@ -639,6 +717,16 @@ export function FormFieldPanel({
             </div>
           </div>
         ) : null}
+
+        <RuleEditor
+          field={field}
+          sources={sources}
+          onChange={(rule) => {
+            onChange(
+              rule === undefined ? without(field, "visibleWhen") : { ...field, visibleWhen: rule },
+            );
+          }}
+        />
 
         <div className="flex flex-wrap gap-2 border-t border-border pt-3">
           <Button type="button" variant="outline" onClick={onDuplicate}>
