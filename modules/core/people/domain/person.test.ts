@@ -172,3 +172,14 @@ describe("person domain", () => {
     throwsCode(() => normaliseAddress(123 as never), "invalid_input");
   });
 });
+
+describe("person domain: year of birth", () => {
+  it("knows the Sydney calendar year and tells a bad date from a future one", async () => {
+    const { civilAgeOn, sydneyYear } = await import("./person.js");
+    expect(sydneyYear(new Date("2026-12-31T20:00:00Z"))).toBe(2027);
+    expect(sydneyYear(new Date("2026-12-31T12:00:00Z"))).toBe(2026);
+    expect(civilAgeOn("2008-10-11", SYDNEY_ELEVENTH)).toEqual({ kind: "age", years: 18 });
+    expect(civilAgeOn("2026-10-12", SYDNEY_ELEVENTH)).toEqual({ kind: "future" });
+    expect(civilAgeOn("2026-13-01", SYDNEY_ELEVENTH)).toEqual({ kind: "invalid" });
+  });
+});

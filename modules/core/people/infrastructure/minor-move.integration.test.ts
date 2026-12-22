@@ -28,7 +28,7 @@ import {
 } from "../public/index.js";
 import { linkGuardian } from "./guardian.js";
 import { derivePersonFieldKeys, type PersonFieldKeys } from "./person-keys.js";
-import { indexOf, openField } from "./person.js";
+import { indexOf, openField, seal } from "./person.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -429,6 +429,84 @@ describe("moveMinor moves one child to another family", () => {
         column,
       ).rejects.toThrow();
     }
+  });
+
+  it("pin T1: a child known by year has its year and relationship re-sealed under the new key", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+    // The year and the relationship, sealed under the child's own family, in place of the date.
+    await inScope(scope, async (tx) => {
+      const keys = await keysOf(tx, family.h1);
+      const year = await seal(
+        keys.enc,
+        keys.keyId,
+        family.child,
+        scope.communityId,
+        "people.birth_year",
+        "2015",
+      );
+      const relationship = await seal(
+        keys.enc,
+        keys.keyId,
+        family.child,
+        scope.communityId,
+        "people.relationship",
+        "Son",
+      );
+      await tx`
+        update app.persons
+        set date_of_birth = null, birthday_md = null, age_basis = 'birth_year',
+            birth_year = ${year}, relationship = ${relationship}, version = version + 1
+        where id = ${family.child}::uuid
+      `;
+    });
+    const version = family.childVersion + 1;
+
+    const outcome = await attemptMove(scope, {
+      personId: family.child,
+      version,
+      targetHouseholdId: family.h2,
+      guardianId: family.guardian2,
+    });
+    expect({ refused: outcome.error?.message ?? null }).toEqual({ refused: null });
+
+    const rows = await directSql<
+      { birth_year: Uint8Array; relationship: Uint8Array; age_basis: string }[]
+    >`
+      select birth_year, relationship, age_basis from app.persons
+      where id = ${family.child}::uuid and org_id = ${scope.orgId}::uuid
+    `;
+    const row = rows[0];
+    expect(row?.age_basis).toBe("birth_year");
+    const opened = await inScope(scope, async (tx) => {
+      const next = await keysOf(tx, family.h2);
+      const previous = await keysOf(tx, family.h1);
+      const open = (keys: PersonFieldKeys, bytes: Uint8Array, label: string) =>
+        openField(bytes, keys.enc, family.child, scope.communityId, label);
+      const year = await open(next, row?.birth_year ?? new Uint8Array(), "people.birth_year");
+      const relationship = await open(
+        next,
+        row?.relationship ?? new Uint8Array(),
+        "people.relationship",
+      );
+      const oldYear = await open(
+        previous,
+        row?.birth_year ?? new Uint8Array(),
+        "people.birth_year",
+      ).catch(() => "refused");
+      const oldRelationship = await open(
+        previous,
+        row?.relationship ?? new Uint8Array(),
+        "people.relationship",
+      ).catch(() => "refused");
+      return { year, relationship, oldYear, oldRelationship };
+    });
+    expect(opened).toEqual({
+      year: "2015",
+      relationship: "Son",
+      oldYear: "refused",
+      oldRelationship: "refused",
+    });
   });
 
   it("pin 21: the email index under the new key finds the child, and the old key's index does not", async () => {

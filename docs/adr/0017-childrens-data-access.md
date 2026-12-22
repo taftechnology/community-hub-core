@@ -15,9 +15,11 @@ Family Records and Life events on `main` let any caller with `people.restricted.
 1. **No check-in.** Core does not build check-in, check-out, pickup codes, or a kiosk.
 2. **Guardian entry.** A child's details are entered by their parent or guardian through member surfaces (portal / Parish Hub).
    - Status note (O2, project owner, 2026-11-28): member surfaces do not exist yet. Until they ship, the admin's Add minor is allowed to a `community_admin` only. Guardian self-entry ships with the member portal / Parish Hub.
+   - Status note (2026-12-21, project owner): guardian self-entry ships in the Parish Hub app ([ADR 0044](0044-guardians-in-the-app.md) point 1). A child may be added with a year of birth and no full date. The admin's Add minor is unchanged.
 3. **Who may read a minor's details.** Only the child's guardian (`guardian_of(person)`) and a user holding the `community_admin` role. No other staff role or permission (including `people.restricted.read`) grants access to a minor's details.
    - Status note (2026-11-29, project owner): only an `org_owner`, an `org_admin`, or a `community_admin` in that community may grant `community_admin` or invite someone to it. The existing permission checks still apply. A custom role that holds every permission is not enough. Owners and admins may still grant it to themselves, and every grant is audited. The rule is checked again when an invitation is accepted.
    - Status note (O4, project owner, 2026-11-28): this chunk ships the Community Admin part only. A child's fields are removed from `readPersonForActor` and every other reader, so there is no guardian read path until the member-portal chunk builds one against this point. That also closes the path on `main` where a guardian holding `people.view` reached a child through `POST /v1/people/read`. It is narrower than this point allows, never wider. `org_owner` and `org_admin` read a child's details only in a community where they also hold `community_admin`; bootstrap grants that role in the first community. `people.restricted.read` now means adults only.
+   - Status note (2026-12-21, project owner): a guardian reads their own child in the app only after a second step beyond the normal sign-in ([ADR 0044](0044-guardians-in-the-app.md) points 2 and 3). The app has no such step yet, so there is still no guardian read path. It ships with roadmap row A10d3e.
 4. **Support and break-glass.** Support operators never read a minor's details, even under a time-boxed support grant or break-glass. This narrows the support-operator case in [ADR 0009](docs/adr/0009-personal-data-on-aws.md); architecture §7.3 states it by reference.
    - Exception (project owner, ADR 0032): the text of a support request a community's staff sent to Community Hub support, which a `platform_support` or `platform_admin` operator reads only by opening that request, and from which they remove any child's details found. Nothing else about a minor is shown, and grants and break-glass are unchanged.
 5. **Community Admin UX.** For `community_admin`, each field is hidden by default. The admin reveals one field at a time with a View control. Every View requires a fresh second-factor check. Every View writes an audit event with target ids only (no field values).
@@ -65,6 +67,8 @@ Recorded for `Family Records: children` (spec `docs/specs/2026-12-19-family-reco
 - **Let break-glass or support grants read minors for emergencies.** Rejected: support operators never read minors' details, even under grant or break-glass.
 
 ## Architecture sections amended
+
+Status note (2026-12-21): in the "§11.3 Roles" row, the View and the per-field fresh second factor are the Community Admin's. The guardian's own read follows [ADR 0044](0044-guardians-in-the-app.md) point 2.
 
 | Section                       | Change                                                                                            |
 | ----------------------------- | ------------------------------------------------------------------------------------------------- |

@@ -8708,6 +8708,20 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
     expect(screen.getByRole("button", { name: "View date of birth for Child 1" })).toBeTruthy();
   });
 
+  it("shows a four-digit date of birth as a year only, and a full date as it is", async () => {
+    install({ views: [json(200, { value: "2015" }), json(200, { value: DOB })] });
+    const container = await openFamily();
+
+    await view("View date of birth for Child 1");
+    expect(await screen.findByText("2015 (year only)")).toBeTruthy();
+    const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(resultIds(results, "violations")).toEqual([]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "View date of birth for Child 2" }));
+    expect(await screen.findByText(DOB)).toBeTruthy();
+    expect(screen.queryByText("2015 (year only)")).toBeNull();
+  });
+
   it("shows Not recorded for a field with nothing in it", async () => {
     install({
       views: [json(200, { value: null }), json(200, { value: { given: null, family: null } })],

@@ -17,6 +17,7 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 import {
+  addFamilyMemberIn,
   createHousehold,
   createPerson,
   hidePerson,
@@ -453,6 +454,110 @@ describe("member enrolment, re-check and self-delete", () => {
       await guard(second.personId);
       const result = await inScope(scope, (tx) => selfDeleteMember(tx, { userId }));
       expect(result.personId).toBe(parent.personId);
+    });
+
+    it("deletes a contact staff have hidden as before, and still refuses a hidden staff contact as staff_account", async () => {
+      const { scope } = await newParish();
+      const hidden = await adult(scope);
+      const userId = newId();
+      await enrol(scope, userId, hidden.email!);
+      await inScope(scope, (tx) =>
+        hidePerson(tx, { personId: hidden.personId, actorUserId: newId() }),
+      );
+      const result = await inScope(scope, (tx) => selfDeleteMember(tx, { userId }));
+      expect(result.personId).toBe(hidden.personId);
+
+      const staffPerson = await adult(scope);
+      const staffId = newId();
+      const owner = newId();
+      await inScope(scope, (tx) =>
+        bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner }),
+      );
+      await enrol(scope, staffId, staffPerson.email!);
+      await inScope(scope, (tx) =>
+        grantRole(tx, {
+          now: NOW,
+          userId: staffId,
+          roleKey: "community_admin",
+          customRoleId: null,
+          actorUserId: owner,
+        }),
+      );
+      await inScope(scope, (tx) =>
+        hidePerson(tx, { personId: staffPerson.personId, actorUserId: newId() }),
+      );
+      await expect(
+        inScope(scope, (tx) => selfDeleteMember(tx, { userId: staffId })),
+      ).rejects.toMatchObject({ code: "staff_account" });
+    });
+
+    it("waits for an add in progress and audits the family members it then deletes", async () => {
+      const { scope } = await newParish();
+      const householdId = await inScope(
+        scope,
+        async (tx) =>
+          (await createHousehold(tx, kms, KEY_ARN, { now: NOW, label: null, actorUserId: null }))
+            .householdId,
+      );
+      const parent = await adult(scope, { householdId });
+      const userId = newId();
+      await enrol(scope, userId, parent.email!);
+
+      // An add is in progress: it holds the family and has made its row, which is not committed.
+      let added!: () => void;
+      const addedSignal = new Promise<void>((resolve) => {
+        added = resolve;
+      });
+      let release!: () => void;
+      const releaseSignal = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let spouseId = "";
+      const adding = inScope(scope, async (tx) => {
+        const made = await addFamilyMemberIn(tx, kms, KEY_ARN, {
+          now: NOW,
+          actorUserId: userId,
+          callerPersonId: parent.personId,
+          relationship: "Spouse",
+          givenName: "Sam",
+          familyName: "Parishioner",
+        });
+        spouseId = made.personId;
+        added();
+        await releaseSignal;
+      });
+      await addedSignal;
+
+      let finished = false;
+      const deleting = inScope(scope, (tx) => selfDeleteMember(tx, { userId })).then((result) => {
+        finished = true;
+        return result;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(finished).toBe(false);
+      release();
+      await adding;
+      await deleting;
+
+      const left = await rows(
+        scope,
+        (tx) => tx<{ n: number }[]>`
+        select count(*)::int as n from app.persons
+        where id = any(${[parent.personId, spouseId]}::uuid[])
+      `,
+      );
+      expect(left[0]?.n).toBe(0);
+      const audit = await rows(
+        scope,
+        (tx) => tx<{ target_ids: string[] }[]>`
+        select target_ids::text[] as target_ids from app.audit_events
+        where action = 'access.member.self_deleted' and actor_id = ${userId}::uuid
+      `,
+      );
+      expect(audit).toHaveLength(1);
+      expect([...(audit[0]?.target_ids ?? [])].sort()).toEqual(
+        [userId, parent.personId, spouseId].sort(),
+      );
     });
 
     it("refuses an account with no link as not_linked", async () => {

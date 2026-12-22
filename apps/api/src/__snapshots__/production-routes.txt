@@ -215,6 +215,12 @@ GET /api/mobile-app/certificate-history tenant exempt
 GET /api/v1/mobile-app/certificate-history tenant exempt
 DELETE /api/mobile-app/certificate-requests/{id} tenant exempt
 DELETE /api/v1/mobile-app/certificate-requests/{id} tenant exempt
+GET /api/mobile-app/family-members tenant exempt
+GET /api/v1/mobile-app/family-members tenant exempt
+POST /api/mobile-app/family-members/add tenant exempt
+POST /api/v1/mobile-app/family-members/add tenant exempt
+DELETE /api/mobile-app/family-members/{id} tenant exempt
+DELETE /api/v1/mobile-app/family-members/{id} tenant exempt
 POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt

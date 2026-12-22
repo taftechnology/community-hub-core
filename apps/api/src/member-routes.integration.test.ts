@@ -17,8 +17,10 @@ import { withRequest } from "@community-hub/kernel";
 import { bootstrapOwner, grantRole } from "@community-hub/access";
 import { closedAccountAddress, startMemberSignIn } from "@community-hub/identity";
 import {
+  addFamilyMemberIn,
   createHousehold,
   createPerson,
+  hideHousehold,
   hidePerson,
   openCommunityKeySession,
 } from "@community-hub/people";
@@ -925,6 +927,191 @@ describe("member start, verify and register routes, real database", { timeout: 1
     expect(deleted).toHaveLength(0);
     // The token still works: nothing was ended.
     expect((await remove(w, token)).status).toBe(409);
+  });
+
+  // A parent in a family, with the sign-in the delete route needs.
+  async function familyParent(
+    w: World,
+  ): Promise<{ personId: string; householdId: string; email: string }> {
+    const email = address();
+    const made = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        const household = await createHousehold(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          label: "Pat Family",
+          actorUserId: null,
+        });
+        const parent = await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: true,
+          householdId: household.householdId,
+          dateOfBirth: null,
+          givenName: "Pat",
+          familyName: "Parent",
+          email,
+          phone: null,
+          actorUserId: null,
+          source: "manual",
+        });
+        return { personId: parent.personId, householdId: household.householdId };
+      }),
+    );
+    return { ...made, email };
+  }
+
+  // What the app's add does, for the signed-in account's contact.
+  function addInApp(
+    w: World,
+    who: { personId: string; userId: string },
+    fields: { relationship: string; givenName: string; birthYear?: number },
+  ): Promise<string> {
+    return withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        const added = await addFamilyMemberIn(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          actorUserId: who.userId,
+          callerPersonId: who.personId,
+          familyName: "Parent",
+          ...fields,
+        });
+        return added.personId;
+      }),
+    );
+  }
+
+  async function stillThere(w: World, ids: string[]): Promise<string[]> {
+    const found = await direct`
+      select id::text as id from app.persons
+      where org_id = ${w.orgId}::uuid and id = any(${ids}::uuid[])
+    `;
+    return found.map((row) => row.id as string).sort();
+  }
+
+  it("delete also deletes the child and the adult the parent added in the app, and audits exactly the ids that went", async () => {
+    const w = await world("del-added");
+    const parent = await familyParent(w);
+    const { token, userId } = await signIn(w, parent.email);
+    const who = { personId: parent.personId, userId };
+    const son = await addInApp(w, who, { relationship: "Son", givenName: "Pip", birthYear: 2015 });
+    const spouse = await addInApp(w, who, { relationship: "Spouse", givenName: "Sam" });
+    // Kept: a child the parent added who has a second visible guardian, and a person someone else
+    // added to the family.
+    const shared = await addInApp(w, who, {
+      relationship: "Daughter",
+      givenName: "Dot",
+      birthYear: 2016,
+    });
+    const other = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        const second = await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: true,
+          householdId: parent.householdId,
+          dateOfBirth: null,
+          givenName: "Una",
+          familyName: "Other",
+          email: null,
+          phone: null,
+          actorUserId: null,
+          source: "manual",
+        });
+        await tx`
+          insert into app.guardian_links (id, org_id, community_id, household_id, guardian_person_id, child_person_id, consent, pickup, view, manage)
+          values (${newId()}, ${w.orgId}, ${w.communityId}, ${parent.householdId}, ${second.personId}, ${shared}, true, false, true, false)
+        `;
+        return second.personId;
+      }),
+    );
+    deleted.length = 0;
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(200);
+    expect(answer.json).toEqual({ deleted: true });
+    // The parent, the child and the spouse are gone. The shared child and the other adult stay.
+    expect(await stillThere(w, [parent.personId, son, spouse, shared, other])).toEqual(
+      [shared, other].sort(),
+    );
+    const audit = await direct`
+      select target_ids::text[] as target_ids
+      from app.audit_events where action = 'access.member.self_deleted' and actor_id = ${userId}::uuid
+    `;
+    expect(audit).toHaveLength(1);
+    expect([...(audit[0]?.target_ids as string[])].sort()).toEqual(
+      [userId, parent.personId, son, spouse].sort(),
+    );
+  });
+
+  it("delete still works for a parishioner whose family staff have deleted, and takes what they added", async () => {
+    const w = await world("del-gone");
+    const parent = await familyParent(w);
+    const { token, userId } = await signIn(w, parent.email);
+    const spouse = await addInApp(
+      w,
+      { personId: parent.personId, userId },
+      { relationship: "Spouse", givenName: "Sam" },
+    );
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        const home = await tx<{ version: number }[]>`
+          select version from app.households where id = ${parent.householdId}::uuid
+        `;
+        await hideHousehold(tx, {
+          householdId: parent.householdId,
+          version: home[0]?.version ?? 1,
+          actorUserId: newId(),
+        });
+      }),
+    );
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(200);
+    expect(await stillThere(w, [parent.personId, spouse])).toEqual([]);
+  });
+
+  it("delete refuses a parent who is the only guardian of a child staff added, and deletes none of their additions", async () => {
+    const w = await world("delsk");
+    const parent = await familyParent(w);
+    const { token, userId } = await signIn(w, parent.email);
+    const spouse = await addInApp(
+      w,
+      { personId: parent.personId, userId },
+      { relationship: "Spouse", givenName: "Sam" },
+    );
+    const staffChild = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        const child = await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: false,
+          householdId: parent.householdId,
+          dateOfBirth: "2018-03-02",
+          givenName: "Kid",
+          familyName: "Parent",
+          email: null,
+          phone: null,
+          actorUserId: null,
+          source: "manual",
+        });
+        await tx`
+          insert into app.guardian_links (id, org_id, community_id, household_id, guardian_person_id, child_person_id, consent, pickup, view, manage)
+          values (${newId()}, ${w.orgId}, ${w.communityId}, ${parent.householdId}, ${parent.personId}, ${child.personId}, true, false, true, false)
+        `;
+        return child.personId;
+      }),
+    );
+    deleted.length = 0;
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(409);
+    expect(answer.json).toEqual({ error: "sole_guardian" });
+    expect(await stillThere(w, [parent.personId, spouse, staffChild])).toEqual(
+      [parent.personId, spouse, staffChild].sort(),
+    );
+    const audit = await direct`
+      select count(*)::int as n from app.audit_events
+      where action = 'access.member.self_deleted' and actor_id = ${userId}::uuid
+    `;
+    expect(audit[0]?.n).toBe(0);
+    expect(deleted).toHaveLength(0);
   });
 
   it("start gives a minor contact's address no code, and a code forced for it enrols no one", async () => {
