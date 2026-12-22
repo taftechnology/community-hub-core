@@ -1,3 +1,4 @@
+import { revokeRole } from "@community-hub/access";
 import { addMember } from "@community-hub/access/testing";
 import type { KmsPort } from "@community-hub/crypto";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
@@ -29,6 +30,8 @@ import {
 } from "./test-support/forms-public-harness.js";
 
 const PORT = 18712;
+// The auth host: a known hostname the gate passes to a tenant route, so the route's own check decides.
+const AUTH_HOST = "auth.au.example.test";
 
 const lib: EnquiriesLib = {
   addMember,
@@ -881,6 +884,88 @@ describe("the Community Admin's View of a child's form field", { timeout: 300_00
       expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
     });
 
+    // ---- transaction B and the link (amendment A5: each refusal writes its one denial row) -----
+
+    it("FU-a5-b-404-row the submission or link gone between the factor and transaction B answers 404 with one denial row and no URL", async () => {
+      resetSpies();
+      const gone = await submit(fw, { child: true });
+      await fresh(admin.userId);
+      const openedBefore = (await attachRows(OPENED)).length;
+      const deniedBefore = (await attachRows(DENIED)).length;
+      t.routes.child.afterFactorConsumed = () => release(gone.id);
+      const answer = await open(admin, gone.id, gone.fieldKey).finally(() => {
+        t.routes.child.afterFactorConsumed = undefined;
+      });
+      expect(answer.status).toBe(404);
+      expect(answer.text).toBe("");
+      expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
+      expect((await attachRows(OPENED)).length).toBe(openedBefore);
+      const denied = await attachRows(DENIED);
+      expect(denied.length).toBe(deniedBefore + 1);
+      expect(denied.at(-1)).toMatchObject({ purpose: PURPOSE, target_ids: [gone.id] });
+      expect(denied.at(-1)?.text).not.toContain(FILE_NAME);
+    });
+
+    it("FU-a5-b-role-row a role revoked between the factor and transaction B answers 403 with one denial row and no URL", async () => {
+      resetSpies();
+      const holder = await t.withRole(w.scope, admin, "attach-b-role", {
+        builtIn: "community_admin",
+      });
+      await fresh(holder.userId);
+      const openedBefore = (await attachRows(OPENED)).length;
+      const deniedBefore = (await attachRows(DENIED)).length;
+      t.routes.child.afterFactorConsumed = async () => {
+        const grants = await t.direct<{ id: string }[]>`
+          select id::text as id from app.community_role_grants
+          where user_id = ${holder.userId}::uuid
+        `;
+        await t.inScope(w.scope, (tx) =>
+          revokeRole(tx, {
+            now: CLOCK,
+            grantId: grants[0]!.id,
+            scope: "community",
+            actorUserId: admin.userId,
+          }),
+        );
+      };
+      const answer = await open(holder, childFile.id, childFile.fieldKey).finally(() => {
+        t.routes.child.afterFactorConsumed = undefined;
+      });
+      expect(answer.status).toBe(403);
+      expect(answer.text).toBe("");
+      expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
+      expect((await attachRows(OPENED)).length).toBe(openedBefore);
+      const denied = await attachRows(DENIED);
+      expect(denied.length).toBe(deniedBefore + 1);
+      expect(denied.at(-1)).toMatchObject({
+        actor_id: holder.userId,
+        purpose: PURPOSE,
+        target_ids: [childFile.id],
+      });
+      expect(denied.at(-1)?.text).not.toContain(FILE_NAME);
+    });
+
+    it("FU-a5-not-ready-row a file that stops being ready after the audit row gets 404, one denial row and no URL; the opened row stays (accepted over-report)", async () => {
+      resetSpies();
+      const flipped = await submit(fw, { child: true });
+      await fresh(admin.userId);
+      const openedBefore = (await attachRows(OPENED)).length;
+      const deniedBefore = (await attachRows(DENIED)).length;
+      t.routes.child.afterAuditRow = () => setFileStatus(flipped.id, "checked");
+      const answer = await open(admin, flipped.id, flipped.fieldKey).finally(() => {
+        t.routes.child.afterAuditRow = undefined;
+      });
+      expect(answer.status).toBe(404);
+      expect(answer.text).toBe("");
+      expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
+      // Accepted over-report (the brief's A5 decision): the audit row written before signing stays.
+      expect((await attachRows(OPENED)).length).toBe(openedBefore + 1);
+      const denied = await attachRows(DENIED);
+      expect(denied.length).toBe(deniedBefore + 1);
+      expect(denied.at(-1)).toMatchObject({ purpose: PURPOSE, target_ids: [flipped.id] });
+      expect(denied.at(-1)?.text).not.toContain(FILE_NAME);
+    });
+
     // ---- fail closed (Task 18's review, applied from the start) -------------------------------
 
     it("FU-51-deny-fail-closed a failing denial write answers 500 with no URL", async () => {
@@ -914,6 +999,25 @@ describe("the Community Admin's View of a child's form field", { timeout: 300_00
       expect(await auditInsertGranted()).toBe(true);
     });
 
+    it("FU-a5-factor-fail-closed a failing fresh-factor denial write answers 500 with no URL", async () => {
+      resetSpies();
+      const stale = await t.withRole(w.scope, admin, "attach-factor-fail", {
+        builtIn: "community_admin",
+      });
+      await t.setFresh(stale.userId, null);
+      await t.direct`revoke insert on app.audit_events from app`;
+      try {
+        expect(await auditInsertGranted()).toBe(false);
+        const answer = await open(stale, childFile.id, childFile.fieldKey);
+        expect(answer.status).toBe(500);
+        expect(answer.text).toBe("");
+        expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
+      } finally {
+        await t.direct`grant insert on app.audit_events to app`;
+      }
+      expect(await auditInsertGranted()).toBe(true);
+    });
+
     // ---- the sentinel sweep (pin 67) ----------------------------------------------------------
 
     it("FU-67-child-url-log the sentinel file name and the signed URL are in no log, error body, audit row, clear column or store key", async () => {
@@ -931,6 +1035,32 @@ describe("the Community Admin's View of a child's form field", { timeout: 300_00
       for (const text of await sweep(w.scope)) {
         expect(text).not.toContain(FILE_NAME);
         expect(text).not.toContain(SIGNED_URL);
+      }
+    });
+
+    it("FU-files-503-order a wrong-host request with the files service absent gets the wrong-host 404, not the 503", async () => {
+      resetSpies();
+      const filesBefore = t.routes.child.files;
+      t.routes.child.files = undefined;
+      try {
+        const wrongHost = await t.post(
+          OPEN,
+          { communitySlug: slug, submissionId: childFile.id, fieldKey: childFile.fieldKey },
+          admin.accessToken,
+          AUTH_HOST,
+        );
+        expect(wrongHost.status).toBe(404);
+        expect(wrongHost.text).toBe("");
+        // Anonymous on the right host: the session step still answers 401 before the 503.
+        const anonymous = await open(undefined, childFile.id, childFile.fieldKey);
+        expect(anonymous.status).toBe(401);
+        // The right host, signed in, learns the service is absent: the 503, with no link.
+        const rightHost = await open(admin, childFile.id, childFile.fieldKey);
+        expect(rightHost.status).toBe(503);
+        expect(rightHost.text).toBe("");
+        expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
+      } finally {
+        t.routes.child.files = filesBefore;
       }
     });
 

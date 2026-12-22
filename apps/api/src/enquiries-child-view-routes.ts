@@ -6,7 +6,7 @@ import {
   type EnquiriesChildAttachmentOpenResponse,
   type EnquiriesChildFieldViewResponse,
 } from "@community-hub/contracts/forms";
-import { withAppTransaction } from "@community-hub/db";
+import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 import { FilesError, downloadExtensionFor, type FilesService } from "@community-hub/files";
 import {
   CHILD_ATTACHMENT_PURPOSE,
@@ -48,17 +48,39 @@ export type ChildViewRouteDeps = {
   sealer: FormSealer;
   /** The files service for a child's attachment open. Absent (no files variables): that open answers 503. */
   files?: ((sql: ViewSql) => FilesService) | undefined;
+  /**
+   * Test-only seams, read at request time like `files` (the submit route's `afterReplayCheck` and
+   * `afterFilesChecked` work the same way). Unset in production. `afterFactorConsumed` runs after the
+   * fresh factor is used up and before transaction B; `afterAuditRow` runs after transaction B
+   * commits and before the link is signed.
+   */
+  afterFactorConsumed?: (() => void | Promise<void>) | undefined;
+  afterAuditRow?: (() => void | Promise<void>) | undefined;
 };
 
-// Only a Community Admin of this community opens a child's field, and only one who also holds
-// `enquiries.view`. An organisation owner or admin without that role here does not (ADR 0017).
-const access: ChildViewAccess = {
-  async allowed(tx, userId) {
-    return (
-      (await isCommunityAdmin(tx, userId)) && (await holdsPermission(tx, userId, ENQUIRIES_VIEW))
-    );
-  },
+export type ChildViewChecks = {
+  isCommunityAdmin: (tx: AppTransaction, userId: string) => Promise<boolean>;
+  holdsPermission: (tx: AppTransaction, userId: string, permission: string) => Promise<boolean>;
 };
+
+/**
+ * Only a Community Admin of this community opens a child's field, and only one who also holds
+ * `enquiries.view`. An organisation owner or admin without that role here does not (ADR 0017). The
+ * permission check is defence in depth: the built-in Community Admin role holds the whole catalogue,
+ * so no grant the app can make reaches it alone. Both child routes use this one decision.
+ */
+export function childViewAccess(checks: ChildViewChecks): ChildViewAccess {
+  return {
+    async allowed(tx, userId) {
+      return (
+        (await checks.isCommunityAdmin(tx, userId)) &&
+        (await checks.holdsPermission(tx, userId, ENQUIRIES_VIEW))
+      );
+    },
+  };
+}
+
+const access = childViewAccess({ isCommunityAdmin, holdsPermission });
 
 function refused(reason: ChildViewRefusal): Response {
   return empty(reason === "forbidden" ? 403 : 404);
@@ -171,19 +193,15 @@ export function enquiriesChildViewRoutes(deps: ChildViewRouteDeps): GateRoute[] 
   }
 
   // A child's attachment (Task 19, ADR 0035, spec D3): one file field of a child's submission, opened
-  // by a Community Admin with a fresh second factor each time. The order is the View's: hostname
-  // (404), the files service (503 when absent), session (401), body (400), community (403), the
-  // module.forms entitlement (403); transaction A (the role, then the lookup, each refusal with one
+  // by a Community Admin with a fresh second factor each time. The order: hostname (404), session
+  // (401), the files service (503 when absent), body (400), community (403), the module.forms
+  // entitlement (403); transaction A (the role, then the lookup, each refusal with one
   // denial row); the fresh-check consume (403 with a code, with one denial row); transaction B (the
   // role again, the same lookup, one ids-only audit row); then the link, signed after that row
   // commits. The link lasts 60 seconds and is always an attachment, named from the verified type.
   // No bytes pass through the API, and nothing here logs a link or a name.
   async function attachment(request: Request): Promise<Response> {
     try {
-      const filesFor = deps.files;
-      if (filesFor === undefined) {
-        return respond(request, empty(503));
-      }
       if (presentedHostname(request) !== deps.apiHostname.toLowerCase()) {
         return respond(request, empty(404));
       }
@@ -196,6 +214,12 @@ export function enquiriesChildViewRoutes(deps: ChildViewRouteDeps): GateRoute[] 
       );
       if (session === null) {
         return respond(request, empty(401));
+      }
+      // The files service is checked after the hostname and the session, so a caller on the wrong
+      // host learns nothing about the files variables (the same order as the adult open route).
+      const filesFor = deps.files;
+      if (filesFor === undefined) {
+        return respond(request, empty(503));
       }
       const body = await parse(request, enquiriesChildAttachmentOpenRequest);
       if (body === undefined) {
@@ -249,6 +273,7 @@ export function enquiriesChildViewRoutes(deps: ChildViewRouteDeps): GateRoute[] 
         const code = consumed.outcome === "recovery" ? "recovery_session" : "fresh_required";
         return respond(request, Response.json({ code }, { status: 403 }));
       }
+      await deps.afterFactorConsumed?.();
 
       // The check is used up from here. Transaction B checks the role and the file again, and writes
       // the audit row; a failed write throws, so no link is signed.
@@ -258,6 +283,7 @@ export function enquiriesChildViewRoutes(deps: ChildViewRouteDeps): GateRoute[] 
       if (!opened.ok) {
         return respond(request, refused(opened.refusal));
       }
+      await deps.afterAuditRow?.();
       const extension = downloadExtensionFor(opened.contentType);
       if (extension === null) {
         // Every type a file field accepts has an extension; a type without one is a fault.

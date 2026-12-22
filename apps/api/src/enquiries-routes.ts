@@ -505,17 +505,20 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
    * so a file and no file answer the same 403. The audit row commits before the link is signed; a
    * file that is not ready is refused here, before the audit row, so no open is recorded for it.
    */
-  const attachment = (request: Request, context: RouteContext): Promise<Response> => {
-    const filesFor = deps.files;
-    if (filesFor === undefined) {
-      return Promise.resolve(finish(request, empty(503)));
-    }
-    return handle(
+  const attachment = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
       request,
       context,
       enquiriesAttachmentOpenRequest,
       [VIEW],
       async ({ body, userId, scope, sql, ports }) => {
+        // The files service is checked after the hostname, the session, the body and the permission
+        // (the child route checks it right after the session), so a caller on the wrong host never
+        // learns whether the files variables are set.
+        const filesFor = deps.files;
+        if (filesFor === undefined) {
+          return empty(503);
+        }
         const found = await ports.enquiries.attachment(scope, body.submissionId, body.fieldKey);
         if (found.kind === "none") {
           return empty(404);
@@ -576,7 +579,6 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
         return answer(response);
       },
     );
-  };
 
   const read = "read" as const;
   const write = "write" as const;

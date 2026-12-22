@@ -66,6 +66,8 @@ function countingKms(base: KmsPort): KmsPort {
   };
 }
 const BASE = "/v1/enquiries";
+// The auth host: a known hostname the gate passes to a tenant route, so the route's own check decides.
+const AUTH_HOST = "auth.au.example.test";
 
 const secondsAfter = (seconds: number) => new Date(CLOCK.getTime() + seconds * 1000);
 const LAST_WEEK = new Date("2026-12-01T02:00:00Z");
@@ -715,6 +717,27 @@ describe("enquiries staff routes real-database integration", { timeout: 300_000 
       fieldKey: string,
       community = aslug,
     ) => t.post(OPEN, { communitySlug: community, submissionId, fieldKey }, session?.accessToken);
+
+    it("FU-attachment-503-order a wrong-host request with the files service absent gets the wrong-host 404, not the 503", async () => {
+      const filesBefore = t.routes.adult.files;
+      t.routes.adult.files = undefined;
+      try {
+        const wrongHost = await t.post(
+          OPEN,
+          { communitySlug: aslug, submissionId: adult.id, fieldKey: adult.fieldKey },
+          astaff.admin.accessToken,
+          AUTH_HOST,
+        );
+        expect(wrongHost.status).toBe(404);
+        expect(wrongHost.text).toBe("");
+        // The right host, signed in, learns the service is absent: the 503, with no link.
+        const rightHost = await open(astaff.admin, adult.id, adult.fieldKey);
+        expect(rightHost.status).toBe(503);
+        expect(rightHost.text).toBe("");
+      } finally {
+        t.routes.adult.files = filesBefore;
+      }
+    });
 
     /** Synthetic JPEG bytes: the start-of-image marker, padded. */
     function jpegBytes(size = 2048): Uint8Array {
