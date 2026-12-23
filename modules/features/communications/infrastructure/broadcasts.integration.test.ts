@@ -170,6 +170,41 @@ describe("createBroadcast", () => {
     await expect(create(scope, { clientKey })).rejects.toMatchObject({ code: "key_reused" });
   });
 
+  it("refuses the same key with a different time", async () => {
+    const scope = await h.newScope();
+    const at = (ms: number) => new Date(T0.getTime() + ms);
+    const scheduled = newId();
+    await create(scope, { clientKey: scheduled, scheduledAt: at(3_600_000) });
+    for (const scheduledAt of [at(7_200_000), null]) {
+      await expect(create(scope, { clientKey: scheduled, scheduledAt })).rejects.toMatchObject({
+        code: "key_reused",
+      });
+    }
+    const sentNow = newId();
+    await create(scope, { clientKey: sentNow });
+    await expect(
+      create(scope, { clientKey: sentNow, scheduledAt: at(3_600_000) }),
+    ).rejects.toMatchObject({ code: "key_reused" });
+    expect((await list(scope)).broadcasts).toHaveLength(2);
+  });
+
+  it("returns the first message to a retry after its time has passed", async () => {
+    const scope = await h.newScope();
+    const clientKey = newId();
+    const scheduledAt = new Date(T0.getTime() + 600_000);
+    const first = await create(scope, { clientKey, scheduledAt });
+    const later = new Date(T0.getTime() + 900_000);
+    expect(await create(scope, { clientKey, scheduledAt }, later)).toEqual({
+      id: first.id,
+      created: false,
+    });
+    // Once it is due, "send now" asks for nothing that has not happened.
+    expect(await create(scope, { clientKey, scheduledAt: null }, later)).toEqual({
+      id: first.id,
+      created: false,
+    });
+  });
+
   it("lets two communities use the same key", async () => {
     const scope = await h.newScope();
     const sibling = await h.newCommunityIn(scope.orgId);

@@ -33,6 +33,14 @@ describe("the message", () => {
   });
 });
 
+describe("a tab", () => {
+  it("becomes one space in the subject and the message", () => {
+    expect(parseSubject("Mass\ttimes")).toBe("Mass times");
+    expect(parseBody("one\t\ttwo\r\n\tthree")).toBe("one  two\n three");
+    expect(() => parseSubject("\t")).toThrow(refused);
+  });
+});
+
 describe("the schedule", () => {
   const at = (ms: number) => new Date(NOW.getTime() + ms);
 

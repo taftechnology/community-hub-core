@@ -19,12 +19,13 @@ function hasControl(value: string, allowLineFeed: boolean): boolean {
   return false;
 }
 
-// Trimmed, 1 to max code points, no control character.
+// A tab becomes a space, then trimmed, 1 to max code points, no control character.
 function text(value: unknown, max: number, lines: boolean): string {
   if (typeof value !== "string") {
     throw new BroadcastsError("invalid_input");
   }
-  const trimmed = (lines ? value.replace(/\r\n/g, "\n") : value).trim();
+  const spaced = value.replace(/\t/g, " ");
+  const trimmed = (lines ? spaced.replace(/\r\n/g, "\n") : spaced).trim();
   const length = Array.from(trimmed).length;
   if (length < 1 || length > max || hasControl(trimmed, lines)) {
     throw new BroadcastsError("invalid_input");

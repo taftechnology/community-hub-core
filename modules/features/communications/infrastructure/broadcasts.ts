@@ -119,17 +119,28 @@ async function open(
   return bytes === null ? null : session.open({ label, rowId, bytes: new Uint8Array(bytes) });
 }
 
-// The message this key already made, or null. The same key with other text is refused, and so is
-// the key of a deleted message, whose text can no longer be compared.
+// Whether a retry asks for the time the message has. "Send now" (null) does once that time has come.
+function sameTime(stored: Date, asked: unknown, now: Date): boolean {
+  if (asked === null) {
+    return stored.getTime() <= now.getTime();
+  }
+  return asked instanceof Date && asked.getTime() === stored.getTime();
+}
+
+// The message this key already made, or null. The same key with other text or another time is
+// refused, and so is the key of a deleted message, whose text can no longer be compared.
 async function alreadyMade(
   tx: AppTransaction,
   ctx: BroadcastContext,
   clientKey: string,
   subject: string,
   body: string,
+  scheduledAt: unknown,
 ): Promise<CreatedBroadcast | null> {
-  const rows = await tx<{ id: string; subject: Uint8Array | null; body: Uint8Array | null }[]>`
-    select id::text as id, subject, body
+  const rows = await tx<
+    { id: string; subject: Uint8Array | null; body: Uint8Array | null; scheduled_at: Date }[]
+  >`
+    select id::text as id, subject, body, scheduled_at
     from app.broadcasts
     where org_id = ${ctx.orgId}::uuid
       and community_id = ${ctx.communityId}::uuid
@@ -141,6 +152,7 @@ async function alreadyMade(
   }
   const session = await openCommunityKeySession(tx, ctx.kms, ctx.keyArn, { create: false });
   if (
+    !sameTime(row.scheduled_at, scheduledAt, ctx.now) ||
     (await open(session, SUBJECT_LABEL, row.id, row.subject)) !== subject ||
     (await open(session, BODY_LABEL, row.id, row.body)) !== body
   ) {
@@ -161,7 +173,7 @@ export async function createBroadcast(
 
   // Looked up before the schedule is checked: a retry of a scheduled message still answers when
   // its time is by then less than 5 minutes ahead.
-  const existing = await alreadyMade(tx, ctx, clientKey, subject, body);
+  const existing = await alreadyMade(tx, ctx, clientKey, subject, body, input.scheduledAt);
   if (existing !== null) {
     return existing;
   }
@@ -183,7 +195,7 @@ export async function createBroadcast(
     returning id
   `;
   if (inserted.length === 0) {
-    const winner = await alreadyMade(tx, ctx, clientKey, subject, body);
+    const winner = await alreadyMade(tx, ctx, clientKey, subject, body, input.scheduledAt);
     if (winner === null) {
       throw new Error("a broadcast could not be queued");
     }
