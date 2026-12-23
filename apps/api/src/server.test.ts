@@ -922,6 +922,82 @@ describe("startServer", () => {
     expect(calls).toBe(2);
   });
 
+  describe("the service's own work", () => {
+    function start(port: number, drainWait: (ms: number) => Promise<void>) {
+      const work = {
+        started: 0,
+        stopped: 0,
+        finish: () => {},
+        exits: [] as number[],
+        term: () => {},
+      };
+      const server = startServer({
+        env: envFor(port),
+        routes: [health],
+        acceptForMs: 5,
+        forceCloseMs: 20,
+        drainWait,
+        signals: {
+          on(_signal, listener) {
+            work.term = listener;
+          },
+        },
+        exit: (code) => {
+          work.exits.push(code);
+        },
+        background: () => {
+          work.started += 1;
+          return {
+            stop: () => {
+              work.stopped += 1;
+              return new Promise<void>((resolve) => {
+                work.finish = resolve;
+              });
+            },
+          };
+        },
+      });
+      return { server, work };
+    }
+    const never = () => new Promise<void>(() => undefined);
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+    it("starts once the server is listening, and stops at SIGTERM, before it exits", async () => {
+      const { server, work } = start(18501, never);
+      expect(work.started).toBe(0);
+      await listening(server);
+      expect(work.started).toBe(1);
+
+      work.term();
+      expect(work.stopped).toBe(1);
+      await pause();
+      expect(work.exits).toEqual([]);
+      work.finish();
+      await pause();
+      expect(work.exits).toEqual([0]);
+    });
+
+    it("doesn't wait past the drain deadline", async () => {
+      const waits: number[] = [];
+      const { server, work } = start(18502, async (ms) => {
+        waits.push(ms);
+      });
+      await listening(server);
+      work.term();
+      await pause();
+      expect(waits).toEqual([DRAIN_DEADLINE_AFTER_SIGTERM_MS]);
+      expect(work.exits).toEqual([0]);
+    });
+
+    it("never starts after a SIGTERM that came first", async () => {
+      const { server, work } = start(18503, never);
+      work.term();
+      await pause();
+      expect(work.started).toBe(0);
+      expect(server.listening).toBe(false);
+    });
+  });
+
   describe("shutdown drain", () => {
     function held() {
       let release: () => void = () => undefined;

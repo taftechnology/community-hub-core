@@ -118,6 +118,11 @@ export function startServer(options: {
   drainLimitMs?: number;
   /** Settles after the given milliseconds. A test settles it by hand. */
   drainWait?: (ms: number) => Promise<void>;
+  /**
+   * The service's own work, such as the broadcast sender. It starts once the server is listening.
+   * SIGTERM stops it at once, and the drain waits for what it has in hand.
+   */
+  background?: () => { stop(): Promise<void> };
 }): Server {
   const gate = createGate({
     hostnames: {
@@ -256,6 +261,13 @@ export function startServer(options: {
   server.requestTimeout = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
   server.headersTimeout = HEADERS_TIMEOUT_MS;
+  let terminating = false;
+  let background: { stop(): Promise<void> } | undefined;
+  server.once("listening", () => {
+    if (!terminating) {
+      background = options.background?.();
+    }
+  });
   server.listen(options.env.PORT, options.host ?? "0.0.0.0");
 
   const signals = options.signals ?? process;
@@ -270,6 +282,11 @@ export function startServer(options: {
         setTimeout(resolve, ms).unref();
       }));
   signals.on("SIGTERM", () => {
+    terminating = true;
+    const stopped =
+      background === undefined
+        ? Promise.resolve()
+        : Promise.race([background.stop(), drainWait(drainLimitMs)]);
     // The drain starts now, in parallel with the close: work the close callback cannot see (a
     // contact save, a mail) is still running when the last connection ends.
     const drained = options.deferred?.drain(drainLimitMs, drainWait) ?? Promise.resolve();
@@ -283,7 +300,7 @@ export function startServer(options: {
     setTimeout(() => {
       server.closeAllConnections();
     }, forceCloseMs);
-    void Promise.all([closed, drained]).then(() => {
+    void Promise.all([closed, drained, stopped]).then(() => {
       exit(0);
     });
   });

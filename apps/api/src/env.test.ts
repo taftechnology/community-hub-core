@@ -931,3 +931,50 @@ describe("FORM_UPLOADS_ENABLED", () => {
     expect(on.ok && on.env.FORM_UPLOADS_ENABLED).toBe(true);
   });
 });
+
+const withMail = {
+  MAIL_FROM_ADDRESS: "no-reply@mail.example.test",
+  SES_CONFIGURATION_SET: "community-hub-test",
+};
+
+describe("BROADCAST_MAIL_ENABLED", () => {
+  it("is on only for the exact text true", () => {
+    for (const value of ["", "false", "TRUE", "1", "yes", " true", "true "]) {
+      const read = readServiceEnv(
+        { ...complete(), ...withMail, BROADCAST_MAIL_ENABLED: value },
+        pem,
+      );
+      expect(read.ok && read.env.BROADCAST_MAIL_ENABLED, JSON.stringify(value)).toBe(false);
+    }
+    const unset = readServiceEnv(complete(), pem);
+    expect(unset.ok && unset.env.BROADCAST_MAIL_ENABLED).toBe(false);
+    const on = readServiceEnv({ ...complete(), ...withMail, BROADCAST_MAIL_ENABLED: "true" }, pem);
+    expect(on.ok && on.env.BROADCAST_MAIL_ENABLED).toBe(true);
+  });
+
+  it("stops the service when it is on without the mail settings", () => {
+    expect(readServiceEnv({ ...complete(), BROADCAST_MAIL_ENABLED: "true" }, pem)).toEqual({
+      ok: false,
+    });
+  });
+});
+
+describe("BULK_MAIL_PER_SECOND", () => {
+  it("is 1 when it is not set", () => {
+    const read = readServiceEnv(complete(), pem);
+    expect(read.ok && read.env.BULK_MAIL_PER_SECOND).toBe(1);
+  });
+
+  it("is a whole number from 1 to 50", () => {
+    for (const value of [1, 14, 50]) {
+      const read = readServiceEnv({ ...complete(), BULK_MAIL_PER_SECOND: String(value) }, pem);
+      expect(read.ok && read.env.BULK_MAIL_PER_SECOND).toBe(value);
+    }
+    for (const value of ["0", "51", "-1", "1.5", "1e1", " 5", "five"]) {
+      expect(
+        readServiceEnv({ ...complete(), BULK_MAIL_PER_SECOND: value }, pem),
+        JSON.stringify(value),
+      ).toEqual({ ok: false });
+    }
+  });
+});

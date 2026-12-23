@@ -140,6 +140,12 @@ import {
 import { withAppTransaction } from "@community-hub/db";
 import { createFormContactPort } from "./forms-contact-port.js";
 import { createFormsMail } from "./forms-mail.js";
+import {
+  createApiBroadcastSender,
+  startBroadcastTimer,
+  type BroadcastTimer,
+} from "./broadcast-sender.js";
+import { createSesBulkMail } from "./mail/ses-bulk-mail.js";
 import { createFormRecipients } from "./forms-recipients.js";
 import { createSesFormConfirmation } from "./mail/ses-form-confirmation.js";
 import { createSesFormNotice, FormMailUnavailable } from "./mail/ses-form-notice.js";
@@ -226,10 +232,14 @@ export function run(source: NodeJS.ProcessEnv, pem: string, routes: readonly Gat
         bootLogger.info(message, fields);
       },
     });
+    const service = productionService(read.env, pem, deferred);
+    // Only here, in the web service: the one-off commands never start the sender.
+    const { startTimer } = service.bound.broadcasts;
     current = startServer({
       env: read.env,
-      routes: [...routes, ...productionRoutes(read.env, pem, deferred)],
+      routes: [...routes, ...service.routes],
       deferred,
+      ...(startTimer === undefined ? {} : { background: startTimer }),
     });
   } catch (error) {
     if (error instanceof RoutesRejected) {
@@ -324,7 +334,15 @@ export type ServiceOverrides = {
   readonly deferred?: DeferredTracker;
 };
 
+export type BroadcastService = {
+  /** `BROADCAST_MAIL_ENABLED`. The create route answers 503 when it is off. */
+  readonly enabled: () => boolean;
+  /** Starts the sender's timer. Absent with the switch off: then nothing is built or claimed. */
+  readonly startTimer: (() => BroadcastTimer) | undefined;
+};
+
 export type BoundServices = {
+  broadcasts: BroadcastService;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -811,7 +829,41 @@ export function bindServices(
     }),
   };
 
+  // The broadcast sender (ADR 0046). Its mail adapter has a client of its own, and nothing for it
+  // is built until the timer starts.
+  const { BROADCAST_MAIL_ENABLED, MAIL_FROM_ADDRESS, SES_CONFIGURATION_SET } = env;
+  const broadcasts: BroadcastService = {
+    enabled: () => BROADCAST_MAIL_ENABLED,
+    startTimer:
+      BROADCAST_MAIL_ENABLED &&
+      MAIL_FROM_ADDRESS !== undefined &&
+      SES_CONFIGURATION_SET !== undefined
+        ? () =>
+            startBroadcastTimer({
+              sender: createApiBroadcastSender({
+                checkout: shared.checkout,
+                kms: shared.kms,
+                keyArn: shared.keyArn,
+                mail: createSesBulkMail({
+                  from: MAIL_FROM_ADDRESS,
+                  configurationSet: SES_CONFIGURATION_SET,
+                  info: (fields) => {
+                    logger.info("mail", fields);
+                  },
+                }),
+                now: shared.now,
+                unsubscribeBaseUrl: `https://${env.API_HOSTNAME}`,
+                mailPerSecond: env.BULK_MAIL_PER_SECOND,
+              }),
+              log: (message, fields) => {
+                logger.info(message, fields);
+              },
+            })
+        : undefined,
+  };
+
   return {
+    broadcasts,
     deferred,
     publicSubmit: {
       config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
@@ -1614,6 +1666,10 @@ export function productionRoutes(
   pem: string,
   deferred?: DeferredTracker,
 ): readonly GateRoute[] {
+  return productionService(env, pem, deferred).routes;
+}
+
+function productionService(env: ServiceEnv, pem: string, deferred?: DeferredTracker) {
   const bound = bindServices(
     env,
     pem,
@@ -1621,7 +1677,7 @@ export function productionRoutes(
     deferred === undefined ? undefined : { deferred },
   );
   const staticRoutes = env.OPS_STATIC_DIR !== undefined ? loadOpsStatic(env.OPS_STATIC_DIR) : [];
-  return buildRoutes(bound, staticRoutes);
+  return { bound, routes: buildRoutes(bound, staticRoutes) };
 }
 
 const entry = process.argv[1];
