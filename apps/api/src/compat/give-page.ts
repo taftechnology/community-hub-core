@@ -15,6 +15,8 @@ const NONCE = /^[A-Za-z0-9+/]{22,}={0,2}$/;
 const PROVIDER_WORDS =
   "We couldn't open the payment page. You haven't been charged. Please try again.";
 const CHECK_WORDS = "Please complete the check and try again.";
+const UNCONFIRMED_WORDS =
+  "We couldn't confirm this gift. If you paid, your receipt will arrive by email.";
 
 /** The gift as the page posts it, before Turnstile gives the token. */
 export type PageGift = Omit<GivingAppCheckoutBody, "turnstile_token">;
@@ -79,6 +81,9 @@ window.onGiveCheck=function(){
 widget=window.turnstile.render("#check",{sitekey:data.siteKey,callback:send,"error-callback":function(){if(armed){fail(${JSON.stringify(CHECK_WORDS)},true);}return true;}});
 };
 window.addEventListener("error",function(event){if(event.target&&event.target.id==="turnstile"){fail(${JSON.stringify(PROVIDER_WORDS)},true);}},true);
+// Restored from the back-forward cache, probably from the payment page: nothing starts by itself,
+// and there is no "Return to the app", which the app answers with its own "Try again".
+window.addEventListener("pageshow",function(event){if(event.persisted){fail(${JSON.stringify(UNCONFIRMED_WORDS)},true);back.hidden=true;}});
 retry.addEventListener("click",function(){
 if(retry.hidden){return;}
 if(widget===null){window.location.reload();return;}
@@ -109,14 +114,19 @@ ${input.after}</body>
 
 const RETURN_LINK = `<a href="${APP_GIVE_FAILED}">Return to the app</a>`;
 
-/** A gift that can't be started: the words and the way back, with no script and no Turnstile. */
-export function giveMessagePage(input: { words: string; nonce: string }): string {
+/**
+ * A gift that can't be started: the words and the way back, with no script and no Turnstile.
+ * `retry` is the page's own address, for a failure that another load can get past.
+ */
+export function giveMessagePage(input: { words: string; nonce: string; retry?: string }): string {
+  const retry =
+    input.retry === undefined ? "" : `<a href="${escapeHtml(input.retry)}">Try again</a>\n`;
   return shell({
     title: "Gift not started",
     nonce: input.nonce,
     main: `<h1>Gift not started</h1>
 <p role="status">${escapeHtml(input.words)}</p>
-${RETURN_LINK}`,
+${retry}${RETURN_LINK}`,
     after: "",
   });
 }

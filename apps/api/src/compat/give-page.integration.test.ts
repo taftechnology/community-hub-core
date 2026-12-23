@@ -20,7 +20,7 @@ import { recordStripeEmailsOff, registerGivingAccount } from "@community-hub/ten
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { givingCheckoutRoutes } from "../giving-checkout-routes.js";
-import { CLOCK, REQUEST_ID, createCompatHarness } from "../test-support/compat-harness.js";
+import { CLOCK, REQUEST_ID, ZONE, createCompatHarness } from "../test-support/compat-harness.js";
 import type { TurnstileResult } from "../turnstile.js";
 import { compatGivingRoutes, type AppGivingDeps, type AppGivingPayDeps } from "./giving-routes.js";
 import { NOT_AVAILABLE_MESSAGE, TOO_MANY_MESSAGE } from "./router.js";
@@ -92,8 +92,11 @@ const pay: AppGivingPayDeps = {
   apiHostname: API_HOSTNAME,
 };
 
-const routes = (siteKey: string | undefined = "synthetic-site-key") => [
-  ...compatGivingRoutes(h.compatDeps, { home, siteKey }, pay),
+const routes = (
+  siteKey: string | undefined = "synthetic-site-key",
+  reads: AppGivingDeps["home"] = home,
+) => [
+  ...compatGivingRoutes(h.compatDeps, { home: reads, siteKey }, pay),
   ...givingCheckoutRoutes({
     ...pay,
     log: () => {},
@@ -338,6 +341,62 @@ describe("compat give page and checkout, real database", { timeout: 180_000 }, (
         expect(tokens).toEqual([]);
       }
       expect(await written(w)).toBe(0);
+    }
+  });
+
+  it("shows a page, never JSON, at the read limit or in an outage", async () => {
+    const w = await giving("gp-outage");
+    const id = await splitCampaign(w);
+    const again = `https://${w.slug}.${ZONE}/api/mobile-app/give?${splitQuery(id)}`;
+    const down = async (): Promise<never> => {
+      throw new Error("synthetic outage");
+    };
+    const cases: [string, AppGivingDeps["home"], number, string][] = [
+      [
+        "read limit",
+        { ...home, limiter: () => ({ hit: async () => false }) as never },
+        429,
+        TOO_MANY_MESSAGE,
+      ],
+      ["limiter down", { ...home, limiter: () => ({ hit: down }) as never }, 503, PROVIDER_WORDS],
+      // The read of the emails switch comes before everything else.
+      [
+        "platform down",
+        {
+          ...home,
+          checkout: ((role, run) =>
+            role === "platform"
+              ? down()
+              : h.checkout(role, run)) as AppGivingDeps["home"]["checkout"],
+        },
+        503,
+        PROVIDER_WORDS,
+      ],
+    ];
+    try {
+      for (const [name, reads, status, words] of cases) {
+        h.setRoutes(routes("synthetic-site-key", reads));
+        const answer = await give(w, `${splitQuery(id)}&x=%3Cscript%3Ealert(1)%3C%2Fscript%3E`);
+        expect([answer.status, answer.json], name).toEqual([status, null]);
+        expect(answer.headers.get("retry-after"), name).toBe(status === 429 ? "60" : null);
+        expect(answer.headers.get("content-type"), name).toBe("text/html; charset=utf-8");
+        expect(answer.headers.get("cache-control"), name).toBe("no-store");
+        expect(answer.headers.get("content-security-policy"), name).toContain("default-src 'none'");
+        expect(answer.text, name).toContain(words.replaceAll("'", "&#39;"));
+        expect(answer.text, name).toContain(
+          `href="${again.replaceAll("&", "&amp;")}">Try again</a>`,
+        );
+        expect(answer.text, name).toContain('href="parishhub://give?status=failed"');
+        expect(answer.text, name).not.toContain("<script");
+        expect(answer.text, name).not.toContain("alert");
+
+        const unreadable = await give(w, "c=%3Cscript%3E");
+        expect(unreadable.status, name).toBe(status);
+        expect(unreadable.text, name).not.toContain("Try again</a>");
+        expect(unreadable.text, name).not.toContain("<script");
+      }
+    } finally {
+      h.setRoutes(routes());
     }
   });
 

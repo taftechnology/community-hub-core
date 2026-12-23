@@ -34,6 +34,7 @@ import {
   notAvailable,
   readLegacyBody,
   tooMany,
+  TOO_MANY_MESSAGE,
   type CompatDeps,
   type CompatSpec,
 } from "./router.js";
@@ -444,37 +445,70 @@ async function readGivePage(
   };
 }
 
-function htmlAnswer(build: (nonce: string) => string): Response {
+function htmlAnswer(
+  build: (nonce: string) => string,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
   const nonce = randomBytes(16).toString("base64");
-  return new Response(build(nonce), { status: 200, headers: giveHeaders(nonce) });
+  return new Response(build(nonce), { status, headers: { ...giveHeaders(nonce), ...headers } });
 }
 
-function givePageSpecs(deps: AppGivingDeps, pay: AppGivingPayDeps): CompatSpec[] {
+function givePageSpecs(
+  deps: AppGivingDeps,
+  pay: AppGivingPayDeps,
+  zone: string | undefined,
+): CompatSpec[] {
   const page: CompatSpec["run"] = async ({ request, community, address }) => {
-    const gift = parseGiveQuery(new URL(request.url).searchParams);
-    const emailsOff = await stripeEmailsOff(deps.home, community.id);
-    const result = await serveGivingRead<GivePage>(deps.home, {
-      communityId: community.id,
-      address,
-      work: async (tx, scope, now) =>
-        gift === undefined
-          ? { refused: CHECK_GIFT_WORDS }
-          : readGivePage(tx, scope, { gift, stripeEmailsOff: emailsOff, now }),
-    });
-    if (result.kind !== "ok") {
-      return readRefusal(result);
-    }
-    const found = result.body;
+    let gift: LinkGift | undefined;
     const message = (words: string) => htmlAnswer((nonce) => giveMessagePage({ words, nonce }));
-    if ("refused" in found) {
-      return message(found.refused);
-    }
-    const siteKey = deps.siteKey ?? "";
+    // The browser shows whatever answers here, so a failure is a page too. Its "Try again" is built
+    // from the parsed gift, never from the query as sent.
+    const failed = (status: number, words: string, headers?: Record<string, string>) => {
+      const retry =
+        gift === undefined || zone === undefined
+          ? undefined
+          : giveLink({ ...gift, slug: community.slug, zone });
+      return htmlAnswer(
+        (nonce) => giveMessagePage({ words, nonce, ...(retry === undefined ? {} : { retry }) }),
+        status,
+        headers,
+      );
+    };
     try {
-      return htmlAnswer((nonce) => givePage({ ...found, siteKey, nonce }));
+      gift = parseGiveQuery(new URL(request.url).searchParams);
+      const emailsOff = await stripeEmailsOff(deps.home, community.id);
+      const result = await serveGivingRead<GivePage>(deps.home, {
+        communityId: community.id,
+        address,
+        work: async (tx, scope, now) =>
+          gift === undefined
+            ? { refused: CHECK_GIFT_WORDS }
+            : readGivePage(tx, scope, { gift, stripeEmailsOff: emailsOff, now }),
+      });
+      if (result.kind === "not_found") {
+        return notAvailable();
+      }
+      if (result.kind === "rate_limited") {
+        const retryAfter = tooMany().headers.get("retry-after") ?? "60";
+        return failed(429, TOO_MANY_MESSAGE, { "retry-after": retryAfter });
+      }
+      if (result.kind !== "ok") {
+        return failed(503, PAYMENT_PAGE_WORDS);
+      }
+      const found = result.body;
+      if ("refused" in found) {
+        return message(found.refused);
+      }
+      const siteKey = deps.siteKey ?? "";
+      try {
+        return htmlAnswer((nonce) => givePage({ ...found, siteKey, nonce }));
+      } catch {
+        // No site key, or one outside the allowed shape: the checkout could never pass.
+        return message(NOT_READY_WORDS);
+      }
     } catch {
-      // No site key, or one outside the allowed shape: the checkout could never pass.
-      return message(NOT_READY_WORDS);
+      return failed(503, PAYMENT_PAGE_WORDS);
     }
   };
 
@@ -556,6 +590,6 @@ export function compatGivingRoutes(
 ): GateRoute[] {
   return compatRoutes(compat, [
     ...givingSpecs(deps, compat.communityHostZone),
-    ...givePageSpecs(deps, pay),
+    ...givePageSpecs(deps, pay, compat.communityHostZone),
   ]);
 }
