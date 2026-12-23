@@ -37,7 +37,7 @@ no-store`. A download name is never the visitor's own.
    keyed-hash rate limit (`forms.upload`, 10 a minute). An upload token is single-use and valid for
    one hour, bound to the community, form version and field key. At most 100 unclaimed uploads may be
    live per community. `files.created_by` is null for these files, and only for this purpose. The
-   trace is the single-use upload token in `app.form_submission_files` (migration `0060_form_submission_files`).
+   trace is the single-use upload token in `app.form_submission_files` (migration `0061_form_submission_files`).
 5. A file is checked (size, signature) before the submission is saved. A failed, refused or oversize
    upload saves no submission.
 6. Who opens:
@@ -84,7 +84,7 @@ no-store`. A download name is never the visitor's own.
 
 ## Consequences
 
-- One migration, `0060_form_submission_files`, is expand only. It adds the link table, drops `NOT NULL`
+- One migration, `0061_form_submission_files`, is expand only. It adds the link table, drops `NOT NULL`
   on `files.created_by` (guarded by a CHECK that allows null only for `form_attachment`), and widens the
   `files` CHECKs. Nothing is dropped or narrowed on existing data.
 - Rule 1's statement that restricted files never reach the CDN now has a store that follows it.

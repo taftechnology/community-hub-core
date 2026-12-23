@@ -640,6 +640,100 @@ describe("readServiceEnv", () => {
     });
   });
 
+  describe("APP_PASSKEY settings", () => {
+    const fingerprint = Array.from({ length: 32 }, () => "AA").join(":");
+    const other = Array.from({ length: 32 }, () => "0B").join(":");
+    const settings = {
+      APP_PASSKEY_IOS_APP_ID: "ABCDE12345.test.example.parishhub",
+      APP_PASSKEY_ANDROID_PACKAGE: "test.example.parishhub",
+      APP_PASSKEY_ANDROID_CERT_SHA256: fingerprint,
+    };
+    const zoned = { ...complete(), COMMUNITY_HOST_ZONE: "example.test" };
+
+    it("is read as one object when all three are set", () => {
+      const read = readServiceEnv(
+        { ...zoned, ...settings, APP_PASSKEY_ANDROID_CERT_SHA256: `${fingerprint},${other}` },
+        pem,
+      );
+      expect(read.ok).toBe(true);
+      if (read.ok) {
+        expect(read.env.APP_PASSKEY).toEqual({
+          iosAppId: "ABCDE12345.test.example.parishhub",
+          androidPackage: "test.example.parishhub",
+          androidCertSha256: [fingerprint, other],
+        });
+      }
+    });
+
+    it("is left out when none is set, or all are empty", () => {
+      const empty = Object.fromEntries(Object.keys(settings).map((key) => [key, ""]));
+      for (const source of [zoned, { ...zoned, ...empty }, complete()]) {
+        const read = readServiceEnv(source, pem);
+        expect(read.ok).toBe(true);
+        if (read.ok) {
+          expect("APP_PASSKEY" in read.env).toBe(false);
+        }
+      }
+    });
+
+    it.each(Object.keys(settings))("stops the start when %s is missing", (key) => {
+      expect(readServiceEnv({ ...zoned, ...settings, [key]: "" }, pem)).toEqual({ ok: false });
+    });
+
+    it.each(Object.entries(settings))("stops the start when only %s is set", (key, value) => {
+      expect(readServiceEnv({ ...zoned, [key]: value }, pem)).toEqual({ ok: false });
+    });
+
+    it("stops the start when set without COMMUNITY_HOST_ZONE", () => {
+      expect(readServiceEnv({ ...complete(), ...settings }, pem)).toEqual({ ok: false });
+    });
+
+    it("accepts five fingerprints", () => {
+      const five = ["01", "02", "03", "04", "05"]
+        .map((byte) => Array.from({ length: 32 }, () => byte).join(":"))
+        .join(",");
+      expect(
+        readServiceEnv({ ...zoned, ...settings, APP_PASSKEY_ANDROID_CERT_SHA256: five }, pem).ok,
+      ).toBe(true);
+    });
+
+    const six = ["01", "02", "03", "04", "05", "06"]
+      .map((byte) => Array.from({ length: 32 }, () => byte).join(":"))
+      .join(",");
+
+    it.each([
+      ["APP_PASSKEY_IOS_APP_ID", "test.example.parishhub"],
+      ["APP_PASSKEY_IOS_APP_ID", "abcde12345.test.example.parishhub"],
+      ["APP_PASSKEY_IOS_APP_ID", "ABCDE12345"],
+      ["APP_PASSKEY_IOS_APP_ID", "ABCDE12345.test example"],
+      ["APP_PASSKEY_IOS_APP_ID", "ABCDE12345.test..example"],
+      ["APP_PASSKEY_ANDROID_PACKAGE", "parishhub"],
+      ["APP_PASSKEY_ANDROID_PACKAGE", "test.example.parish-hub"],
+      ["APP_PASSKEY_ANDROID_PACKAGE", "test.1example"],
+      ["APP_PASSKEY_ANDROID_PACKAGE", "test.example."],
+      ["APP_PASSKEY_ANDROID_CERT_SHA256", fingerprint.toLowerCase()],
+      ["APP_PASSKEY_ANDROID_CERT_SHA256", fingerprint.replaceAll(":", "")],
+      ["APP_PASSKEY_ANDROID_CERT_SHA256", fingerprint.slice(3)],
+      ["APP_PASSKEY_ANDROID_CERT_SHA256", `${fingerprint}:AA`],
+      ["APP_PASSKEY_ANDROID_CERT_SHA256", `${fingerprint},`],
+      ["APP_PASSKEY_ANDROID_CERT_SHA256", `${fingerprint}, ${other}`],
+      ["APP_PASSKEY_ANDROID_CERT_SHA256", `${fingerprint},${fingerprint}`],
+      ["APP_PASSKEY_ANDROID_CERT_SHA256", six],
+    ])("stops the start for a malformed %s (%s)", (key, value) => {
+      expect(readServiceEnv({ ...zoned, ...settings, [key]: value }, pem)).toEqual({ ok: false });
+    });
+
+    it.each(["ADMIN_ORIGIN", "OPS_HOSTNAME"])(
+      "keeps the apex, the passkey's domain, apart from the %s host",
+      (key) => {
+        const value = key === "ADMIN_ORIGIN" ? "https://example.test" : "example.test";
+        expect(readServiceEnv({ ...zoned, ...settings, [key]: value }, pem)).toEqual({
+          ok: false,
+        });
+      },
+    );
+  });
+
   describe("TURNSTILE_SITE_KEY", () => {
     it("is read when set, and is a public value, not a secret", () => {
       const read = readServiceEnv(

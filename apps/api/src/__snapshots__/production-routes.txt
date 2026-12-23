@@ -38,6 +38,7 @@ POST /v1/access/members/app-status tenant read
 POST /v1/access/members/deactivate tenant read
 POST /v1/access/members/reactivate tenant write
 POST /v1/access/members/remove tenant read
+POST /v1/access/members/app-passkey/reset tenant write
 POST /v1/account/profile/read tenant exempt
 POST /v1/account/profile/update tenant exempt
 POST /v1/account/email/start tenant exempt
@@ -221,6 +222,20 @@ POST /api/mobile-app/family-members/add tenant exempt
 POST /api/v1/mobile-app/family-members/add tenant exempt
 DELETE /api/mobile-app/family-members/{id} tenant exempt
 DELETE /api/v1/mobile-app/family-members/{id} tenant exempt
+GET /api/mobile-app/second-step tenant exempt
+GET /api/v1/mobile-app/second-step tenant exempt
+POST /api/mobile-app/second-step/set-up/options tenant exempt
+POST /api/v1/mobile-app/second-step/set-up/options tenant exempt
+POST /api/mobile-app/second-step/set-up tenant exempt
+POST /api/v1/mobile-app/second-step/set-up tenant exempt
+POST /api/mobile-app/second-step/confirm/options tenant exempt
+POST /api/v1/mobile-app/second-step/confirm/options tenant exempt
+POST /api/mobile-app/second-step/confirm tenant exempt
+POST /api/v1/mobile-app/second-step/confirm tenant exempt
+GET /api/mobile-app/my-children tenant exempt
+GET /api/v1/mobile-app/my-children tenant exempt
+DELETE /api/mobile-app/my-children/{id} tenant exempt
+DELETE /api/v1/mobile-app/my-children/{id} tenant exempt
 GET /api/mobile-app/guest-check tenant exempt
 GET /api/v1/mobile-app/guest-check tenant exempt
 POST /api/mobile-app/events/{id}/guest-rsvp tenant exempt
@@ -229,6 +244,8 @@ POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt
 GET /api/v1/communities tenant exempt
+GET /.well-known/apple-app-site-association tenant exempt
+GET /.well-known/assetlinks.json tenant exempt
 POST /v1/forms/list tenant read
 POST /v1/forms/get tenant read
 POST /v1/forms/create tenant write

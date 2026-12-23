@@ -991,7 +991,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(363);
+    expect(routes).toHaveLength(380);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1088,6 +1088,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/access/user-links/delete", "write"],
         ["POST /v1/access/members/reactivate", "write"],
         ["POST /v1/access/members/remove", "read"],
+        ["POST /v1/access/members/app-passkey/reset", "write"],
         ["POST /v1/access/invitations/create", "write"],
         ["POST /v1/access/invitations/resend", "write"],
         ["POST /v1/access/invitations/revoke", "write"],
@@ -1244,6 +1245,20 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /api/v1/mobile-app/family-members/add", "exempt"],
         ["DELETE /api/mobile-app/family-members/{id}", "exempt"],
         ["DELETE /api/v1/mobile-app/family-members/{id}", "exempt"],
+        ["GET /api/mobile-app/second-step", "exempt"],
+        ["GET /api/v1/mobile-app/second-step", "exempt"],
+        ["POST /api/mobile-app/second-step/set-up/options", "exempt"],
+        ["POST /api/v1/mobile-app/second-step/set-up/options", "exempt"],
+        ["POST /api/mobile-app/second-step/set-up", "exempt"],
+        ["POST /api/v1/mobile-app/second-step/set-up", "exempt"],
+        ["POST /api/mobile-app/second-step/confirm/options", "exempt"],
+        ["POST /api/v1/mobile-app/second-step/confirm/options", "exempt"],
+        ["POST /api/mobile-app/second-step/confirm", "exempt"],
+        ["POST /api/v1/mobile-app/second-step/confirm", "exempt"],
+        ["GET /api/mobile-app/my-children", "exempt"],
+        ["GET /api/v1/mobile-app/my-children", "exempt"],
+        ["DELETE /api/mobile-app/my-children/{id}", "exempt"],
+        ["DELETE /api/v1/mobile-app/my-children/{id}", "exempt"],
         ["GET /api/mobile-app/guest-check", "exempt"],
         ["GET /api/v1/mobile-app/guest-check", "exempt"],
         ["POST /api/mobile-app/events/{id}/guest-rsvp", "exempt"],
@@ -1252,6 +1267,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["GET /v1/apps/info", "exempt"],
         ["GET /v1/apps/communities", "exempt"],
         ["GET /api/v1/communities", "exempt"],
+        ["GET /.well-known/apple-app-site-association", "exempt"],
+        ["GET /.well-known/assetlinks.json", "exempt"],
         ["POST /v1/forms/list", "read"],
         ["POST /v1/forms/get", "read"],
         ["POST /v1/forms/create", "write"],

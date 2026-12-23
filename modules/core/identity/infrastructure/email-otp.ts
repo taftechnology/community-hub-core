@@ -201,6 +201,7 @@ export async function readSecondFactorPrompt(
           from identity.passkey_credentials
           where user_id = ${input.userId}
             and user_verified = true
+            and for_member = false
           limit 1
         `
       )[0] !== undefined;

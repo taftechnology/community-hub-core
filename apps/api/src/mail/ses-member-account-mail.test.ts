@@ -44,6 +44,42 @@ describe("createSesMemberAccountMail", () => {
     expect(memberDeletedBody("X")).toContain("Donation records are kept for 7 years");
   });
 
+  it.each([
+    [
+      "sendPasskeyAdded",
+      "A passkey was added to your Parish Hub account",
+      "A passkey was added to your Parish Hub account. It lets the person holding that phone see and remove your children's records in the app. If this was not you, contact your parish straight away and ask them to reset it.",
+    ],
+    [
+      "sendPasskeyReset",
+      "Your Parish Hub passkey was reset",
+      "Your parish reset the passkey on your Parish Hub account and signed you out of the app. Sign in again to set up a new one. If you did not ask for this, contact your parish.",
+    ],
+  ] as const)("%s sends the spec's subject and body, plain text", async (method, subject, body) => {
+    const commands: SendEmailCommand[] = [];
+    const client: SesClientLike = {
+      send: vi.fn(async (command) => {
+        commands.push(command);
+        return { MessageId: "msg-2" };
+      }),
+    };
+    const mail = createSesMemberAccountMail({
+      client: () => client,
+      from,
+      configurationSet,
+      info: () => undefined,
+    });
+    await mail[method]({ to });
+    expect(commands.map((command) => command.input)).toEqual([
+      {
+        FromEmailAddress: from,
+        Destination: { ToAddresses: [to] },
+        ConfigurationSetName: configurationSet,
+        Content: { Simple: { Subject: { Data: subject }, Body: { Text: { Data: body } } } },
+      },
+    ]);
+  });
+
   it("maps an SDK rejection to MemberAccountMailUnavailable and logs the class only", async () => {
     class MessageRejected extends Error {
       constructor() {
@@ -92,5 +128,11 @@ describe("createSesMemberAccountMail", () => {
     await expect(
       rejectingMemberAccountMail.sendDeleted({ to, siteTitle: "T" }),
     ).rejects.toBeInstanceOf(MemberAccountMailUnavailable);
+    await expect(rejectingMemberAccountMail.sendPasskeyAdded({ to })).rejects.toBeInstanceOf(
+      MemberAccountMailUnavailable,
+    );
+    await expect(rejectingMemberAccountMail.sendPasskeyReset({ to })).rejects.toBeInstanceOf(
+      MemberAccountMailUnavailable,
+    );
   });
 });

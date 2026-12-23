@@ -29,6 +29,9 @@ export type GateRoute = {
   // never on the four regional hostnames. It may carry single-segment `{name}` parameters, which no
   // other route may.
   compat?: true;
+  // Served on the directory host (the apex) only: every other host class refuses it. A fixed GET
+  // path, with no other host flag (`assertRoutes`).
+  directoryOnly?: true;
   // The POST body limit of a compat route, in bytes. Without it a POST gets the 4,096 byte default.
   bodyMaxBytes?: number;
 };
@@ -133,7 +136,8 @@ export type GateLogFields = {
     | "other_route_on_ops_hostname"
     | "api_only_route_on_other_hostname"
     | "compat_route_on_other_hostname"
-    | "other_route_on_community_hostname";
+    | "other_route_on_community_hostname"
+    | "directory_route_on_other_hostname";
   hostname?: string;
   errorClass?: string;
   errorCode?: string;
@@ -141,6 +145,8 @@ export type GateLogFields = {
 
 // A compat pattern: under /api/, with literal segments and whole-segment `{name}` parameters.
 const COMPAT_PATTERN = /^\/api(?:\/(?:[A-Za-z0-9._-]+|\{[a-z_]{1,20}\}))+$/;
+// A directoryOnly pattern: literal segments only.
+const LITERAL_PATTERN = /^(?:\/[A-Za-z0-9._-]+)+$/;
 // What a path parameter may be: a card key or a form slug, never personal data.
 const PARAM_VALUE = /^[A-Za-z0-9._~-]{1,128}$/;
 
@@ -255,6 +261,22 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
         route.largeBody === undefined &&
         ((route.method === "GET" && APP_DIRECTORY_PATHS.has(route.pattern)) ||
           (route.method === "POST" && MEMBER_PATHS.has(route.pattern)))
+      )
+    ) {
+      throw new RoutesRejected();
+    }
+    if (
+      route.directoryOnly !== undefined &&
+      !(
+        route.directoryOnly === true &&
+        route.method === "GET" &&
+        route.surface === "tenant" &&
+        route.billing === "exempt" &&
+        route.compat === undefined &&
+        route.apiOnly === undefined &&
+        route.static === undefined &&
+        route.largeBody === undefined &&
+        LITERAL_PATTERN.test(route.pattern)
       )
     ) {
       throw new RoutesRejected();
@@ -467,11 +489,18 @@ export function createGate(options: {
       hostname = "community";
     } else if (
       hostClass(header) === "directory" &&
-      !(matched?.method === "GET" && matched.pattern === APP_DIRECTORY_LEGACY)
+      !(
+        (matched?.method === "GET" && matched.pattern === APP_DIRECTORY_LEGACY) ||
+        matched?.directoryOnly === true
+      )
     ) {
-      // The directory host serves the legacy directory path and nothing else.
+      // The directory host serves the legacy directory path, the directoryOnly routes and nothing
+      // else.
       reason = "other_route_on_community_hostname";
       hostname = "directory";
+    } else if (matched?.directoryOnly === true && hostClass(header) !== "directory") {
+      reason = "directory_route_on_other_hostname";
+      hostname = hostClass(header);
     } else if (matched?.compat === true && hostClass(header) !== "community") {
       reason = "compat_route_on_other_hostname";
       hostname = hostClass(header);

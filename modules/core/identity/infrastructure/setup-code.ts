@@ -203,6 +203,7 @@ export async function readSetupCodeStatus(
           from identity.passkey_credentials p
           where p.user_id = u.id
             and p.user_verified = true
+            and p.for_member = false
         )
       ) as awaiting_setup_code
     from identity.users u

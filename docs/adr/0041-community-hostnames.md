@@ -3,6 +3,7 @@
 - Status: accepted (2026-12-18, Abdus Salam)
 - Date: 2026-12-17
 - Spec: docs/specs/2026-12-17-mobile-compat-router.md
+- Amended by: [ADR 0045](0045-a-parents-second-step.md) (2026-12-22): point 3, the directory host also serves two public files under `/.well-known/`
 
 ## Context
 

@@ -98,10 +98,16 @@ export function identityTables(identity: PgSchema) {
       rpId: text("rp_id"),
       userVerified: boolean("user_verified").notNull().default(false),
       createdAt: tz("created_at"),
+      // A parishioner's app passkey (ADR 0045). Every staff and operator check leaves it out.
+      forMember: boolean("for_member").notNull().default(false),
     },
     (t) => [
       unique("passkey_credentials_credential_id_unique").on(t.credentialId),
       check("passkey_credentials_sign_count", sql`${t.signCount} >= 0`),
+      check(
+        "passkey_credentials_member_verified",
+        sql`not ${t.forMember} or (${t.userVerified} and ${t.rpId} is not null)`,
+      ),
     ],
   );
 
@@ -378,11 +384,11 @@ export function identityTables(identity: PgSchema) {
     (t) => [
       check(
         "second_factor_events_event",
-        sql`${t.event} in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_accepted', 'setup_code_issued_by_support', 'setup_code_issued_by_provision')`,
+        sql`${t.event} in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_accepted', 'setup_code_issued_by_support', 'setup_code_issued_by_provision', 'member_passkey_added', 'member_passkey_reset')`,
       ),
       check(
         "second_factor_events_actor_user_id",
-        sql`(${t.actorUserId} is not null) = (${t.event} in ('reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_issued_by_support'))`,
+        sql`(${t.actorUserId} is not null) = (${t.event} in ('reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_issued_by_support', 'member_passkey_reset'))`,
       ),
       check(
         "second_factor_events_operator_event_id",

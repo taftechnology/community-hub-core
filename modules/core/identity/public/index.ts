@@ -68,6 +68,7 @@ export {
   type SecondFactorNotice,
   type SecondFactorNoticeKind,
 } from "../domain/second-factor-notice.js";
+export { androidApkKeyHashOrigin } from "../domain/member-passkey-origin.js";
 export { formatSetupCode, generateSetupCode, normaliseSetupCode } from "../domain/setup-code.js";
 export {
   readSecondFactorPrompt,
@@ -88,6 +89,30 @@ export {
   type StartMemberSignInResult,
   type VerifyMemberSignInInput,
 } from "../infrastructure/member-sign-in.js";
+export {
+  beginMemberPasskeyConfirm,
+  beginMemberPasskeySetUp,
+  finishMemberPasskeyConfirm,
+  finishMemberPasskeySetUp,
+  hasMemberPasskey,
+  isMemberStepOpen,
+  memberStepState,
+  resetMemberPasskeys,
+  sendMemberPasskeyResetNotice,
+  type BeginMemberPasskeyConfirmResult,
+  type BeginMemberPasskeySetUpResult,
+  type FinishMemberPasskeyConfirmInput,
+  type FinishMemberPasskeyConfirmResult,
+  type FinishMemberPasskeySetUpInput,
+  type FinishMemberPasskeySetUpResult,
+  type MemberPasskeyConfig,
+  type MemberPasskeyConfirmOptions,
+  type MemberPasskeyDeps,
+  type MemberPasskeyLogFields,
+  type MemberStepInput,
+  type MemberStepStateResult,
+  type ResetMemberPasskeysInput,
+} from "../infrastructure/member-passkey.js";
 export {
   disableReviewAccount,
   isReviewAddress,

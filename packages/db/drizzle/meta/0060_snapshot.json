@@ -1,5 +1,5 @@
 {
-  "id": "7a623053-abc8-495a-8deb-5bcc74f3e131",
+  "id": "7a0a084d-2497-431d-92b6-466443930238",
   "prevId": "e9f4bcf9-9ebb-4fce-a69e-997ef676b07c",
   "version": "7",
   "dialect": "postgresql",
@@ -3740,7 +3740,7 @@
           "name": "created_by",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "created_at": {
           "name": "created_at",
@@ -3790,21 +3790,17 @@
         }
       },
       "checkConstraints": {
-        "files_created_by": {
-          "name": "files_created_by",
-          "value": "\"app\".\"files\".\"created_by\" is not null or \"app\".\"files\".\"purpose\" = 'form_attachment'"
-        },
         "files_purpose": {
           "name": "files_purpose",
-          "value": "\"app\".\"files\".\"purpose\" in ('bulletin_pdf', 'community_logo', 'mobile_home_picture', 'certificate_pdf', 'form_attachment')"
+          "value": "\"app\".\"files\".\"purpose\" in ('bulletin_pdf', 'community_logo', 'mobile_home_picture', 'certificate_pdf')"
         },
         "files_content_type": {
           "name": "files_content_type",
-          "value": "\"app\".\"files\".\"content_type\" in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/plain', 'text/csv')"
+          "value": "\"app\".\"files\".\"content_type\" in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp')"
         },
         "files_purpose_content_type": {
           "name": "files_purpose_content_type",
-          "value": "(\"app\".\"files\".\"purpose\" in ('bulletin_pdf', 'certificate_pdf') and \"app\".\"files\".\"content_type\" = 'application/pdf') or (\"app\".\"files\".\"purpose\" in ('community_logo', 'mobile_home_picture') and \"app\".\"files\".\"content_type\" in ('image/png', 'image/jpeg', 'image/webp')) or (\"app\".\"files\".\"purpose\" = 'form_attachment' and \"app\".\"files\".\"content_type\" in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/plain', 'text/csv'))"
+          "value": "(\"app\".\"files\".\"purpose\" in ('bulletin_pdf', 'certificate_pdf') and \"app\".\"files\".\"content_type\" = 'application/pdf') or (\"app\".\"files\".\"purpose\" in ('community_logo', 'mobile_home_picture') and \"app\".\"files\".\"content_type\" in ('image/png', 'image/jpeg', 'image/webp'))"
         },
         "files_size_bytes": {
           "name": "files_size_bytes",
@@ -3912,275 +3908,6 @@
         }
       },
       "checkConstraints": {},
-      "isRLSEnabled": true
-    },
-    "app.form_submission_files": {
-      "name": "form_submission_files",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "form_id": {
-          "name": "form_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version_id": {
-          "name": "version_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "field_key": {
-          "name": "field_key",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "file_id": {
-          "name": "file_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "submission_id": {
-          "name": "submission_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "claimed_at": {
-          "name": "claimed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "form_submission_files_one_per_field": {
-          "name": "form_submission_files_one_per_field",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "submission_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "field_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"app\".\"form_submission_files\".\"submission_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "form_submission_files_submission_idx": {
-          "name": "form_submission_files_submission_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "submission_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "form_submission_files_unclaimed_idx": {
-          "name": "form_submission_files_unclaimed_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"app\".\"form_submission_files\".\"submission_id\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "form_submission_files_form_fk": {
-          "name": "form_submission_files_form_fk",
-          "tableFrom": "form_submission_files",
-          "tableTo": "forms",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "form_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "form_submission_files_version_fk": {
-          "name": "form_submission_files_version_fk",
-          "tableFrom": "form_submission_files",
-          "tableTo": "form_versions",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "version_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "form_submission_files_file_fk": {
-          "name": "form_submission_files_file_fk",
-          "tableFrom": "form_submission_files",
-          "tableTo": "files",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "file_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "form_submission_files_submission_fk": {
-          "name": "form_submission_files_submission_fk",
-          "tableFrom": "form_submission_files",
-          "tableTo": "form_submissions",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "submission_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "form_submission_files_org_id_id_pk": {
-          "name": "form_submission_files_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "form_submission_files_file_unique": {
-          "name": "form_submission_files_file_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "org_id",
-            "file_id"
-          ]
-        }
-      },
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"form_submission_files\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"form_submission_files\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"form_submission_files\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"form_submission_files\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "form_submission_files_claimed": {
-          "name": "form_submission_files_claimed",
-          "value": "\"app\".\"form_submission_files\".\"submission_id\" is null or \"app\".\"form_submission_files\".\"claimed_at\" is not null"
-        }
-      },
       "isRLSEnabled": true
     },
     "app.form_submission_keys": {
@@ -9176,6 +8903,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "for_member": {
+          "name": "for_member",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {},
@@ -9210,6 +8944,10 @@
         "passkey_credentials_sign_count": {
           "name": "passkey_credentials_sign_count",
           "value": "\"identity\".\"passkey_credentials\".\"sign_count\" >= 0"
+        },
+        "passkey_credentials_member_verified": {
+          "name": "passkey_credentials_member_verified",
+          "value": "not \"identity\".\"passkey_credentials\".\"for_member\" or (\"identity\".\"passkey_credentials\".\"user_verified\" and \"identity\".\"passkey_credentials\".\"rp_id\" is not null)"
         }
       },
       "isRLSEnabled": false
@@ -11360,11 +11098,11 @@
       "checkConstraints": {
         "second_factor_events_event": {
           "name": "second_factor_events_event",
-          "value": "\"identity\".\"second_factor_events\".\"event\" in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_accepted', 'setup_code_issued_by_support', 'setup_code_issued_by_provision')"
+          "value": "\"identity\".\"second_factor_events\".\"event\" in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_accepted', 'setup_code_issued_by_support', 'setup_code_issued_by_provision', 'member_passkey_added', 'member_passkey_reset')"
         },
         "second_factor_events_actor_user_id": {
           "name": "second_factor_events_actor_user_id",
-          "value": "(\"identity\".\"second_factor_events\".\"actor_user_id\" is not null) = (\"identity\".\"second_factor_events\".\"event\" in ('reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_issued_by_support'))"
+          "value": "(\"identity\".\"second_factor_events\".\"actor_user_id\" is not null) = (\"identity\".\"second_factor_events\".\"event\" in ('reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_issued_by_support', 'member_passkey_reset'))"
         },
         "second_factor_events_operator_event_id": {
           "name": "second_factor_events_operator_event_id",

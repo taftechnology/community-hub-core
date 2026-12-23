@@ -654,3 +654,92 @@ describe("openMinorField import allow-list (pin 41)", () => {
     });
   });
 });
+
+// Pin of ADR 0045 point 9. listOwnChildrenIn and removeOwnChildIn open and remove a guardian's own
+// children. The route that calls them asks for the second step first, so only apps/api's member
+// routes may import them.
+const GUARDIAN_NAMES = new Set(["listOwnChildrenIn", "removeOwnChildIn"]);
+const GUARDIAN_MODULE = /(^|\/)guardian-children(\.js|\.ts)?$/;
+const GUARDIAN_FILES = new Set([
+  "modules/core/people/infrastructure/guardian-children.ts",
+  "modules/core/people/public/index.ts",
+  "apps/api/src/member-routes.ts",
+]);
+
+// Returns the problems in one source file. `relPath` is the repository-relative path.
+export function auditGuardianChildrenUses(relPath: string, text: string): Violation[] {
+  if (GUARDIAN_FILES.has(relPath)) {
+    return [];
+  }
+  const kind = relPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const source = ts.createSourceFile(relPath, text, ts.ScriptTarget.Latest, true, kind);
+  const problems: Violation[] = [];
+  const flag = (node: ts.Node, what: string): void => {
+    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    problems.push(`${relPath}:${line}: ${what}; only member-routes.ts may use it`);
+  };
+  const visit = (node: ts.Node): void => {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && GUARDIAN_NAMES.has(node.text)) {
+      flag(node, `names ${node.text}`);
+    }
+    const specifier =
+      ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+        ? node.moduleSpecifier
+        : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+          ? node.arguments[0]
+          : undefined;
+    if (
+      specifier !== undefined &&
+      ts.isStringLiteralLike(specifier) &&
+      GUARDIAN_MODULE.test(specifier.text)
+    ) {
+      flag(node, "imports the guardian-children module");
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return problems;
+}
+
+describe("a guardian's children import allow-list (ADR 0045)", () => {
+  it("only apps/api/src/member-routes.ts may import listOwnChildrenIn and removeOwnChildIn", () => {
+    const problems: Violation[] = [];
+    let scanned = 0;
+    for (const root of SCAN_ROOTS) {
+      for (const file of sourceFiles(path.join(REPO_ROOT, root))) {
+        const rel = path.relative(REPO_ROOT, file).split(path.sep).join("/");
+        problems.push(...auditGuardianChildrenUses(rel, readFileSync(file, "utf8")));
+        scanned += 1;
+      }
+    }
+    expect(problems).toEqual([]);
+    expect(scanned).toBeGreaterThan(300);
+  });
+
+  it("refuses an import, an alias, a namespace access and the module by path from another file", () => {
+    for (const text of [
+      `import { listOwnChildrenIn } from "@community-hub/people";`,
+      `import { removeOwnChildIn as r } from "@community-hub/people";`,
+      `import * as people from "@community-hub/people"; people.listOwnChildrenIn(tx);`,
+      `const f = people["removeOwnChildIn"];`,
+      `import { x } from "./guardian-children.js";`,
+      `const m = await import("../infrastructure/guardian-children.js");`,
+    ]) {
+      expect(
+        auditGuardianChildrenUses("apps/api/src/people-routes.ts", text).length,
+        text,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it("accepts the member routes, the definition and the re-export", () => {
+    for (const rel of GUARDIAN_FILES) {
+      expect(
+        auditGuardianChildrenUses(
+          rel,
+          `import { listOwnChildrenIn, removeOwnChildIn } from "@community-hub/people";`,
+        ),
+      ).toEqual([]);
+    }
+  });
+});

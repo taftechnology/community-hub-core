@@ -16,7 +16,8 @@ export type SecondFactorAccessPurpose =
   | typeof SETUP_CODE_ISSUE
   | "access.member.deactivated"
   | "access.member.reactivated"
-  | "access.member.removed";
+  | "access.member.removed"
+  | "access.member.app_passkey_reset";
 
 export type SecondFactorResetAccessInput = {
   readonly actorUserId: string;
@@ -49,7 +50,7 @@ async function readOrganisationRoles(
   return new Set(rows.map((row) => row.role_key));
 }
 
-async function writeDenial(
+export async function writeDenial(
   tx: AppTransaction,
   actorUserId: string,
   targetUserId: string,

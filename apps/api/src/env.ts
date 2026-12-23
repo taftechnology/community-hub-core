@@ -82,6 +82,13 @@ export type ServiceEnv = {
    * app's guest RSVP answer 503 (the feature is off), and nothing else changes.
    */
   TURNSTILE_SITE_KEY?: string;
+  /**
+   * The public identifiers of the app that may use passkeys for the zone's apex (ADR 0045). From
+   * `APP_PASSKEY_IOS_APP_ID`, `APP_PASSKEY_ANDROID_PACKAGE` and `APP_PASSKEY_ANDROID_CERT_SHA256`:
+   * all three or none, and never without `COMMUNITY_HOST_ZONE`. Unset, the two files on the
+   * directory host and the app's passkey calls answer 404.
+   */
+  APP_PASSKEY?: AppPasskeyEnv;
   ADMIN_ORIGIN?: string;
   OPS_STATIC_DIR?: string;
   /** Staging only: the domain whose mail the proof harness reads. */
@@ -108,6 +115,14 @@ export type ServiceEnv = {
    */
   FORM_UPLOADS_ENABLED: boolean;
   FILES?: FilesEnv;
+};
+
+export type AppPasskeyEnv = {
+  /** `<team id>.<bundle id>`. */
+  iosAppId: string;
+  androidPackage: string;
+  /** One to five different fingerprints, each 32 upper-case bytes with colons between them. */
+  androidCertSha256: readonly string[];
 };
 
 export type FilesEnv = {
@@ -152,6 +167,10 @@ export function decodePublicRateLimitKey(value: string | undefined): Uint8Array 
 }
 
 const TURNSTILE_SITE_KEY = /^[A-Za-z0-9_-]{1,64}$/;
+const IOS_APP_ID = /^[A-Z0-9]{10}\.[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$/;
+const ANDROID_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
+const CERT_FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
+const CERT_FINGERPRINTS_MAX = 5;
 const PROOF_INBOX_DOMAIN = /^inbox\.[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 /** True for a value the service accepts as `PROOF_INBOX_DOMAIN` (staging only, enforced elsewhere). */
@@ -339,6 +358,33 @@ export function readServiceEnv(
     return { ok: false };
   }
 
+  const iosAppId = text(source, "APP_PASSKEY_IOS_APP_ID");
+  const androidPackage = text(source, "APP_PASSKEY_ANDROID_PACKAGE");
+  const androidCerts = text(source, "APP_PASSKEY_ANDROID_CERT_SHA256");
+  let appPasskey: AppPasskeyEnv | undefined;
+  if (iosAppId !== undefined || androidPackage !== undefined || androidCerts !== undefined) {
+    // All three or none, and only where there is an apex to serve the files from.
+    if (
+      iosAppId === undefined ||
+      androidPackage === undefined ||
+      androidCerts === undefined ||
+      communityHostZone === undefined
+    ) {
+      return { ok: false };
+    }
+    const fingerprints = androidCerts.split(",");
+    if (
+      !IOS_APP_ID.test(iosAppId) ||
+      !ANDROID_PACKAGE.test(androidPackage) ||
+      fingerprints.length > CERT_FINGERPRINTS_MAX ||
+      !fingerprints.every((fingerprint) => CERT_FINGERPRINT.test(fingerprint)) ||
+      new Set(fingerprints).size !== fingerprints.length
+    ) {
+      return { ok: false };
+    }
+    appPasskey = { iosAppId, androidPackage, androidCertSha256: fingerprints };
+  }
+
   const hostnames = [
     values.API_HOSTNAME,
     values.AUTH_HOSTNAME,
@@ -387,6 +433,10 @@ export function readServiceEnv(
 
   if (communityHostZone !== undefined) {
     env.COMMUNITY_HOST_ZONE = communityHostZone;
+  }
+
+  if (appPasskey !== undefined) {
+    env.APP_PASSKEY = appPasskey;
   }
 
   const publicRateLimitKey = decodePublicRateLimitKey(text(source, "PUBLIC_RATE_LIMIT_KEY"));

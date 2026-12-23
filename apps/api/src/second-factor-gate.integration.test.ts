@@ -209,6 +209,9 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /v1/apps/info",
   "GET /v1/apps/communities",
   "GET /api/v1/communities",
+  // The two app link files on the directory host (ADR 0045): public identifiers, no session.
+  "GET /.well-known/apple-app-site-association",
+  "GET /.well-known/assetlinks.json",
   // The Parish Hub app's home reads: no sign-in, public content only (spec 2026-12-17-mobile-home).
   "GET /v1/public/app-home",
   "GET /v1/public/app-home/screen",
@@ -267,6 +270,22 @@ const PUBLIC_ROUTES = new Set<string>([
   "POST /api/v1/mobile-app/family-members/add",
   "DELETE /api/mobile-app/family-members/{id}",
   "DELETE /api/v1/mobile-app/family-members/{id}",
+  // The parent's second step and own children (ADR 0045): a member token and the handlers' own
+  // checks, pinned by my-children-routes.integration.test.ts.
+  "GET /api/mobile-app/second-step",
+  "GET /api/v1/mobile-app/second-step",
+  "POST /api/mobile-app/second-step/set-up/options",
+  "POST /api/v1/mobile-app/second-step/set-up/options",
+  "POST /api/mobile-app/second-step/set-up",
+  "POST /api/v1/mobile-app/second-step/set-up",
+  "POST /api/mobile-app/second-step/confirm/options",
+  "POST /api/v1/mobile-app/second-step/confirm/options",
+  "POST /api/mobile-app/second-step/confirm",
+  "POST /api/v1/mobile-app/second-step/confirm",
+  "GET /api/mobile-app/my-children",
+  "GET /api/v1/mobile-app/my-children",
+  "DELETE /api/mobile-app/my-children/{id}",
+  "DELETE /api/v1/mobile-app/my-children/{id}",
   // The guest RSVP and its check page: no sign-in, a Turnstile check instead (spec 2026-12-22-mobile-guest-rsvp).
   "GET /api/mobile-app/guest-check",
   "GET /api/v1/mobile-app/guest-check",
@@ -447,6 +466,10 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ],
   [
     "POST /v1/access/members/remove",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/access/members/app-passkey/reset",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
   ],
   ["POST /v1/access/invitations/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],

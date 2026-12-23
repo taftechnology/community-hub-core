@@ -1919,3 +1919,103 @@ describe("community hosts and the compat routes (ADR 0041)", () => {
     });
   });
 });
+
+describe("directoryOnly routes", () => {
+  const ZONE = "example.test";
+  const PATH = "/.well-known/example.json";
+  const base = {
+    method: "GET",
+    pattern: PATH,
+    surface: "tenant",
+    billing: "exempt",
+    directoryOnly: true,
+    handle: () => new Response(null, { status: 204 }),
+  } as const satisfies GateRoute;
+
+  function setup() {
+    const lines: Line[] = [];
+    const served = vi.fn();
+    const gate = createGate({
+      hostnames: HOSTS,
+      communityHostZone: ZONE,
+      routes: [
+        {
+          ...base,
+          handle: () => {
+            served();
+            return new Response(null, { status: 204 });
+          },
+        },
+        {
+          method: "GET",
+          pattern: "/elsewhere",
+          surface: "tenant",
+          billing: "exempt",
+          handle: base.handle,
+        },
+      ],
+      info: (_message, fields) => {
+        lines.push(fields as unknown as Line);
+      },
+    });
+    const call = (host: string, path: string, method = "GET") =>
+      gate({
+        request: new Request(`https://api.test${path}`, {
+          method,
+          headers: { "x-community-hub-hostname": host },
+        }),
+        remoteAddress: "10.0.0.8",
+      });
+    return { call, lines, served };
+  }
+
+  it("serves the route on the directory host", async () => {
+    const { call, served } = setup();
+    expect((await call(ZONE, PATH)).status).toBe(204);
+    expect(served).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [HOSTS.api, "directory_route_on_other_hostname", "api"],
+    [HOSTS.auth, "directory_route_on_other_hostname", "auth"],
+    [HOSTS.webhooks, "directory_route_on_other_hostname", "webhooks"],
+    [HOSTS.ops, "directory_route_on_other_hostname", "ops"],
+    ["st-example.example.test", "other_route_on_community_hostname", "community"],
+  ])("refuses it on %s with the route unrun", async (host, reason, hostname) => {
+    const { call, lines, served } = setup();
+    expect((await call(host, PATH)).status).toBe(404);
+    expect(served).not.toHaveBeenCalled();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.reason).toBe(reason);
+    expect(lines[0]?.hostname).toBe(hostname);
+  });
+
+  it("keeps the directory host to nothing else", async () => {
+    const { call } = setup();
+    expect((await call(ZONE, "/elsewhere")).status).toBe(404);
+    expect((await call(ZONE, PATH, "POST")).status).toBe(404);
+    expect((await call(ZONE, PATH, "OPTIONS")).status).toBe(404);
+  });
+
+  it("assertRoutes accepts a fixed GET path alone and refuses it with another host flag", () => {
+    expect(() => assertRoutes([base])).not.toThrow();
+    for (const bad of [
+      { method: "POST" },
+      { pattern: "/.well-known/{name}" },
+      { pattern: "/.well-known/" },
+      { surface: "ops" as const },
+      { surface: "all" as const },
+      { billing: "read" as const },
+      { compat: true as const, pattern: "/api/example" },
+      { apiOnly: true as const, pattern: APP_DIRECTORY_INFO },
+      { static: true as const },
+      { largeBody: "forms" as const },
+      { bodyMaxBytes: 1024 },
+      { directoryOnly: false as unknown as true },
+    ]) {
+      expect(() => assertRoutes([{ ...base, ...bad }]), JSON.stringify(bad)).toThrow(
+        RoutesRejected,
+      );
+    }
+  });
+});

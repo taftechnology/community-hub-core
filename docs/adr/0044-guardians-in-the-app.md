@@ -5,6 +5,7 @@
 - Spec: docs/specs/2026-12-20-mobile-family-members.md
 - Plan: docs/plans/2026-12-20-mobile-family-members.md
 - Amends: [ADR 0017](0017-childrens-data-access.md) points 2 and 3 (the member surface now exists; the View and second factor in its table of amended sections are for the Community Admin, not the guardian) and [ADR 0040](0040-member-self-deletion.md) points 1, 6 and 9 (family members added in the app, and their ids in the audit row)
+- Completed by: [ADR 0045](0045-a-parents-second-step.md) (2026-12-22): points 2 to 4 are built, the second step is a passkey, and a child who is 18 is no longer shown to the parent
 - Related: [ADR 0039](0039-member-sessions.md) (member sessions), [ADR 0042](0042-certificate-requests.md) (certificate requests)
 
 ## Context

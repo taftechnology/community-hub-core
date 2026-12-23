@@ -47,6 +47,8 @@ export type SecondFactorEvent =
   | "totp_removed"
   | "passkey_enrolled"
   | "passkey_removed"
+  | "member_passkey_added"
+  | "member_passkey_reset"
   | "backup_codes_generated"
   | "backup_code_used"
   | "verify_failed"
@@ -322,6 +324,7 @@ export async function hasSecondFactor(
       from identity.passkey_credentials
       where user_id = ${userId}
         and user_verified = true
+        and for_member = false
       limit 1
     `;
     return anyVerifiedPasskeys[0] !== undefined;
@@ -1316,6 +1319,7 @@ export async function removePasskey(
       delete from identity.passkey_credentials
       where id = ${input.passkeyId}
         and user_id = ${session.user_id}
+        and for_member = false
     `;
     await appendSecondFactorEvent(tx, session.user_id, "passkey_removed", input.now);
     await endOtherSessions(tx, session.user_id, session.id, input.now);

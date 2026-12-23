@@ -79,3 +79,7 @@ f8dc2324d3ccedb864ec0f6323a88f4946291a81:tooling/proof/src/state.test.ts:generic
 # Synthetic "wrong prefix" Stripe-style key in the giving secret parser test (PR #133). It checks a
 # Stripe key is refused where a GivingJar key belongs. Not a credential. Exact fingerprint only.
 926b6a1580a6ecdf26f03a4c03958c6771888616:packages/payments/src/secret.test.ts:stripe-access-token:51
+
+# Synthetic malformed iOS app id in the env.ts test for app passkeys (PR #159). It checks that an id
+# with a space in it stops the start. Not a credential. Exact fingerprint only.
+7f46fc338001815fc3e4d7fa0c3a4c00c2a16fd2:apps/api/src/env.test.ts:generic-api-key:708
