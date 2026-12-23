@@ -25,7 +25,8 @@
       "ws": ">=8.21.0",
       "sharp": ">=0.35.4",
       "cross-spawn": ">=7.1.1 <8",
-      "parse5": ">=8.1.1 <9"
+      "parse5": ">=8.1.1 <9",
+      "domutils": ">=4.1.0 <5"
     }
   },
   "devDependencies": {
