@@ -404,19 +404,6 @@ const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
 // These routes check the parish's website list themselves.
 const PUBLIC_ROUTE_PREFIX = "/v1/public/";
 
-/** Whether `origin` is a page on this very host. */
-function isOwnOrigin(origin: string, host: string): boolean {
-  if (!URL.canParse(origin)) {
-    return false;
-  }
-  const url = new URL(origin);
-  return (
-    (url.protocol === "https:" || url.protocol === "http:") &&
-    url.origin === origin &&
-    url.hostname === host
-  );
-}
-
 /**
  * The gateway lets any website call us from a browser, so a write refuses another site's page here.
  * No `Origin` passes (the app, Stripe, GivingJar). The ops host has its own check.
@@ -432,7 +419,7 @@ function originRefused(
     return false;
   }
   if (host.hostClass === "community" || host.hostClass === "directory") {
-    return !isOwnOrigin(origin, host.header);
+    return origin !== `https://${host.header}`;
   }
   return !route?.pattern.startsWith(PUBLIC_ROUTE_PREFIX) && origin !== adminOrigin;
 }

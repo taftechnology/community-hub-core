@@ -2254,6 +2254,8 @@ describe("the origin rule for writes", () => {
     `https://${COMMUNITY}.`,
     `https://${COMMUNITY}.evil.example.org`,
     `https://a.${COMMUNITY}`,
+    `http://${COMMUNITY}`,
+    `https://${COMMUNITY}:8443`,
     `ftp://${COMMUNITY}`,
     `https://${COMMUNITY}/`,
   ])("refuses the origin %j on a parish's app address", async (origin) => {
