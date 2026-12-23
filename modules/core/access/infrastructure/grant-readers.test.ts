@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const SELF = "modules/core/access/infrastructure/grant-readers.test.ts";
 const SCAN_ROOTS = ["modules", "apps", "packages"] as const;
-const SKIP_DIRS = new Set(["dist", "node_modules"]);
+const SKIP_DIRS = new Set([".turbo", "dist", "node_modules"]);
 const SKIP_PREFIXES = ["packages/db/drizzle/"];
 
 const READER_PATTERN =

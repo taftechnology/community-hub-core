@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const SELF = "modules/core/access/infrastructure/self-delete-caller.test.ts";
 const SCAN_ROOTS = ["modules", "apps", "packages"] as const;
-const SKIP_DIRS = new Set(["dist", "node_modules"]);
+const SKIP_DIRS = new Set([".turbo", "dist", "node_modules"]);
 const TARGET_SYMBOL = "self_delete_member";
 
 // Migration 0056 re-creates the function with the certificate-request step (ADR 0042 point 6), as
