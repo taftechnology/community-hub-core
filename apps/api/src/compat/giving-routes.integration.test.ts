@@ -31,6 +31,7 @@ import {
   compatGivingHistoryRoutes,
   compatGivingRoutes,
   type AppGivingDeps,
+  type AppGivingPayDeps,
 } from "./giving-routes.js";
 import { NOT_AVAILABLE_MESSAGE } from "./router.js";
 
@@ -71,9 +72,10 @@ const home: AppGivingDeps["home"] = {
     }),
 };
 
+// The checkout behind the give page is never reached here (give-page.integration.test.ts).
 const routes = (siteKey: string | undefined) => [
   ...compatAuthRoutes(h.compatDeps, h.handlers),
-  ...compatGivingRoutes(h.compatDeps, { home, siteKey }),
+  ...compatGivingRoutes(h.compatDeps, { home, siteKey }, {} as AppGivingPayDeps),
   ...compatGivingHistoryRoutes(h.compatDeps, h.handlers),
 ];
 

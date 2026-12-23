@@ -6,6 +6,10 @@ import {
   createGate,
   RoutesRejected,
   assertRoutes,
+  matchRoute,
+  PUBLIC_CHECKOUT_READ,
+  PUBLIC_GIVING_APP_CANCELLED,
+  PUBLIC_GIVING_APP_DONE,
   type GateRoute,
   type Surface,
   type BillingMarking,
@@ -2017,5 +2021,53 @@ describe("directoryOnly routes", () => {
         RoutesRejected,
       );
     }
+  });
+});
+
+describe("createGate and the app's giving return pages", () => {
+  const ID = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+  const PATTERNS = [PUBLIC_GIVING_APP_DONE, PUBLIC_GIVING_APP_CANCELLED];
+  const routes: GateRoute[] = [...PATTERNS, PUBLIC_CHECKOUT_READ].map((pattern) => ({
+    method: "GET",
+    pattern,
+    surface: "tenant",
+    billing: "exempt",
+    handle: () => new Response(null, { status: 204 }),
+  }));
+
+  it("accepts the three patterns with a path value, on GET only", () => {
+    expect(() => assertRoutes(routes)).not.toThrow();
+    for (const route of routes) {
+      expect(() => assertRoutes([{ ...route, method: "POST" }])).toThrow(RoutesRejected);
+    }
+    expect(() =>
+      assertRoutes([{ ...routes[0]!, pattern: "/v1/public/giving/other/{community}" }]),
+    ).toThrow(RoutesRejected);
+  });
+
+  it.each(PATTERNS)("matches %s with one uuid and nothing else", (pattern) => {
+    const base = pattern.slice(0, pattern.indexOf("{"));
+    for (const id of [ID, ID.toUpperCase()]) {
+      expect(matchRoute(routes, "GET", `${base}${id}`)?.pattern).toBe(pattern);
+    }
+    for (const path of [
+      base,
+      base.slice(0, -1),
+      `${base}${ID}/`,
+      `${base}${ID}/extra`,
+      `${base}not-a-uuid`,
+      `${base}${ID}x`,
+      `${base}x${ID}`,
+      `${base}%7Bcommunity%7D`,
+    ]) {
+      expect(matchRoute(routes, "GET", path), path).toBeUndefined();
+    }
+  });
+
+  it("still matches the checkout read on any one segment", () => {
+    const base = "/v1/public/giving/checkouts/";
+    expect(matchRoute(routes, "GET", `${base}cs_test_abc`)?.pattern).toBe(PUBLIC_CHECKOUT_READ);
+    expect(matchRoute(routes, "GET", `${base}cs_test_abc/extra`)).toBeUndefined();
+    expect(matchRoute(routes, "GET", base)).toBeUndefined();
   });
 });

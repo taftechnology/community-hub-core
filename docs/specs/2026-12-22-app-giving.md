@@ -97,7 +97,7 @@ Too many requests answers the router's 429 and an outage its 503.
 
 ### Starting the checkout
 
-`POST /mobile-app/give/checkout`, on community hosts. JSON only, with exactly `campaign`, `amount_cents`, `frequency`, `splits` (index and cents), `anonymous` and `turnstile_token`. There is no community field, because the host names it.
+`POST /mobile-app/give/checkout`, on community hosts. JSON only, with exactly `campaign`, `amount_cents`, `frequency`, `splits` (name and cents, as the website sends them), `anonymous` and `turnstile_token`. There is no community field, because the host names it. The names are the ones the page showed. Only the page turns the link's indexes into names, once, so a parish that reorders its splits in the meantime can't move a gift to another one, and a renamed or removed split is refused.
 
 It runs the website checkout's steps in the same order through one shared function: Turnstile, community and entitlement, the limit of 10 a minute per address and community (one count shared with the website), the pending rows, then GivingJar. It answers `201 {"url": "<Stripe's page>"}`, or `{"message": "..."}` with the website's status codes and the words the page shows. The website's own route keeps its `{"error": "<code>"}` answers.
 
@@ -116,9 +116,10 @@ Each is a small HTML page with the guest check page's headers and this policy:
 
 Names are HTML-escaped, as on the give page. Neither page has its own limit. The website's thank-you read has none either, a session id can't be guessed, and an unknown one costs one indexed read.
 
-- **Done** looks the gift up by its session id in that community, as the website's thank-you does. When its status there is `pending` or `paid`, it shows "Thank you for your gift", the amount and the campaign (left out when there is no title), then opens `parishhub://give?status=success`. The app shows its own thank-you. When it is not found, or its status is `failed` (which covers an expired one), it shows "We couldn't confirm this gift. If you paid, your receipt will arrive by email." and does not report success.
+- **Done** looks the gift up by its session id in that community, as the website's thank-you does. When its status there is `pending` or `paid`, it shows "Thank you for your gift", the amount and the campaign (left out when there is no title), then opens `parishhub://give?status=success`. The app shows its own thank-you. When it is not found, or its status is `failed` (which covers an expired one), it shows "We couldn't confirm this gift. If you paid, your receipt will arrive by email." and "Close this page to go back to the app." It does not report success, and it has no link to the app: the app would answer `failed` with "Your gift didn't go through" and "Try again", and a donor who had paid could pay twice. The app ignores a link with any other status and leaves the browser open.
 - **Cancelled** shows "Your gift was not made" and opens `parishhub://give?status=failed`.
-- Both have a "Return to the app" button, because some phones block an automatic move to an app.
+- The thank-you and the cancelled page have a "Return to the app" button, because some phones block an automatic move to an app.
+- A community that is unknown or has no giving gets the "couldn't confirm" or the cancelled page with status 404, so a donor never sees a blank page.
 - The app address is a fixed constant. Nothing in the request changes it.
 
 A donor who closes the browser without using a link returns to the app's donate form, with the gift still filled in and no message. That is what happens today, and an installed app can't be made to do more. The receipt email is what confirms a gift.
