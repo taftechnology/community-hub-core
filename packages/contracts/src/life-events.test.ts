@@ -432,6 +432,22 @@ describe("life-events contract schemas (pins 12, 15)", () => {
     }
   });
 
+  it("counts title length in Unicode code points", () => {
+    const create = {
+      communitySlug: "parish-au",
+      personId: VALID_UUID,
+      type: "baptism",
+      date: "2020-01-01",
+    };
+    const emoji = "\u{1F600}";
+    expect(createLifeEventBody.safeParse({ ...create, title: emoji.repeat(200) }).success).toBe(
+      true,
+    );
+    expect(createLifeEventBody.safeParse({ ...create, title: emoji.repeat(201) }).success).toBe(
+      false,
+    );
+  });
+
   it("an adult's list item carries its title, or null", () => {
     const item = {
       eventId: VALID_UUID,

@@ -95,7 +95,8 @@ export function validateLifeEventInput(input: RawLifeEventInput, now: Date): Val
   }
 
   const title = input.title?.trim() ?? "";
-  if (title.length === 0 || title.length > 200) {
+  // Code points, not UTF-16 units: the same count as the contract's.
+  if (title.length === 0 || [...title].length > 200) {
     throw new PeopleError("invalid_life_event");
   }
 

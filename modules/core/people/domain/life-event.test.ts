@@ -184,4 +184,15 @@ describe("life event domain validation", () => {
       );
     }
   });
+
+  it("counts title length in Unicode code points, as the contract does", () => {
+    const base = { type: "baptism", date: "2026-05-01" };
+    const emoji = "\u{1F600}";
+    expect(validateLifeEventInput({ ...base, title: emoji.repeat(200) }, NOW).title).toBe(
+      emoji.repeat(200),
+    );
+    expect(() => validateLifeEventInput({ ...base, title: emoji.repeat(201) }, NOW)).toThrowError(
+      new PeopleError("invalid_life_event"),
+    );
+  });
 });

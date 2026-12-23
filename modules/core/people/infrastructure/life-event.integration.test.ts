@@ -1087,8 +1087,9 @@ describe("life events", () => {
           // Create audit
           const SECRET_PLACE = "SecretCathedral123";
           const SECRET_NOTE = "PrivateNoteContent456";
+          const SECRET_TITLE = "SecretTitleContent789";
           const created = await createLifeEvent(tx, kms, KEY_ARN, {
-            title: "Parish record",
+            title: SECRET_TITLE,
             personId: person.personId,
             type: "marriage",
             date: "2022-04-12",
@@ -1108,6 +1109,7 @@ describe("life events", () => {
           `;
           expect(createAudits[0]?.target_ids).toEqual([created.eventId]);
           const createRowStr = JSON.stringify(createAudits[0]?.payload);
+          expect(createRowStr).not.toContain(SECRET_TITLE);
           expect(createRowStr).not.toContain(SECRET_PLACE);
           expect(createRowStr).not.toContain(SECRET_NOTE);
           expect(createRowStr).not.toContain("marriage");
@@ -1128,12 +1130,13 @@ describe("life events", () => {
           `;
           expect(listAudits[0]?.target_ids).toEqual([created.eventId]);
           const listRowStr = JSON.stringify(listAudits[0]?.payload);
+          expect(listRowStr).not.toContain(SECRET_TITLE);
           expect(listRowStr).not.toContain(SECRET_PLACE);
           expect(listRowStr).not.toContain(SECRET_NOTE);
 
           // Update audit
           await updateLifeEvent(tx, kms, KEY_ARN, {
-            title: "Parish record",
+            title: SECRET_TITLE,
             eventId: created.eventId,
             version: 1,
             type: "marriage",
@@ -1154,6 +1157,7 @@ describe("life events", () => {
           `;
           expect(updateAudits[0]?.target_ids).toEqual([created.eventId]);
           const updateRowStr = JSON.stringify(updateAudits[0]?.payload);
+          expect(updateRowStr).not.toContain(SECRET_TITLE);
           expect(updateRowStr).not.toContain("AnotherPlace");
           expect(updateRowStr).not.toContain("AnotherNote");
           expect(updateRowStr).not.toContain("marriage");
@@ -1162,7 +1166,7 @@ describe("life events", () => {
           // Update audit with non-null actorUserId: proves actor_id is the user and payload still holds no field value
           const actorUserId = newId();
           await updateLifeEvent(tx, kms, KEY_ARN, {
-            title: "Parish record",
+            title: SECRET_TITLE,
             eventId: created.eventId,
             version: 2,
             type: "marriage",
@@ -1184,9 +1188,19 @@ describe("life events", () => {
           expect(actorAudits[0]?.target_ids).toEqual([created.eventId]);
           expect(actorAudits[0]?.actor_id).toBe(actorUserId);
           const actorRowStr = JSON.stringify(actorAudits[0]?.payload);
+          expect(actorRowStr).not.toContain(SECRET_TITLE);
           expect(actorRowStr).not.toContain("ActorPlace");
           expect(actorRowStr).not.toContain("ActorNote");
           expect(actorRowStr).not.toContain("2022-04-12");
+
+          // Activity entries carry the event id only, never the title.
+          const activity = await tx<{ kind: string; row: unknown }[]>`
+            select kind, to_jsonb(p.*) as row
+            from app.person_activity p
+            where person_id = ${person.personId}::uuid
+          `;
+          expect(activity.map((entry) => entry.kind)).toContain("life_event_updated");
+          expect(JSON.stringify(activity)).not.toContain(SECRET_TITLE);
         }),
       );
     } finally {
