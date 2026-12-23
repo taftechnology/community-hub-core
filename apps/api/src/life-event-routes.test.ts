@@ -560,7 +560,7 @@ describe("life event routes unit tests", () => {
     it("list of a child's events: a Community Admin gets the ids and the call carries childView admin", async () => {
       access.isCommunityAdmin.mockResolvedValue(true);
       people.personIsMinor.mockResolvedValue(true);
-      const mockResult = { items: [{ eventId: EVENT_ID }] };
+      const mockResult = { items: [{ eventId: EVENT_ID, version: 1 }] };
       people.listLifeEvents.mockResolvedValueOnce(mockResult);
 
       const res = await call("/v1/people/life-events/list", {

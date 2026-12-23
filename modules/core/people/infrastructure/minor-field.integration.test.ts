@@ -519,6 +519,13 @@ describe("openMinorField opens one field of one child", () => {
             field: "place",
           }),
         ).rejects.toMatchObject({ code: "not_found" });
+        await expect(
+          openMinorField(tx, kms, KEY_ARN, {
+            personId: family.childOneId,
+            lifeEventId: family.eventOneId,
+            field: "title",
+          }),
+        ).rejects.toMatchObject({ code: "not_found" });
       });
     }
   });

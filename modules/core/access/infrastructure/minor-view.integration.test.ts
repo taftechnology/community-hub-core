@@ -353,7 +353,7 @@ describe("the Community Admin's View of one child field", () => {
     });
   });
 
-  it("the title View answers a community_admin only, with null for an old event", async () => {
+  it("pin 18: the title View answers a community_admin only, with null for an old event", async () => {
     const parish = await seedParish((await newScopes()).a1);
     await inScope(parish.scope, async (tx) => {
       const admin = parish.owner;
