@@ -68,7 +68,10 @@ export {
   type SplitTotal,
   type UpdateCampaignInput,
 } from "../infrastructure/campaigns.js";
-export { readPublicCampaigns } from "../infrastructure/campaigns-projection.js";
+export {
+  readPublicCampaigns,
+  readPublicCampaignsIn,
+} from "../infrastructure/campaigns-projection.js";
 export { isValidAbn, normaliseAbn } from "../domain/abn.js";
 export {
   ACCOUNT_STATUSES,
@@ -102,7 +105,11 @@ export {
   type CheckoutSplitInput,
 } from "../domain/checkout.js";
 export {
+  checkGiftIn,
   createPaymentsRepository,
+  paymentsReadyIn,
+  type CheckGiftInput,
+  type GiftCheck,
   type GiftStatus,
   type OpenCheckoutInput,
   type PaymentScope,
@@ -122,6 +129,7 @@ export {
   DONOR_EMAIL_PURPOSE,
   DONOR_NAME_LABEL,
   createLedgerRepository,
+  normaliseDonorEmail,
   type Donor,
   type DonorSealer,
   type LedgerEnvelope,
@@ -197,3 +205,14 @@ export {
   type FinanceRead,
   type FinanceRepository,
 } from "../infrastructure/finance.js";
+export {
+  donorGiftView,
+  type DonorGiftStatus,
+  type DonorGiftView,
+} from "../domain/donor-history.js";
+export {
+  readDonorHistoryIn,
+  type DonorGift,
+  type DonorHistory,
+  type DonorHistoryInput,
+} from "../infrastructure/donor-history.js";
