@@ -107,7 +107,7 @@ Migration `0062` (or the next free number per `docs/work-split.md`), one expand 
 
 ## Contracts
 
-All `POST`, bodies in Zod in `packages/contracts`, OpenAPI regenerated. The admin is the only client of these routes, so adding the required `title` is not versioned to `/v2`; stated in the PR.
+All `POST`, bodies in Zod in `packages/contracts`. No OpenAPI file or generator is tracked in the repository, so there is nothing to regenerate (amendment A1, 2026-12-23). The admin is the only client of these routes, so adding the required `title` is not versioned to `/v2`; stated in the PR.
 
 - `/v1/people/life-events/create`: adds `title`, and exactly one of `personId` or `householdId` (both or neither: 400). Answers the event (id, version).
 - `/v1/people/life-events/update`: adds `title`. Adult's and family events only.
