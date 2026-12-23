@@ -85,8 +85,10 @@ export async function sweepDeletedContacts(
       path: context.pattern,
     });
   }
+  // The release runs on every permitted sweep, not only after a purge: a release that took fewer than
+  // all of a purged contact's files (A26, M1) is finished by the next sweep, even one that purges nobody.
+  await releaseAttachments(deps, scope, context.pattern);
   if (purged > 0) {
-    await releaseAttachments(deps, scope, context.pattern);
     await sweepFiles(deps, scope, context.pattern);
   }
 }

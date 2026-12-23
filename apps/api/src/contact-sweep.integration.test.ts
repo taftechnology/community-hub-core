@@ -253,7 +253,7 @@ describe(
       ).toBe(0);
     });
 
-    it("FU-72 an empty purge result runs no release: a live contact's file is left alone; a purge that removes a contact does release", async () => {
+    it("FU-72 an empty purge result still runs the release (A26, M1), which leaves a live contact's file alone; a purge that removes a contact does release", async () => {
       const live = await adultWithFiles(w.scope, form, 1, "Live", owner);
       let releases = 0;
       const deps = sweepDeps({
@@ -265,7 +265,7 @@ describe(
         },
       });
       await runSweep(deps, w.scope, owner);
-      expect(releases).toBe(0);
+      expect(releases).toBe(1);
       expect(
         liveKeys(
           w.scope,
@@ -273,11 +273,11 @@ describe(
         ),
       ).toHaveLength(2);
 
-      // The positive control: the same counting dependencies release once when a contact is purged.
+      // The positive control: the same counting dependencies release again when a contact is purged.
       const gone = await adultWithFiles(w.scope, form, 1, "Counted", owner);
       await hideAndAge(w.scope, gone.personId, owner);
       await runSweep(deps, w.scope, owner);
-      expect(releases).toBe(1);
+      expect(releases).toBe(2);
       expect(
         liveKeys(
           w.scope,
@@ -328,6 +328,25 @@ describe(
         now: () => CLOCK,
       });
       await rest.releaseFiles(w.scope, { limit: 50 });
+      expect(liveKeys(w.scope, fileIds)).toEqual([]);
+      expect(await countWhere("files", fileIds)).toBe(0);
+    });
+
+    it("FU-A26-M1 a sweep that purges nobody still releases the rest of a purged contact's files", async () => {
+      const bulk = await adultWithFiles(w.scope, form, 55, "Rest", owner);
+      await hideAndAge(w.scope, bulk.personId, owner);
+      const fileIds = bulk.files.map((f) => f.fileId);
+
+      await runSweep(sweepDeps(), w.scope, owner);
+      expect(await countWhere("files", fileIds)).toBe(5);
+
+      // The contact is already purged, so this sweep purges nobody. The release still runs.
+      const store = t.h.store;
+      const before = store.callsOf("delete").length;
+      logs.length = 0;
+      await runSweep(sweepDeps(), w.scope, owner);
+      expect(logs.filter((line) => line.message.includes("failed"))).toEqual([]);
+      expect(store.callsOf("delete").length - before).toBe(10);
       expect(liveKeys(w.scope, fileIds)).toEqual([]);
       expect(await countWhere("files", fileIds)).toBe(0);
     });

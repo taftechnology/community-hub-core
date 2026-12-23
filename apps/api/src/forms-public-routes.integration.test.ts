@@ -1997,6 +1997,53 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect(confidential).not.toHaveProperty(r.keys.file);
   });
 
+  it("FU-A26-H1 a timed-out first submit that wakes after the retry was saved leaves the saved file alone", async () => {
+    reset();
+    const { w, form } = await fileWorld("late-first");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(w.scope, form, up.token);
+    // The first request stalls in its S3 copy and its 20 second budget runs out (503).
+    let wake: () => void = () => undefined;
+    const stalled = new Promise<void>((resolve) => (wake = resolve));
+    let reached: () => void = () => undefined;
+    const atCopy = new Promise<void>((resolve) => (reached = resolve));
+    const realCopy = h.store.copy.bind(h.store);
+    let copies = 0;
+    h.store.copy = async (input) => {
+      copies += 1;
+      if (copies === 1) {
+        reached();
+        await stalled;
+        throw new Error("synthetic_copy_timeout");
+      }
+      return realCopy(input);
+    };
+    let background: Promise<unknown> = Promise.resolve();
+    h.state.withDeadline = async (_ms, work) => {
+      background = work().catch(() => undefined);
+      await atCopy;
+      throw new Error("deadline_exceeded");
+    };
+    try {
+      expect((await h.post(body)).status).toBe(503);
+      h.state.withDeadline = undefined;
+      expect((await h.post(body)).status).toBe(201);
+      const fileId = (await linkOf(w.scope, up.token))?.file_id ?? "";
+      expect(await fileStatusOf(w.scope, fileId)).toBe("ready");
+      wake();
+      await background;
+      const after = {
+        status: await fileStatusOf(w.scope, fileId),
+        link: (await linkOf(w.scope, up.token))?.file_id,
+        object: h.store.objects.has(fileKey(w.scope, fileId)),
+      };
+      expect(after).toEqual({ status: "ready", link: fileId, object: true });
+    } finally {
+      h.state.withDeadline = undefined;
+      h.store.copy = realCopy;
+    }
+  });
+
   it("FU-73 the uploads/ copy is deleted after a successful submit and the files/ copy is kept", async () => {
     reset();
     const { w, form } = await fileWorld("source-delete");

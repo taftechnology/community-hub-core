@@ -338,6 +338,33 @@ describe("completeUpload and attach", () => {
     });
   });
 
+  it("FU-A26-H1 a late attach whose source a saved attach removed answers the saved file and keeps its row", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    // While this attach's copy is in flight, a saved attach copies the file, makes the row ready and
+    // removes uploads/. This attach's copy then fails, and its source is found missing.
+    const racing = Object.create(store) as FakeObjectStore;
+    racing.copy = async () => {
+      await inRequest(() => service.prepareAttach(scope, id, "bulletin_pdf"));
+      await inRequest(() =>
+        withAppTransaction(app, scope, (tx) =>
+          service.claimForAttach(tx, scope, id, "bulletin_pdf"),
+        ),
+      );
+      store.objects.delete(uploadKey(scope, id));
+      throw new Error("synthetic_copy_timeout");
+    };
+    const late = createFilesService({ sql: app, store: racing, cdn, logger, now: () => clock });
+    await expect(late.prepareAttach(scope, id, "bulletin_pdf")).resolves.toEqual({
+      fileId: id,
+      contentType: "application/pdf",
+      sizeBytes: 4096,
+    });
+    expect(await rowOf(id)).toMatchObject({ status: "ready" });
+    expect(store.objects.has(fileKey(scope, id))).toBe(true);
+    expect(store.objects.has(uploadKey(scope, id))).toBe(false);
+  });
+
   it.each([
     ["a PNG", PNG, "wrong_type"],
     ["an empty file", new Uint8Array(0), "too_large"],
@@ -1314,6 +1341,21 @@ describe("form attachments: the visitor actor (Task 7)", () => {
       code: "forbidden",
     });
     expect(await rowOf(id)).toMatchObject({ status: "pending" });
+  });
+
+  it("FU-A26-L2 claimForAttach refuses a form_attachment id under another purpose and leaves the row checked", async () => {
+    const id = await visitorUpload();
+    await expect(service.completeUpload(scope, visitor, id)).resolves.toBe(id);
+    // prepareAttach accepts this purpose, so the claim's own purpose check is what is under test.
+    await service.prepareAttach(scope, id, "form_attachment");
+    await expect(
+      inRequest(() =>
+        withAppTransaction(app, scope, (tx) =>
+          service.claimForAttach(tx, scope, id, "bulletin_pdf"),
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(await rowOf(id)).toMatchObject({ status: "checked" });
   });
 
   it("FU-87 created_by is null for a visitor's upload and the user's id for a staff upload", async () => {

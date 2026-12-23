@@ -1601,6 +1601,8 @@ describe("api boot wiring of the form uploads flag", () => {
       throw new Error("expected readServiceEnv to accept env without FORM_UPLOADS_ENABLED");
     }
     expect(bindServices(unset.env, pem).forms.uploadsEnabled).toBe(false);
+    // The public upload route ships off with the same switch (A26, M2).
+    expect(bindServices(unset.env, pem).formsUpload.uploadsEnabled).toBe(false);
     const formRead = productionRoutes(unset.env, pem).find(
       (r) => r.method === "POST" && r.pattern === "/v1/forms/get",
     );
@@ -1615,5 +1617,39 @@ describe("api boot wiring of the form uploads flag", () => {
       throw new Error("expected readServiceEnv to accept FORM_UPLOADS_ENABLED=true");
     }
     expect(bindServices(set.env, pem).forms.uploadsEnabled).toBe(true);
+    expect(bindServices(set.env, pem).formsUpload.uploadsEnabled).toBe(true);
+  });
+
+  it("FU-A26-L1 with the bucket variables set, each files-backed bind has a files service", () => {
+    const withFiles = readServiceEnv(
+      {
+        ...source(),
+        ENVELOPE_KEY_ARN: keyArn,
+        FILES_BUCKET: "synthetic-private-files",
+        PUBLIC_FILES_BUCKET: "synthetic-public-files",
+        PUBLIC_FILES_BASE_URL: "https://files.example.test",
+        PUBLIC_FILES_DISTRIBUTION_ID: "ESYNTHETIC0001",
+      },
+      pem,
+    );
+    expect(withFiles.ok).toBe(true);
+    if (!withFiles.ok) {
+      throw new Error("expected readServiceEnv to accept the files bucket variables");
+    }
+    const bound = bindServices(withFiles.env, pem);
+    expect(bound.formsPublic.files).toBeTypeOf("function");
+    expect(bound.formsUpload.files).toBeTypeOf("function");
+    expect(bound.enquiries.files).toBeTypeOf("function");
+    expect(bound.enquiriesChildView.files).toBeTypeOf("function");
+    expect(bound.people.releaseFiles).toBeTypeOf("function");
+
+    const unset = readServiceEnv({ ...source(), ENVELOPE_KEY_ARN: keyArn }, pem);
+    expect(unset.ok).toBe(true);
+    if (!unset.ok) {
+      throw new Error("expected readServiceEnv to accept env without the bucket variables");
+    }
+    const bare = bindServices(unset.env, pem);
+    expect(bare.formsUpload.files).toBeUndefined();
+    expect(bare.people.releaseFiles).toBeUndefined();
   });
 });

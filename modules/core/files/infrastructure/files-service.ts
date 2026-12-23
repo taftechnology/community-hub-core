@@ -249,23 +249,41 @@ export function createFilesService(deps: FilesServiceDeps) {
     return rows[0] ?? null;
   }
 
-  async function deleteRow(scope: Scope, fileId: string): Promise<void> {
-    await withAppTransaction(sql, scope, async (tx) => {
-      await tx`
+  /** Deletes the row only while it is pending or checked. Returns whether a row was deleted (A26). */
+  async function deleteRow(scope: Scope, fileId: string): Promise<boolean> {
+    const deleted = await withAppTransaction(sql, scope, async (tx) => {
+      const rows = await tx<{ id: string }[]>`
         delete from app.files
         where org_id = ${scope.orgId}::uuid
           and community_id = ${scope.communityId}::uuid
           and id = ${fileId}::uuid
+          and status in ('pending', 'checked')
+        returning id
       `;
+      return rows.length;
     });
+    return deleted > 0;
   }
 
+  /**
+   * Refuses a file whose upload or attach failed. A row that a saved attach has made ready is kept,
+   * with its object, and its verified facts are returned, so a late duplicate replays its answer
+   * (A26). Otherwise the row and, when asked, its uploads/ source are removed and the refusal thrown.
+   */
   async function reject(
     scope: Scope,
     row: FileRow,
     reason: FileRejectedReason,
     removeObject: boolean,
-  ): Promise<never> {
+  ): Promise<FileRow> {
+    if (!(await deleteRow(scope, row.id))) {
+      const current = await withAppTransaction(sql, scope, (tx) =>
+        loadRow(tx, scope, row.id, false),
+      );
+      if (current?.status === "ready") {
+        return current;
+      }
+    }
     if (removeObject) {
       try {
         await store.delete(uploadKey(scope, row.id));
@@ -273,7 +291,6 @@ export function createFilesService(deps: FilesServiceDeps) {
         // The one-day lifecycle rule removes what is left in uploads/.
       }
     }
-    await deleteRow(scope, row.id);
     log({
       event: "files.upload.rejected",
       fileId: row.id,
@@ -360,13 +377,15 @@ export function createFilesService(deps: FilesServiceDeps) {
       throw new FilesError("invalid_input");
     }
     const key = uploadKey(scope, row.id);
+    const refuse = async (reason: FileRejectedReason, removeObject: boolean): Promise<string> =>
+      (await reject(scope, row, reason, removeObject)).id;
 
     const head = await store.head(key);
     if (head.status === "missing") {
-      return reject(scope, row, "missing", false);
+      return refuse("missing", false);
     }
     if (head.size < 1 || head.size > rule.maxBytes) {
-      return reject(scope, row, "too_large", true);
+      return refuse("too_large", true);
     }
     if (head.etag === "") {
       // No copy is ever made without IfMatch, so an object with no ETag is refused.
@@ -376,11 +395,11 @@ export function createFilesService(deps: FilesServiceDeps) {
     // recorded. What is read depends on the declared type (spec, C. Uploads), never on the name.
     const plan = readPlan(row.content_type);
     if (plan === null) {
-      return reject(scope, row, "wrong_type", true);
+      return refuse("wrong_type", true);
     }
     const prefix = await store.readPrefix(key, plan.head, head.etag);
     if (prefix.status === "changed") {
-      return reject(scope, row, "changed", true);
+      return refuse("changed", true);
     }
     let tail: Uint8Array = new Uint8Array(0);
     if (plan.tail > 0) {
@@ -390,12 +409,12 @@ export function createFilesService(deps: FilesServiceDeps) {
         { ifMatchEtag: head.etag },
       );
       if (range.status === "changed") {
-        return reject(scope, row, "changed", true);
+        return refuse("changed", true);
       }
       tail = range.bytes;
     }
     if (!checkContent(row.content_type, { size: head.size, head: prefix.bytes, tail })) {
-      return reject(scope, row, "wrong_type", true);
+      return refuse("wrong_type", true);
     }
 
     const at = now();
@@ -483,10 +502,10 @@ export function createFilesService(deps: FilesServiceDeps) {
         sourceState = null;
       }
       if (sourceState?.status === "found" && sourceState.etag !== row.etag) {
-        return reject(scope, row, "changed", true);
+        return verifiedOf(await reject(scope, row, "changed", true));
       }
       if (sourceState?.status === "missing") {
-        return reject(scope, row, "missing", false);
+        return verifiedOf(await reject(scope, row, "missing", false));
       }
       log({
         event: "files.attach.failed",
