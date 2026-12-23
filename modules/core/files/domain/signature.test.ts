@@ -368,6 +368,37 @@ describe("FU-A27-L6 the end record: disk numbers and the on-disk entry count", (
   });
 });
 
+describe("FU-A29-L1 the central directory ends where the end record starts", () => {
+  const END_RECORD_BYTES = 22;
+  const DOCX_FIRST_NAME = "word/document.xml".length;
+
+  /**
+   * A genuine docx with a second central directory of the same size between its directory and its
+   * end record. The end record still points at the genuine directory, so a reader that tolerates
+   * the extra bytes lists the forged macro part, and the check reads only the genuine one.
+   */
+  function forgedDirectoryBeforeEndRecord(): Uint8Array {
+    const genuine = officeZip("docx");
+    const endAt = genuine.length - END_RECORD_BYTES;
+    const view = new DataView(genuine.buffer, genuine.byteOffset, genuine.byteLength);
+    const size = view.getUint32(endAt + 12, true);
+    const start = view.getUint32(endAt + 16, true);
+    const forged = genuine.slice(start, start + size);
+    // The second record's name, "[Content_Types].xml", is replaced by a macro part of equal length.
+    forged.set(enc("word/vbaProject.bin"), DOCX_FIRST_NAME + 46 + 46);
+    return new Uint8Array([...genuine.slice(0, endAt), ...forged, ...genuine.slice(endAt)]);
+  }
+
+  it("FU-A29-L1 a docx whose central directory does not end at its end record is refused, though its genuine directory reads as valid", () => {
+    expect(check(DOCX, forgedDirectoryBeforeEndRecord())).toBe(false);
+  });
+
+  it("FU-A29-L1 a docx whose central directory ends exactly at its end record still passes", () => {
+    expect(check(DOCX, officeZip("docx"))).toBe(true);
+    expect(check(XLSX, officeZip("xlsx"))).toBe(true);
+  });
+});
+
 describe("FU-43 text and CSV: the first 64 KiB, no control bytes, valid UTF-8", () => {
   /** 70,000 bytes of "a" with one byte changed; the window is the first 65,536. */
   function longText(at: number, value: number): Uint8Array {

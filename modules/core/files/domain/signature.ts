@@ -221,11 +221,12 @@ function hasOfficeDirectory(tail: Uint8Array, size: number, contentType: string)
   if (onDisk !== total) {
     return false;
   }
-  // The directory must start inside the window and end before the end record. One that starts
-  // before the window does not fit in it, and is refused.
+  // The directory must start inside the window and end exactly where the end record starts. Any
+  // other bytes between the two are data that a lenient zip reader lists and this check never sees.
+  // One that starts before the window does not fit in it, and is refused.
   const directorySize = u32(tail, end + 12);
   const start = u32(tail, end + 16) - tailStart;
-  if (start < 0 || start + directorySize > end) {
+  if (start < 0 || start + directorySize !== end) {
     return false;
   }
 

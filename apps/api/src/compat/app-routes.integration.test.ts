@@ -113,6 +113,7 @@ describe("compat app routes, real database", { timeout: 180_000 }, () => {
   async function addFileForm(
     w: FormWorld,
     title: string,
+    options: { inSection?: boolean } = {},
   ): Promise<{ slug: string; formId: string }> {
     const forms = createFormsRepository({ sql: h.app as never, clock: fh.clock });
     const created = await forms.createForm(w.scope, {
@@ -130,7 +131,22 @@ describe("compat app routes, real database", { timeout: 180_000 }, () => {
             width: "full",
             mapping: "email",
           },
-          { key: newId(), type: "file", label: "Attachment", required: false, width: "full" },
+          options.inSection === true
+            ? {
+                key: newId(),
+                type: "section",
+                label: "Documents",
+                fields: [
+                  {
+                    key: newId(),
+                    type: "file",
+                    label: "Attachment",
+                    required: false,
+                    width: "full",
+                  },
+                ],
+              }
+            : { key: newId(), type: "file", label: "Attachment", required: false, width: "full" },
         ],
       },
       settings: { saveContacts: true, confirmationFieldKey: w.keys.email },
@@ -338,6 +354,25 @@ describe("compat app routes, real database", { timeout: 180_000 }, () => {
         expect(answer.json).toEqual({ success: false, message: "Form not found" });
       }
       const sent = await submit(w, withFile.slug, {
+        [`field_${w.keys.name}_first`]: "Sentinel",
+        [`field_${w.keys.name}_last`]: "Alpha",
+      });
+      expect(sent.status).toBe(404);
+      expect(sent.json).toEqual({ success: false, message: "Form not found" });
+    });
+
+    it("FU-A29-L2 the single-form read and the app's submit answer 'Form not found' for a file field inside a section", async () => {
+      const w = await formWorld("file-in-section");
+      const plain = await fh.addForm(w.scope, w.keys, "Plain form", "active");
+      const inSection = await addFileForm(w, "Form with a file in a section", { inSection: true });
+      const served = await get(w, `/api/mobile-app/form/${plain.slug}`);
+      expect(served.status).toBe(200);
+      for (const key of [inSection.slug, inSection.formId]) {
+        const answer = await get(w, `/api/mobile-app/form/${key}`);
+        expect(answer.status).toBe(404);
+        expect(answer.json).toEqual({ success: false, message: "Form not found" });
+      }
+      const sent = await submit(w, inSection.slug, {
         [`field_${w.keys.name}_first`]: "Sentinel",
         [`field_${w.keys.name}_last`]: "Alpha",
       });
