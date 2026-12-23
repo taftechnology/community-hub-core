@@ -188,6 +188,37 @@ describe("startServer", () => {
     expect(await hangSettled).toBe("rejected");
   });
 
+  it("hands the gate the admin address even when billing is not set", async () => {
+    const env = { ...envFor(18474), ADMIN_ORIGIN: "https://admin.au.example.test" };
+    expect(env.BILLING_SECRET_ARN).toBeUndefined();
+    const server = startServer({
+      env,
+      routes: [
+        {
+          method: "POST",
+          pattern: "/v1/staff",
+          surface: "tenant",
+          billing: "write",
+          handle: () => new Response(null, { status: 204 }),
+        },
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = async (origin: string) =>
+      (
+        await fetch("http://127.0.0.1:18474/v1/staff", {
+          method: "POST",
+          headers: { "x-community-hub-hostname": "au.api.example.test", origin },
+        })
+      ).status;
+
+    expect(await post("https://admin.au.example.test")).toBe(204);
+    expect(await post("https://evil.example.org")).toBe(403);
+    expect(await post("")).toBe(403);
+  });
+
   it("answers TRACE and still serves the next health check", async () => {
     const env = envFor(18454);
     const server = startServer({ env, routes: [health] });

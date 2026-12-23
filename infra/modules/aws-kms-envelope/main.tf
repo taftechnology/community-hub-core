@@ -402,6 +402,12 @@ resource "aws_iam_role_policy" "execution_secrets" {
         Resource = var.db_secret_arns
       },
       {
+        Sid      = "ReadPublicRouteSecrets"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = var.public_route_secret_arns
+      },
+      {
         Sid      = "DecryptDbSecrets"
         Effect   = "Allow"
         Action   = ["kms:Decrypt"]

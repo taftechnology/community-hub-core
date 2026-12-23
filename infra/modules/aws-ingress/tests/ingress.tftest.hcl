@@ -128,12 +128,12 @@ run "staging_unset" {
     condition = (
       length(aws_apigatewayv2_api.tenant.cors_configuration) == 1 &&
       aws_apigatewayv2_api.tenant.cors_configuration[0].allow_credentials == false &&
-      join(",", tolist(aws_apigatewayv2_api.tenant.cors_configuration[0].allow_origins)) == "https://admin.communityhub-staging.net" &&
+      join(",", tolist(aws_apigatewayv2_api.tenant.cors_configuration[0].allow_origins)) == "https://*" &&
       join(",", sort(tolist(aws_apigatewayv2_api.tenant.cors_configuration[0].allow_methods))) == "GET,OPTIONS,POST" &&
       join(",", sort(tolist(aws_apigatewayv2_api.tenant.cors_configuration[0].allow_headers))) == "authorization,content-type" &&
       length(aws_apigatewayv2_api.ops.cors_configuration) == 0
     )
-    error_message = "tenant CORS allows the admin origin, GET, POST, and OPTIONS, and the authorization and content-type headers, without credentials"
+    error_message = "tenant CORS allows any https origin, GET, POST, and OPTIONS, and the authorization and content-type headers, without credentials"
   }
 
   assert {
@@ -160,16 +160,17 @@ run "staging_unset" {
       aws_apigatewayv2_stage.ops.default_route_settings[0].throttling_burst_limit == 20 &&
       length(aws_apigatewayv2_stage.ops.route_settings) == 0 &&
       toset([for key, route in aws_apigatewayv2_route.tenant_write : route.route_key]) == toset(keys(output.tenant_write_throttle)) &&
-      length(output.tenant_write_throttle) == 8 &&
+      length(output.tenant_write_throttle) == 11 &&
+      alltrue([for key in ["POST /api/{proxy+}", "POST /v1/member/{proxy+}", "POST /v1/public/{proxy+}"] : contains(keys(output.tenant_write_throttle), key)]) &&
       alltrue([for key, throttle in output.tenant_write_throttle : throttle.rate == 10 && throttle.burst == 20]) &&
-      length([for setting in aws_apigatewayv2_stage.tenant.route_settings : setting.route_key]) == 8 &&
+      length([for setting in aws_apigatewayv2_stage.tenant.route_settings : setting.route_key]) == 11 &&
       toset([for setting in aws_apigatewayv2_stage.tenant.route_settings : setting.route_key]) == toset(keys(output.tenant_write_throttle)) &&
       alltrue([
         for setting in aws_apigatewayv2_stage.tenant.route_settings :
         setting.throttling_rate_limit == 10 && setting.throttling_burst_limit == 20
       ])
     )
-    error_message = "the stage write caps are the eight keys at 10 and 20, the output matches, and ops has no write route"
+    error_message = "the stage write caps are the eight staff keys and three public keys at 10 and 20, the output matches, and ops has no write route"
   }
 
   assert {
@@ -684,6 +685,8 @@ run "staging_image_set" {
         { name = "IDENTITY_SECRET_ARN", value = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity" },
         { name = "PLATFORM_SECRET_ARN", value = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform" },
         { name = "SUPPORT_REQUESTS_ENABLED", value = "false" },
+        { name = "FORM_MAIL_ENABLED", value = "false" },
+        { name = "FORM_UPLOADS_ENABLED", value = "false" },
         { name = "ADMIN_ORIGIN", value = "https://admin.communityhub-staging.net" },
       ] &&
       [for secret in jsondecode(aws_ecs_task_definition.this[0].container_definitions)[0].secrets : secret.name] == ["PGPASSWORD_APP", "PGPASSWORD_IDENTITY", "PGPASSWORD_PLATFORM"] &&
@@ -988,9 +991,9 @@ run "billing_variables_into_task" {
 
   assert {
     condition = (
-      output.service_environment["ADMIN_ORIGIN"] == one(aws_apigatewayv2_api.tenant.cors_configuration[0].allow_origins)
+      output.service_environment["ADMIN_ORIGIN"] == "https://admin.communityhub-staging.net"
     )
-    error_message = "ADMIN_ORIGIN must equal one(allow_origins)"
+    error_message = "ADMIN_ORIGIN is the admin address"
   }
 
   assert {
@@ -1414,6 +1417,200 @@ run "support_requests_default_off_in_task" {
   }
 }
 
+run "form_uploads_enabled_into_task" {
+  command = plan
+
+  variables {
+    aws_region             = "ap-southeast-2"
+    aws_account_id         = "123456789012"
+    name                   = "ch-staging"
+    environment            = "staging"
+    project                = "community-hub"
+    vpc_id                 = "vpc-example"
+    private_subnet_ids     = ["subnet-a", "subnet-b"]
+    task_security_group_id = "sg-task"
+    zone_name              = "communityhub-staging.net"
+    attach_public_dns      = true
+    create_public_zone     = false
+    public_zone_id         = "ZSTAGING"
+    service_image          = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    task_subnet_ids        = ["subnet-public"]
+    execution_role_arn     = "arn:aws:iam::123456789012:role/ch-staging-execution"
+    execution_role_name    = "ch-staging-execution"
+    task_role_arn          = "arn:aws:iam::123456789012:role/ch-staging-task"
+    log_group_name         = "/community-hub/ch-staging/service"
+    db_host                = "ch-staging-postgres.example.ap-southeast-2.rds.amazonaws.com"
+    db_port                = 5432
+    envelope_key_arn       = "arn:aws:kms:ap-southeast-2:123456789012:key/mock"
+    app_secret_arn         = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app"
+    identity_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity"
+    platform_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform"
+    capacity_provider      = "FARGATE_SPOT"
+    desired_count          = 0
+    mail_from_address      = "no-reply@mail.communityhub-staging.net"
+    ses_configuration_set  = "ch-staging-mail"
+    form_uploads_enabled   = true
+  }
+
+  override_resource {
+    target = aws_security_group.vpc_link
+    values = {
+      id = "sg-vpc-link"
+    }
+    override_during = plan
+  }
+
+  assert {
+    condition     = output.service_environment["FORM_UPLOADS_ENABLED"] == "true"
+    error_message = "form_uploads_enabled = true sets FORM_UPLOADS_ENABLED to true"
+  }
+}
+
+run "form_uploads_default_off_in_task" {
+  command = plan
+
+  variables {
+    aws_region             = "ap-southeast-2"
+    aws_account_id         = "123456789012"
+    name                   = "ch-staging"
+    environment            = "staging"
+    project                = "community-hub"
+    vpc_id                 = "vpc-example"
+    private_subnet_ids     = ["subnet-a", "subnet-b"]
+    task_security_group_id = "sg-task"
+    zone_name              = "communityhub-staging.net"
+    attach_public_dns      = true
+    create_public_zone     = false
+    public_zone_id         = "ZSTAGING"
+    service_image          = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    task_subnet_ids        = ["subnet-public"]
+    execution_role_arn     = "arn:aws:iam::123456789012:role/ch-staging-execution"
+    execution_role_name    = "ch-staging-execution"
+    task_role_arn          = "arn:aws:iam::123456789012:role/ch-staging-task"
+    log_group_name         = "/community-hub/ch-staging/service"
+    db_host                = "ch-staging-postgres.example.ap-southeast-2.rds.amazonaws.com"
+    db_port                = 5432
+    envelope_key_arn       = "arn:aws:kms:ap-southeast-2:123456789012:key/mock"
+    app_secret_arn         = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app"
+    identity_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity"
+    platform_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform"
+    capacity_provider      = "FARGATE_SPOT"
+    desired_count          = 0
+    mail_from_address      = "no-reply@mail.communityhub-staging.net"
+    ses_configuration_set  = "ch-staging-mail"
+  }
+
+  override_resource {
+    target = aws_security_group.vpc_link
+    values = {
+      id = "sg-vpc-link"
+    }
+    override_during = plan
+  }
+
+  assert {
+    condition     = output.service_environment["FORM_UPLOADS_ENABLED"] == "false"
+    error_message = "form_uploads_enabled defaults to false and the task carries FORM_UPLOADS_ENABLED = false"
+  }
+}
+
+run "form_mail_enabled_into_task" {
+  command = plan
+
+  variables {
+    aws_region             = "ap-southeast-2"
+    aws_account_id         = "123456789012"
+    name                   = "ch-staging"
+    environment            = "staging"
+    project                = "community-hub"
+    vpc_id                 = "vpc-example"
+    private_subnet_ids     = ["subnet-a", "subnet-b"]
+    task_security_group_id = "sg-task"
+    zone_name              = "communityhub-staging.net"
+    attach_public_dns      = true
+    create_public_zone     = false
+    public_zone_id         = "ZSTAGING"
+    service_image          = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    task_subnet_ids        = ["subnet-public"]
+    execution_role_arn     = "arn:aws:iam::123456789012:role/ch-staging-execution"
+    execution_role_name    = "ch-staging-execution"
+    task_role_arn          = "arn:aws:iam::123456789012:role/ch-staging-task"
+    log_group_name         = "/community-hub/ch-staging/service"
+    db_host                = "ch-staging-postgres.example.ap-southeast-2.rds.amazonaws.com"
+    db_port                = 5432
+    envelope_key_arn       = "arn:aws:kms:ap-southeast-2:123456789012:key/mock"
+    app_secret_arn         = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app"
+    identity_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity"
+    platform_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform"
+    capacity_provider      = "FARGATE_SPOT"
+    desired_count          = 0
+    mail_from_address      = "no-reply@mail.communityhub-staging.net"
+    ses_configuration_set  = "ch-staging-mail"
+    form_mail_enabled      = true
+  }
+
+  override_resource {
+    target = aws_security_group.vpc_link
+    values = {
+      id = "sg-vpc-link"
+    }
+    override_during = plan
+  }
+
+  assert {
+    condition     = output.service_environment["FORM_MAIL_ENABLED"] == "true"
+    error_message = "form_mail_enabled = true sets FORM_MAIL_ENABLED to true"
+  }
+}
+
+run "form_mail_default_off_in_task" {
+  command = plan
+
+  variables {
+    aws_region             = "ap-southeast-2"
+    aws_account_id         = "123456789012"
+    name                   = "ch-staging"
+    environment            = "staging"
+    project                = "community-hub"
+    vpc_id                 = "vpc-example"
+    private_subnet_ids     = ["subnet-a", "subnet-b"]
+    task_security_group_id = "sg-task"
+    zone_name              = "communityhub-staging.net"
+    attach_public_dns      = true
+    create_public_zone     = false
+    public_zone_id         = "ZSTAGING"
+    service_image          = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    task_subnet_ids        = ["subnet-public"]
+    execution_role_arn     = "arn:aws:iam::123456789012:role/ch-staging-execution"
+    execution_role_name    = "ch-staging-execution"
+    task_role_arn          = "arn:aws:iam::123456789012:role/ch-staging-task"
+    log_group_name         = "/community-hub/ch-staging/service"
+    db_host                = "ch-staging-postgres.example.ap-southeast-2.rds.amazonaws.com"
+    db_port                = 5432
+    envelope_key_arn       = "arn:aws:kms:ap-southeast-2:123456789012:key/mock"
+    app_secret_arn         = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app"
+    identity_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity"
+    platform_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform"
+    capacity_provider      = "FARGATE_SPOT"
+    desired_count          = 0
+    mail_from_address      = "no-reply@mail.communityhub-staging.net"
+    ses_configuration_set  = "ch-staging-mail"
+  }
+
+  override_resource {
+    target = aws_security_group.vpc_link
+    values = {
+      id = "sg-vpc-link"
+    }
+    override_during = plan
+  }
+
+  assert {
+    condition     = output.service_environment["FORM_MAIL_ENABLED"] == "false"
+    error_message = "form_mail_enabled defaults to false and the task carries FORM_MAIL_ENABLED = false"
+  }
+}
+
 run "proof_inbox_domain_unset_absent" {
   command = plan
 
@@ -1762,5 +1959,64 @@ run "app_passkey_bad_ios_fails" {
       id = "sg-vpc-link"
     }
     override_during = plan
+  }
+}
+
+run "public_route_settings_into_task" {
+  command = plan
+
+  variables {
+    aws_region             = "ap-southeast-2"
+    aws_account_id         = "123456789012"
+    name                   = "ch-staging"
+    environment            = "staging"
+    project                = "community-hub"
+    vpc_id                 = "vpc-example"
+    private_subnet_ids     = ["subnet-a", "subnet-b"]
+    task_security_group_id = "sg-task"
+    zone_name              = "communityhub-staging.net"
+    attach_public_dns      = true
+    create_public_zone     = false
+    public_zone_id         = "ZSTAGING"
+    service_image          = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    task_subnet_ids        = ["subnet-public"]
+    execution_role_arn     = "arn:aws:iam::123456789012:role/ch-staging-execution"
+    execution_role_name    = "ch-staging-execution"
+    task_role_arn          = "arn:aws:iam::123456789012:role/ch-staging-task"
+    log_group_name         = "/community-hub/ch-staging/service"
+    db_host                = "ch-staging-postgres.example.ap-southeast-2.rds.amazonaws.com"
+    db_port                = 5432
+    envelope_key_arn       = "arn:aws:kms:ap-southeast-2:123456789012:key/mock"
+    app_secret_arn         = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app"
+    identity_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity"
+    platform_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform"
+    capacity_provider      = "FARGATE_SPOT"
+    desired_count          = 0
+    mail_from_address      = "no-reply@mail.communityhub-staging.net"
+    ses_configuration_set  = "ch-staging-mail"
+    form_mail_enabled      = true
+    rate_limit_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-rate-limit-AbCdEf"
+    turnstile_secret_arn   = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-turnstile-AbCdEf"
+  }
+
+  override_resource {
+    target = aws_security_group.vpc_link
+    values = {
+      id = "sg-vpc-link"
+    }
+    override_during = plan
+  }
+
+  assert {
+    condition = (
+      output.service_environment["FORM_MAIL_ENABLED"] == "true" &&
+      { for secret in jsondecode(aws_ecs_task_definition.this[0].container_definitions)[0].secrets : secret.name => secret.valueFrom if !startswith(secret.name, "PG") } == {
+        PUBLIC_RATE_LIMIT_KEY = var.rate_limit_secret_arn
+        TURNSTILE_SECRET      = var.turnstile_secret_arn
+      } &&
+      !contains(keys(output.service_environment), "PUBLIC_RATE_LIMIT_KEY") &&
+      !contains(keys(output.service_environment), "TURNSTILE_SECRET")
+    )
+    error_message = "the rate-limit key and Turnstile secret reach the task as secrets, never as plain values"
   }
 }

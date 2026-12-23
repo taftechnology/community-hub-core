@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createLogger } from "@community-hub/observability";
 import { describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
@@ -26,6 +29,8 @@ import {
   PUBLIC_FORMS_SUBMIT,
   PUBLIC_FORMS_UPLOAD,
 } from "./gate.js";
+import { readServiceEnv } from "./env.js";
+import { productionRoutes } from "./index.js";
 
 const HOSTS = {
   api: "au.api.example.test",
@@ -2069,5 +2074,250 @@ describe("createGate and the app's giving return pages", () => {
     expect(matchRoute(routes, "GET", `${base}cs_test_abc`)?.pattern).toBe(PUBLIC_CHECKOUT_READ);
     expect(matchRoute(routes, "GET", `${base}cs_test_abc/extra`)).toBeUndefined();
     expect(matchRoute(routes, "GET", base)).toBeUndefined();
+  });
+});
+
+describe("the origin rule for writes", () => {
+  const ZONE = "example.test";
+  const ADMIN = "https://admin.au.example.test";
+  const COMMUNITY = `stmary.${ZONE}`;
+  const SERVED_HOSTS = [HOSTS.api, HOSTS.auth, HOSTS.webhooks, COMMUNITY, ZONE];
+  const EVIL = "https://evil.example.org";
+
+  function serviceRoutes(): readonly GateRoute[] {
+    const pem = readFileSync(
+      path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        "../certs/rds-ap-southeast-2-bundle.pem",
+      ),
+      "utf8",
+    );
+    const secret = (name: string) =>
+      `arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:${name}`;
+    const read = readServiceEnv(
+      {
+        PORT: "18454",
+        PGPORT: "5432",
+        AWS_REGION: "ap-southeast-2",
+        NODE_ENV: "test",
+        COMMUNITY_HUB_ENVIRONMENT: "staging",
+        API_HOSTNAME: HOSTS.api,
+        AUTH_HOSTNAME: HOSTS.auth,
+        WEBHOOKS_HOSTNAME: HOSTS.webhooks,
+        OPS_HOSTNAME: HOSTS.ops,
+        PGHOST: "db.internal",
+        PGDATABASE: "communityhub",
+        PGUSER_APP: "app",
+        PGUSER_IDENTITY: "identity",
+        PGUSER_PLATFORM: "platform",
+        PGPASSWORD_APP: "pw-app",
+        PGPASSWORD_IDENTITY: "pw-identity",
+        PGPASSWORD_PLATFORM: "pw-platform",
+        ENVELOPE_KEY_ARN: `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`,
+        APP_SECRET_ARN: secret("app"),
+        IDENTITY_SECRET_ARN: secret("identity"),
+        PLATFORM_SECRET_ARN: secret("platform"),
+      },
+      pem,
+    );
+    if (!read.ok) {
+      throw new Error("test env rejected");
+    }
+    return productionRoutes(read.env, pem);
+  }
+
+  function setup(routeList: readonly GateRoute[], adminOrigin: string | null = ADMIN) {
+    const handled = vi.fn();
+    const lines: Line[] = [];
+    const gate = createGate({
+      hostnames: HOSTS,
+      routes: routeList.map((route) => ({
+        ...route,
+        handle: () => {
+          handled(route.pattern);
+          return new Response(null, { status: 204 });
+        },
+      })),
+      communityHostZone: ZONE,
+      ...(adminOrigin === null ? {} : { adminOrigin }),
+      info: (_message, fields) => {
+        lines.push(fields as unknown as Line);
+      },
+    });
+    async function send(host: string, method: string, pathname: string, origin?: string) {
+      handled.mockClear();
+      const headers = new Headers({ "x-community-hub-hostname": host });
+      if (origin !== undefined) {
+        headers.set("origin", origin);
+      }
+      const response = await gate({
+        request: new Request(`https://api.test${pathname}`, { method, headers }),
+        remoteAddress: "10.0.0.8",
+      });
+      return { response, reached: handled.mock.calls.length === 1 };
+    }
+    return { send, lines, handled };
+  }
+
+  const concrete = (pattern: string) => pattern.replace(/\{[a-z_]+\}/g, "abc");
+  const ownOrigin = (host: string) =>
+    host === COMMUNITY || host === ZONE ? `https://${host}` : ADMIN;
+
+  it("lets another site's origin reach no write route on any host it is served from, except /v1/public/", async () => {
+    const all = serviceRoutes();
+    const writes = all.filter(
+      (route) => !["GET", "HEAD", "OPTIONS"].includes(route.method) && route.surface !== "ops",
+    );
+    const { send } = setup(all);
+    const served = new Set<GateRoute>();
+    let refused = 0;
+    for (const route of writes) {
+      for (const host of SERVED_HOSTS) {
+        const pathname = concrete(route.pattern);
+        const label = `${route.method} ${route.pattern} on ${host}`;
+        if (!(await send(host, route.method, pathname)).reached) {
+          continue;
+        }
+        served.add(route);
+        expect((await send(host, route.method, pathname, ownOrigin(host))).reached, label).toBe(
+          true,
+        );
+        const other = await send(host, route.method, pathname, EVIL);
+        if (route.pattern.startsWith("/v1/public/")) {
+          expect(other.reached, label).toBe(true);
+          continue;
+        }
+        expect(other.reached, label).toBe(false);
+        expect(other.response.status, label).toBe(403);
+        expect(await other.response.text(), label).toBe("");
+        refused += 1;
+      }
+    }
+    expect(served.size).toBe(writes.length);
+    expect(refused).toBeGreaterThan(200);
+  });
+
+  it.each([
+    [COMMUNITY, "/api/mobile/auth/send-otp"],
+    [HOSTS.auth, "/v1/auth/email-otp/start"],
+  ])("refuses another site on the sign-in code route (%s %s)", async (host, pathname) => {
+    const { send } = setup(serviceRoutes());
+    expect((await send(host, "POST", pathname, EVIL)).response.status).toBe(403);
+    expect((await send(host, "POST", pathname)).reached).toBe(true);
+  });
+
+  const staff: GateRoute = {
+    method: "POST",
+    pattern: "/v1/staff",
+    surface: "tenant",
+    billing: "write",
+    handle: () => new Response(null, { status: 204 }),
+  };
+  const compat: GateRoute = {
+    method: "POST",
+    pattern: "/api/post",
+    surface: "tenant",
+    billing: "exempt",
+    compat: true,
+    handle: () => new Response(null, { status: 204 }),
+  };
+
+  it.each([
+    "",
+    "null",
+    EVIL,
+    `${ADMIN}:8443`,
+    `${ADMIN}:443`,
+    `${ADMIN}.`,
+    `${ADMIN}/`,
+    `${ADMIN}.evil.example.org`,
+    "https://evil.admin.au.example.test",
+    "http://admin.au.example.test",
+    "https://ADMIN.au.example.test",
+    `${ADMIN}, ${EVIL}`,
+    `https://${HOSTS.api}`,
+    `https://${COMMUNITY}`,
+  ])("refuses the origin %j on a staff route", async (origin) => {
+    const { send } = setup([staff]);
+    const answer = await send(HOSTS.api, "POST", "/v1/staff", origin);
+    expect(answer.reached).toBe(false);
+    expect(answer.response.status).toBe(403);
+  });
+
+  it.each([
+    "",
+    "null",
+    EVIL,
+    ADMIN,
+    `https://other.${ZONE}`,
+    `https://${ZONE}`,
+    `https://${COMMUNITY}.`,
+    `https://${COMMUNITY}.evil.example.org`,
+    `https://a.${COMMUNITY}`,
+    `http://${COMMUNITY}`,
+    `https://${COMMUNITY}:8443`,
+    `ftp://${COMMUNITY}`,
+    `https://${COMMUNITY}/`,
+  ])("refuses the origin %j on a parish's app address", async (origin) => {
+    const { send } = setup([compat]);
+    const answer = await send(COMMUNITY, "POST", "/api/post", origin);
+    expect(answer.reached).toBe(false);
+    expect(answer.response.status).toBe(403);
+  });
+
+  it("matches the parish's own hostname in any case of the presented host", async () => {
+    const { send } = setup([compat]);
+    const upper = COMMUNITY.toUpperCase();
+    expect((await send(upper, "POST", "/api/post", `https://${COMMUNITY}`)).reached).toBe(true);
+  });
+
+  it("refuses every origin on the staff hosts when the admin address is unset", async () => {
+    const { send } = setup([staff], null);
+    for (const host of [HOSTS.api, HOSTS.auth, HOSTS.webhooks]) {
+      expect((await send(host, "POST", "/v1/staff", ADMIN)).response.status).toBe(403);
+      expect((await send(host, "POST", "/v1/staff")).reached).toBe(true);
+    }
+  });
+
+  it("decides the public exception from the matched route, and refuses an unmatched path", async () => {
+    const { send } = setup([staff]);
+    for (const pathname of ["/v1/public/nothing", "/v1/public/../staff", "/nothing"]) {
+      const answer = await send(HOSTS.api, "POST", pathname, EVIL);
+      expect(answer.reached, pathname).toBe(false);
+      expect(answer.response.status, pathname).toBe(403);
+    }
+    expect((await send(HOSTS.api, "POST", "/nothing")).response.status).toBe(404);
+  });
+
+  it("applies to every method but GET, HEAD and OPTIONS", async () => {
+    const { send } = setup(
+      ["GET", "PUT", "PATCH", "DELETE"].map((method) => ({ ...staff, method })),
+    );
+    for (const method of ["PUT", "PATCH", "DELETE"]) {
+      expect((await send(HOSTS.api, method, "/v1/staff", EVIL)).response.status, method).toBe(403);
+    }
+    expect((await send(HOSTS.api, "GET", "/v1/staff", EVIL)).reached).toBe(true);
+  });
+
+  it("logs a fixed reason and never the origin", async () => {
+    const { send, lines } = setup([staff, compat]);
+    await send(HOSTS.api, "POST", "/v1/staff", EVIL);
+    await send(COMMUNITY, "POST", "/api/post", EVIL);
+    expect(lines).toEqual([
+      {
+        method: "POST",
+        path: "/v1/staff",
+        status: 403,
+        reason: "origin_not_allowed",
+        hostname: "api",
+      },
+      {
+        method: "POST",
+        path: "/api/post",
+        status: 403,
+        reason: "origin_not_allowed",
+        hostname: "community",
+      },
+    ]);
   });
 });

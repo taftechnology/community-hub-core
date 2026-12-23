@@ -171,6 +171,10 @@ module "envelope" {
   db_secrets_key_arn = module.db_secrets.key_arn
   billing_secret_arn = module.db_secrets.billing_secret_arn
   giving_secret_arn  = module.db_secrets.giving_secret_arn
+  public_route_secret_arns = [
+    module.db_secrets.rate_limit_secret_arn,
+    module.db_secrets.turnstile_secret_arn,
+  ]
 }
 
 resource "aws_sns_topic" "alarms" {
@@ -239,7 +243,8 @@ module "ingress" {
   public_zone_id           = var.create_public_zone ? null : var.staging_zone_id
   desired_count            = var.desired_count
   service_image            = var.service_image
-  turnstile_secret_arn     = var.turnstile_secret_arn
+  turnstile_secret_arn     = var.enable_turnstile ? module.db_secrets.turnstile_secret_arn : null
+  rate_limit_secret_arn    = module.db_secrets.rate_limit_secret_arn
   turnstile_site_key       = var.turnstile_site_key
   app_passkey              = var.app_passkey
   capacity_provider        = var.environment == "prod" ? "FARGATE" : "FARGATE_SPOT"
@@ -259,6 +264,8 @@ module "ingress" {
   mail_from_address        = local.ses_enabled ? local.mail_from : null
   proof_inbox_domain       = var.environment == "staging" ? local.proof_inbox_domain : null
   support_requests_enabled = var.support_requests_enabled
+  form_mail_enabled        = var.form_mail_enabled
+  form_uploads_enabled     = var.form_uploads_enabled
   ses_configuration_set    = local.ses_enabled ? aws_sesv2_configuration_set.mail[0].configuration_set_name : null
   files = {
     bucket          = module.files.bucket_name

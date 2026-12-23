@@ -68,10 +68,10 @@ variable "desired_count" {
   default     = 0
 }
 
-variable "turnstile_secret_arn" {
-  type        = string
-  description = "Optional Turnstile secret. Null until that secret exists."
-  default     = null
+variable "enable_turnstile" {
+  type        = bool
+  default     = false
+  description = "Passes the Turnstile secret to the service task (TURNSTILE_SECRET). Put the secret's value in first: an empty secret stops the task from starting."
 }
 
 variable "turnstile_site_key" {
@@ -124,4 +124,16 @@ variable "support_requests_enabled" {
   type        = bool
   default     = false
   description = "Turns Help & Support on for the service task (SUPPORT_REQUESTS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
+}
+
+variable "form_mail_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns the emails a form sends on for the service task (FORM_MAIL_ENABLED). Set in staging.tfvars only; production stays off until the proof."
+}
+
+variable "form_uploads_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns file uploads on forms on for the service task (FORM_UPLOADS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
 }

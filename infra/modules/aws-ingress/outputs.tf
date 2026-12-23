@@ -37,7 +37,7 @@ output "repository_arn" {
 output "tenant_write_throttle" {
   description = "Write-route caps, built from the same locals the tenant stage uses."
   value = {
-    for key in local.tenant_write_route_keys : key => {
+    for key in concat(local.tenant_write_route_keys, local.tenant_public_route_keys) : key => {
       rate  = local.tenant_write_rate
       burst = local.tenant_write_burst
     }

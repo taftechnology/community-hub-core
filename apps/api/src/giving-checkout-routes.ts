@@ -9,6 +9,7 @@ import type { CheckoutRefusalCode } from "@community-hub/giving";
 import { getRequestContext } from "@community-hub/kernel";
 
 import type { GateRoute } from "./gate.js";
+import { readOrigin } from "./public-submit-kit.js";
 import {
   resolveGivingCommunity,
   startGivingCheckout,
@@ -119,9 +120,14 @@ export function givingCheckoutRoutes(deps: GivingCheckoutDeps): GateRoute[] {
       return done(bare(400));
     }
     const body = parsed.data;
+    const origin = readOrigin(request);
+    if (origin.kind === "malformed") {
+      return done(bare(404));
+    }
     const result = await startGivingCheckout(deps, {
       turnstileToken: body.turnstile_token,
       communityId: body.community,
+      origin: origin.kind === "present" ? origin.origin : undefined,
       campaign: body.campaign,
       amountCents: body.amount_cents,
       frequency: body.frequency,

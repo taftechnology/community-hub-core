@@ -107,6 +107,10 @@ describe.skipIf(!hasOpenssl())("proxy forwarding (needs openssl)", () => {
     upstream = createServer((req, res) => {
       seen.push({ headers: req.headers, url: req.url, method: req.method });
       res.setHeader("content-type", "text/plain");
+      if (req.url === "/own-cors") {
+        res.setHeader("access-control-allow-origin", "*");
+        res.setHeader("access-control-allow-credentials", "true");
+      }
       res.end("ok");
     });
     await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
@@ -117,6 +121,7 @@ describe.skipIf(!hasOpenssl())("proxy forwarding (needs openssl)", () => {
       routes: [
         { name: "api.localhost", upstream: upstreamUrl, apiHostname: true },
         { name: "auth.localhost", upstream: upstreamUrl, apiHostname: true },
+        { name: "ops.localhost", upstream: upstreamUrl, apiHostname: true },
         { name: "admin.localhost", upstream: upstreamUrl, apiHostname: false },
       ],
     });
@@ -167,17 +172,55 @@ describe.skipIf(!hasOpenssl())("proxy forwarding (needs openssl)", () => {
     expect(res.headers["access-control-allow-credentials"]).toBeUndefined();
   });
 
-  it("adds no CORS headers for another origin", async () => {
-    const res = await call("api.localhost", {
+  const preflight = (name: string, origin: string) =>
+    call(name, {
       method: "OPTIONS",
-      headers: { origin: "https://evil.localhost", "access-control-request-method": "POST" },
+      headers: { origin, "access-control-request-method": "POST" },
     });
-    expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+
+  it("answers a preflight from a parish website, as any https origin", async () => {
+    const res = await preflight("api.localhost", "https://www.parish.example");
+    expect(res.status).toBe(204);
+    expect(res.headers["access-control-allow-origin"]).toBe("https://www.parish.example");
+    expect(res.headers["access-control-allow-credentials"]).toBeUndefined();
   });
 
-  it("adds the allow-origin header to a real response for the admin origin", async () => {
-    const res = await call("api.localhost", { headers: { origin: "https://admin.localhost" } });
-    expect(res.headers["access-control-allow-origin"]).toBe("https://admin.localhost");
+  it.each(["http://www.parish.example", "http://admin.localhost", "null"])(
+    "adds no CORS headers for the origin %s",
+    async (origin) => {
+      const before = await preflight("api.localhost", origin);
+      expect(before.headers["access-control-allow-origin"]).toBeUndefined();
+      const real = await call("api.localhost", { headers: { origin } });
+      expect(real.headers["access-control-allow-origin"]).toBeUndefined();
+    },
+  );
+
+  it.each(["https://admin.localhost", "https://www.parish.example"])(
+    "adds the allow-origin header to a real response for %s",
+    async (origin) => {
+      const res = await call("api.localhost", { headers: { origin } });
+      expect(res.headers["access-control-allow-origin"]).toBe(origin);
+    },
+  );
+
+  it("drops the service's own CORS headers, as API Gateway does", async () => {
+    const allowed = await call("api.localhost", {
+      path: "/own-cors",
+      headers: { origin: "https://www.parish.example" },
+    });
+    expect(allowed.headers["access-control-allow-origin"]).toBe("https://www.parish.example");
+    expect(allowed.headers["access-control-allow-credentials"]).toBeUndefined();
+    const none = await call("api.localhost", { path: "/own-cors" });
+    expect(none.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(none.headers["access-control-allow-credentials"]).toBeUndefined();
+  });
+
+  it("gives the ops name no CORS headers, as the ops API has none", async () => {
+    const origin = "https://admin.localhost";
+    const before = await preflight("ops.localhost", origin);
+    expect(before.headers["access-control-allow-origin"]).toBeUndefined();
+    const real = await call("ops.localhost", { headers: { origin } });
+    expect(real.headers["access-control-allow-origin"]).toBeUndefined();
   });
 
   it("answers an unknown host with 421 and forwards nothing", async () => {

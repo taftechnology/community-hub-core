@@ -127,6 +127,7 @@ export function startServer(options: {
       ops: options.env.OPS_HOSTNAME,
     },
     routes: options.routes,
+    adminOrigin: options.env.ADMIN_ORIGIN,
     ...(options.env.COMMUNITY_HOST_ZONE === undefined
       ? {}
       : { communityHostZone: options.env.COMMUNITY_HOST_ZONE }),

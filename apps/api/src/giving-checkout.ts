@@ -1,3 +1,5 @@
+import { withAppTransaction } from "@community-hub/db";
+import { isAllowedOriginIn } from "@community-hub/forms";
 import {
   CheckoutRefusal,
   type CheckoutRefusalCode,
@@ -40,6 +42,8 @@ export type StartGivingCheckoutInput = Pick<
 > & {
   readonly turnstileToken: string;
   readonly communityId: string;
+  /** The website page's `Origin`, which must be one of the parish's websites. The app sends none. */
+  readonly origin?: string | undefined;
   /** The caller's address. It goes into the limiter's keyed hash and nowhere else. */
   readonly address: string;
   /**
@@ -102,6 +106,16 @@ export async function startGivingCheckout(
       return { kind: "community_not_found" };
     }
     const { scope, account } = found;
+    const { origin } = input;
+    if (origin !== undefined) {
+      const listed = await deps.checkout("app", (sql) =>
+        withAppTransaction(sql as never, scope, (tx) => isAllowedOriginIn(tx, origin)),
+      );
+      // The unknown community's answer, before anything is counted or written.
+      if (!listed) {
+        return { kind: "community_not_found" };
+      }
+    }
     // 2. Rate limit, per address and community, counted in the database.
     const key = await deps.rateLimitKey();
     const within = await deps.checkout("app", (sql) =>

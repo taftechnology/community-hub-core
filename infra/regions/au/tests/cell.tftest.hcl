@@ -159,6 +159,22 @@ run "staging_happy" {
   }
 
   override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.rate_limit
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:rate-limit"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.turnstile
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
+    }
+    override_during = plan
+  }
+
+  override_resource {
     target = aws_s3_bucket.proof_inbox[0]
     values = {
       id  = "ch-staging-proof-inbox-2026"
@@ -254,11 +270,49 @@ run "staging_happy" {
 
   assert {
     condition = (
+      var.enable_turnstile == false &&
+      length(regexall("(?m)^\\s*enable_turnstile\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      length(regexall("(?m)^\\s*turnstile_site_key\\s*=\\s*\"1x[0-9A-Z]+\"\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      length(regexall("(?m)^\\s*enable_turnstile\\s*=\\s*false\\s*$", file("${path.module}/env/prod.tfvars"))) == 1 &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "turnstile_site_key")
+    )
+    error_message = "Turnstile is off by default and in prod.tfvars, which names no site key; staging.tfvars turns it on with a test site key"
+  }
+
+  assert {
+    condition = (
+      length(regexall("(?m)^\\s*rate_limit_secret_arn\\s*=\\s*module\\.db_secrets\\.rate_limit_secret_arn\\s*$", file("${path.module}/main.tf"))) == 1 &&
+      length(regexall("(?m)^\\s*turnstile_secret_arn\\s*=\\s*var\\.enable_turnstile \\? module\\.db_secrets\\.turnstile_secret_arn : null\\s*$", file("${path.module}/main.tf"))) == 1 &&
+      length(regexall("public_route_secret_arns\\s*=\\s*\\[\\s*module\\.db_secrets\\.rate_limit_secret_arn,\\s*module\\.db_secrets\\.turnstile_secret_arn,\\s*\\]", file("${path.module}/main.tf"))) == 1
+    )
+    error_message = "the execution role reads both secrets, the task always takes the rate-limit key, and Turnstile's only when switched on"
+  }
+
+  assert {
+    condition = (
       var.support_requests_enabled == false &&
       length(regexall("(?m)^\\s*support_requests_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
       !strcontains(file("${path.module}/env/prod.tfvars"), "support_requests_enabled")
     )
     error_message = "support_requests_enabled defaults to false, staging.tfvars turns it on, and prod.tfvars does not mention it"
+  }
+
+  assert {
+    condition = (
+      var.form_mail_enabled == false &&
+      length(regexall("(?m)^\\s*form_mail_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "form_mail_enabled")
+    )
+    error_message = "form_mail_enabled defaults to false, staging.tfvars turns it on, and prod.tfvars does not mention it"
+  }
+
+  assert {
+    condition = (
+      var.form_uploads_enabled == false &&
+      length(regexall("(?m)^\\s*form_uploads_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "form_uploads_enabled")
+    )
+    error_message = "form_uploads_enabled defaults to false, staging.tfvars turns it on, and prod.tfvars does not mention it"
   }
 
   assert {
@@ -531,6 +585,22 @@ run "prod_tfvars" {
     override_during = plan
   }
 
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.rate_limit
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:rate-limit"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.turnstile
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
+    }
+    override_during = plan
+  }
+
   assert {
     condition     = length(regexall("(?m)^\\s*environment\\s*=\\s*\"prod\"", file("${path.module}/env/prod.tfvars"))) > 0
     error_message = "env/prod.tfvars must set environment = \"prod\""
@@ -694,6 +764,8 @@ run "staging_image_set" {
     service_image              = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     github_repository_id       = "100000000001"
     support_requests_enabled   = true
+    form_uploads_enabled       = true
+    form_mail_enabled          = true
     github_repository_owner_id = "100000000002"
   }
 
@@ -749,6 +821,22 @@ run "staging_image_set" {
     target = module.db_secrets.aws_secretsmanager_secret.giving
     values = {
       arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.rate_limit
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:rate-limit"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.turnstile
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
     }
     override_during = plan
   }
@@ -934,6 +1022,16 @@ run "staging_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["FORM_MAIL_ENABLED"] == "true"
+    error_message = "the staging region passes form_mail_enabled through to FORM_MAIL_ENABLED"
+  }
+
+  assert {
+    condition     = module.ingress.service_environment["FORM_UPLOADS_ENABLED"] == "true"
+    error_message = "the staging region passes form_uploads_enabled through to FORM_UPLOADS_ENABLED"
+  }
+
+  assert {
     condition = (
       module.ingress.service_environment["BILLING_SECRET_ARN"] == module.db_secrets.billing_secret_arn &&
       module.ingress.service_environment["ADMIN_ORIGIN"] == "https://admin.communityhub-staging.net"
@@ -1043,6 +1141,22 @@ run "prod_image_set" {
   }
 
   override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.rate_limit
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:rate-limit"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.turnstile
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
+    }
+    override_during = plan
+  }
+
+  override_resource {
     target = module.db_secrets.aws_kms_key.secrets
     values = {
       arn = "arn:aws:kms:ap-southeast-2:123456789012:key/role-secrets"
@@ -1098,6 +1212,21 @@ run "prod_image_set" {
   }
 
   assert {
+    condition     = var.enable_turnstile == false
+    error_message = "production leaves Turnstile off by default"
+  }
+
+  assert {
+    condition     = module.ingress.service_environment["FORM_MAIL_ENABLED"] == "false"
+    error_message = "a prod task carries FORM_MAIL_ENABLED = false"
+  }
+
+  assert {
+    condition     = module.ingress.service_environment["FORM_UPLOADS_ENABLED"] == "false"
+    error_message = "a prod task carries FORM_UPLOADS_ENABLED = false"
+  }
+
+  assert {
     condition     = !contains(keys(module.ingress.service_environment), "PROOF_INBOX_DOMAIN")
     error_message = "the prod service environment never carries PROOF_INBOX_DOMAIN"
   }
@@ -1114,12 +1243,12 @@ run "prod_image_set" {
 
   assert {
     condition = (
-      length(module.ingress.service_environment) == 27 &&
+      length(module.ingress.service_environment) == 29 &&
       contains(keys(module.ingress.service_environment), "COMMUNITY_HOST_ZONE") &&
       !contains(keys(module.ingress.service_environment), "MAIL_FROM_ADDRESS") &&
       !contains(keys(module.ingress.service_environment), "SES_CONFIGURATION_SET")
     )
-    error_message = "prod service environment has 27 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
+    error_message = "prod service environment has 29 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
   }
 
   assert {

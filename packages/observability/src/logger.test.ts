@@ -95,6 +95,14 @@ describe("createLogger", () => {
     expect(logger.getDroppedFieldCount()).toBe(0);
   });
 
+  it("keeps the origin refusal's gate reason", () => {
+    const lines: string[] = [];
+    const logger = createLogger({ write: (line) => lines.push(line) });
+    logger.info("request", { reason: "origin_not_allowed", hostname: "api" });
+    expect((JSON.parse(lines[0] ?? "{}") as { reason: string }).reason).toBe("origin_not_allowed");
+    expect(logger.getDroppedFieldCount()).toBe(0);
+  });
+
   it("keeps send_email operation and drops unknown operations", () => {
     const lines: string[] = [];
     const logger = createLogger({ write: (line) => lines.push(line) });

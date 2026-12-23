@@ -149,7 +149,8 @@ export type GateLogFields = {
     | "api_only_route_on_other_hostname"
     | "compat_route_on_other_hostname"
     | "other_route_on_community_hostname"
-    | "directory_route_on_other_hostname";
+    | "directory_route_on_other_hostname"
+    | "origin_not_allowed";
   hostname?: string;
   errorClass?: string;
   errorCode?: string;
@@ -399,6 +400,30 @@ function knownHostnames(hostnames: Hostnames): {
   };
 }
 
+const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
+// These routes check the parish's website list themselves.
+const PUBLIC_ROUTE_PREFIX = "/v1/public/";
+
+/**
+ * The gateway lets any website call us from a browser, so a write refuses another site's page here.
+ * No `Origin` passes (the app, Stripe, GivingJar). The ops host has its own check.
+ */
+function originRefused(
+  request: Request,
+  host: { header: string; hostClass: HostClass },
+  route: GateRoute | undefined,
+  adminOrigin: string | undefined,
+): boolean {
+  const origin = request.headers.get("origin");
+  if (origin === null || SAFE_METHODS.has(request.method) || host.hostClass === "ops") {
+    return false;
+  }
+  if (host.hostClass === "community" || host.hostClass === "directory") {
+    return origin !== `https://${host.header}`;
+  }
+  return !route?.pattern.startsWith(PUBLIC_ROUTE_PREFIX) && origin !== adminOrigin;
+}
+
 export function presentedHostname(request: Request): string | undefined {
   const raw = request.headers.get("x-community-hub-hostname");
   if (raw === null || raw === "") {
@@ -430,12 +455,18 @@ function notFound(): Response {
   return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
 }
 
+function forbidden(): Response {
+  return new Response(null, { status: 403, headers: { "cache-control": "no-store" } });
+}
+
 export function createGate(options: {
   hostnames: Hostnames;
   routes: readonly GateRoute[];
   // The zone community hosts and the directory host sit under (`COMMUNITY_HOST_ZONE`). Unset, the
   // gate has neither class.
   communityHostZone?: string;
+  // The one origin that may write on the API, auth and webhooks hostnames. Unset, none may.
+  adminOrigin?: string | undefined;
   info: (message: string, fields: GateLogFields) => void;
 }): (input: { request: Request; remoteAddress: string }) => Promise<Response> {
   assertRoutes(options.routes);
@@ -529,6 +560,19 @@ export function createGate(options: {
       hostname = header;
     }
 
+    let status = 404;
+    const served = header === undefined ? undefined : hostClass(header);
+    if (
+      reason === undefined &&
+      header !== undefined &&
+      served !== undefined &&
+      originRefused(request, { header, hostClass: served }, matched, options.adminOrigin)
+    ) {
+      reason = "origin_not_allowed";
+      status = 403;
+      hostname = served;
+    }
+
     let response: Response;
 
     if (reason !== undefined) {
@@ -536,7 +580,7 @@ export function createGate(options: {
       const fields: GateLogFields = {
         method: request.method,
         path,
-        status: 404,
+        status,
         reason,
       };
       if (hostname !== undefined) {
@@ -547,7 +591,7 @@ export function createGate(options: {
         fields.gatewayRequestId = gatewayId;
       }
       options.info("request", fields);
-      response = notFound();
+      response = status === 404 ? notFound() : forbidden();
     } else if (request.method === "OPTIONS" && (header === known.api || header === known.auth)) {
       await releaseUnreadBody(request);
       options.info("request", {
