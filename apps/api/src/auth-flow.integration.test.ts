@@ -572,10 +572,22 @@ describe("auth flow", () => {
         },
         body: JSON.stringify({}),
       });
-      expect(crossSite.status).toBe(401);
+      expect(crossSite.status).toBe(403);
       const crossSiteBody = await crossSite.text();
       expect(crossSiteBody).toBe("");
       expect(crossSite.headers.get("access-control-allow-origin")).toBeNull();
+
+      const fromAdmin = await fetch("http://127.0.0.1:18472/v1/auth/passkey/register/options", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-community-hub-hostname": AUTH_HOSTNAME,
+          origin: ADMIN_ORIGIN,
+          authorization: `Bearer ${session.accessToken}`,
+        },
+        body: JSON.stringify({}),
+      });
+      expect(fromAdmin.status).toBe(200);
 
       const live = await post(
         18472,

@@ -6,7 +6,8 @@ export type LogReason =
   | "api_only_route_on_other_hostname"
   | "compat_route_on_other_hostname"
   | "other_route_on_community_hostname"
-  | "directory_route_on_other_hostname";
+  | "directory_route_on_other_hostname"
+  | "origin_not_allowed";
 
 export type LogOperation =
   | "generate_data_key"
@@ -94,6 +95,7 @@ const REASONS = new Set<LogReason>([
   "compat_route_on_other_hostname",
   "other_route_on_community_hostname",
   "directory_route_on_other_hostname",
+  "origin_not_allowed",
 ]);
 const OPERATIONS = new Set<LogOperation>([
   "generate_data_key",
