@@ -103,8 +103,20 @@ export function publicFormsPreflight(origin: string | null): Response {
   return new Response(null, { status: 204, headers });
 }
 
-// The one route with a path parameter: the public thank-you read, by Stripe's session id.
+// The routes with a path parameter outside the compat router, each with one as its last segment: the
+// public thank-you read, by Stripe's session id, and the two pages Stripe sends an app donor back to
+// (spec 2026-12-22-app-giving), by community id.
 export const PUBLIC_CHECKOUT_READ = "/v1/public/giving/checkouts/{session_id}";
+export const PUBLIC_GIVING_APP_DONE = "/v1/public/giving/app-done/{community}";
+export const PUBLIC_GIVING_APP_CANCELLED = "/v1/public/giving/app-cancelled/{community}";
+
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// What the last segment of each may be. This list is fixed: no other route gets a path value here.
+const PARAM_PATTERNS: ReadonlyMap<string, RegExp> = new Map([
+  [PUBLIC_CHECKOUT_READ, /^[^/]+$/],
+  [PUBLIC_GIVING_APP_DONE, UUID_SEGMENT],
+  [PUBLIC_GIVING_APP_CANCELLED, UUID_SEGMENT],
+]);
 
 export class RoutesRejected extends Error {
   readonly code = "routes" as const;
@@ -236,7 +248,7 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
       }
     } else if (
       route.pattern.includes("{") &&
-      !(route.method === "GET" && route.pattern === PUBLIC_CHECKOUT_READ)
+      !(route.method === "GET" && PARAM_PATTERNS.has(route.pattern))
     ) {
       throw new RoutesRejected();
     }
@@ -319,17 +331,15 @@ function wrapOpsResponse(response: Response): Response {
   });
 }
 
-/** Whether a route's pattern matches a path. Parameters are single segments, on compat routes only. */
+/** Whether a route's pattern matches a path. Parameters are single segments, on compat routes and `PARAM_PATTERNS`. */
 function patternMatches(route: GateRoute, pathname: string): boolean {
   if (route.pattern === pathname) {
     return true;
   }
-  if (route.pattern === PUBLIC_CHECKOUT_READ) {
-    return (
-      pathname.startsWith(PUBLIC_CHECKOUT_READ.slice(0, PUBLIC_CHECKOUT_READ.indexOf("{"))) &&
-      !pathname.slice(PUBLIC_CHECKOUT_READ.indexOf("{")).includes("/") &&
-      pathname.length > PUBLIC_CHECKOUT_READ.indexOf("{")
-    );
+  const lastSegment = PARAM_PATTERNS.get(route.pattern);
+  if (lastSegment !== undefined) {
+    const prefix = route.pattern.slice(0, route.pattern.indexOf("{"));
+    return pathname.startsWith(prefix) && lastSegment.test(pathname.slice(prefix.length));
   }
   if (route.compat !== true || !route.pattern.includes("{")) {
     return false;

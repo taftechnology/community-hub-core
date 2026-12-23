@@ -90,6 +90,7 @@ import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-setting
 import type { GivingRouteDeps } from "./giving-route-kit.js";
 import { lazyGivingProvider, lazyGivingSecret } from "./giving-provider.js";
 import { givingCheckoutRoutes, type GivingCheckoutDeps } from "./giving-checkout-routes.js";
+import { givingReturnRoutes } from "./giving-return-routes.js";
 import { createTurnstileVerifier, type TurnstileVerifier } from "./turnstile.js";
 import { createDeferredTracker, type DeferredTracker } from "./deferred.js";
 import type { PublicConfig } from "./public-submit-kit.js";
@@ -1566,6 +1567,7 @@ export function buildRoutes(
     ...givingDonationRoutes(bound.giving),
     ...givingSettingsRoutes(bound.giving),
     ...givingCheckoutRoutes(bound.givingCheckout),
+    ...givingReturnRoutes(bound.givingCheckout),
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
     ...formsUploadRoutes(bound.formsUpload),
