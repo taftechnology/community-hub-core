@@ -108,6 +108,11 @@ describe("reads of identity.passkey_credentials", () => {
     expect(unfiltered(fixture, "fixture.ts")).toEqual([]);
   });
 
+  it("FU-A30-N2 an upper-case delete that names neither side is flagged", () => {
+    const fixture = "sql`DELETE FROM IDENTITY.PASSKEY_CREDENTIALS`;";
+    expect(unfiltered(fixture, "fixture.ts")).toHaveLength(1);
+  });
+
   it("allows an entry only in its own file", () => {
     const fixture = "sql`delete from identity.passkey_credentials where user_id = ${u}`;";
     expect(unfiltered(fixture, "modules/core/identity/infrastructure/close-account.ts")).toEqual(

@@ -27,7 +27,7 @@ parish website, signed out, sends a file that staff later open. The visitor may 
    docx or xlsx holding a macro part, read from the zip central directory by entry name, with case,
    percent-encoding and control characters normalised or refused) are refused. Legacy doc and xls
    files are checked by header only and can hold macros; a macro part under a renamed part name is
-   not seen. No scanning service. The move into `files/` is pinned to the checked ETag. No URL is
+   not seen. A docx or xlsx whose zip uses zip64 end records is refused too. No scanning service. The move into `files/` is pinned to the checked ETag. No URL is
    ever issued for an upload that is not attached to a saved submission.
 3. Only PDF and raster images (png, jpeg, gif, webp) open inline, on private presigned links from
    the private bucket. The `Content-Type` is pinned from the verified bytes, every other type is

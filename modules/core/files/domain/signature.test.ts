@@ -399,6 +399,76 @@ describe("FU-A29-L1 the central directory ends where the end record starts", () 
   });
 });
 
+describe("FU-A30-N1 a zip64 locator just before the end record is refused", () => {
+  const END_RECORD_BYTES = 22;
+  const CENTRAL_HEADER_BYTES = 46;
+  const ZIP64_RECORD_BYTES = 56;
+  const ZIP64_LOCATOR_BYTES = 20;
+  const MACRO_NAME = "word/vbaProject.bin";
+
+  /**
+   * A genuine docx whose last central-directory entry has a comment holding a forged central header
+   * (a macro part), a zip64 end record and a zip64 locator, the locator right before the end record.
+   * The genuine directory still ends at the end record, so the check reads only its genuine entries,
+   * while a zip reader that follows the locator lists the macro part.
+   */
+  function zip64InLastComment(): Uint8Array {
+    const genuine = officeZip("docx");
+    const endAt = genuine.length - END_RECORD_BYTES;
+    const view = new DataView(genuine.buffer, genuine.byteOffset, genuine.byteLength);
+    const directorySize = view.getUint32(endAt + 12, true);
+    const start = view.getUint32(endAt + 16, true);
+    let last = start;
+    let at = start;
+    while (at < endAt) {
+      last = at;
+      at +=
+        CENTRAL_HEADER_BYTES +
+        view.getUint16(at + 28, true) +
+        view.getUint16(at + 30, true) +
+        view.getUint16(at + 32, true);
+    }
+
+    const forged = new Uint8Array(CENTRAL_HEADER_BYTES + MACRO_NAME.length);
+    new DataView(forged.buffer).setUint32(0, 0x02014b50, true);
+    new DataView(forged.buffer).setUint16(28, MACRO_NAME.length, true);
+    forged.set(enc(MACRO_NAME), CENTRAL_HEADER_BYTES);
+
+    const zip64 = new Uint8Array(ZIP64_RECORD_BYTES);
+    const zip64View = new DataView(zip64.buffer);
+    zip64View.setUint32(0, 0x06064b50, true);
+    zip64View.setUint32(4, ZIP64_RECORD_BYTES - 12, true);
+    zip64View.setUint16(12, 45, true);
+    zip64View.setUint16(14, 45, true);
+    zip64View.setUint32(24, 1, true);
+    zip64View.setUint32(32, 1, true);
+    zip64View.setUint32(40, forged.length, true);
+    zip64View.setUint32(48, start, true);
+
+    const locator = new Uint8Array(ZIP64_LOCATOR_BYTES);
+    const locatorView = new DataView(locator.buffer);
+    locatorView.setUint32(0, 0x07064b50, true);
+    locatorView.setUint32(8, endAt + forged.length, true);
+    locatorView.setUint32(16, 1, true);
+
+    const comment = new Uint8Array([...forged, ...zip64, ...locator]);
+    const out = new Uint8Array([...genuine.slice(0, endAt), ...comment, ...genuine.slice(endAt)]);
+    const edited = new DataView(out.buffer);
+    edited.setUint16(last + 32, comment.length, true);
+    edited.setUint32(endAt + comment.length + 12, directorySize + comment.length, true);
+    return out;
+  }
+
+  it("FU-A30-N1 a docx whose last entry's comment carries a forged directory, a zip64 end record and a zip64 locator is refused", () => {
+    expect(check(DOCX, zip64InLastComment())).toBe(false);
+  });
+
+  it("FU-A30-N1 the genuine docx and xlsx still pass beside the zip64 shape", () => {
+    expect(check(DOCX, officeZip("docx"))).toBe(true);
+    expect(check(XLSX, officeZip("xlsx"))).toBe(true);
+  });
+});
+
 describe("FU-43 text and CSV: the first 64 KiB, no control bytes, valid UTF-8", () => {
   /** 70,000 bytes of "a" with one byte changed; the window is the first 65,536. */
   function longText(at: number, value: number): Uint8Array {

@@ -223,10 +223,15 @@ function hasOfficeDirectory(tail: Uint8Array, size: number, contentType: string)
   }
   // The directory must start inside the window and end exactly where the end record starts. Any
   // other bytes between the two are data that a lenient zip reader lists and this check never sees.
-  // One that starts before the window does not fit in it, and is refused.
+  // One that starts before the window does not fit in it, and is refused. A zip64 locator right
+  // before the end record means a zip64 end record sits in the bytes this check does not parse.
   const directorySize = u32(tail, end + 12);
   const start = u32(tail, end + 16) - tailStart;
-  if (start < 0 || start + directorySize !== end) {
+  if (
+    start < 0 ||
+    start + directorySize !== end ||
+    matchesAt(tail, end - 20, [0x50, 0x4b, 0x06, 0x07])
+  ) {
     return false;
   }
 
