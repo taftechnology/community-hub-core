@@ -62,6 +62,10 @@ describe("campaigns projection: which campaigns appear", () => {
     expect(titles([row({ status: "inactive" })])).toEqual([]);
   });
 
+  it("never shows an inactive campaign, even one that has reached its goal", () => {
+    expect(titles([row({ status: "inactive", goal_cents: 1000, raised_cents: 1000 })])).toEqual([]);
+  });
+
   it("never shows a deleted campaign", () => {
     expect(titles([row({ deleted_at: new Date(CREATED) })])).toEqual([]);
   });
