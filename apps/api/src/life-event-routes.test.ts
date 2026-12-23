@@ -286,6 +286,7 @@ describe("life event routes unit tests", () => {
       const createFuture = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2099-01-01",
       });
@@ -338,6 +339,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -364,6 +366,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -391,6 +394,7 @@ describe("life event routes unit tests", () => {
         communitySlug: SLUG,
         eventId: EVENT_ID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -416,6 +420,7 @@ describe("life event routes unit tests", () => {
         communitySlug: SLUG,
         eventId: EVENT_ID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -437,7 +442,13 @@ describe("life event routes unit tests", () => {
     const writes = [
       {
         path: "/v1/people/life-events/create",
-        body: { communitySlug: SLUG, personId: PERSON_ID, type: "baptism", date: "2020-01-01" },
+        body: {
+          communitySlug: SLUG,
+          personId: PERSON_ID,
+          title: "Parish record",
+          type: "baptism",
+          date: "2020-01-01",
+        },
         lookup: () => people.personIsMinor,
         write: () => people.createLifeEvent,
         id: PERSON_ID,
@@ -450,6 +461,7 @@ describe("life event routes unit tests", () => {
           communitySlug: SLUG,
           eventId: EVENT_ID,
           version: 1,
+          title: "Parish record",
           type: "baptism",
           date: "2020-01-01",
         },
@@ -516,6 +528,7 @@ describe("life event routes unit tests", () => {
           {
             eventId: EVENT_ID,
             version: 1,
+            title: "Parish record",
             type: "baptism",
             date: "2020-01-01",
             place: "Church",
@@ -618,6 +631,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "marriage",
         date: "2024-05-15",
         place: "St Mary's",
@@ -632,6 +646,7 @@ describe("life event routes unit tests", () => {
         KEY_ARN,
         expect.objectContaining({
           personId: PERSON_ID,
+          title: "Parish record",
           type: "marriage",
           date: "2024-05-15",
           place: "St Mary's",
@@ -651,6 +666,7 @@ describe("life event routes unit tests", () => {
         communitySlug: SLUG,
         eventId: EVENT_ID,
         version: 1,
+        title: "Parish record",
         type: "marriage",
         date: "2024-05-15",
         place: "St Mary's Chapel",
@@ -666,6 +682,7 @@ describe("life event routes unit tests", () => {
         expect.objectContaining({
           eventId: EVENT_ID,
           version: 1,
+          title: "Parish record",
           type: "marriage",
           date: "2024-05-15",
           place: "St Mary's Chapel",
@@ -693,6 +710,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -716,6 +734,7 @@ describe("life event routes unit tests", () => {
         communitySlug: SLUG,
         eventId: EVENT_ID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -741,6 +760,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -756,6 +776,7 @@ describe("life event routes unit tests", () => {
         communitySlug: SLUG,
         eventId: EVENT_ID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -771,6 +792,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
         place: fixturePlace,

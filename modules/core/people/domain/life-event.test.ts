@@ -21,6 +21,7 @@ describe("life event domain validation", () => {
     for (const type of validTypes) {
       const result = validateLifeEventInput(
         {
+          title: "Parish record",
           type,
           date: "2026-10-01",
           place: "St Mary's Church",
@@ -29,6 +30,7 @@ describe("life event domain validation", () => {
         NOW,
       );
       expect(result).toEqual({
+        title: "Parish record",
         type,
         date: "2026-10-01",
         place: "St Mary's Church",
@@ -38,6 +40,7 @@ describe("life event domain validation", () => {
 
     const minDateResult = validateLifeEventInput(
       {
+        title: "Parish record",
         type: "baptism",
         date: "1900-01-01",
         place: null,
@@ -52,6 +55,7 @@ describe("life event domain validation", () => {
     // Today's date in Sydney
     const todayResult = validateLifeEventInput(
       {
+        title: "Parish record",
         type: "baptism",
         date: "2026-11-01",
       },
@@ -64,6 +68,7 @@ describe("life event domain validation", () => {
     expect(() =>
       validateLifeEventInput(
         {
+          title: "Parish record",
           type: "baptism",
           date: "2026-11-02",
         },
@@ -76,6 +81,7 @@ describe("life event domain validation", () => {
     expect(() =>
       validateLifeEventInput(
         {
+          title: "Parish record",
           type: "baptism",
           date: "1899-12-31",
         },
@@ -88,6 +94,7 @@ describe("life event domain validation", () => {
     expect(() =>
       validateLifeEventInput(
         {
+          title: "Parish record",
           type: "baptism",
           date: "2026-02-30",
         },
@@ -98,6 +105,7 @@ describe("life event domain validation", () => {
     expect(() =>
       validateLifeEventInput(
         {
+          title: "Parish record",
           type: "baptism",
           date: "not-a-date",
         },
@@ -110,6 +118,7 @@ describe("life event domain validation", () => {
     expect(() =>
       validateLifeEventInput(
         {
+          title: "Parish record",
           type: "confirmation",
           date: "2026-05-01",
         },
@@ -120,6 +129,7 @@ describe("life event domain validation", () => {
     expect(() =>
       validateLifeEventInput(
         {
+          title: "Parish record",
           type: "",
           date: "2026-05-01",
         },
@@ -132,6 +142,7 @@ describe("life event domain validation", () => {
     expect(() =>
       validateLifeEventInput(
         {
+          title: "Parish record",
           type: "baptism",
           date: "2026-05-01",
           place: "a".repeat(201),
@@ -145,6 +156,7 @@ describe("life event domain validation", () => {
     expect(() =>
       validateLifeEventInput(
         {
+          title: "Parish record",
           type: "baptism",
           date: "2026-05-01",
           notes: "b".repeat(2001),
@@ -152,5 +164,24 @@ describe("life event domain validation", () => {
         NOW,
       ),
     ).toThrowError(new PeopleError("invalid_life_event"));
+  });
+
+  it("requires a title, trims it and bounds it to 200 characters", () => {
+    const base = { type: "baptism", date: "2026-05-01" };
+    expect(validateLifeEventInput({ ...base, title: "  Baptism of Sam  " }, NOW).title).toBe(
+      "Baptism of Sam",
+    );
+    expect(validateLifeEventInput({ ...base, title: "a".repeat(200) }, NOW).title).toHaveLength(
+      200,
+    );
+    // The bound is on the trimmed title.
+    expect(
+      validateLifeEventInput({ ...base, title: ` ${"a".repeat(200)} ` }, NOW).title,
+    ).toHaveLength(200);
+    for (const title of [undefined, null, "", "   ", "a".repeat(201)]) {
+      expect(() => validateLifeEventInput({ ...base, title }, NOW)).toThrowError(
+        new PeopleError("invalid_life_event"),
+      );
+    }
   });
 });

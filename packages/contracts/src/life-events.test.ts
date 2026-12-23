@@ -28,6 +28,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
       createLifeEventBody.safeParse({
         communitySlug: "parish-au",
         personId: VALID_UUID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       }).success,
@@ -38,6 +39,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
       createLifeEventBody.safeParse({
         communitySlug: "parish-au",
         personId: VALID_UUID,
+        title: "Parish record",
         type: "marriage",
         date: "2024-06-15",
         place: "St Mary's Church",
@@ -50,6 +52,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
       createLifeEventBody.safeParse({
         communitySlug: "parish-au",
         personId: VALID_UUID,
+        title: "Parish record",
         type: "first_communion",
         date: "2022-05-10",
         place: null,
@@ -63,6 +66,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
         communitySlug: "parish-au",
         eventId: OTHER_UUID,
         version: 1,
+        title: "Parish record",
         type: "funeral",
         date: "2026-01-15",
         place: "Memorial Chapel",
@@ -89,6 +93,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
         createLifeEventBody.safeParse({
           communitySlug: "parish-au",
           personId: VALID_UUID,
+          title: "Parish record",
           type,
           date: "2020-01-01",
         }).success,
@@ -101,6 +106,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
         createLifeEventBody.safeParse({
           communitySlug: "parish-au",
           personId: VALID_UUID,
+          title: "Parish record",
           type,
           date: "2020-01-01",
         }).success,
@@ -111,6 +117,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
           communitySlug: "parish-au",
           eventId: OTHER_UUID,
           version: 1,
+          title: "Parish record",
           type,
           date: "2020-01-01",
         }).success,
@@ -122,6 +129,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
     const baseCreate = {
       communitySlug: "parish-au",
       personId: VALID_UUID,
+      title: "Parish record",
       type: "baptism" as const,
     };
 
@@ -176,6 +184,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
     const baseCreate = {
       communitySlug: "parish-au",
       personId: VALID_UUID,
+      title: "Parish record",
       type: "baptism" as const,
       date: "2020-01-01",
     };
@@ -242,6 +251,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
       createLifeEventBody.safeParse({
         communitySlug: "parish-au",
         personId: VALID_UUID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
         orgId: VALID_UUID,
@@ -252,6 +262,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
       createLifeEventBody.safeParse({
         communitySlug: "parish-au",
         personId: VALID_UUID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
         communityId: VALID_UUID,
@@ -262,6 +273,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
       createLifeEventBody.safeParse({
         communitySlug: "parish-au",
         personId: VALID_UUID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
         isMinor: false,
@@ -274,6 +286,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
         communitySlug: "parish-au",
         eventId: OTHER_UUID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
         orgId: VALID_UUID,
@@ -285,6 +298,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
         communitySlug: "parish-au",
         eventId: OTHER_UUID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
         communityId: VALID_UUID,
@@ -296,6 +310,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
         communitySlug: "parish-au",
         eventId: OTHER_UUID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
         personId: VALID_UUID, // person cannot change
@@ -336,6 +351,7 @@ describe("life-events contract schemas (pins 12, 15)", () => {
           {
             eventId: VALID_UUID,
             version: 1,
+            title: null,
             type: "baptism",
             date: "2020-01-01",
             place: "Chapel",
@@ -387,5 +403,47 @@ describe("life-events contract schemas (pins 12, 15)", () => {
         extra: "not allowed",
       }).success,
     ).toBe(false);
+  });
+
+  it("requires a trimmed title of 1 to 200 characters on create and update", () => {
+    const create = {
+      communitySlug: "parish-au",
+      personId: VALID_UUID,
+      type: "baptism",
+      date: "2020-01-01",
+    };
+    const update = {
+      communitySlug: "parish-au",
+      eventId: OTHER_UUID,
+      version: 1,
+      type: "baptism",
+      date: "2020-01-01",
+    };
+    for (const [schema, body] of [
+      [createLifeEventBody, create],
+      [updateLifeEventBody, update],
+    ] as const) {
+      expect(schema.parse({ ...body, title: "  Baptism of Sam  " }).title).toBe("Baptism of Sam");
+      expect(schema.safeParse({ ...body, title: "a".repeat(200) }).success).toBe(true);
+      expect(schema.safeParse(body).success).toBe(false);
+      for (const title of [null, "", "   ", "a".repeat(201)]) {
+        expect(schema.safeParse({ ...body, title }).success).toBe(false);
+      }
+    }
+  });
+
+  it("an adult's list item carries its title, or null", () => {
+    const item = {
+      eventId: VALID_UUID,
+      version: 1,
+      type: "baptism",
+      date: "2020-01-01",
+      place: null,
+      notes: null,
+    };
+    for (const title of ["Baptism of Sam", null]) {
+      expect(listLifeEventsResponse.safeParse({ items: [{ ...item, title }] }).success).toBe(true);
+    }
+    expect(listLifeEventsResponse.safeParse({ items: [item] }).success).toBe(false);
   });
 });

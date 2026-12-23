@@ -1898,6 +1898,7 @@ describe("billing guard against a real database", () => {
             body: {
               communitySlug: setup.slug,
               personId,
+              title: "Parish record",
               type: "baptism",
               date: "2020-05-01",
               place: "St Jude",
@@ -1935,6 +1936,7 @@ describe("billing guard against a real database", () => {
                   )
                 `;
                 const created = await createLifeEvent(tx, kms, KEY_ARN, {
+                  title: "Parish record",
                   now: setup.now,
                   personId,
                   type: "baptism",
@@ -1953,6 +1955,7 @@ describe("billing guard against a real database", () => {
               communitySlug: setup.slug,
               eventId,
               version,
+              title: "Parish record",
               type: "baptism",
               date: "2020-05-02",
               place: "St Jude Updated",

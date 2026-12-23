@@ -297,6 +297,7 @@ describe("access facts", () => {
         });
         const event = (personId: string) =>
           createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId,
             type: "baptism",
             date: "2020-01-01",

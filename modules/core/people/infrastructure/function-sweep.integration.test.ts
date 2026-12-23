@@ -535,6 +535,7 @@ async function seedScope(index: number, scope: Scope): Promise<Seeded> {
         actorUserId: null,
       });
       const event = await people.createLifeEvent(tx, kms, KEY_ARN, {
+        title: "Parish record",
         personId: child.personId,
         type: "baptism",
         date: "2019-03-03",
@@ -572,6 +573,7 @@ async function seedScope(index: number, scope: Scope): Promise<Seeded> {
       });
     }
     const adultEvent = await people.createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: adult.personId,
       type: "baptism",
       date: "1980-09-09",
@@ -1034,6 +1036,7 @@ for (const slot of [0, 1] as const) {
 add("createTag", false, "", (x) => people.createTag(x.tx, { label: "sweep-tag" }));
 addForEachChild("createLifeEvent", false, (x, child) =>
   people.createLifeEvent(x.tx, x.kms, KEY_ARN, {
+    title: "Parish record",
     personId: child.id,
     type: "baptism",
     date: "2020-01-01",
@@ -1043,6 +1046,7 @@ addForEachChild("createLifeEvent", false, (x, child) =>
 );
 addForEachChild("updateLifeEvent", false, (x, child) =>
   people.updateLifeEvent(x.tx, x.kms, KEY_ARN, {
+    title: "Parish record",
     eventId: child.eventId,
     version: 1,
     type: "baptism",

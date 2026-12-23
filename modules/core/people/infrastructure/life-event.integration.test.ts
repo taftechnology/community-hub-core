@@ -147,6 +147,7 @@ describe("life events", () => {
 
           // Create event for adult
           const adultCreated = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: adult.personId,
             type: "marriage",
             date: "2020-06-20",
@@ -160,6 +161,7 @@ describe("life events", () => {
 
           // Create event for minor
           const minorCreated = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: minor.personId,
             type: "baptism",
             date: "2024-03-10",
@@ -181,6 +183,7 @@ describe("life events", () => {
           expect(adultList.items[0]).toEqual({
             eventId: adultCreated.eventId,
             version: 1,
+            title: "Parish record",
             type: "marriage",
             date: "2020-06-20",
             place: "St Joseph's",
@@ -204,6 +207,7 @@ describe("life events", () => {
 
           // Update adult event
           const updated = await updateLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             eventId: adultCreated.eventId,
             version: 1,
             type: "marriage",
@@ -270,6 +274,7 @@ describe("life events", () => {
           });
 
           const created = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: minor.personId,
             type: "first_communion",
             date: "2025-05-18",
@@ -309,6 +314,7 @@ describe("life events", () => {
 
           // Update minor's event: must also seal under household key
           const updated = await updateLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             eventId: created.eventId,
             version: 1,
             type: "first_communion",
@@ -434,6 +440,7 @@ describe("life events", () => {
           });
 
           const created = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: adult.personId,
             type: "funeral",
             date: "2026-01-15",
@@ -522,6 +529,7 @@ describe("life events", () => {
           personId = adult.personId;
 
           const e1 = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: adult.personId,
             type: "baptism",
             date: "2015-01-01",
@@ -531,6 +539,7 @@ describe("life events", () => {
             now: NOW,
           });
           const e2 = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: adult.personId,
             type: "marriage",
             date: "2020-01-01",
@@ -596,6 +605,7 @@ describe("life events", () => {
             comm2PersonId = adult2.personId;
 
             const e = await createLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               personId: comm2PersonId,
               type: "first_communion",
               date: "2020-01-01",
@@ -694,6 +704,7 @@ describe("life events", () => {
           personInComm1A = person.personId;
 
           const created = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: person.personId,
             type: "baptism",
             date: "2020-01-01",
@@ -719,6 +730,7 @@ describe("life events", () => {
 
           await expect(
             createLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               personId: personInComm1A,
               type: "marriage",
               date: "2021-01-01",
@@ -731,6 +743,7 @@ describe("life events", () => {
 
           await expect(
             updateLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               eventId: eventInComm1A,
               version: 1,
               type: "marriage",
@@ -763,6 +776,7 @@ describe("life events", () => {
 
           await expect(
             createLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               personId: personInComm1A,
               type: "marriage",
               date: "2021-01-01",
@@ -775,6 +789,7 @@ describe("life events", () => {
 
           await expect(
             updateLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               eventId: eventInComm1A,
               version: 1,
               type: "marriage",
@@ -835,6 +850,7 @@ describe("life events", () => {
           });
 
           const created = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: person.personId,
             type: "baptism",
             date: "2020-01-01",
@@ -852,6 +868,7 @@ describe("life events", () => {
           // Stale version (e.g. 99 instead of 1)
           await expect(
             updateLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               eventId: created.eventId,
               version: 99,
               type: "baptism",
@@ -926,6 +943,7 @@ describe("life events", () => {
           concurrentPersonId = person.personId;
 
           const created = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: concurrentPersonId,
             type: "baptism",
             date: "2020-01-01",
@@ -951,6 +969,7 @@ describe("life events", () => {
       const writerAPromise = withRequest({ requestId: REQUEST_ID }, () =>
         withAppTransaction(app, { orgId: organisationId, communityId }, async (txA) => {
           return updateLifeEvent(txA, kmsA, KEY_ARN, {
+            title: "Parish record",
             eventId: concurrentEventId,
             version: 1,
             type: "baptism",
@@ -970,6 +989,7 @@ describe("life events", () => {
       await withRequest({ requestId: REQUEST_ID }, () =>
         withAppTransaction(appB, { orgId: organisationId, communityId }, async (txB) => {
           const updatedB = await updateLifeEvent(txB, kms, KEY_ARN, {
+            title: "Parish record",
             eventId: concurrentEventId,
             version: 1,
             type: "baptism",
@@ -1068,6 +1088,7 @@ describe("life events", () => {
           const SECRET_PLACE = "SecretCathedral123";
           const SECRET_NOTE = "PrivateNoteContent456";
           const created = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: person.personId,
             type: "marriage",
             date: "2022-04-12",
@@ -1112,6 +1133,7 @@ describe("life events", () => {
 
           // Update audit
           await updateLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             eventId: created.eventId,
             version: 1,
             type: "marriage",
@@ -1140,6 +1162,7 @@ describe("life events", () => {
           // Update audit with non-null actorUserId: proves actor_id is the user and payload still holds no field value
           const actorUserId = newId();
           await updateLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             eventId: created.eventId,
             version: 2,
             type: "marriage",
@@ -1212,6 +1235,7 @@ describe("life events", () => {
           personId = person.personId;
 
           const created = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId,
             type: "baptism",
             date: "2020-01-01",
@@ -1253,6 +1277,7 @@ describe("life events", () => {
           // 1. Rejected create with future date: throws invalid_life_event
           await expect(
             createLifeEvent(tx, spiedKms, KEY_ARN, {
+              title: "Parish record",
               personId,
               type: "marriage",
               date: "2099-01-01",
@@ -1279,6 +1304,7 @@ describe("life events", () => {
           // 2. Rejected update with future date: throws invalid_life_event
           await expect(
             updateLifeEvent(tx, spiedKms, KEY_ARN, {
+              title: "Parish record",
               eventId,
               version: 1,
               type: "marriage",
@@ -1357,6 +1383,7 @@ describe("life events", () => {
         withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
           for (let i = 0; i < 50; i += 1) {
             await createLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               personId,
               type: "baptism",
               date: "2020-01-01",
@@ -1383,6 +1410,7 @@ describe("life events", () => {
 
           await expect(
             createLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               personId,
               type: "marriage",
               date: "2021-01-01",
@@ -1487,6 +1515,7 @@ describe("life events", () => {
         withRequest({ requestId: REQUEST_ID }, () =>
           withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
             createdResult = await createLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               personId,
               type: "baptism",
               date: "2020-01-01",
@@ -1534,6 +1563,7 @@ describe("life events", () => {
         withRequest({ requestId: "not-a-valid-uuid" }, () =>
           withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
             await createLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               personId,
               type: "baptism",
               date: "2020-01-01",
@@ -1609,6 +1639,7 @@ describe("life events", () => {
 
           // Insert out of chronological order
           await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: person.personId,
             type: "baptism",
             date: "2010-01-01",
@@ -1616,6 +1647,7 @@ describe("life events", () => {
             actorUserId: null,
           });
           await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: person.personId,
             type: "first_communion",
             date: "2018-05-20",
@@ -1623,6 +1655,7 @@ describe("life events", () => {
             actorUserId: null,
           });
           await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: person.personId,
             type: "marriage",
             date: "2025-10-15",
@@ -1690,6 +1723,7 @@ describe("life events", () => {
         withAppTransaction(app, scope, async (tx) => {
           for (let i = 0; i < 49; i += 1) {
             await createLifeEvent(tx, kms, KEY_ARN, {
+              title: "Parish record",
               personId,
               type: "baptism",
               date: "2020-01-01",
@@ -1712,6 +1746,7 @@ describe("life events", () => {
       const p1 = withRequest({ requestId: REQUEST_ID }, () =>
         withAppTransaction(app, scope, async (tx1) => {
           const created = await createLifeEvent(tx1, kms, KEY_ARN, {
+            title: "Parish record",
             personId,
             type: "marriage",
             date: "2020-01-02",
@@ -1738,6 +1773,7 @@ describe("life events", () => {
           const pidRows = await tx2<{ pid: number }[]>`select pg_backend_pid() as pid`;
           tx2Pid = pidRows[0]!.pid;
           return createLifeEvent(tx2, kms, KEY_ARN, {
+            title: "Parish record",
             personId,
             type: "funeral",
             date: "2020-01-03",
@@ -1752,6 +1788,7 @@ describe("life events", () => {
       const p3 = withRequest({ requestId: REQUEST_ID }, () =>
         withAppTransaction(app, scope, async (tx3) => {
           return createLifeEvent(tx3, kms, KEY_ARN, {
+            title: "Parish record",
             personId,
             type: "first_communion",
             date: "2020-01-04",
@@ -1881,6 +1918,7 @@ describe("life events", () => {
 
           // 1. Minor event create: stored envelope has household key id
           const minorCreated = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: minor.personId,
             type: "first_communion",
             date: "2025-05-18",
@@ -1905,6 +1943,7 @@ describe("life events", () => {
 
           // 2. Minor event update: stored envelope has household key id
           await updateLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             eventId: minorCreated.eventId,
             version: 1,
             type: "first_communion",
@@ -1930,6 +1969,7 @@ describe("life events", () => {
 
           // 3. Adult event create: stored envelope has community key id
           const adultCreated = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: guardian.personId,
             type: "marriage",
             date: "2010-09-12",
@@ -1954,6 +1994,7 @@ describe("life events", () => {
 
           // 4. Adult event update: stored envelope has community key id
           await updateLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             eventId: adultCreated.eventId,
             version: 1,
             type: "marriage",
@@ -1983,4 +2024,169 @@ describe("life events", () => {
       await app.end({ timeout: 1 });
     }
   });
+
+  it("an adult's title is sealed under the community key and a child's under the household key", async () => {
+    await withTitleTenant("title-keys", async (tx, kms, communityId) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: null,
+        actorUserId: null,
+      });
+      // The adult belongs to a family, so a household key exists to be wrongly used.
+      const adult = await createTitlePerson(tx, kms, household.householdId, "1990-05-15");
+      const child = await createTitlePerson(tx, kms, household.householdId, null);
+      const commKeys = await communityFieldKeys(tx, kms, KEY_ARN);
+      const hhKeys = await householdFieldKeys(tx, kms, KEY_ARN, household.householdId);
+
+      const openTitle = async (eventId: string, enc: typeof commKeys.enc) => {
+        const [row] = await tx<{ title: Uint8Array }[]>`
+          select title from app.life_events where id = ${eventId}::uuid
+        `;
+        const plain = await decrypt(asCiphertext(row!.title), async () => enc, {
+          tag: "chub/field/v1",
+          label: "people.life_event_title",
+          rowId: uuidToBytes(eventId),
+          communityId: uuidToBytes(communityId),
+        });
+        return new TextDecoder().decode(plain);
+      };
+
+      const fields = { type: "baptism", date: "2020-01-01", actorUserId: null, now: NOW };
+      const adultEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+        ...fields,
+        personId: adult,
+        title: "Adult baptism",
+      });
+      expect(await openTitle(adultEvent.eventId, commKeys.enc)).toBe("Adult baptism");
+      await expect(openTitle(adultEvent.eventId, hhKeys.enc)).rejects.toThrow();
+
+      await updateLifeEvent(tx, kms, KEY_ARN, {
+        ...fields,
+        eventId: adultEvent.eventId,
+        version: 1,
+        title: "Adult baptism, corrected",
+      });
+      expect(await openTitle(adultEvent.eventId, commKeys.enc)).toBe("Adult baptism, corrected");
+      await expect(openTitle(adultEvent.eventId, hhKeys.enc)).rejects.toThrow();
+
+      const childEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+        ...fields,
+        personId: child,
+        title: "Child baptism",
+      });
+      expect(await openTitle(childEvent.eventId, hhKeys.enc)).toBe("Child baptism");
+      await expect(openTitle(childEvent.eventId, commKeys.enc)).rejects.toThrow();
+      const childList = await listLifeEvents(tx, kms, KEY_ARN, {
+        childView: "admin",
+        personId: child,
+        actorUserId: null,
+      });
+      expect(childList.items).toEqual([{ eventId: childEvent.eventId }]);
+    });
+  });
+
+  it("requires a title on create and update, trims it, and lists an old row with null", async () => {
+    await withTitleTenant("title-rules", async (tx, kms) => {
+      const adult = await createTitlePerson(tx, kms, null, "1990-05-15");
+      const fields = { type: "baptism", date: "2020-01-01", actorUserId: null, now: NOW };
+      const list = () =>
+        listLifeEvents(tx, kms, KEY_ARN, {
+          childView: "presence",
+          personId: adult,
+          actorUserId: null,
+        });
+
+      for (const title of ["", "   ", "a".repeat(201)]) {
+        await expect(
+          createLifeEvent(tx, kms, KEY_ARN, { ...fields, personId: adult, title }),
+        ).rejects.toMatchObject({ code: "invalid_life_event" });
+      }
+      expect((await list()).items).toEqual([]);
+
+      const created = await createLifeEvent(tx, kms, KEY_ARN, {
+        ...fields,
+        personId: adult,
+        title: "  First title  ",
+      });
+      expect((await list()).items[0]?.title).toBe("First title");
+
+      for (const title of ["", "   ", "a".repeat(201)]) {
+        await expect(
+          updateLifeEvent(tx, kms, KEY_ARN, {
+            ...fields,
+            eventId: created.eventId,
+            version: 1,
+            title,
+          }),
+        ).rejects.toMatchObject({ code: "invalid_life_event" });
+      }
+      await updateLifeEvent(tx, kms, KEY_ARN, {
+        ...fields,
+        eventId: created.eventId,
+        version: 1,
+        title: "  Second title  ",
+      });
+      expect((await list()).items[0]?.title).toBe("Second title");
+
+      // A row saved before events had titles.
+      await tx`update app.life_events set title = null where id = ${created.eventId}::uuid`;
+      expect((await list()).items[0]?.title).toBeNull();
+    });
+  });
 });
+
+type TitleTx = Parameters<typeof createPerson>[0];
+
+async function withTitleTenant(
+  slug: string,
+  run: (tx: TitleTx, kms: KmsPort, communityId: string) => Promise<void>,
+): Promise<void> {
+  const runtime = loadRuntime();
+  const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+  const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+  const organisationId = newId();
+  const communityId = newId();
+  const unique = `${slug}-${communityId.slice(-12)}`;
+  const kms = createLocalKmsPort();
+  try {
+    await platform.begin(async (tx) => {
+      await tx`
+        insert into platform.organisations (id, slug, region, kind)
+        values (${organisationId}, ${unique}, 'au', 'implicit')
+      `;
+      await tx`
+        insert into platform.communities (id, organisation_id, slug, region)
+        values (${communityId}, ${organisationId}, ${unique}, 'au')
+      `;
+    });
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, { orgId: organisationId, communityId }, (tx) =>
+        run(tx, kms, communityId),
+      ),
+    );
+  } finally {
+    await platform.end({ timeout: 1 });
+    await app.end({ timeout: 1 });
+  }
+}
+
+// An adult when a birth date is given, a child of the family when it is not.
+async function createTitlePerson(
+  tx: TitleTx,
+  kms: KmsPort,
+  householdId: string | null,
+  dateOfBirth: string | null,
+): Promise<string> {
+  const person = await createPerson(tx, kms, KEY_ARN, {
+    now: NOW,
+    declaredAdult: false,
+    householdId,
+    dateOfBirth,
+    givenName: "Title",
+    familyName: "Subject",
+    email: null,
+    phone: null,
+    actorUserId: null,
+  });
+  return person.personId;
+}

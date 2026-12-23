@@ -24,6 +24,7 @@ export const LIFE_EVENT_TYPES: readonly LifeEventType[] = [
 ] as const;
 
 export type RawLifeEventInput = {
+  title: string | null | undefined;
   type: string;
   date: string;
   place?: string | null | undefined;
@@ -31,6 +32,7 @@ export type RawLifeEventInput = {
 };
 
 export type ValidatedLifeEvent = {
+  title: string;
   type: LifeEventType;
   date: string;
   place: string | null;
@@ -92,6 +94,11 @@ export function validateLifeEventInput(input: RawLifeEventInput, now: Date): Val
     throw new PeopleError("invalid_life_event");
   }
 
+  const title = input.title?.trim() ?? "";
+  if (title.length === 0 || title.length > 200) {
+    throw new PeopleError("invalid_life_event");
+  }
+
   const parsed = parseDate(input.date);
   const today = sydneyCivilDate(now);
   if (isAfter(parsed, today)) {
@@ -115,6 +122,7 @@ export function validateLifeEventInput(input: RawLifeEventInput, now: Date): Val
   }
 
   return {
+    title,
     type: input.type as LifeEventType,
     date: input.date,
     place,

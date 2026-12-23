@@ -276,6 +276,7 @@ async function seedFamily(scope: Scope): Promise<Family> {
       actorUserId: null,
     });
     const event = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: child,
       type: "baptism",
       date: "2020-01-01",

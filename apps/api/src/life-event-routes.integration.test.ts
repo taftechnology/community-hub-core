@@ -580,6 +580,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
     const createBody = {
       communitySlug: slugA1,
       personId: adultPersonA1.personId,
+      title: "Parish record",
       type: "baptism",
       date: "2020-01-01",
       place: "St Stephen's",
@@ -626,6 +627,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       communitySlug: slugA1,
       eventId: createdData.eventId,
       version: 1,
+      title: "Parish record",
       type: "baptism",
       date: "2020-01-02",
       place: "Updated St Stephen's",
@@ -674,6 +676,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       {
         communitySlug: slugC,
         personId: adultPersonA1.personId,
+        title: "Parish record",
         type: "marriage",
         date: "2022-01-01",
       },
@@ -688,6 +691,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
         communitySlug: slugC,
         eventId: newId(),
         version: 1,
+        title: "Parish record",
         type: "marriage",
         date: "2022-01-01",
       },
@@ -722,6 +726,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       {
         communitySlug: slugA1,
         personId: adultPersonA2.personId,
+        title: "Parish record",
         type: "first_communion",
         date: "2023-01-01",
       },
@@ -736,6 +741,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       {
         communitySlug: slugA1,
         personId: adultPersonB1.personId,
+        title: "Parish record",
         type: "first_communion",
         date: "2023-01-01",
       },
@@ -751,6 +757,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       {
         communitySlug: slugA2,
         personId: adultPersonA2.personId,
+        title: "Parish record",
         type: "first_communion",
         date: "2023-01-01",
       },
@@ -766,6 +773,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
         communitySlug: slugA1,
         eventId: a2Event.eventId,
         version: 1,
+        title: "Parish record",
         type: "first_communion",
         date: "2023-01-02",
       },
@@ -781,6 +789,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
         communitySlug: slugB1,
         eventId: a2Event.eventId,
         version: 1,
+        title: "Parish record",
         type: "first_communion",
         date: "2023-01-02",
       },
@@ -799,6 +808,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       {
         communitySlug: slugA1,
         personId: minorPersonA1.personId,
+        title: "Parish record",
         type: "baptism",
         date: "2019-06-01",
         place: minorPlace,
@@ -859,6 +869,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
         communitySlug: slugA1,
         eventId: minorCreated.eventId,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2019-06-01",
         place: minorPlace,
@@ -886,6 +897,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
         communitySlug: slugA1,
         eventId: minorCreated.eventId,
         version: 1, // now version is 2
+        title: "Parish record",
         type: "baptism",
         date: "2019-06-01",
       },
@@ -927,6 +939,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       {
         communitySlug: slugA1,
         personId: minorPersonA1.personId,
+        title: "Parish record",
         type: "first_communion",
         date: "2025-05-18",
         place,
@@ -985,6 +998,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
     const body = (personId: string) => ({
       communitySlug: slugA1,
       personId,
+      title: "Parish record",
       type: "baptism",
       date: "2019-07-07",
       place: "Pellucid Abbey",
@@ -1025,6 +1039,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       {
         communitySlug: slugA1,
         personId: minorPersonA1.personId,
+        title: "Parish record",
         type: "baptism",
         date: "2019-07-07",
         place: "Ludgvan Oratory",
@@ -1039,6 +1054,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       communitySlug: slugA1,
       eventId: id,
       version,
+      title: "Parish record",
       type: "baptism",
       date: "2019-07-08",
     });
@@ -1079,6 +1095,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       {
         communitySlug: slugA1,
         personId: adultPersonA1.personId,
+        title: "Born at Sydney",
         type: "birth",
         date: "2000-05-12",
         place: "Sydney Maternity",
@@ -1100,9 +1117,12 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       allPermissionsToken,
     );
     expect(listRes.status).toBe(200);
-    const listed = (await listRes.json()) as { items: { eventId: string; type: string }[] };
+    const listed = (await listRes.json()) as {
+      items: { eventId: string; type: string; title: string | null }[];
+    };
     const foundBirth = listed.items.find((item) => item.eventId === created.eventId);
     expect(foundBirth?.type).toBe("birth");
+    expect(foundBirth?.title).toBe("Born at Sydney");
 
     // 3. Update the event to "other"
     const updateRes = await postRoute(
@@ -1111,6 +1131,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
         communitySlug: slugA1,
         eventId: created.eventId,
         version: created.version,
+        title: "A milestone",
         type: "other",
         date: "2000-05-12",
         place: "Sydney",
@@ -1130,8 +1151,11 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       allPermissionsToken,
     );
     expect(listRes2.status).toBe(200);
-    const listed2 = (await listRes2.json()) as { items: { eventId: string; type: string }[] };
+    const listed2 = (await listRes2.json()) as {
+      items: { eventId: string; type: string; title: string | null }[];
+    };
     const foundOther = listed2.items.find((item) => item.eventId === created.eventId);
     expect(foundOther?.type).toBe("other");
+    expect(foundOther?.title).toBe("A milestone");
   });
 });

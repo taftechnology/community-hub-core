@@ -24,6 +24,8 @@ export type ListLifeEventsInput = {
 export type LifeEventItem = {
   eventId: string;
   version: number;
+  // Null for an event saved before events had titles.
+  title: string | null;
   type: LifeEventType;
   date: string;
   place: string | null;
@@ -46,6 +48,7 @@ export type LifeEventListing = {
 
 export type CreateLifeEventInput = {
   personId: string;
+  title: string;
   type: string;
   date: string;
   place?: string | null | undefined;
@@ -62,6 +65,7 @@ export type CreateLifeEventResult = {
 export type UpdateLifeEventInput = {
   eventId: string;
   version: number;
+  title: string;
   type: string;
   date: string;
   place?: string | null | undefined;
@@ -77,6 +81,7 @@ export type UpdateLifeEventResult = {
 type StoredLifeEvent = {
   id: string;
   version: number;
+  title: Uint8Array | null;
   event_type: Uint8Array;
   event_date: Uint8Array;
   place: Uint8Array | null;
@@ -229,6 +234,7 @@ export async function listLifeEvents(
     select
       id::text as id,
       version,
+      title,
       event_type,
       event_date,
       place,
@@ -250,6 +256,13 @@ export async function listLifeEvents(
 
   const items: LifeEventItem[] = [];
   for (const row of rows) {
+    const title = await openField(
+      row.title,
+      keys.enc,
+      row.id,
+      communityId,
+      "people.life_event_title",
+    );
     const typeStr = await openField(
       row.event_type,
       keys.enc,
@@ -284,6 +297,7 @@ export async function listLifeEvents(
     items.push({
       eventId: row.id,
       version: row.version,
+      title,
       type: typeStr as LifeEventType,
       date: dateStr,
       place,
@@ -313,6 +327,7 @@ export async function createLifeEvent(
 ): Promise<CreateLifeEventResult> {
   const validated = validateLifeEventInput(
     {
+      title: input.title,
       type: input.type,
       date: input.date,
       place: input.place,
@@ -359,6 +374,14 @@ export async function createLifeEvent(
   });
 
   const eventId = newId();
+  const title = await seal(
+    keys.enc,
+    keys.keyId,
+    eventId,
+    communityId,
+    "people.life_event_title",
+    validated.title,
+  );
   const eventType = await seal(
     keys.enc,
     keys.keyId,
@@ -399,6 +422,7 @@ export async function createLifeEvent(
       community_id,
       person_id,
       version,
+      title,
       event_type,
       event_date,
       place,
@@ -409,6 +433,7 @@ export async function createLifeEvent(
       current_setting('app.community_id')::uuid,
       ${person.id}::uuid,
       1,
+      ${title},
       ${eventType},
       ${eventDate},
       ${place},
@@ -447,6 +472,7 @@ export async function updateLifeEvent(
 ): Promise<UpdateLifeEventResult> {
   const validated = validateLifeEventInput(
     {
+      title: input.title,
       type: input.type,
       date: input.date,
       place: input.place,
@@ -494,6 +520,14 @@ export async function updateLifeEvent(
     householdId: existing.household_id,
   });
 
+  const title = await seal(
+    keys.enc,
+    keys.keyId,
+    input.eventId,
+    communityId,
+    "people.life_event_title",
+    validated.title,
+  );
   const eventType = await seal(
     keys.enc,
     keys.keyId,
@@ -532,6 +566,7 @@ export async function updateLifeEvent(
     update app.life_events
     set
       version = ${nextVersion},
+      title = ${title},
       event_type = ${eventType},
       event_date = ${eventDate},
       place = ${place},

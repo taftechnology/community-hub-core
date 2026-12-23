@@ -671,6 +671,7 @@ describe("people readers carry no minor fields", () => {
     const family = await inScope(scope, (tx) => seedFamily(tx, actorUserId, "Marchetti"));
     const events = await inScope(scope, async (tx) => {
       const first = await createLifeEvent(tx, baseKms, KEY_ARN, {
+        title: "Parish record",
         personId: family.childOneId,
         type: "baptism",
         date: "2019-03-03",
@@ -680,6 +681,7 @@ describe("people readers carry no minor fields", () => {
         now: NOW,
       });
       const second = await createLifeEvent(tx, baseKms, KEY_ARN, {
+        title: "Parish record",
         personId: family.childOneId,
         type: "first_communion",
         date: "2026-05-05",
@@ -689,6 +691,7 @@ describe("people readers carry no minor fields", () => {
         now: NOW,
       });
       const adultEvent = await createLifeEvent(tx, baseKms, KEY_ARN, {
+        title: "Parish record",
         personId: family.adultId,
         type: "marriage",
         date: "2010-01-01",
@@ -743,6 +746,7 @@ describe("people readers carry no minor fields", () => {
         {
           eventId: events.adult,
           version: 1,
+          title: "Parish record",
           type: "marriage",
           date: "2010-01-01",
           place: "Saint Aldric",
@@ -1158,6 +1162,7 @@ async function seedIsolationFamily(
         actorUserId: null,
       });
       const event = await createLifeEvent(tx, baseKms, KEY_ARN, {
+        title: "Parish record",
         personId: created.personId,
         type: index === 0 ? "baptism" : "first_communion",
         date: "2021-02-02",

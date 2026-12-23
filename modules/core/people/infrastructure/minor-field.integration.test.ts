@@ -165,6 +165,7 @@ async function seedFamily(scope: Scope): Promise<Family> {
       actorUserId: null,
     });
     const eventOne = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: childOne.personId,
       type: "baptism",
       date: "2019-03-03",
@@ -174,6 +175,7 @@ async function seedFamily(scope: Scope): Promise<Family> {
       now: NOW,
     });
     const eventTwo = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: childTwo.personId,
       type: "first_communion",
       date: "2026-05-10",
@@ -181,6 +183,7 @@ async function seedFamily(scope: Scope): Promise<Family> {
       now: NOW,
     });
     const adultEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: adult.personId,
       type: "baptism",
       date: "1984-04-04",

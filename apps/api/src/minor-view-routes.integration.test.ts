@@ -479,12 +479,14 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
           actorUserId: null,
         });
         const eventOne = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: childOne.personId,
           ...EVENT_ONE,
           actorUserId: null,
           now,
         });
         const eventTwo = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: childTwo.personId,
           type: "first_communion",
           date: "2026-05-10",
@@ -492,6 +494,7 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
           now,
         });
         const adultEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: adult.personId,
           type: "baptism",
           date: "1984-04-04",
@@ -1211,6 +1214,7 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
           actorUserId: null,
         });
         const event = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: child.personId,
           type: "baptism",
           date: "2019-01-01",

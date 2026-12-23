@@ -61,6 +61,8 @@ export const lifeEventDateSchema = z
   .regex(DATE_REGEX, "Invalid date format, expected YYYY-MM-DD")
   .refine(isValidLifeEventDate, "Date must be a calendar date between 1900 and today");
 
+const lifeEventTitleSchema = z.string().trim().min(1).max(200);
+
 export const listLifeEventsBody = z
   .object({
     communitySlug: slug,
@@ -72,6 +74,7 @@ export const createLifeEventBody = z
   .object({
     communitySlug: slug,
     personId: uuid,
+    title: lifeEventTitleSchema,
     type: lifeEventTypeSchema,
     date: lifeEventDateSchema,
     place: z.string().max(200).nullable().optional(),
@@ -84,6 +87,7 @@ export const updateLifeEventBody = z
     communitySlug: slug,
     eventId: uuid,
     version: z.number().int().positive(),
+    title: lifeEventTitleSchema,
     type: lifeEventTypeSchema,
     date: lifeEventDateSchema,
     place: z.string().max(200).nullable().optional(),
@@ -99,6 +103,8 @@ export const lifeEventItemSchema = z
   .object({
     eventId: uuid,
     version: z.number().int().positive(),
+    // Null for an event saved before events had titles.
+    title: z.string().nullable(),
     type: lifeEventTypeSchema,
     date: z.string().regex(DATE_REGEX),
     place: z.string().nullable(),

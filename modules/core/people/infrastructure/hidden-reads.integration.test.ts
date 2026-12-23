@@ -360,6 +360,7 @@ describe("hidden reads", () => {
     await inScope(scope, async (tx) => {
       for (const personId of [visible, hidden]) {
         await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId,
           type: "marriage",
           date: "2020-06-20",
@@ -673,6 +674,7 @@ describe("hidden reads", () => {
     );
     const event = await inScope(scope, (tx) =>
       createLifeEvent(tx, kms, KEY_ARN, {
+        title: "Parish record",
         personId: hiddenChild.personId,
         type: "baptism",
         date: "2019-04-07",
@@ -707,6 +709,7 @@ describe("hidden reads", () => {
       ).rejects.toMatchObject({ code: "life_event_not_found" });
       await expect(
         createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: hiddenChild.personId,
           type: "baptism",
           date: "2020-01-01",
@@ -718,6 +721,7 @@ describe("hidden reads", () => {
       ).rejects.toMatchObject({ code: "life_event_not_found" });
       await expect(
         updateLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           eventId: event.eventId,
           version: event.version,
           type: "baptism",

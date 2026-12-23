@@ -962,6 +962,7 @@ const ROUTES: Record<string, RouteSpec> = {
     nonAdmin: ({ target }) => [
       call("a child's event", {
         personId: target.childIds[0],
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
         place: "SweepPlace",
@@ -975,6 +976,7 @@ const ROUTES: Record<string, RouteSpec> = {
       call("a child's event", {
         eventId: target.eventIds[0],
         version: NO_VERSION,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       }),
@@ -1340,6 +1342,7 @@ describe("the route sweep (pins 79, 80)", () => {
           });
           childIds.push(person.personId);
           const event = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: person.personId,
             type: index === 0 ? "baptism" : "first_communion",
             date: index === 0 ? "2019-03-03" : "2026-05-10",
@@ -1363,6 +1366,7 @@ describe("the route sweep (pins 79, 80)", () => {
           linkIds.push(link.linkId);
         }
         const adultEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: adult.personId,
           type: "baptism",
           date: "1984-04-04",

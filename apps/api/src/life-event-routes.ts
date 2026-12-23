@@ -289,6 +289,7 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
 
           const result = await createLifeEvent(tx, deps.kms, deps.keyArn, {
             personId: body.personId,
+            title: body.title,
             type: body.type,
             date: body.date,
             place: body.place ?? null,
@@ -330,6 +331,7 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
           const result = await updateLifeEvent(tx, deps.kms, deps.keyArn, {
             eventId: body.eventId,
             version: body.version,
+            title: body.title,
             type: body.type,
             date: body.date,
             place: body.place ?? null,

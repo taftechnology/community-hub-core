@@ -228,12 +228,14 @@ async function seedParish(scope: Scope, firstOfOrganisation = true): Promise<Par
       actorUserId: null,
     });
     const eventOne = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: childOne.personId,
       ...EVENT_ONE,
       actorUserId: null,
       now: NOW,
     });
     const eventTwo = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: childTwo.personId,
       type: "first_communion",
       date: "2026-05-10",
@@ -241,6 +243,7 @@ async function seedParish(scope: Scope, firstOfOrganisation = true): Promise<Par
       now: NOW,
     });
     const adultEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: adult.personId,
       type: "baptism",
       date: "1984-04-04",
