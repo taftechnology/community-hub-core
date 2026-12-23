@@ -39,7 +39,7 @@ export type ProxyConfig = {
   port?: number;
   certs: Record<string, ServerCertificate>;
   routes: readonly ProxyRoute[];
-  /** The one origin CORS allows. Defaults to https://admin.localhost. */
+  /** Checked at start only: CORS allows any https origin. */
   adminOrigin?: string;
 };
 
@@ -56,7 +56,6 @@ function refuse(message: string): never {
 function validate(config: ProxyConfig): {
   host: string;
   port: number;
-  adminOrigin: string;
   routes: Map<string, { target: URL; route: ProxyRoute }>;
 } {
   const host = config.host ?? PROXY_HOST;
@@ -93,7 +92,7 @@ function validate(config: ProxyConfig): {
     }
     routes.set(route.name, { target, route });
   }
-  return { host, port: config.port ?? PROXY_PORT, adminOrigin, routes };
+  return { host, port: config.port ?? PROXY_PORT, routes };
 }
 
 const HOP_BY_HOP = new Set([
@@ -117,12 +116,13 @@ function hostOf(request: IncomingMessage): string {
  * `.localhost` name with its own certificate (SNI), forwards to the matching
  * local service, and for the API names does what API Gateway does: sets
  * `x-community-hub-hostname` (overwriting any client value), answers CORS
- * preflight for the admin origin itself, and adds the allow-origin header to
- * responses for it. It refuses a non-loopback bind and any name that does not
- * end in `.localhost`, before it listens.
+ * preflight itself, adds the allow-origin header to responses for any https
+ * origin, and drops the service's own CORS headers. The ops name gets no CORS.
+ * It refuses a non-loopback bind and any name that does not end in
+ * `.localhost`, before it listens.
  */
 export async function startProxy(config: ProxyConfig): Promise<RunningProxy> {
-  const { host, port, adminOrigin, routes } = validate(config);
+  const { host, port, routes } = validate(config);
 
   const contexts = new Map<string, SecureContext>();
   for (const name of routes.keys()) {
@@ -145,7 +145,7 @@ export async function startProxy(config: ProxyConfig): Promise<RunningProxy> {
       },
     },
     (req, res) => {
-      handle(req, res, routes, adminOrigin);
+      handle(req, res, routes);
     },
   );
 
@@ -172,7 +172,6 @@ function handle(
   req: IncomingMessage,
   res: ServerResponse,
   routes: Map<string, { target: URL; route: ProxyRoute }>,
-  adminOrigin: string,
 ): void {
   const entry = routes.get(hostOf(req));
   if (!entry) {
@@ -182,13 +181,14 @@ function handle(
   }
   const { target, route } = entry;
   const origin = req.headers.origin;
-  const originAllowed = origin === adminOrigin;
+  // The gateway's "https://*". The ops API has no CORS at all.
+  const originAllowed = !route.name.startsWith("ops.") && origin?.startsWith("https://") === true;
 
   if (route.apiHostname && req.method === "OPTIONS") {
     // API Gateway answers preflight itself and never forwards it.
     res.statusCode = 204;
     if (originAllowed) {
-      res.setHeader("access-control-allow-origin", adminOrigin);
+      res.setHeader("access-control-allow-origin", origin);
       res.setHeader("access-control-allow-methods", CORS_METHODS);
       res.setHeader("access-control-allow-headers", CORS_HEADERS);
       res.setHeader("access-control-max-age", "300");
@@ -222,12 +222,14 @@ function handle(
     (upstreamRes) => {
       res.statusCode = upstreamRes.statusCode ?? 502;
       for (const [key, value] of Object.entries(upstreamRes.headers)) {
-        if (value !== undefined && !HOP_BY_HOP.has(key)) {
+        // With CORS configured, the gateway ignores the service's own CORS headers.
+        const ownCors = route.apiHostname && key.startsWith("access-control-");
+        if (value !== undefined && !HOP_BY_HOP.has(key) && !ownCors) {
           res.setHeader(key, value);
         }
       }
       if (route.apiHostname && originAllowed) {
-        res.setHeader("access-control-allow-origin", adminOrigin);
+        res.setHeader("access-control-allow-origin", origin);
         res.setHeader("vary", "origin");
       }
       upstreamRes.pipe(res);
