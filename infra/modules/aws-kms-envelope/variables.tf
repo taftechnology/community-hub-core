@@ -94,3 +94,8 @@ variable "giving_secret_arn" {
   type        = string
   description = "ARN of the giving secret. The task role gets secretsmanager:GetSecretValue on this ARN."
 }
+
+variable "public_route_secret_arns" {
+  type        = list(string)
+  description = "ARNs of the rate-limit key and Turnstile secrets. The execution role reads them to start the task. The task role does not."
+}

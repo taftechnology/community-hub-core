@@ -56,6 +56,10 @@ run "happy" {
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
     giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
+    public_route_secret_arns = [
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-rate-limit-AbCdEf",
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-turnstile-AbCdEf",
+    ]
   }
 
   override_resource {
@@ -450,7 +454,7 @@ run "happy" {
       toset(one([
         for statement in jsondecode(aws_iam_role_policy.execution_secrets.policy).Statement :
         statement.Resource
-        if contains(tolist(statement.Action), "secretsmanager:GetSecretValue")
+        if statement.Sid == "ReadDbSecrets"
         ])) == toset([
         "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-app-AbCdEf",
         "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-identity-AbCdEf",
@@ -463,6 +467,14 @@ run "happy" {
   assert {
     condition     = !strcontains(aws_iam_role_policy.execution_secrets.policy, var.billing_secret_arn)
     error_message = "execution secrets policy must not contain the billing secret ARN"
+  }
+
+  assert {
+    condition = (
+      toset(one([for s in jsondecode(aws_iam_role_policy.execution_secrets.policy).Statement : s if s.Sid == "ReadPublicRouteSecrets"]).Resource) == toset(var.public_route_secret_arns) &&
+      alltrue([for arn in var.public_route_secret_arns : !strcontains(aws_iam_role_policy.task_secrets.policy, arn)])
+    )
+    error_message = "only the execution role reads the public route secrets"
   }
 
   assert {
@@ -531,6 +543,10 @@ run "endpoint_on" {
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
     giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
+    public_route_secret_arns = [
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-rate-limit-AbCdEf",
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-turnstile-AbCdEf",
+    ]
   }
 
   override_resource {
@@ -642,6 +658,10 @@ run "probe_create_grant" {
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
     giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
+    public_route_secret_arns = [
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-rate-limit-AbCdEf",
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-turnstile-AbCdEf",
+    ]
   }
 
   expect_failures = [terraform_data.envelope_key_policy]
@@ -667,6 +687,10 @@ run "wrong_region" {
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
     giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
+    public_route_secret_arns = [
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-rate-limit-AbCdEf",
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-turnstile-AbCdEf",
+    ]
   }
 
   expect_failures = [var.aws_region]
@@ -693,6 +717,10 @@ run "rotation_off" {
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
     giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
+    public_route_secret_arns = [
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-rate-limit-AbCdEf",
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-turnstile-AbCdEf",
+    ]
   }
 
   expect_failures = [var.enable_key_rotation]
@@ -719,6 +747,10 @@ run "log_retention_zero" {
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
     giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
+    public_route_secret_arns = [
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-rate-limit-AbCdEf",
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-turnstile-AbCdEf",
+    ]
   }
 
   expect_failures = [var.log_retention_days]

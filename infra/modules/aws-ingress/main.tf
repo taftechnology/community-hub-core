@@ -536,6 +536,7 @@ resource "aws_ecs_task_definition" "this" {
           { name = "PGPASSWORD_IDENTITY", valueFrom = var.identity_secret_arn },
           { name = "PGPASSWORD_PLATFORM", valueFrom = var.platform_secret_arn },
         ],
+        var.rate_limit_secret_arn == null ? [] : [{ name = "PUBLIC_RATE_LIMIT_KEY", valueFrom = var.rate_limit_secret_arn }],
         var.turnstile_secret_arn == null ? [] : [{ name = "TURNSTILE_SECRET", valueFrom = var.turnstile_secret_arn }],
       )
       healthCheck = {

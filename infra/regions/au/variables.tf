@@ -68,10 +68,10 @@ variable "desired_count" {
   default     = 0
 }
 
-variable "turnstile_secret_arn" {
-  type        = string
-  description = "Optional Turnstile secret. Null until that secret exists."
-  default     = null
+variable "enable_turnstile" {
+  type        = bool
+  default     = false
+  description = "Passes the Turnstile secret to the service task (TURNSTILE_SECRET). Put the secret's value in first: an empty secret stops the task from starting."
 }
 
 variable "turnstile_site_key" {

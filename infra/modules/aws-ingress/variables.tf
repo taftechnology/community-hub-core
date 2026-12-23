@@ -259,6 +259,12 @@ variable "platform_secret_arn" {
   }
 }
 
+variable "rate_limit_secret_arn" {
+  type        = string
+  default     = null
+  description = "Secret holding PUBLIC_RATE_LIMIT_KEY, the key the public and app routes hash their rate-limit counters with."
+}
+
 variable "turnstile_secret_arn" {
   type    = string
   default = null

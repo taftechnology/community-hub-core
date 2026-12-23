@@ -1960,3 +1960,62 @@ run "app_passkey_bad_ios_fails" {
     override_during = plan
   }
 }
+
+run "public_route_settings_into_task" {
+  command = plan
+
+  variables {
+    aws_region             = "ap-southeast-2"
+    aws_account_id         = "123456789012"
+    name                   = "ch-staging"
+    environment            = "staging"
+    project                = "community-hub"
+    vpc_id                 = "vpc-example"
+    private_subnet_ids     = ["subnet-a", "subnet-b"]
+    task_security_group_id = "sg-task"
+    zone_name              = "communityhub-staging.net"
+    attach_public_dns      = true
+    create_public_zone     = false
+    public_zone_id         = "ZSTAGING"
+    service_image          = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    task_subnet_ids        = ["subnet-public"]
+    execution_role_arn     = "arn:aws:iam::123456789012:role/ch-staging-execution"
+    execution_role_name    = "ch-staging-execution"
+    task_role_arn          = "arn:aws:iam::123456789012:role/ch-staging-task"
+    log_group_name         = "/community-hub/ch-staging/service"
+    db_host                = "ch-staging-postgres.example.ap-southeast-2.rds.amazonaws.com"
+    db_port                = 5432
+    envelope_key_arn       = "arn:aws:kms:ap-southeast-2:123456789012:key/mock"
+    app_secret_arn         = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app"
+    identity_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity"
+    platform_secret_arn    = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform"
+    capacity_provider      = "FARGATE_SPOT"
+    desired_count          = 0
+    mail_from_address      = "no-reply@mail.communityhub-staging.net"
+    ses_configuration_set  = "ch-staging-mail"
+    form_mail_enabled      = true
+    rate_limit_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-rate-limit-AbCdEf"
+    turnstile_secret_arn   = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-turnstile-AbCdEf"
+  }
+
+  override_resource {
+    target = aws_security_group.vpc_link
+    values = {
+      id = "sg-vpc-link"
+    }
+    override_during = plan
+  }
+
+  assert {
+    condition = (
+      output.service_environment["FORM_MAIL_ENABLED"] == "true" &&
+      { for secret in jsondecode(aws_ecs_task_definition.this[0].container_definitions)[0].secrets : secret.name => secret.valueFrom if !startswith(secret.name, "PG") } == {
+        PUBLIC_RATE_LIMIT_KEY = var.rate_limit_secret_arn
+        TURNSTILE_SECRET      = var.turnstile_secret_arn
+      } &&
+      !contains(keys(output.service_environment), "PUBLIC_RATE_LIMIT_KEY") &&
+      !contains(keys(output.service_environment), "TURNSTILE_SECRET")
+    )
+    error_message = "the rate-limit key and Turnstile secret reach the task as secrets, never as plain values"
+  }
+}
