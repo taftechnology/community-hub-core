@@ -15,9 +15,11 @@ import {
   type CampaignInput,
 } from "@community-hub/giving";
 import { withRequest } from "@community-hub/kernel";
+import { readSession } from "@community-hub/identity";
 import { recordStripeEmailsOff, registerGivingAccount } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { createSessionWithoutRecord } from "../../../../modules/core/identity/infrastructure/session.js";
 import { createDonorSealer } from "../giving-donor-sealer.js";
 import {
   CLOCK,
@@ -612,6 +614,57 @@ describe("compat giving routes, real database", { timeout: 180_000 }, () => {
       expect([answer.status, answer.json]).toEqual([401, { message: "Unauthenticated." }]);
     }
     expect((await history(a, inA.auth)).json).toEqual(NOTHING);
+  });
+
+  it("refuses every other kind of session as it refuses no token", async () => {
+    const w = await giving("gv-kinds");
+    const me = await member(w);
+    const given = await gift(w, me.email, await campaign(w));
+    const anonymous = await history(w, {});
+    expect([anonymous.status, anonymous.json]).toEqual([401, { message: "Unauthenticated." }]);
+
+    for (const kind of ["tenant", "operator", "enrolment", "second_factor", "support"] as const) {
+      // A support session is made from an operator one, bound to this community.
+      const made = kind === "support" ? "operator" : kind;
+      const now = new Date();
+      const session = await createSessionWithoutRecord(h.identity, h.kms, KEY_ARN, {
+        userId: me.userId,
+        kind: made,
+        now,
+        ...(made === "tenant" ? { factor: "otp_totp" as const } : {}),
+        ...(made === "operator"
+          ? { absoluteExpiresAt: new Date(now.getTime() + 60 * 60_000) }
+          : {}),
+      } as Parameters<typeof createSessionWithoutRecord>[3]);
+      if (kind === "support") {
+        const changed = await h.direct`
+          update identity.sessions
+          set kind = 'support', support_org_id = ${w.orgId}::uuid,
+            support_community_id = ${w.communityId}::uuid, operator_family = ${newId()}::uuid
+          where user_id = ${me.userId}::uuid and kind = 'operator'
+            and access_expires_at = (
+              select max(access_expires_at) from identity.sessions
+              where user_id = ${me.userId}::uuid and kind = 'operator'
+            )
+          returning id
+        `;
+        expect(changed).toHaveLength(1);
+      }
+      // The session is live and of this kind, so the refusal is not for an expired token.
+      expect(
+        await readSession(h.identity, h.kms, KEY_ARN, {
+          accessToken: session.accessToken,
+          now: new Date(),
+          kinds: [kind],
+        }),
+      ).toMatchObject({ userId: me.userId });
+      const answer = await history(w, { authorization: `Bearer ${session.accessToken}` });
+      expect([kind, answer.status, answer.json]).toEqual([kind, 401, anonymous.json]);
+    }
+
+    const own = await history(w, me.auth);
+    expect(own.status).toBe(200);
+    expect(own.json).toMatchObject({ data: { history: [{ id: given }] } });
   });
 
   it("answers 403 for a deactivated member and 401 for one who is now a minor", async () => {

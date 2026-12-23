@@ -291,6 +291,22 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /api/v1/mobile-app/guest-check",
   "POST /api/mobile-app/events/{id}/guest-rsvp",
   "POST /api/v1/mobile-app/events/{id}/guest-rsvp",
+  // The app's giving return pages (spec 2026-12-22-app-giving): no sign-in.
+  "GET /v1/public/giving/app-done/{community}",
+  "GET /v1/public/giving/app-cancelled/{community}",
+  // The app's campaign list, donation link, give page and checkout: no sign-in, and Turnstile
+  // guards the checkout.
+  "GET /api/mobile-app/campaigns",
+  "GET /api/v1/mobile-app/campaigns",
+  "POST /api/mobile-app/donation",
+  "POST /api/v1/mobile-app/donation",
+  "GET /api/mobile-app/give",
+  "GET /api/v1/mobile-app/give",
+  "POST /api/mobile-app/give/checkout",
+  "POST /api/v1/mobile-app/give/checkout",
+  // The donation history takes a member token, pinned by giving-routes.integration.test.ts.
+  "GET /api/mobile-app/donation-history",
+  "GET /api/v1/mobile-app/donation-history",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([
