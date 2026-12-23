@@ -167,10 +167,20 @@ describe("the service's sender", () => {
     expect(await message(broadcastId)).toEqual({ status: "sent", stop_reason: null });
   });
 
-  it("has a plain name and no reply-to before Community Info is saved", async () => {
+  it("uses the community's own name and no reply-to before Community Info is saved", async () => {
+    const { scope } = await world({ profile: false });
+    await direct`
+      update platform.communities set name = 'Synthetic Community' where id = ${scope.communityId}
+    `;
+    const sent = await run();
+    expect(sent[0]).toMatchObject({ fromName: "Synthetic Community", replyTo: null });
+    expect(sent[0]?.text).toContain("\n\n--\nSynthetic Community\n\nUnsubscribe: ");
+  });
+
+  it("has a plain name for a community with none recorded", async () => {
     await world({ profile: false });
     const sent = await run();
-    expect(sent[0]).toMatchObject({ fromName: "Your parish", replyTo: null });
+    expect(sent[0]?.fromName).toBe("our community");
   });
 
   it("stops for a suspended community", async () => {

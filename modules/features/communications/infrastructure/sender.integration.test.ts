@@ -157,6 +157,7 @@ function sender(mail: Mailbox, overrides: Partial<BroadcastSenderDeps> = {}) {
     keyArn: KEY_ARN,
     mail,
     blocked: async () => null,
+    communityName: async () => "Synthetic Community",
     community: async () => ({
       name: "Synthetic Parish",
       postalAddress: "PO Box 1",
@@ -349,6 +350,45 @@ describe("a pass", () => {
   }, 60_000);
 });
 
+describe("the name it sends from", () => {
+  const unnamed = async () => ({ name: null, postalAddress: null, replyTo: null });
+
+  it("uses the community's own name before a Site Title is saved, read outside a transaction", async () => {
+    const { scope } = await community(2);
+    await queue(scope);
+    const mail = mailbox();
+    const db = database();
+    const reads: unknown[] = [];
+    await sender(mail, {
+      app: db.run,
+      community: unnamed,
+      communityName: async (asked) => {
+        reads.push([asked, db.open]);
+        return "Synthetic Community";
+      },
+    }).pass();
+    expect(reads).toEqual([[scope, 0]]);
+    expect(mail.sent.map((m) => m.fromName)).toEqual([
+      "Synthetic Community",
+      "Synthetic Community",
+    ]);
+    expect(mail.sent[0]?.text).toContain("\n\n--\nSynthetic Community\n\nUnsubscribe: ");
+  });
+
+  it("doesn't read it when there is a Site Title", async () => {
+    const { scope } = await community(1);
+    await queue(scope);
+    let reads = 0;
+    await sender(mailbox(), {
+      communityName: async () => {
+        reads += 1;
+        return "Synthetic Community";
+      },
+    }).pass();
+    expect(reads).toBe(0);
+  });
+});
+
 describe("stopping and starting again", () => {
   for (const failAfterCommit of [false, true]) {
     it(`never sends twice when a transaction fails ${failAfterCommit ? "after" : "before"} its commit`, async () => {
@@ -449,16 +489,46 @@ describe("what the mail service answers", () => {
       return n === 3 ? "refused" : n === 4 ? "throttled" : "sent";
     };
     const s = sender(mail);
-    await s.pass();
-    await expireLease(id);
-    await s.pass();
+    // Each unsure or throttled answer ends its pass.
+    for (let pass = 0; pass < 4; pass += 1) {
+      await s.pass();
+    }
     expect(mail.to()).toEqual([1, 2, 3, 4, 4].map(address));
     expect(await statuses(id)).toEqual(["unsure", "unsure", "failed", "sent"]);
     expect(await counts(id)).toEqual({ people: 4, sent: 1, failed: 1, unsure: 2, notSent: 0 });
   });
 
-  it("leaves a result it couldn't record as unsure", async () => {
-    const { scope } = await community(1);
+  it("loses one person a pass while the mail service is out, and sends the rest after", async () => {
+    const { scope } = await community(5);
+    const id = await queue(scope);
+    const mail = mailbox();
+    let out = true;
+    mail.onSend = async (_m, n) => {
+      if (!out) {
+        return "sent";
+      }
+      if (n === 2) {
+        throw new Error("synthetic network fault");
+      }
+      return "unsure";
+    };
+    const s = sender(mail);
+    for (let pass = 1; pass <= 3; pass += 1) {
+      await s.pass();
+      expect(mail.sent, `pass ${String(pass)}`).toHaveLength(pass);
+      const paused = await message(id);
+      expect(paused).toMatchObject({ status: "sending", leased: false });
+      expect(new Date(paused.next_attempt_at).getTime()).toBe(clockMs + 15 * 60_000);
+    }
+    out = false;
+    await s.pass();
+    expect(mail.to()).toEqual([1, 2, 3, 4, 5].map(address));
+    expect(await counts(id)).toEqual({ people: 5, sent: 2, failed: 0, unsure: 3, notSent: 0 });
+    expect(await message(id)).toMatchObject({ status: "sent" });
+  });
+
+  it("leaves a result it couldn't record as unsure, without pausing for it", async () => {
+    const { scope } = await community(2);
     const id = await queue(scope);
     const mail = mailbox();
     const db = database();
@@ -468,11 +538,13 @@ describe("what the mail service answers", () => {
     };
     const s = sender(mail, { app: db.run });
     await expect(s.pass()).rejects.toThrow("synthetic stop");
-    expect(await statuses(id)).toEqual(["sending"]);
+    expect(await statuses(id)).toEqual(["sending", "pending"]);
     await expireLease(id);
+    mail.onSend = async () => "sent";
     await s.pass();
-    expect(mail.sent).toHaveLength(1);
-    expect(await statuses(id)).toEqual(["unsure"]);
+    // The row taken over doesn't hold up the next person.
+    expect(mail.to()).toEqual([address(1), address(2)]);
+    expect(await statuses(id)).toEqual(["unsure", "sent"]);
     expect(await message(id)).toMatchObject({ status: "sent" });
   });
 

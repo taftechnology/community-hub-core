@@ -28,7 +28,8 @@ import { BODY_LABEL, SUBJECT_LABEL } from "./broadcasts.js";
 export const UNSUBSCRIBE_PATH = "/v1/public/unsubscribe";
 
 const PASS_SIZE = 25;
-const THROTTLE_PAUSE_MS = 15 * 60_000;
+// After an answer that says, or may mean, that the mail service can't take mail.
+const PAUSE_MS = 15 * 60_000;
 const SEND_WINDOW_MS = 48 * 60 * 60_000;
 const PURGE_SIZE = 10_000;
 
@@ -37,7 +38,8 @@ export type CommunityBlock = "suspended" | "read_only" | "no_plan";
 export type StopReason = CommunityBlock | "expired";
 
 export interface SenderCommunity {
-  name: string;
+  // The Site Title, or null before one is saved.
+  name: string | null;
   postalAddress: string | null;
   replyTo: string | null;
 }
@@ -51,6 +53,9 @@ export interface BroadcastSenderDeps {
   // Suspension, billing and the plan live outside the app schema. It throws when it can't tell.
   blocked: (scope: AudienceScope) => Promise<CommunityBlock | null>;
   community: (tx: AppTransaction, scope: AudienceScope) => Promise<SenderCommunity>;
+  // The community's own name, for one with no Site Title. It lives outside the app schema, so it
+  // is read with no app transaction open.
+  communityName: (scope: AudienceScope) => Promise<string>;
   // The API origin the unsubscribe links point at.
   unsubscribeBaseUrl: string;
   mailPerSecond: number;
@@ -83,9 +88,11 @@ interface Content {
   scheduledAt: Date;
   subject: string;
   body: string;
-  community: SenderCommunity;
+  community: SenderCommunity & { name: string };
   people: string[];
 }
+
+type Prepared = Omit<Content, "community"> & { community: SenderCommunity };
 
 export function hashUnsubscribeToken(token: string): Buffer {
   return createHash("sha256").update(token).digest();
@@ -229,7 +236,7 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
   }
 
   // Writes the list the first time, and reads what the pass needs.
-  async function prepare(claim: Claim): Promise<Content | null> {
+  async function prepare(claim: Claim): Promise<Prepared | null> {
     return scoped(claim, async (tx) => {
       const held = await renew(tx, claim, ["scheduled", "sending"]);
       if (held === null) {
@@ -269,6 +276,12 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
         people: pending.map((row) => row.person_id),
       };
     });
+  }
+
+  async function named(claim: Claim, prepared: Prepared): Promise<Content> {
+    const { community } = prepared;
+    const name = community.name ?? (await deps.communityName(claim.scope));
+    return { ...prepared, community: { ...community, name } };
   }
 
   // Why the message must not go on, asked before each person.
@@ -346,6 +359,8 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
   // Changes the person only while they are still marked under this lease.
   async function record(claim: Claim, personId: string, result: BulkMailResult): Promise<void> {
     const throttled = result === "throttled";
+    // An unsure person is never tried again, and in an outage the next would be unsure too.
+    const pause = throttled || result === "unsure";
     const status = throttled ? "pending" : result === "refused" ? "failed" : result;
     await scoped(claim, async (tx) => {
       await tx`
@@ -363,10 +378,10 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
               and b.lease_token = ${claim.lease}::uuid
           )
       `;
-      if (throttled) {
+      if (pause) {
         await tx`
           update app.broadcasts
-          set next_attempt_at = ${new Date(deps.now().getTime() + THROTTLE_PAUSE_MS)}
+          set next_attempt_at = ${new Date(deps.now().getTime() + PAUSE_MS)}
           where org_id = ${claim.scope.orgId}::uuid
             and id = ${claim.id}::uuid
             and lease_token = ${claim.lease}::uuid
@@ -384,11 +399,12 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
       await stop(claim, blocked);
       return;
     }
-    const content = await prepare(claim);
-    if (content === null) {
+    const prepared = await prepare(claim);
+    if (prepared === null) {
       return;
     }
-    let throttled = false;
+    const content = await named(claim, prepared);
+    let paused = false;
     for (const personId of content.people) {
       if (stopping()) {
         break;
@@ -420,12 +436,12 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
         result = "unsure";
       }
       await record(claim, personId, result);
-      if (result === "throttled") {
-        throttled = true;
+      if (result === "throttled" || result === "unsure") {
+        paused = true;
         break;
       }
     }
-    await scoped(claim, (tx) => settle(tx, claim, deps.now(), throttled ? null : deps.now()));
+    await scoped(claim, (tx) => settle(tx, claim, deps.now(), paused ? null : deps.now()));
   }
 
   return {

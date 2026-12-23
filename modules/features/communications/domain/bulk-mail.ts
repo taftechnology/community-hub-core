@@ -11,8 +11,9 @@ export interface BulkMailMessage {
   unsubscribeUrl: string;
 }
 
-// "refused": this email will never be taken. "throttled": too fast, or over the day's limit, and it
-// was not taken. "unsure": no clear answer, so it is never tried again.
+// "refused": this email will never be taken. "throttled": it was not taken, and the fault is the
+// account's or ours. "unsure": no clear answer, so it is never tried again. The last two pause the
+// message.
 export type BulkMailResult = "sent" | "refused" | "throttled" | "unsure";
 
 export interface BulkMail {

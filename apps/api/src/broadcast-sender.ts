@@ -7,9 +7,11 @@ import {
 import { getProfile } from "@community-hub/community-info";
 import { readSnapshot } from "@community-hub/entitlements";
 import { evaluate } from "@community-hub/entitlements-eval";
+import { readCommunityName } from "@community-hub/tenancy";
 
 import { assertCommunityWritable, type CommunityScope, writeRefusal } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
+import { COMMUNITY_NAME_FALLBACK } from "./forms-mail.js";
 
 // The broadcast sender inside the service (ADR 0046): what it asks of the service, and its timer.
 
@@ -49,7 +51,7 @@ async function blockedReason(
 }
 
 export function createApiBroadcastSender(
-  options: Omit<BroadcastSenderDeps, "app" | "blocked" | "community"> & {
+  options: Omit<BroadcastSenderDeps, "app" | "blocked" | "community" | "communityName"> & {
     readonly checkout: Checkout<unknown>;
   },
 ): BroadcastSender {
@@ -61,10 +63,16 @@ export function createApiBroadcastSender(
     async community(tx, scope) {
       const profile = await getProfile(tx, scope);
       return {
-        name: profile?.siteTitle ?? "Your parish",
+        name: profile?.siteTitle || null,
         postalAddress: profile?.mailingAddress ?? null,
         replyTo: profile?.generalEmail ?? null,
       };
+    },
+    async communityName(scope) {
+      const name = await checkout("platform", (sql) =>
+        readCommunityName(sql as Parameters<typeof readCommunityName>[0], scope.communityId),
+      );
+      return name ?? COMMUNITY_NAME_FALLBACK;
     },
   });
 }
