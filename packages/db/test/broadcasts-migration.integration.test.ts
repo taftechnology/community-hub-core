@@ -351,6 +351,19 @@ describe("broadcasts migration 0062", () => {
       expect(failure.code).toBe("42501");
     });
 
+    // Staff delete sets deleted_at. Rows go only through the definer functions.
+    it.each(TABLES)("refuses the app role deleting from %s", async (table) => {
+      const scope = await community();
+      await seed(scope);
+      const failure = await failureOf(() =>
+        asApp(sql, scope, async (tx) => {
+          await tx.unsafe(`delete from app.${table}`);
+        }),
+      );
+      expect(failure.code).toBe("42501");
+      expect(await count(scope, table)).toBe(1);
+    });
+
     it("lets the app role delete a message's text and move a recipient on", async () => {
       const scope = await community();
       const { id } = await seed(scope);

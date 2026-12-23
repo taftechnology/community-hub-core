@@ -71,7 +71,7 @@ ALTER TABLE "app"."broadcast_recipients" FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE "app"."email_unsubscribes" FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
-REVOKE UPDATE, TRUNCATE ON TABLE app.broadcasts, app.broadcast_recipients, app.email_unsubscribes FROM app;
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE app.broadcasts, app.broadcast_recipients, app.email_unsubscribes FROM app;
 --> statement-breakpoint
 GRANT UPDATE (status, stop_reason, subject, body, started_at, finished_at, deleted_at, next_attempt_at, lease_token, lease_until, people_count, sent_count, failed_count, unsure_count, not_sent_count) ON app.broadcasts TO app;
 --> statement-breakpoint
