@@ -60,6 +60,8 @@ export function createTestKms(): KmsPort {
 export type Harness = {
   directSql: ReturnType<typeof createPlaintextDirectSql>;
   kms: KmsPort;
+  // The app role's pool, for code that opens its own transactions.
+  app: ReturnType<typeof createPlaintextAppSql>;
   newScope: () => Promise<Scope>;
   newCommunityIn: (orgId: string) => Promise<Scope>;
   inScope: <T>(scope: Scope, run: (tx: AppTransaction) => Promise<T>) => Promise<T>;
@@ -90,6 +92,7 @@ export async function openHarness(prefix: string): Promise<Harness> {
   return {
     directSql,
     kms: createTestKms(),
+    app,
     async newScope() {
       const orgId = newId();
       await platform.begin(async (tx) => {

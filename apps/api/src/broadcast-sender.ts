@@ -1,0 +1,131 @@
+import {
+  createBroadcastSender,
+  type BroadcastSender,
+  type BroadcastSenderDeps,
+  type CommunityBlock,
+} from "@community-hub/communications";
+import { getProfile } from "@community-hub/community-info";
+import { readSnapshot } from "@community-hub/entitlements";
+import { evaluate } from "@community-hub/entitlements-eval";
+
+import { assertCommunityWritable, type CommunityScope, writeRefusal } from "./billing-guard.js";
+import type { Checkout } from "./checkout.js";
+
+// The broadcast sender inside the service (ADR 0046): what it asks of the service, and its timer.
+
+const IDLE_MS = 10_000;
+const PURGE_EVERY_MS = 60 * 60_000;
+
+type AppSql = Parameters<Parameters<BroadcastSenderDeps["app"]>[0]>[0];
+
+// Why the community can't send, or null. A failed read throws: it must never stop a message, as
+// the routes' entitlement guard, which answers "no" to any error, would.
+async function blockedReason(
+  checkout: Checkout<unknown>,
+  now: () => Date,
+  scope: CommunityScope,
+): Promise<CommunityBlock | null> {
+  try {
+    await assertCommunityWritable({ checkout, now }, scope);
+  } catch (error) {
+    const status = writeRefusal(error)?.status;
+    if (status === 402) {
+      return "read_only";
+    }
+    if (status === 423) {
+      return "suspended";
+    }
+    throw error;
+  }
+  const at = now();
+  const snapshot = await checkout("platform", (sql) =>
+    readSnapshot(sql as Parameters<typeof readSnapshot>[0], {
+      organisationId: scope.orgId,
+      communityId: scope.communityId,
+      now: at,
+    }),
+  );
+  return evaluate(snapshot, "communications.email", at).ok ? null : "no_plan";
+}
+
+export function createApiBroadcastSender(
+  options: Omit<BroadcastSenderDeps, "app" | "blocked" | "community"> & {
+    readonly checkout: Checkout<unknown>;
+  },
+): BroadcastSender {
+  const { checkout, ...deps } = options;
+  return createBroadcastSender({
+    ...deps,
+    app: (run) => checkout("app", (sql) => run(sql as AppSql)),
+    blocked: (scope) => blockedReason(checkout, deps.now, scope),
+    async community(tx, scope) {
+      const profile = await getProfile(tx, scope);
+      return {
+        name: profile?.siteTitle ?? "Your parish",
+        postalAddress: profile?.mailingAddress ?? null,
+        replyTo: profile?.generalEmail ?? null,
+      };
+    },
+  });
+}
+
+export interface BroadcastTimer {
+  // Stops claiming, and resolves when the email in hand is recorded.
+  stop(): Promise<void>;
+}
+
+function errorClassOf(error: unknown): string {
+  return error instanceof Error ? error.constructor.name : typeof error;
+}
+
+// One pass at a time: the next at once while there is work, otherwise after 10 seconds. Once an
+// hour it also purges old recipient rows.
+export function startBroadcastTimer(options: {
+  readonly sender: BroadcastSender;
+  readonly log: (
+    message: "broadcast_pass_failed" | "broadcast_purge_failed",
+    fields: { errorClass: string },
+  ) => void;
+}): BroadcastTimer {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let inHand: Promise<void> = Promise.resolve();
+  let purgedAt = Number.NEGATIVE_INFINITY;
+
+  async function tick(): Promise<void> {
+    if (Date.now() - purgedAt >= PURGE_EVERY_MS) {
+      purgedAt = Date.now();
+      try {
+        await options.sender.purge();
+      } catch (error) {
+        options.log("broadcast_purge_failed", { errorClass: errorClassOf(error) });
+      }
+    }
+    let worked = false;
+    try {
+      worked = await options.sender.pass(() => stopped);
+    } catch (error) {
+      options.log("broadcast_pass_failed", { errorClass: errorClassOf(error) });
+    }
+    schedule(worked ? 0 : IDLE_MS);
+  }
+
+  function schedule(ms: number): void {
+    if (stopped) {
+      return;
+    }
+    timer = setTimeout(() => {
+      inHand = tick();
+    }, ms);
+    timer.unref();
+  }
+
+  schedule(0);
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(timer);
+      return inHand;
+    },
+  };
+}

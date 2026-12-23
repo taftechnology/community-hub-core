@@ -7,8 +7,8 @@ import { parseBody, parseSchedule, parseSubject } from "../domain/broadcast.js";
 import { BroadcastsError } from "../domain/error.js";
 
 // The labels the two sealed columns are bound to (the same labels the schema columns declare).
-const SUBJECT_LABEL = "communications.broadcasts.subject";
-const BODY_LABEL = "communications.broadcasts.body";
+export const SUBJECT_LABEL = "communications.broadcasts.subject";
+export const BODY_LABEL = "communications.broadcasts.body";
 
 export const BROADCAST_PAGE_SIZE = 25;
 

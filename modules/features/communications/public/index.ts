@@ -4,6 +4,8 @@ defineAuditAction("communications.broadcast.queued");
 defineAuditPurpose("communications.broadcast.queued");
 defineAuditAction("communications.broadcast.deleted");
 defineAuditPurpose("communications.broadcast.deleted");
+defineAuditAction("communications.broadcast.stopped");
+defineAuditPurpose("communications.broadcast.stopped");
 
 export { BroadcastsError, type BroadcastsErrorCode } from "../domain/error.js";
 export {
@@ -14,6 +16,22 @@ export {
   SCHEDULE_MIN_MS,
   SUBJECT_MAX,
 } from "../domain/broadcast.js";
+export {
+  broadcastText,
+  type BulkMail,
+  type BulkMailMessage,
+  type BulkMailResult,
+} from "../domain/bulk-mail.js";
+export {
+  createBroadcastSender,
+  hashUnsubscribeToken,
+  UNSUBSCRIBE_PATH,
+  type BroadcastSender,
+  type BroadcastSenderDeps,
+  type CommunityBlock,
+  type SenderCommunity,
+  type StopReason,
+} from "../infrastructure/sender.js";
 export {
   audienceQuery,
   countAudience,
