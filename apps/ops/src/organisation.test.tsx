@@ -463,7 +463,9 @@ describe("Organisation screen", () => {
       const error = await within(item).findByText(NAME_INVALID_MESSAGE);
       expect(field.getAttribute("aria-invalid")).toBe("true");
       expect(field.getAttribute("aria-describedby")).toContain(error.id);
-      expect(document.activeElement).toBe(field);
+      // The answer comes back after the click, so React shows the message first and moves focus in an
+      // effect just after it.
+      await waitFor(() => expect(document.activeElement).toBe(field));
     });
 
     it("offers the packs the types name", async () => {
