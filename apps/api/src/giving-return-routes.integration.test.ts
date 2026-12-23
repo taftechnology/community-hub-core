@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
+import type { GateRoute } from "./gate.js";
 import {
   APP_GIVE_FAILED,
   APP_GIVE_SUCCESS,
@@ -46,6 +47,7 @@ const REQUEST_ID = "88888888-8888-4888-8888-888888888888";
 const CLOCK = new Date("2026-12-14T02:00:00Z");
 const UNCONFIRMED =
   "We couldn&#39;t confirm this gift. If you paid, your receipt will arrive by email.";
+const CLOSE = "Close this page to go back to the app.";
 const SCRIPT_TITLE = "<script>alert(1)</script> \"quoted\" & 'single'";
 
 const pem = readFileSync(
@@ -259,12 +261,26 @@ describe("giving app return pages real-database integration", { timeout: 120_000
   const done = (scope: Scope, session: string) =>
     get(`${givingDonePath(scope.communityId)}?session_id=${session}`);
 
-  function expectUnconfirmed(answer: Answer) {
-    expect(answer.status).toBe(200);
-    expect(answer.text).toContain(UNCONFIRMED);
+  /** No way into the app from here: it would tell a donor who paid to try again. */
+  function expectUnconfirmed(answer: Answer, status = 200) {
+    expect(answer.status).toBe(status);
+    expect(answer.text).toContain(`<p>${UNCONFIRMED}</p>\n<p>${CLOSE}</p>`);
     expect(answer.text).not.toContain("Thank you");
-    expect(answer.text).not.toContain(APP_GIVE_SUCCESS);
+    expect(answer.text).not.toContain("parishhub://");
+    expect(answer.text).not.toContain("<a");
     expect(answer.text).not.toContain("<script");
+  }
+
+  function expectPageHeaders(answer: Answer) {
+    const nonce = nonceOf(answer.headers);
+    expect(Buffer.from(nonce, "base64").length).toBeGreaterThanOrEqual(16);
+    expect(answer.headers.get("content-security-policy")).toBe(
+      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`,
+    );
+    expect(answer.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    expect(answer.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(answer.headers.get("referrer-policy")).toBe("no-referrer");
   }
 
   it.each(["pending", "paid"])(
@@ -316,6 +332,18 @@ describe("giving app return pages real-database integration", { timeout: 120_000
     expect(answer.text).not.toContain("<script>alert");
   });
 
+  /** The done route called directly, for a lookup the database can't produce. */
+  async function handleDone(route: GateRoute, scope: Scope): Promise<Answer> {
+    const url = `http://localhost${givingDonePath(scope.communityId)}?session_id=cs_test_faked`;
+    const response = await withRequest({ requestId: REQUEST_ID }, async () =>
+      route.handle(new Request(url, { headers: { "x-community-hub-hostname": API_HOSTNAME } }), {
+        billing: "exempt",
+        pattern: route.pattern,
+      }),
+    );
+    return { status: response.status, text: await response.text(), headers: response.headers };
+  }
+
   // The ledger requires a campaign, so only the lookup can give a gift without a title.
   it("leaves the campaign out when the gift has no title", async () => {
     const scope = await newCommunity("nt");
@@ -333,14 +361,7 @@ describe("giving app return pages real-database integration", { timeout: 120_000
         } as unknown as PaymentsRepository,
       }),
     })[0]!;
-    const url = `http://localhost${givingDonePath(scope.communityId)}?session_id=cs_test_untitled`;
-    const answer = await withRequest({ requestId: REQUEST_ID }, async () =>
-      route.handle(new Request(url, { headers: { "x-community-hub-hostname": API_HOSTNAME } }), {
-        billing: "exempt",
-        pattern: route.pattern,
-      }),
-    );
-    const text = await answer.text();
+    const { text } = await handleDone(route, scope);
 
     expect(text).toContain("Thank you for your gift");
     expect(text).toContain("<p>$75.00</p>\n<a");
@@ -415,15 +436,38 @@ describe("giving app return pages real-database integration", { timeout: 120_000
     }
   });
 
-  it("answers 404 for a community without giving, and keeps ids out of the log", async () => {
+  it("shows each route's own page with status 404 for a community without giving", async () => {
     const scope = await newCommunity("ne", false);
     const unknown = newId();
     for (const id of [scope.communityId, unknown]) {
-      expect((await get(givingCancelledPath(id))).status).toBe(404);
-      expect((await get(`${givingDonePath(id)}?session_id=cs_test_x`)).status).toBe(404);
+      const confirmed = await get(`${givingDonePath(id)}?session_id=cs_test_x`);
+      expectUnconfirmed(confirmed, 404);
+      expectPageHeaders(confirmed);
+
+      const cancelled = await get(givingCancelledPath(id));
+      expect(cancelled.status).toBe(404);
+      expect(cancelled.text).toContain("<h1>Your gift was not made</h1>");
+      expect(cancelled.text).toContain(`href="${APP_GIVE_FAILED}"`);
+      expectPageHeaders(cancelled);
     }
     const written = JSON.stringify(logs);
     expect(written).not.toContain(unknown);
     expect(written).not.toContain("cs_test_");
+  });
+
+  it("does not report success or link to the app when the lookup fails", async () => {
+    const scope = await newCommunity("er");
+    const route = givingReturnRoutes({
+      ...deps(),
+      ports: (sql) => ({
+        ...deps().ports(sql),
+        payments: {
+          readBySession: async () => {
+            throw new Error("synthetic");
+          },
+        } as unknown as PaymentsRepository,
+      }),
+    })[0]!;
+    expectUnconfirmed(await handleDone(route, scope), 500);
   });
 });

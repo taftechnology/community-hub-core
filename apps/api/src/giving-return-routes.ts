@@ -39,23 +39,28 @@ type Page = {
   readonly heading: string;
   /** Plain text, one paragraph each. It is escaped here. */
   readonly lines: readonly string[];
-  readonly link: string;
-  /** True to move to the app without a tap. The button is there either way. */
-  readonly open: boolean;
+  /** The way back into the app, on a page that has one. */
+  readonly app?: {
+    readonly link: string;
+    /** True to move to the app without a tap. The button is there either way. */
+    readonly open: boolean;
+  };
 };
 
+// No link to the app: the app answers `failed` with "Try again", and a donor who had paid could pay
+// twice.
 const UNCONFIRMED: Page = {
   heading: "Gift not confirmed",
-  lines: ["We couldn't confirm this gift. If you paid, your receipt will arrive by email."],
-  link: APP_GIVE_FAILED,
-  open: false,
+  lines: [
+    "We couldn't confirm this gift. If you paid, your receipt will arrive by email.",
+    "Close this page to go back to the app.",
+  ],
 };
 
 const CANCELLED: Page = {
   heading: "Your gift was not made",
   lines: [],
-  link: APP_GIVE_FAILED,
-  open: true,
+  app: { link: APP_GIVE_FAILED, open: true },
 };
 
 const STYLE = `:root{color-scheme:light dark}
@@ -83,8 +88,9 @@ function returnPolicy(nonce: string): string {
 function returnPage(page: Page, nonce: string): string {
   const heading = escapeHtml(page.heading);
   const lines = page.lines.map((line) => `<p>${escapeHtml(line)}</p>\n`).join("");
-  const script = page.open
-    ? `<script nonce="${nonce}">location.href="${page.link}";</script>\n`
+  const button = page.app ? `<a href="${page.app.link}">Return to the app</a>\n` : "";
+  const script = page.app?.open
+    ? `<script nonce="${nonce}">location.href="${page.app.link}";</script>\n`
     : "";
   return `<!DOCTYPE html>
 <html lang="en">
@@ -97,8 +103,7 @@ function returnPage(page: Page, nonce: string): string {
 <body>
 <main>
 <h1>${heading}</h1>
-${lines}<a href="${page.link}">Return to the app</a>
-</main>
+${lines}${button}</main>
 ${script}</body>
 </html>
 `;
@@ -129,7 +134,8 @@ export function givingReturnRoutes(deps: GivingReturnDeps): GateRoute[] {
 
   function route(
     pattern: string,
-    failed: Page,
+    // Shown when there is no gift to speak of: with 404 without giving, 500 on an error.
+    fallback: Page,
     pageFor: (
       found: NonNullable<Awaited<ReturnType<typeof resolveGivingCommunity>>>,
       url: URL,
@@ -143,10 +149,10 @@ export function givingReturnRoutes(deps: GivingReturnDeps): GateRoute[] {
       const communityId = url.pathname.slice(pattern.indexOf("{")).toLowerCase();
       try {
         const found = await resolveGivingCommunity(deps, communityId);
-        return found === null ? notFound() : answerWith(await pageFor(found, url));
+        return found === null ? answerWith(fallback, 404) : answerWith(await pageFor(found, url));
       } catch {
         // A page the donor can leave, and never one that reports success.
-        return answerWith(failed, 500);
+        return answerWith(fallback, 500);
       }
     };
     return {
@@ -183,8 +189,7 @@ export function givingReturnRoutes(deps: GivingReturnDeps): GateRoute[] {
       return {
         heading: "Thank you for your gift",
         lines: gift.campaignTitle ? [amount, gift.campaignTitle] : [amount],
-        link: APP_GIVE_SUCCESS,
-        open: true,
+        app: { link: APP_GIVE_SUCCESS, open: true },
       };
     }),
     route(PUBLIC_GIVING_APP_CANCELLED, CANCELLED, async () => CANCELLED),
