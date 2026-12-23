@@ -18,6 +18,7 @@ import {
   createRateLimiter,
 } from "@community-hub/giving";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { createOriginsRepository } from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
 import { PaymentError, type CheckoutInput, type PaymentProvider } from "@community-hub/payments";
 import { registerGivingAccount, recordStripeEmailsOff } from "@community-hub/tenancy";
@@ -707,6 +708,81 @@ describe("giving public checkout real-database integration", { timeout: 120_000 
     expect(
       (await post(CREATE, body(unentitled.scope.communityId, newId()), ipHeader())).status,
     ).toBe(404);
+  });
+
+  // ---- the parish's websites -------------------------------------------------------------------
+
+  const listWebsite = (scope: Scope, origin: string) =>
+    createOriginsRepository({ sql: app }).save(scope, [origin], CLOCK);
+
+  async function donationRows(scope: Scope) {
+    return direct`
+      select 1 from app.donations
+      where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+    `;
+  }
+
+  it("starts a checkout for one of the parish's listed websites", async () => {
+    const { scope } = await newCommunity("wl");
+    const campaign = await newCampaign(scope);
+    await listWebsite(scope, "https://www.parish-one.example.test");
+    const answer = await post(CREATE, body(scope.communityId, campaign.id), {
+      ...ipHeader(),
+      origin: "https://www.parish-one.example.test",
+    });
+    expect(answer.status, answer.text).toBe(201);
+    expect(await paymentRows(scope)).toHaveLength(1);
+  });
+
+  it("answers another site's page as an unknown community, writing and calling nothing", async () => {
+    const mine = await newCommunity("wm");
+    const theirs = await newCommunity("wt");
+    const campaign = await newCampaign(mine.scope);
+    await listWebsite(mine.scope, "https://www.parish-two.example.test");
+    await listWebsite(theirs.scope, "https://www.parish-three.example.test");
+    createCalls.length = 0;
+    const seen = (answer: Answer) => ({
+      status: answer.status,
+      text: answer.text,
+      headers: [...answer.headers.keys()].filter((name) => name !== "date"),
+    });
+    const unknown = await post(CREATE, body(newId(), campaign.id), ipHeader());
+    expect(unknown.status).toBe(404);
+    for (const origin of [
+      "https://evil.example.test",
+      "https://www.parish-three.example.test",
+      "http://www.parish-two.example.test",
+      "https://www.parish-two.example.test:8443",
+      "https://www.parish-two.example.test.",
+      "https://www.parish-two.example.test/",
+      "null",
+      "",
+    ]) {
+      const answer = await post(CREATE, body(mine.scope.communityId, campaign.id), {
+        ...ipHeader(),
+        origin,
+      });
+      expect(seen(answer), origin).toEqual(seen(unknown));
+    }
+    expect(createCalls).toEqual([]);
+    expect(await paymentRows(mine.scope)).toEqual([]);
+    expect(await donationRows(mine.scope)).toEqual([]);
+    expect(await limiterRows(mine.scope)).toEqual([]);
+  });
+
+  it("asks Turnstile before it says whether a website is listed", async () => {
+    const { scope } = await newCommunity("wc");
+    const campaign = await newCampaign(scope);
+    turnstile = "failed";
+    try {
+      const answer = await post(CREATE, body(scope.communityId, campaign.id), {
+        ...ipHeader(),
+        origin: "https://evil.example.test",
+      });
+      expect(answer.status).toBe(403);
+    } finally {
+      turnstile = "passed";
+    }
   });
 
   // ---- the thank-you read ----------------------------------------------------------------------
