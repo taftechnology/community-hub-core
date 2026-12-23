@@ -50,7 +50,7 @@ Out:
 - The staff routes stay protected by the bearer token that only the admin app holds. A script outside a browser ignores CORS today as well.
 - **The service takes over what the gateway did.** Before a write's route runs, the service looks at the request's `Origin` header. No `Origin` passes: the mobile app, Stripe and GivingJar send none. Otherwise:
   - on the API, auth and webhooks hostnames it must be the admin app's address, except on `/v1/public/…`, whose routes check the parish's website list themselves. The website giving checkout is the one public write that doesn't, so this chunk adds it: another site's address gets the checkout's own 404, and no payment page is made;
-  - on a parish's app address and the app directory's address its hostname must be that same hostname, which is how the give page posts.
+  - on a parish's app address and the app directory's address it must be exactly `https://` and that same hostname, which is how the give page posts (tightened after the security review: no `http://` and no port).
   - Anything else gets an empty 403. If the admin address isn't set, every `Origin` on the first three hostnames is refused.
 - Without this, a hostile page could make its visitors' browsers ask for sign-in codes. A browser always sends `Origin` on such a call, and a page can't change it. Sign-in codes also keep their hourly limit for each email address.
 - Credentials stay off, so a browser never sends our cookies from another site.
