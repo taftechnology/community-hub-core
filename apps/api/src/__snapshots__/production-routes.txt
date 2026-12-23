@@ -164,6 +164,8 @@ POST /v1/giving/settings/dashboard-link tenant read
 POST /v1/giving/settings/refresh-status tenant write
 POST /v1/public/giving/checkouts tenant exempt
 GET /v1/public/giving/checkouts/{session_id} tenant exempt
+GET /v1/public/giving/app-done/{community} tenant exempt
+GET /v1/public/giving/app-cancelled/{community} tenant exempt
 POST /v1/webhooks/giving/stripe tenant exempt
 GET /v1/public/forms/schema tenant exempt
 POST /v1/public/forms/submissions tenant exempt
@@ -240,6 +242,16 @@ GET /api/mobile-app/guest-check tenant exempt
 GET /api/v1/mobile-app/guest-check tenant exempt
 POST /api/mobile-app/events/{id}/guest-rsvp tenant exempt
 POST /api/v1/mobile-app/events/{id}/guest-rsvp tenant exempt
+GET /api/mobile-app/campaigns tenant exempt
+GET /api/v1/mobile-app/campaigns tenant exempt
+POST /api/mobile-app/donation tenant exempt
+POST /api/v1/mobile-app/donation tenant exempt
+GET /api/mobile-app/give tenant exempt
+GET /api/v1/mobile-app/give tenant exempt
+POST /api/mobile-app/give/checkout tenant exempt
+POST /api/v1/mobile-app/give/checkout tenant exempt
+GET /api/mobile-app/donation-history tenant exempt
+GET /api/v1/mobile-app/donation-history tenant exempt
 POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt

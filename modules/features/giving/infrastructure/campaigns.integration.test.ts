@@ -9,7 +9,7 @@ import { createPlaintextAppSql, createPlaintextDirectSql } from "@community-hub/
 import type { CampaignInput } from "../domain/campaign.js";
 import { GivingError } from "../domain/error.js";
 import { createCampaignRepository } from "./campaigns.js";
-import { readPublicCampaigns } from "./campaigns-projection.js";
+import { readPublicCampaigns, readPublicCampaignsIn } from "./campaigns-projection.js";
 
 const RUNTIME = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -414,6 +414,12 @@ describe("giving.campaigns collection (database)", () => {
     await repo().remove(scope, deleted.id);
     await giftTo(scope, shown.id, { cents: 4000, refunded: 1000 });
     const items = await readPublicCampaigns({ sql: appSql, now }, scope);
+    // The same read inside the caller's own transaction.
+    expect(
+      await withAppTransaction(appSql, scope, (tx) =>
+        readPublicCampaignsIn(tx, scope, { now: CLOCK }),
+      ),
+    ).toEqual(items);
     expect(items.map((i) => i.title)).toEqual(["Hidden numbers", "Shown"]);
     const [hidden, visible] = items;
     expect(hidden).not.toHaveProperty("goalCents");

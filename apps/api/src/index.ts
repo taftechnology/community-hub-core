@@ -50,6 +50,11 @@ import { communityInfoRoutes, type CommunityInfoRouteDeps } from "./community-in
 import { mobileHomeRoutes, type MobileHomeRouteDeps } from "./mobile-home-routes.js";
 import { compatAuthRoutes } from "./compat/auth-routes.js";
 import { compatFormRoutes } from "./compat/form-routes.js";
+import {
+  compatGivingHistoryRoutes,
+  compatGivingRoutes,
+  type AppGivingDeps,
+} from "./compat/giving-routes.js";
 import { compatGuestRsvpRoutes, type GuestRsvpDeps } from "./compat/guest-rsvp-routes.js";
 import { compatContentRoutes } from "./compat/content-routes.js";
 import { compatHomeRoutes } from "./compat/home-routes.js";
@@ -90,6 +95,7 @@ import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-setting
 import type { GivingRouteDeps } from "./giving-route-kit.js";
 import { lazyGivingProvider, lazyGivingSecret } from "./giving-provider.js";
 import { givingCheckoutRoutes, type GivingCheckoutDeps } from "./giving-checkout-routes.js";
+import { givingReturnRoutes } from "./giving-return-routes.js";
 import { createTurnstileVerifier, type TurnstileVerifier } from "./turnstile.js";
 import { createDeferredTracker, type DeferredTracker } from "./deferred.js";
 import type { PublicConfig } from "./public-submit-kit.js";
@@ -354,6 +360,7 @@ export type BoundServices = {
   member: MemberRouteDeps;
   /** The mobile compatibility router (ADR 0041). */
   compat: CompatDeps;
+  appGiving: AppGivingDeps;
   appDirectory: AppDirectoryRouteDeps;
   appLinks: AppLinkRouteDeps;
   eventsPublic: EventsPublicDeps;
@@ -1329,6 +1336,7 @@ export function bindServices(
                 buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
             },
     },
+    appGiving: { home: mobileHomePublic, siteKey: env.TURNSTILE_SITE_KEY },
     compat: {
       checkout: shared.checkout,
       communityHostZone: env.COMMUNITY_HOST_ZONE,
@@ -1566,6 +1574,7 @@ export function buildRoutes(
     ...givingDonationRoutes(bound.giving),
     ...givingSettingsRoutes(bound.giving),
     ...givingCheckoutRoutes(bound.givingCheckout),
+    ...givingReturnRoutes(bound.givingCheckout),
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
     ...formsUploadRoutes(bound.formsUpload),
@@ -1581,6 +1590,8 @@ export function buildRoutes(
     ...compatSecondStepRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatMyChildrenRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatGuestRsvpRoutes(bound.compat, bound.guestRsvp),
+    ...compatGivingRoutes(bound.compat, bound.appGiving, bound.givingCheckout),
+    ...compatGivingHistoryRoutes(bound.compat, memberHandlers(bound.member)),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...appLinkRoutes(bound.appLinks),

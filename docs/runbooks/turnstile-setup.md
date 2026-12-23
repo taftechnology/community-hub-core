@@ -6,6 +6,12 @@ Turnstile is the bot check on the public website's form and RSVP writes and on t
 
 The app opens `GET /api/mobile-app/guest-check` on the community's own host (`{slug}.<zone>`) in a web view. The page loads Cloudflare's widget with the site key and passes the token to the app, which sends it with `POST /api/mobile-app/events/{id}/guest-rsvp`. Without the site key both answer 503 and nothing is written, so the feature is off until the key is set. Unsetting it is also the first step of the rollback in the plan (`docs/plans/2026-12-22-mobile-guest-rsvp.md`).
 
+## What giving from the app needs
+
+The app's donation call answers a link to `GET /api/mobile-app/give` on the same community host. That page runs the same widget before Stripe's page opens. Without the site key the donation call answers "Giving isn't available right now" and no gift is started. The hostname step below covers both pages.
+
+GivingJar must also accept the page the donor comes back to. Add the API hostname's origin to the allowed return addresses of core's GivingJar client, in test before the staging proof and in live before production. Until then GivingJar refuses the checkout and no gift is taken (architecture §14.5).
+
 ## Steps, per environment
 
 1. In the Cloudflare dashboard, open the Turnstile widget for the environment (or create one: managed mode, no pre-clearance).

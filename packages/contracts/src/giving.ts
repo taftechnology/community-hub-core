@@ -343,6 +343,24 @@ export const givingCheckoutBody = z
   .strict();
 export type GivingCheckoutBody = z.infer<typeof givingCheckoutBody>;
 
+/**
+ * The checkout the app's give page starts (spec 2026-12-22-app-giving). The community is the host's,
+ * and the split names are the ones the page showed.
+ */
+export const givingAppCheckoutBody = z
+  .object({
+    campaign: uuid,
+    amount_cents: z.number().int(),
+    frequency: z.enum(GIVING_CHECKOUT_FREQUENCIES),
+    splits: z
+      .array(z.object({ name: z.string().min(1).max(60), cents: z.number().int() }).strict())
+      .max(8),
+    anonymous: z.boolean(),
+    turnstile_token: z.string().min(1).max(2048),
+  })
+  .strict();
+export type GivingAppCheckoutBody = z.infer<typeof givingAppCheckoutBody>;
+
 export const givingCheckoutResponse = z.object({ url: z.string().url() }).strict();
 export type GivingCheckoutResponse = z.infer<typeof givingCheckoutResponse>;
 

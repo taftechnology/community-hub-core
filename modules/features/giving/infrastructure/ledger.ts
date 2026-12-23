@@ -191,7 +191,11 @@ function assertScope(scope: LedgerScope): void {
   }
 }
 
-function normaliseEmail(value: string | null): string | null {
+/**
+ * The address as the ledger stores and indexes it, or null when it is not one. Anything that looks
+ * a donor up by `donor_email_bidx` must normalise with this first.
+ */
+export function normaliseDonorEmail(value: string | null): string | null {
   if (value === null) {
     return null;
   }
@@ -373,7 +377,7 @@ async function storeDonor(ctx: Ctx, donation: DonationRow, donor: Donor): Promis
     return;
   }
   const name = normaliseName(donor.name);
-  const email = normaliseEmail(donor.email);
+  const email = normaliseDonorEmail(donor.email);
   if (name === null && email === null) {
     return;
   }

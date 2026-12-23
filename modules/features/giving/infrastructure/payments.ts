@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 
 import type { Sql } from "postgres";
 
-import { newId, withAppTransaction } from "@community-hub/db";
+import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
 import { GIVING_TIME_ZONE, todayInZone } from "../domain/campaign.js";
 import {
@@ -32,6 +32,15 @@ export interface OpenCheckoutInput {
   readonly stripeEmailsOff: boolean;
 }
 
+/** What checking a gift needs: everything the checkout takes but the anonymous flag. */
+export type CheckGiftInput = Omit<OpenCheckoutInput, "anonymous">;
+
+export interface GiftCheck {
+  readonly campaignTitle: string;
+  /** The campaign's own splits, in its order. */
+  readonly splitNames: readonly string[];
+}
+
 export interface PendingGift {
   readonly paymentId: string;
   readonly reference: string;
@@ -54,6 +63,10 @@ export interface PaymentsRepository {
    * Throws a `CheckoutRefusal` for a failed check.
    */
   openCheckout(scope: PaymentScope, input: OpenCheckoutInput): Promise<PendingGift>;
+  /** The checks `openCheckout` runs, without writing. Throws the same `CheckoutRefusal`. */
+  checkGift(scope: PaymentScope, input: CheckGiftInput): Promise<GiftCheck>;
+  /** True when this community can take a gift now. */
+  paymentsReady(scope: PaymentScope, stripeEmailsOff: boolean): Promise<boolean>;
   /** Stores Stripe's session id on a pending payment. */
   attachSession(scope: PaymentScope, paymentId: string, sessionId: string): Promise<void>;
   /** The provider refused: the pending payment is failed so nothing waits on it. */
@@ -103,6 +116,88 @@ function toStatus(stored: string): GiftStatus["status"] {
   }
 }
 
+/** The connected account to charge, or null when this community cannot take a gift. */
+async function readyAccount(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  stripeEmailsOff: boolean,
+): Promise<string | null> {
+  const settings = await tx<{ provider_account_id: string | null; account_status: string }[]>`
+    select provider_account_id, account_status from app.giving_settings
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+  `;
+  const row = settings[0];
+  return row?.account_status === "ready" && stripeEmailsOff ? row.provider_account_id : null;
+}
+
+/** The one place a gift is checked, for the checkout and for `checkGift`. It writes nothing. */
+async function checkOpenGift(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  input: CheckGiftInput,
+  at: Date,
+): Promise<{
+  campaign: CampaignRow;
+  account: string;
+  splitNames: string[];
+  splits: CheckoutSplitInput[] | null;
+}> {
+  const byId = UUID_RE.test(input.campaign);
+  const found = await tx<CampaignRow[]>`
+    select id, title, status, goal_cents, start_date::text as start_date,
+           end_date::text as end_date, allow_recurring, splits
+    from app.giving_campaigns
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+      and deleted_at is null
+      and ${byId ? tx`id = ${input.campaign}::uuid` : tx`slug = ${input.campaign}`}
+  `;
+  const campaign = found[0];
+  if (campaign === undefined) {
+    throw new CheckoutRefusal("campaign_not_found");
+  }
+  const account = await readyAccount(tx, scope, input.stripeEmailsOff);
+  const splitNames = campaign.splits.map((s) => s.name);
+  const splits = checkCheckout(
+    {
+      status: campaign.status,
+      goalCents: campaign.goal_cents,
+      startDate: campaign.start_date,
+      endDate: campaign.end_date,
+      allowRecurring: campaign.allow_recurring,
+      splitNames,
+    },
+    account !== null,
+    { amountCents: input.amountCents, frequency: input.frequency, splits: input.splits },
+    todayInZone(at, GIVING_TIME_ZONE),
+  );
+  if (account === null) {
+    throw new CheckoutRefusal("payments_not_ready");
+  }
+  return { campaign, account, splitNames, splits };
+}
+
+/** `checkGift` inside a transaction the caller has already scoped to the community. */
+export async function checkGiftIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  input: CheckGiftInput,
+  now: Date,
+): Promise<GiftCheck> {
+  assertScope(scope);
+  const { campaign, splitNames } = await checkOpenGift(tx, scope, input, now);
+  return { campaignTitle: campaign.title, splitNames };
+}
+
+/** `paymentsReady` inside a transaction the caller has already scoped to the community. */
+export async function paymentsReadyIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  stripeEmailsOff: boolean,
+): Promise<boolean> {
+  assertScope(scope);
+  return (await readyAccount(tx, scope, stripeEmailsOff)) !== null;
+}
+
 export function createPaymentsRepository(deps: PaymentsRepositoryDeps): PaymentsRepository {
   const now = deps.now ?? (() => new Date());
   const newReference = deps.newReference ?? defaultReference;
@@ -110,43 +205,8 @@ export function createPaymentsRepository(deps: PaymentsRepositoryDeps): Payments
     async openCheckout(scope, input) {
       assertScope(scope);
       const at = now();
-      const today = todayInZone(at, GIVING_TIME_ZONE);
       return withAppTransaction(deps.sql, scope, async (tx) => {
-        const byId = UUID_RE.test(input.campaign);
-        const found = await tx<CampaignRow[]>`
-          select id, title, status, goal_cents, start_date::text as start_date,
-                 end_date::text as end_date, allow_recurring, splits
-          from app.giving_campaigns
-          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
-            and deleted_at is null
-            and ${byId ? tx`id = ${input.campaign}::uuid` : tx`slug = ${input.campaign}`}
-        `;
-        const campaign = found[0];
-        if (campaign === undefined) {
-          throw new CheckoutRefusal("campaign_not_found");
-        }
-        const settings = await tx<{ provider_account_id: string | null; account_status: string }[]>`
-          select provider_account_id, account_status from app.giving_settings
-          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
-        `;
-        const account = settings[0]?.provider_account_id ?? null;
-        const ready = settings[0]?.account_status === "ready" && input.stripeEmailsOff;
-        const splits = checkCheckout(
-          {
-            status: campaign.status,
-            goalCents: campaign.goal_cents,
-            startDate: campaign.start_date,
-            endDate: campaign.end_date,
-            allowRecurring: campaign.allow_recurring,
-            splitNames: campaign.splits.map((s) => s.name),
-          },
-          ready && account !== null,
-          { amountCents: input.amountCents, frequency: input.frequency, splits: input.splits },
-          today,
-        );
-        if (account === null) {
-          throw new CheckoutRefusal("payments_not_ready");
-        }
+        const { campaign, account, splits } = await checkOpenGift(tx, scope, input, at);
         const paymentId = newId();
         const donationId = newId();
         const reference = newReference();
@@ -176,6 +236,19 @@ export function createPaymentsRepository(deps: PaymentsRepositoryDeps): Payments
           providerAccountId: account,
         };
       });
+    },
+
+    async checkGift(scope, input) {
+      assertScope(scope);
+      const at = now();
+      return withAppTransaction(deps.sql, scope, (tx) => checkGiftIn(tx, scope, input, at));
+    },
+
+    async paymentsReady(scope, stripeEmailsOff) {
+      assertScope(scope);
+      return withAppTransaction(deps.sql, scope, (tx) =>
+        paymentsReadyIn(tx, scope, stripeEmailsOff),
+      );
     },
 
     async attachSession(scope, paymentId, sessionId) {
