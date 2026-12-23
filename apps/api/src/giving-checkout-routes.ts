@@ -1,5 +1,3 @@
-import { createHmac } from "node:crypto";
-
 import {
   givingCheckoutBody,
   givingCheckoutReadQuery,
@@ -7,37 +5,25 @@ import {
   type GivingCheckoutReadResponse,
   type GivingCheckoutResponse,
 } from "@community-hub/contracts/giving";
-import { CheckoutRefusal, type PaymentsRepository, type RateLimiter } from "@community-hub/giving";
+import type { CheckoutRefusalCode } from "@community-hub/giving";
 import { getRequestContext } from "@community-hub/kernel";
-import { PaymentError, type PaymentProvider } from "@community-hub/payments";
-import { findCommunityOrganisationId, findGivingAccountByCommunity } from "@community-hub/tenancy";
 
-import type { Checkout } from "./checkout.js";
-import { checkEntitlement } from "./entitlement-guard.js";
 import type { GateRoute } from "./gate.js";
-import { GIVING_ENTITLEMENT, type GivingSql } from "./giving-route-kit.js";
-import type { BillingLogFields } from "./index.js";
-import type { TurnstileVerifier } from "./turnstile.js";
+import {
+  resolveGivingCommunity,
+  startGivingCheckout,
+  type StartGivingCheckoutDeps,
+  type StartGivingCheckoutResult,
+} from "./giving-checkout.js";
+
+export type { GivingCheckoutPorts } from "./giving-checkout.js";
 
 export const CHECKOUT_CREATE = "/v1/public/giving/checkouts";
 export const CHECKOUT_READ = "/v1/public/giving/checkouts/{session_id}";
 
-export type GivingCheckoutPorts = {
-  readonly payments: PaymentsRepository;
-  readonly limiter: RateLimiter;
-};
-
-export type GivingCheckoutDeps = {
-  checkout: Checkout<GivingSql>;
-  now: () => Date;
+export type GivingCheckoutDeps = StartGivingCheckoutDeps & {
   apiHostname: string;
   log: (message: string, fields?: Record<string, unknown>) => void;
-  guardLog: (message: string, fields: BillingLogFields) => void;
-  ports: (sql: GivingSql) => GivingCheckoutPorts;
-  provider: PaymentProvider;
-  verifyTurnstile: TurnstileVerifier;
-  /** The key the address is hashed under. Rejects when the giving secret cannot be read. */
-  rateLimitKey: () => Promise<Uint8Array>;
   /** `origin` of the site donors come back to, from the giving secret. Rejects when it cannot be read. */
   returnOrigin: () => Promise<string>;
 };
@@ -60,15 +46,7 @@ function presentedHostname(request: Request): string | undefined {
   return raw === null || raw === "" ? undefined : raw.toLowerCase();
 }
 
-/**
- * The keyed hash the limiter stores. The address goes into the HMAC and nowhere else: it is not
- * logged, not stored and not returned.
- */
-export function limiterHash(key: Uint8Array, communityId: string, address: string): Uint8Array {
-  return createHmac("sha256", key).update(`${communityId}\0${address}`).digest();
-}
-
-const REFUSALS: Record<string, [number, string]> = {
+const REFUSALS: Record<CheckoutRefusalCode, [number, string]> = {
   campaign_not_found: [404, "campaign_not_found"],
   campaign_closed: [409, "campaign_closed"],
   payments_not_ready: [409, "payments_not_ready"],
@@ -76,6 +54,35 @@ const REFUSALS: Record<string, [number, string]> = {
   recurring_not_allowed: [400, "recurring_not_allowed"],
   splits_invalid: [400, "splits_invalid"],
 };
+
+function answerTo(result: StartGivingCheckoutResult): Response {
+  switch (result.kind) {
+    case "started": {
+      const answer: GivingCheckoutResponse = { url: result.url };
+      return json(201, answer);
+    }
+    case "turnstile_unavailable":
+      return json(503, { error: "unavailable" });
+    case "turnstile_failed":
+      return json(403, { error: "turnstile_failed" });
+    case "community_not_found":
+      return bare(404);
+    case "rate_limited":
+      return json(429, { error: "rate_limited" }, { "retry-after": "60" });
+    case "refused": {
+      const [status, code] = REFUSALS[result.code];
+      return json(status, { error: code });
+    }
+    case "recurring_not_available":
+      return json(409, { error: "recurring_not_available" });
+    case "payments_not_ready":
+      return json(409, { error: "payments_not_ready" });
+    case "provider_unavailable":
+      return json(502, { error: "provider_unavailable" });
+    case "unexpected":
+      return bare(500);
+  }
+}
 
 export function givingCheckoutRoutes(deps: GivingCheckoutDeps): GateRoute[] {
   const host = deps.apiHostname.toLowerCase();
@@ -88,27 +95,6 @@ export function givingCheckoutRoutes(deps: GivingCheckoutDeps): GateRoute[] {
       requestId: getRequestContext().requestId,
     });
     return response;
-  }
-
-  async function resolveCommunity(communityId: string) {
-    const found = await deps.checkout("platform", async (sql) => {
-      const orgId = await findCommunityOrganisationId(sql as never, communityId);
-      if (orgId === null) {
-        return null;
-      }
-      return { orgId, account: await findGivingAccountByCommunity(sql as never, communityId) };
-    });
-    if (found === null) {
-      return null;
-    }
-    const { account } = found;
-    const scope = { orgId: found.orgId, communityId };
-    const entitled = await checkEntitlement(
-      { checkout: deps.checkout as Checkout<unknown>, now: deps.now, guardLog: deps.guardLog },
-      scope,
-      GIVING_ENTITLEMENT,
-    );
-    return entitled ? { scope, account } : null;
   }
 
   const create: GateRoute["handle"] = async (request) => {
@@ -133,79 +119,21 @@ export function givingCheckoutRoutes(deps: GivingCheckoutDeps): GateRoute[] {
       return done(bare(400));
     }
     const body = parsed.data;
-    try {
-      // 1. Turnstile. A missing secret or an unreachable Cloudflare takes no gift.
-      const verdict = await deps.verifyTurnstile(body.turnstile_token);
-      if (verdict === "unavailable") {
-        return done(json(503, { error: "unavailable" }));
-      }
-      if (verdict === "failed") {
-        return done(json(403, { error: "turnstile_failed" }));
-      }
-      const found = await resolveCommunity(body.community);
-      if (found === null) {
-        return done(bare(404));
-      }
-      const { scope, account } = found;
-      // 2. Rate limit, per address and community, counted in the database.
-      const address = request.headers.get(CLIENT_IP_HEADER) ?? "unknown";
-      const key = await deps.rateLimitKey();
-      const within = await deps.checkout("app", (sql) =>
-        deps.ports(sql).limiter.hit(scope, limiterHash(key, scope.communityId, address)),
-      );
-      if (!within) {
-        return done(json(429, { error: "rate_limited" }, { "retry-after": "60" }));
-      }
-      const returnOrigin = await deps.returnOrigin();
-      // 3 to 7. Campaign, payments, amount, frequency and splits; then the pending rows.
-      const pending = await deps.checkout("app", (sql) =>
-        deps.ports(sql).payments.openCheckout(scope, {
-          campaign: body.campaign,
-          amountCents: body.amount_cents,
-          frequency: body.frequency,
-          splits: body.splits,
-          anonymous: body.anonymous,
-          stripeEmailsOff: account?.stripeEmailsOffConfirmedAt != null,
-        }),
-      );
-      const base = `${returnOrigin}${body.return_path}`;
-      try {
-        const session = await deps.provider.createCheckout(pending.providerAccountId, {
-          reference: pending.reference,
-          amountMinor: body.amount_cents,
-          frequency: body.frequency,
-          description: pending.campaignTitle,
-          successUrl: `${base}?session_id={CHECKOUT_SESSION_ID}`,
-          cancelUrl: base,
-          collectBillingAddress: false,
-        });
-        await deps.checkout("app", (sql) =>
-          deps.ports(sql).payments.attachSession(scope, pending.paymentId, session.providerRef),
-        );
-        const answer: GivingCheckoutResponse = { url: session.url };
-        return done(json(201, answer));
-      } catch (error) {
-        await deps.checkout("app", (sql) =>
-          deps.ports(sql).payments.markFailed(scope, pending.paymentId),
-        );
-        throw error;
-      }
-    } catch (error) {
-      if (error instanceof CheckoutRefusal) {
-        const [status, code] = REFUSALS[error.code] ?? [400, error.code];
-        return done(json(status, { error: code }));
-      }
-      if (error instanceof PaymentError) {
-        if (error.code === "fee_not_supported") {
-          return done(json(409, { error: "recurring_not_available" }));
-        }
-        if (error.code === "account_not_ready") {
-          return done(json(409, { error: "payments_not_ready" }));
-        }
-        return done(json(502, { error: "provider_unavailable" }));
-      }
-      return done(bare(500));
-    }
+    const result = await startGivingCheckout(deps, {
+      turnstileToken: body.turnstile_token,
+      communityId: body.community,
+      campaign: body.campaign,
+      amountCents: body.amount_cents,
+      frequency: body.frequency,
+      splits: body.splits,
+      anonymous: body.anonymous,
+      address: request.headers.get(CLIENT_IP_HEADER) ?? "unknown",
+      returnUrls: async () => {
+        const base = `${await deps.returnOrigin()}${body.return_path}`;
+        return { successUrl: `${base}?session_id={CHECKOUT_SESSION_ID}`, cancelUrl: base };
+      },
+    });
+    return done(answerTo(result));
   };
 
   const read: GateRoute["handle"] = async (request) => {
@@ -226,7 +154,7 @@ export function givingCheckoutRoutes(deps: GivingCheckoutDeps): GateRoute[] {
       return done(bare(404));
     }
     try {
-      const found = await resolveCommunity(query.data.community);
+      const found = await resolveGivingCommunity(deps, query.data.community);
       if (found === null) {
         return done(bare(404));
       }

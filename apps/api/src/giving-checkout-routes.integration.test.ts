@@ -438,6 +438,17 @@ describe("giving public checkout real-database integration", { timeout: 120_000 
     expect((await post(CREATE, body(b.scope.communityId, campaignB.id), address)).status).toBe(201);
   });
 
+  it("counts a community id in another letter case against the same limit", async () => {
+    const { scope } = await newCommunity("rc");
+    const campaign = await newCampaign(scope);
+    const address = { "x-community-hub-client-ip": "192.0.2.41" };
+    for (let i = 0; i < 10; i += 1) {
+      await post(CREATE, body(scope.communityId, campaign.id), address);
+    }
+    const answer = await post(CREATE, body(scope.communityId.toUpperCase(), campaign.id), address);
+    expect(answer.status, answer.text).toBe(429);
+  });
+
   it("a campaign that is inactive, not started or ended answers 409 campaign_closed and writes nothing", async () => {
     const { scope } = await newCommunity("c");
     createCalls.length = 0;
