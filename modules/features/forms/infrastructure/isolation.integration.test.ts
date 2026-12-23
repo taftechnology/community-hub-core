@@ -174,8 +174,12 @@ describe("isolation across two organisations and two communities of one", () => 
   it("pin 5: a delete by id in another scope removes nothing, with the same reference and token in both", async () => {
     for (const s of all) {
       for (const other of all.filter((o) => o !== s)) {
-        expect(await subsFor(adultRandom).deleteSubmission(s.scope, other.adultId)).toBe(false);
-        expect(await subsFor(adultRandom).deleteSubmission(s.scope, other.childId)).toBe(false);
+        expect((await subsFor(adultRandom).deleteSubmission(s.scope, other.adultId)).deleted).toBe(
+          false,
+        );
+        expect((await subsFor(adultRandom).deleteSubmission(s.scope, other.childId)).deleted).toBe(
+          false,
+        );
       }
     }
     const rows = await direct<{ n: string }[]>`
@@ -315,5 +319,101 @@ describe("isolation across two organisations and two communities of one", () => 
     await forms().installReadyMade(own, { actorUserId: ACTOR });
     expect(await forms().listForms(o1c1.scope)).toEqual(before);
     expect((await forms().listForms(own)).forms).toHaveLength(2);
+  });
+});
+
+describe("pin 59: the upload link table is invisible across organisations and communities", () => {
+  it("FU-59 org B and a sibling community see, change and delete none of org A's link rows", async () => {
+    const fileId = randomUUID();
+    const linkId = randomUUID();
+    const scope = o1c1.scope;
+    await withAppTransaction(app, scope, async (tx) => {
+      await tx`
+        insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, object_key, created_by, created_at, updated_at)
+        values (${scope.orgId}, ${scope.communityId}, ${fileId}, 'form_attachment', 'application/pdf', 10, 'pending', ${`k-${fileId}`}, null, ${NOW}, ${NOW})
+      `;
+      await tx`
+        insert into app.form_submission_files
+          (org_id, community_id, id, form_id, version_id, field_key, file_id, submission_id, created_at, expires_at, claimed_at)
+        values
+          (${scope.orgId}, ${scope.communityId}, ${linkId}, ${o1c1.formId}, ${o1c1.versionId}, ${randomUUID()},
+           ${fileId}, ${o1c1.adultId}, ${NOW}, ${new Date(NOW.getTime() + 3_600_000)}, ${NOW})
+      `;
+    });
+    const own = await withAppTransaction(
+      app,
+      scope,
+      (tx) => tx`select id from app.form_submission_files where id = ${linkId}`,
+    );
+    expect(own).toHaveLength(1);
+
+    for (const other of [o1c2, o2c1]) {
+      await withAppTransaction(app, other.scope, async (tx) => {
+        expect(await tx`select id from app.form_submission_files`).toHaveLength(0);
+        expect(await tx`select id from app.files where id = ${fileId}`).toHaveLength(0);
+        expect(
+          await tx`update app.form_submission_files set claimed_at = null where id = ${linkId} returning id`,
+        ).toHaveLength(0);
+        expect(
+          await tx`delete from app.form_submission_files where id = ${linkId} returning id`,
+        ).toHaveLength(0);
+      });
+    }
+    await expect(
+      withAppTransaction(app, o2c1.scope, async (tx) => {
+        await tx`
+          insert into app.form_submission_files
+            (org_id, community_id, id, form_id, version_id, field_key, file_id, submission_id, created_at, expires_at, claimed_at)
+          values (${scope.orgId}, ${scope.communityId}, ${randomUUID()}, ${o1c1.formId}, ${o1c1.versionId}, ${randomUUID()},
+                  ${fileId}, null, ${NOW}, ${NOW}, null)
+        `;
+      }),
+    ).rejects.toMatchObject({ code: "42501" });
+  });
+});
+
+describe("pin 20: a submission delete collects only the caller's files", () => {
+  // The delete's collect select is scoped like its delete. A form delete is refused earlier by
+  // lockForm, which runs on the caller's own form row, so only the submission delete is pinned here.
+  it("FU-20 a submission delete in another organisation or a sibling community collects none of the owner's files", async () => {
+    const attacker = o1c1.scope;
+    const victims = [o2c1, o1c2];
+    const victimFiles: string[] = [];
+    for (const victim of victims) {
+      const fileId = randomUUID();
+      victimFiles.push(fileId);
+      await withAppTransaction(direct, victim.scope, async (tx) => {
+        await tx`
+          insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, object_key, created_by, created_at, updated_at)
+          values (${victim.scope.orgId}, ${victim.scope.communityId}, ${fileId}, 'form_attachment', 'application/pdf', 10, 'ready', ${`files/${fileId}`}, null, ${NOW.toISOString()}::timestamptz, ${NOW.toISOString()}::timestamptz)
+        `;
+        await tx`
+          insert into app.form_submission_files
+            (org_id, community_id, id, form_id, version_id, field_key, file_id, submission_id, created_at, expires_at, claimed_at)
+          values
+            (${victim.scope.orgId}, ${victim.scope.communityId}, ${randomUUID()}, ${victim.formId}, ${victim.versionId}, ${randomUUID()},
+             ${fileId}, ${victim.adultId}, ${NOW.toISOString()}::timestamptz, ${NOW.toISOString()}::timestamptz, ${NOW.toISOString()}::timestamptz)
+        `;
+      });
+    }
+    const seen: (readonly string[])[] = [];
+    for (const [index, victim] of victims.entries()) {
+      const repo = createSubmissionsRepository({ sql: direct, clock });
+      const result = await repo.deleteSubmission(attacker, victim.adultId, {
+        onDeleting: async (_tx, fileIds) => {
+          seen.push(fileIds);
+        },
+      });
+      expect(result).toEqual({ deleted: false, fileIds: [] });
+      expect(seen[index]).toEqual([]);
+      const rows = await direct<{ status: string; n: string }[]>`
+        select f.status, count(l.id)::text as n
+        from app.files f
+        join app.form_submission_files l on l.file_id = f.id and l.org_id = f.org_id
+        where f.id = ${victimFiles[index]!}::uuid and f.org_id = ${victim.scope.orgId}::uuid
+        group by f.status
+      `;
+      expect(rows).toEqual([{ status: "ready", n: "1" }]);
+    }
   });
 });

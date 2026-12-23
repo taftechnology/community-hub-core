@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type {
+  ByteRange,
   CopyInput,
   FilesLogEvent,
   FilesLogger,
@@ -88,6 +89,46 @@ export class FakeObjectStore implements ObjectStore {
       }
       return { status: "ok", bytes: found.bytes.slice(0, bytes) };
     });
+  }
+
+  async readRange(
+    key: string,
+    range: ByteRange,
+    options: { readonly ifMatchEtag: string },
+  ): Promise<PrefixResult> {
+    // Refused before the call is recorded, like the adapter: an invalid range is no request.
+    if ("start" in range) {
+      const valid =
+        Number.isSafeInteger(range.start) &&
+        Number.isSafeInteger(range.end) &&
+        range.start >= 0 &&
+        range.end >= range.start;
+      if (!valid) {
+        throw new Error("fake_range_invalid");
+      }
+    }
+    return this.run(
+      "readRange",
+      { key, range, ifMatchEtag: options.ifMatchEtag },
+      (): PrefixResult => {
+        if (typeof options.ifMatchEtag !== "string" || options.ifMatchEtag === "") {
+          throw new Error("fake_range_without_etag");
+        }
+        const found = this.objects.get(key);
+        if (!found) {
+          throw new Error("fake_no_such_key");
+        }
+        if (found.etag !== options.ifMatchEtag) {
+          return { status: "changed" };
+        }
+        const length = found.bytes.length;
+        const [start, end] =
+          "suffix" in range
+            ? [Math.max(0, length - range.suffix), length]
+            : [range.start, Math.min(range.end + 1, length)];
+        return { status: "ok", bytes: found.bytes.slice(start, end) };
+      },
+    );
   }
 
   copy(input: CopyInput): Promise<void> {

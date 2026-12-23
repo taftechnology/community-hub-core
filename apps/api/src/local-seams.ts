@@ -19,3 +19,6 @@ export {
 } from "./provision-owner.js";
 export { loadOpsStatic } from "./ops-static.js";
 export { runOpsOperator } from "./ops-operator.js";
+// For the local stack only (tooling/local-stack's bucket stand-in, `pnpm dev:local`). The image never
+// imports this file, so the in-memory object store stays out of production.
+export { FakeObjectStore } from "@community-hub/files/test-support";

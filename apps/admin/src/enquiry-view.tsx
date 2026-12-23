@@ -9,8 +9,11 @@ import {
   ENQUIRY_MESSAGES,
   failureText,
   getEnquiry,
+  isAttachmentLink,
+  openAttachment,
   type IsCurrent,
 } from "./enquiries-api";
+import { fileLine, openLabelFor, TAB_BLOCKED } from "./enquiry-file";
 import { EnquiryChildFields, valueText } from "./enquiry-child-field";
 import { formatInstant } from "./events-api";
 import { usePeopleAccess } from "./people-access";
@@ -39,12 +42,132 @@ type LoadState =
   | { readonly kind: "gone" }
   | { readonly kind: "ready"; readonly data: EnquiryDetail };
 
-function Answer({ item }: { item: Extract<EnquiryViewItem, { kind: "answer" }> }) {
+const FILE_FAILED = "The file could not be opened. Try again.";
+
+/**
+ * An adult's file: its name, type and size, and one button. The button says Open for a type a browser
+ * shows inline and Download for any other. The new tab is opened in the click, its opener is cleared,
+ * and the link is sent there and not kept; a refusal closes the tab. In print the file is the
+ * placeholder only (the name and the button are hidden).
+ */
+function AdultFile({
+  submissionId,
+  item,
+}: {
+  submissionId: string;
+  item: Extract<EnquiryViewItem, { kind: "answer" }>;
+}) {
+  const { slug } = useCommunity();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  // False once the enquiry has gone, so a link that comes back late never reaches a tab.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const file = item.file;
+  if (file === undefined) {
+    return <span className="whitespace-pre-wrap">{item.text ?? ""}</span>;
+  }
+  const label = openLabelFor(file.type);
+  async function open(): Promise<void> {
+    // The tab opens inside the click, before anything waits, so a pop-up blocker allows it. It is
+    // closed again on any answer that is not a link.
+    const tab = window.open("", "_blank");
+    setFailure(null);
+    if (tab === null) {
+      setFailure(TAB_BLOCKED);
+      return;
+    }
+    // The new page must not be able to reach this one.
+    tab.opener = null;
+    setBusy(true);
+    const response = await openAttachment(slug, submissionId, item.key);
+    if (!alive.current) {
+      tab.close();
+      return;
+    }
+    if (response === "unavailable") {
+      tab.close();
+      setBusy(false);
+      setFailure(ENQUIRY_MESSAGES.offline);
+      return;
+    }
+    if (response.status !== 200) {
+      tab.close();
+      setBusy(false);
+      setFailure(
+        response.status === 403
+          ? ENQUIRY_MESSAGES.forbidden
+          : response.status === 404
+            ? ENQUIRY_MESSAGES.gone
+            : FILE_FAILED,
+      );
+      return;
+    }
+    const body: unknown = await response.json().catch(() => null);
+    if (!alive.current) {
+      tab.close();
+      return;
+    }
+    setBusy(false);
+    if (!isAttachmentLink(body)) {
+      tab.close();
+      setFailure(FILE_FAILED);
+      return;
+    }
+    // The link is opened and not kept: never rendered, logged or stored.
+    tab.location.href = body.url;
+  }
+  return (
+    <div className="grid gap-2">
+      <div className="grid gap-2 print:hidden">
+        <span>{fileLine(file)}</span>
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label={`${label} ${item.label}`}
+            disabled={busy}
+            focusableWhenDisabled
+            onClick={() => {
+              void open();
+            }}
+          >
+            {label}
+          </Button>
+        </div>
+        {failure !== null ? (
+          <p role="alert" className="m-0 text-sm">
+            {failure}
+          </p>
+        ) : null}
+      </div>
+      <span className="hidden whitespace-pre-wrap print:block">{item.text ?? ""}</span>
+    </div>
+  );
+}
+
+function Answer({
+  submissionId,
+  item,
+}: {
+  submissionId: string;
+  item: Extract<EnquiryViewItem, { kind: "answer" }>;
+}) {
   let value: ReactNode;
-  if (item.state === "restricted") {
+  if (item.state === "not_asked") {
+    value = <span className="text-muted-foreground">Not asked</span>;
+  } else if (item.state === "restricted") {
     value = <span className="text-muted-foreground">Restricted</span>;
   } else if (item.state === "empty") {
     value = <span className="text-muted-foreground">No answer provided</span>;
+  } else if (item.type === "file") {
+    value = <AdultFile submissionId={submissionId} item={item} />;
   } else if (item.type === "checkbox" && Array.isArray(item.value)) {
     value = (
       <ul className="m-0 list-disc pl-5">
@@ -75,7 +198,13 @@ function Answer({ item }: { item: Extract<EnquiryViewItem, { kind: "answer" }> }
   );
 }
 
-function Items({ items }: { items: readonly EnquiryViewItem[] }) {
+function Items({
+  items,
+  submissionId,
+}: {
+  items: readonly EnquiryViewItem[];
+  submissionId: string;
+}) {
   return (
     <div className="grid gap-4">
       {items.map((item) => {
@@ -95,11 +224,11 @@ function Items({ items }: { items: readonly EnquiryViewItem[] }) {
               className="grid gap-3 rounded-md border border-border p-3"
             >
               <span className="text-sm font-semibold">{item.label}</span>
-              <Items items={item.items} />
+              <Items items={item.items} submissionId={submissionId} />
             </div>
           );
         }
-        return <Answer key={item.key} item={item} />;
+        return <Answer key={item.key} submissionId={submissionId} item={item} />;
       })}
     </div>
   );
@@ -294,7 +423,7 @@ export function EnquiryView({
             </dl>
           </Panel>
           <Panel title="Answers">
-            <Items items={data.view.items} />
+            <Items items={data.view.items} submissionId={data.id} />
           </Panel>
         </PrintSheet>
       ) : null}

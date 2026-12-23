@@ -11,6 +11,18 @@ export const FORMS_ERROR_CODES = [
   "unavailable",
   "duplicate",
   "limit",
+  "rule_invalid",
+  "rule_unknown_field",
+  "rule_self_reference",
+  "rule_forward_reference",
+  "rule_source_type",
+  "rule_source_restricted",
+  "rule_source_in_repeater",
+  "rule_on_repeater_column",
+  "rule_unknown_option",
+  "rule_operator_mismatch",
+  "file_field_invalid",
+  "uploads_unavailable",
 ] as const;
 
 export type FormsErrorCode = (typeof FORMS_ERROR_CODES)[number];

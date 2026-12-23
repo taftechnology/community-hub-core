@@ -26,8 +26,14 @@ defineAuditAction("forms.submissions.exported");
 defineAuditPurpose("forms.submissions.exported");
 defineAuditAction("forms.child_field.viewed");
 defineAuditPurpose("forms.child_field.viewed");
+defineAuditAction("forms.attachment.opened");
+defineAuditPurpose("forms.attachment.opened");
+defineAuditAction("forms.child_attachment.opened");
+defineAuditPurpose("forms.child_attachment.opened");
 // The View's own purpose is named apart from its action, as the people View's is.
 defineAuditPurpose("forms.child_view.field");
+// A child's attachment open and its denial rows (Task 19) share one purpose.
+defineAuditPurpose("forms.child_view.attachment");
 
 export { FormsError, FORMS_ERROR_CODES, type FormsErrorCode } from "../domain/error.js";
 export type { FormScope } from "../infrastructure/scope.js";
@@ -83,6 +89,10 @@ export {
   createSubmissionsRepository,
   linkContactIn,
   readSubmissionKeyIn,
+  claimTokenIn,
+  CLAIM_SQL,
+  STEP11_STATEMENT_TIMEOUT_MS,
+  STEP11_TIMEOUT_SQL,
   INDEX_PURPOSES,
   SEAL_LABELS,
   type InsertSubmissionInput,
@@ -92,10 +102,12 @@ export {
   type SubmissionsRepository,
 } from "../infrastructure/submissions.js";
 export {
+  ATTACHMENT_LOOKUP_SQL,
   createEnquiriesRepository,
   parseSearch,
   ENQUIRY_PAGE_SIZE,
   type EnquiriesRepository,
+  type EnquiryAttachment,
   type EnquiryCursor,
   type EnquiryExport,
   type EnquiryExportHooks,
@@ -116,10 +128,14 @@ export {
   type RateLimitRule,
 } from "../infrastructure/rate-limit.js";
 export {
+  sealFileEntries,
   splitFullName,
   validateSubmission,
+  type CheckedFile,
   type MappedValues,
+  type SealedFile,
   type ValidatedSubmission,
+  type ValidatedUpload,
 } from "../domain/answers.js";
 export { projectPublicSchema, type PublicSchema } from "../domain/projection.js";
 export {
@@ -132,6 +148,7 @@ export {
 export { allFormsCsv, formCsv, type CsvResult } from "../domain/csv.js";
 export { civilDayBounds } from "../domain/periods.js";
 export { DEFAULT_TIME_ZONE } from "../domain/limits.js";
+export { visibleKeys } from "../domain/visibility.js";
 export {
   FIELD_TYPES,
   strippedPhone,
@@ -143,9 +160,21 @@ export type {
   FormClock,
   FormContactPort,
   FormContactRequest,
+  FormFilesPort,
   FormMailPort,
   FormRecipientPort,
   FormSealer,
   FormSealSession,
+  FormUploadSourceOutcome,
   SubmissionSeal,
+  VerifiedFormFile,
 } from "../infrastructure/ports.js";
+export {
+  FORM_TOKEN_LIFE_MS,
+  LIVE_UNCLAIMED_COUNT,
+  RELEASE_SELECT,
+  createFormFiles,
+  type FormFileToken,
+  type FormFiles,
+  type TokenInput,
+} from "../infrastructure/form-files.js";

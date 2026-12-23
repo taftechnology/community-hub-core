@@ -302,6 +302,36 @@ describe("files routes", () => {
       );
     });
 
+    it("FU-55 never asks about a null permission, and passes none to the service", async () => {
+      expect((await call(UPLOADS, uploadBody)).status).toBe(200);
+      const asked = access.holdsPermission.mock.calls.map((call) => call[2]);
+      expect(asked).not.toContain(null);
+      expect(asked.every((permission) => typeof permission === "string")).toBe(true);
+      const [, actor] = service.createUpload.mock.calls[0] as unknown as [
+        unknown,
+        { permissions: unknown[] },
+      ];
+      expect(actor.permissions).not.toContain(null);
+    });
+
+    it("FU-55 refuses form_attachment outright to a staff caller, audits it, and creates nothing", async () => {
+      const response = await call(UPLOADS, {
+        ...uploadBody,
+        purpose: "form_attachment",
+        contentType: "application/pdf",
+      });
+      expect(response.status).toBe(403);
+      expect(await response.text()).toBe("");
+      expect(service.createUpload).not.toHaveBeenCalled();
+      expect(db.appendAuditEvent).toHaveBeenCalledTimes(1);
+      const [, event] = db.appendAuditEvent.mock.calls[0] as unknown as [
+        unknown,
+        { action: string; targetIds: string[] },
+      ];
+      expect(event.action).toBe("engagement.permission.denied");
+      expect(JSON.stringify(event)).not.toContain("form_attachment");
+    });
+
     it("returns 400 for input the service refuses", async () => {
       service.createUpload.mockRejectedValue(new FilesError("invalid_input"));
       expect((await call(UPLOADS, { ...uploadBody, size: 60_000_000 })).status).toBe(400);
@@ -340,6 +370,36 @@ describe("files routes", () => {
       const response = await call(COMPLETE, completeBody);
       expect(response.status).toBe(422);
       expect(await response.json()).toEqual({ error: "file_rejected", reason: wire });
+    });
+
+    it("FU-55 the complete route refuses form_attachment for a staff user, audited once, with no file name", async () => {
+      // The complete body carries no purpose: the service refuses a user actor for a null-permission
+      // purpose (its own requirePermission), and the route maps that refusal and audits it.
+      service.completeUpload.mockRejectedValue(new FilesError("forbidden"));
+      const response = await call(COMPLETE, completeBody);
+      expect(response.status).toBe(403);
+      expect(await response.text()).toBe("");
+      const [, actor] = service.completeUpload.mock.calls[0] as unknown as [
+        unknown,
+        { permissions: unknown[] },
+      ];
+      expect(actor.permissions).not.toContain(null);
+      expect(db.appendAuditEvent).toHaveBeenCalledTimes(1);
+      const [, event] = db.appendAuditEvent.mock.calls[0] as unknown as [
+        unknown,
+        { action: string; purpose: string; targetIds: string[] },
+      ];
+      expect(event).toEqual({
+        actorKind: "user",
+        actorId: USER,
+        action: "engagement.permission.denied",
+        purpose: "engagement.permission.denied",
+        targetIds: [ORG, COMMUNITY],
+      });
+      const text = JSON.stringify(event);
+      expect(text).not.toContain("form_attachment");
+      expect(text).not.toContain("uploads/");
+      expect(text).not.toMatch(/\.(pdf|png|jpe?g|docx?|xlsx?|csv|txt)\b/i);
     });
 
     it("returns 404 for an unknown upload and 502 when the store fails", async () => {

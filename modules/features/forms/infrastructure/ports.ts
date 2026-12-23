@@ -2,6 +2,8 @@ import type { AppTransaction } from "@community-hub/db";
 
 import type { MappedValues } from "../domain/answers.js";
 
+import type { FormScope } from "./scope.js";
+
 /** The clock every time-dependent function takes. A test passes a fixed instant. */
 export interface FormClock {
   now(): Date;
@@ -87,3 +89,37 @@ export interface FormRecipientPort {
     userIds: readonly string[],
   ): Promise<readonly string[]>;
 }
+
+/**
+ * What the forms module needs from core/files. Defined here, implemented in apps/api over the files
+ * public export (forms imports nothing from core/files). Every call is scoped by the caller's tenant.
+ */
+export interface FormFilesPort {
+  /** Marks one file for removal, inside the caller's transaction. Refused when the file is not in the scope. */
+  discard(tx: AppTransaction, scope: FormScope, fileId: string): Promise<void>;
+  /** Removes at most `limit` marked or stale files, after the transaction that marked them. `now` is a parameter. */
+  sweepStale(scope: FormScope, options: { limit: number; now: Date }): Promise<number>;
+  /** Removes exactly these files, which the caller has already marked. */
+  purgeDiscarded(scope: FormScope, fileIds: readonly string[]): Promise<number>;
+  /**
+   * The verified facts of a checked file: its content type (the one its signature matched) and the
+   * size of the object that was checked. Refused as the files service refuses (A20).
+   */
+  prepareAttach(scope: FormScope, fileId: string): Promise<VerifiedFormFile>;
+  /**
+   * Removes the `uploads/` source of a file the save has claimed. Never throws: a failure is answered
+   * as its error class (A20).
+   */
+  deleteUploadSource(scope: FormScope, fileId: string): Promise<FormUploadSourceOutcome>;
+}
+
+/** The verified facts of one checked file, as the files service reads them from its row. */
+export interface VerifiedFormFile {
+  readonly fileId: string;
+  readonly contentType: string;
+  readonly sizeBytes: number;
+}
+
+/** The outcome of a source delete: `ok`, or the class of the failure (never a message). */
+export type FormUploadSourceOutcome =
+  { readonly ok: true } | { readonly ok: false; readonly errorClass: string };

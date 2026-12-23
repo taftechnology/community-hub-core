@@ -240,7 +240,17 @@ export const FIELD_TYPES = [
   "consent",
   "repeater",
 ] as const;
-export type FieldType = (typeof FIELD_TYPES)[number];
+
+/**
+ * The file type. It is not in FIELD_TYPES: the palette adds it only under module.forms while the
+ * server takes uploads. A saved file field is still read and shown.
+ */
+export const FILE_FIELD_TYPE = "file" as const;
+
+export type FieldType = (typeof FIELD_TYPES)[number] | typeof FILE_FIELD_TYPE;
+
+/** Every type a stored definition may carry. */
+export const KNOWN_FIELD_TYPES: readonly FieldType[] = [...FIELD_TYPES, FILE_FIELD_TYPE];
 
 export const FIELD_TYPE_LABELS: Readonly<Record<FieldType, string>> = {
   title: "Heading",
@@ -256,6 +266,7 @@ export const FIELD_TYPE_LABELS: Readonly<Record<FieldType, string>> = {
   checkbox: "Checkboxes",
   consent: "Consent",
   repeater: "Repeating group",
+  file: "File",
 };
 
 export const COLUMN_TYPES = ["text", "number", "dropdown", "date"] as const;
@@ -297,6 +308,7 @@ export const MAPPINGS_BY_TYPE: Readonly<Record<FieldType, readonly ContactMappin
   checkbox: [],
   consent: [],
   repeater: [],
+  file: [],
 };
 
 /** The classifications the builder may set on each type. */
@@ -314,6 +326,7 @@ export const CLASSES_BY_TYPE: Readonly<Record<FieldType, readonly Classification
   checkbox: ["confidential", "restricted"],
   consent: ["confidential"],
   repeater: ["confidential", "restricted"],
+  file: ["confidential", "restricted"],
 };
 
 export const FORM_LIMITS = {
@@ -357,6 +370,20 @@ export interface BuilderLayout {
   readonly direction?: "row" | "column";
 }
 
+/**
+ * The operator of a show-when rule. It follows the source type: a checklist with options is
+ * `includes`, every other source is `equals`. The service stores the operator with the rule.
+ */
+export const RULE_OPERATORS = { choice: "equals", multi: "includes" } as const;
+export type RuleOperator = (typeof RULE_OPERATORS)[keyof typeof RULE_OPERATORS];
+
+/** "Show this only when": the element is shown when its source answer matches one of the values. */
+export interface BuilderRule {
+  readonly field: string;
+  readonly operator: RuleOperator;
+  readonly values: readonly string[];
+}
+
 export interface BuilderField {
   readonly key: string;
   readonly type: FieldType;
@@ -372,6 +399,7 @@ export interface BuilderField {
   readonly dateKind?: DateKind;
   readonly columns: readonly BuilderColumn[];
   readonly layout: BuilderLayout;
+  readonly visibleWhen?: BuilderRule;
   readonly fields: readonly BuilderField[];
 }
 
@@ -491,10 +519,27 @@ function toLayout(raw: unknown): BuilderLayout {
   return out;
 }
 
+/** A stored rule. A rule that is not understood is left out, so the element shows as it always did. */
+function toRule(raw: unknown): BuilderRule | undefined {
+  if (!isRecord(raw) || typeof raw.field !== "string") {
+    return undefined;
+  }
+  const operator = oneOf(Object.values(RULE_OPERATORS), raw.operator);
+  if (operator === undefined || !Array.isArray(raw.values)) {
+    return undefined;
+  }
+  return {
+    field: raw.field,
+    operator,
+    values: raw.values.filter((value): value is string => typeof value === "string"),
+  };
+}
+
 function toField(raw: Record<string, unknown>): BuilderField {
-  const type = oneOf(FIELD_TYPES, raw.type) ?? "text";
+  const type = oneOf(KNOWN_FIELD_TYPES, raw.type) ?? "text";
   const mapping = oneOf(["full_name", "address", "email", "phone"] as const, raw.mapping);
   const dateKind = oneOf(["date_of_birth", "other"] as const, raw.dateKind);
+  const visibleWhen = toRule(raw.visibleWhen);
   return {
     key: text(raw.key),
     type,
@@ -510,6 +555,7 @@ function toField(raw: Record<string, unknown>): BuilderField {
     ...(dateKind !== undefined ? { dateKind } : {}),
     columns: Array.isArray(raw.columns) ? raw.columns.filter(isRecord).map(toColumn) : [],
     layout: toLayout(raw.layout),
+    ...(visibleWhen !== undefined ? { visibleWhen } : {}),
     fields: Array.isArray(raw.fields) ? raw.fields.filter(isRecord).map(toField) : [],
   };
 }
@@ -548,13 +594,33 @@ function wireColumn(column: BuilderColumn) {
   };
 }
 
+function wireRule(field: BuilderField): Record<string, unknown> {
+  const rule = field.visibleWhen;
+  return rule === undefined
+    ? {}
+    : {
+        visibleWhen: {
+          field: rule.field,
+          operator: rule.operator,
+          values: [...rule.values],
+        },
+      };
+}
+
 function wireField(field: BuilderField): Record<string, unknown> {
   const { key, type, label } = field;
   if (type === "title") {
-    return { key, type, label, layout: field.layout };
+    return { key, type, label, layout: field.layout, ...wireRule(field) };
   }
   if (type === "section") {
-    return { key, type, label, layout: field.layout, fields: field.fields.map(wireField) };
+    return {
+      key,
+      type,
+      label,
+      layout: field.layout,
+      ...wireRule(field),
+      fields: field.fields.map(wireField),
+    };
   }
   const wire: Record<string, unknown> = {
     key,
@@ -590,7 +656,7 @@ function wireField(field: BuilderField): Record<string, unknown> {
   if (type === "repeater") {
     wire.columns = field.columns.map(wireColumn);
   }
-  return wire;
+  return { ...wire, ...wireRule(field) };
 }
 
 /** The definition as the save routes take it: only the properties each type allows. */
@@ -639,6 +705,11 @@ export interface FormDetail {
   readonly published: FormVersionView | null;
   /** The staff who are emailed about a new enquiry: user ids only. */
   readonly recipientUserIds?: readonly string[];
+  /**
+   * The server takes uploads (the wire name). Absent or false: the builder does not offer the file
+   * type, and a file field already in the draft is shown with a note.
+   */
+  readonly uploads_available?: boolean;
 }
 
 function isVersion(value: unknown): value is FormVersionView {

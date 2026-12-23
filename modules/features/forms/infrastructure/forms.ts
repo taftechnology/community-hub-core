@@ -228,6 +228,11 @@ export interface FormDeleteHooks {
   readonly onLocked?: (tx: AppTransaction, info: { submissionCount: number }) => Promise<boolean>;
   /** Runs, in the same transaction, when onLocked refused. The transaction then commits with no delete. */
   readonly onRefused?: (tx: AppTransaction) => Promise<void>;
+  /**
+   * Runs after `onLocked` allowed the delete and before the first delete, with the claimed file ids of
+   * every submission of the form (spec, Deleting). The route marks those files discarded here.
+   */
+  readonly onDeleting?: (tx: AppTransaction, fileIds: readonly string[]) => Promise<void>;
   readonly onCommitting?: (
     tx: AppTransaction,
     removed: { formId: string; submissionsDeleted: number },
@@ -260,7 +265,7 @@ export interface FormsRepository {
     scope: FormScope,
     formId: string,
     hooks?: FormDeleteHooks,
-  ): Promise<{ submissionsDeleted: number; refused: boolean }>;
+  ): Promise<{ submissionsDeleted: number; refused: boolean; fileIds: readonly string[] }>;
   /**
    * `includeSystem` adds the hidden system forms to the rows, the status counts and the submission
    * count. Only the Enquiries filter passes it; the Forms builder never does.
@@ -285,8 +290,11 @@ export interface PublishedFormSummary {
 }
 
 /**
- * The community's active, non-system forms that have a published version, by title. Runs in the
- * caller's tenant transaction. Used to check and to resolve the form a Parish Hub screen links to.
+ * The community's active, non-system forms that have a published version, by title. A form whose
+ * published version has a file field, at any depth (inside a section too), is left out: the app
+ * cannot upload a file, so no screen may link to it. Only a field's `type` counts, never a label or
+ * help text. Runs in the caller's tenant transaction. Used to check and to resolve the form a Parish
+ * Hub screen links to.
  */
 export async function listPublishedFormsIn(tx: AppTransaction): Promise<PublishedFormSummary[]> {
   const rows = await tx<{ id: string; slug: string; title: string }[]>`
@@ -300,6 +308,12 @@ export async function listPublishedFormsIn(tx: AppTransaction): Promise<Publishe
         select 1 from app.form_versions v
         where v.org_id = f.org_id and v.community_id = f.community_id
           and v.form_id = f.id and v.state = 'published'
+      )
+      and not exists (
+        select 1 from app.form_versions v
+        where v.org_id = f.org_id and v.community_id = f.community_id
+          and v.form_id = f.id and v.state = 'published'
+          and jsonb_path_exists(v.definition, 'strict $.**.type ? (@ == "file")')
       )
     order by lower(f.title), f.id
   `;
@@ -1037,9 +1051,25 @@ export function createFormsRepository(deps: {
           });
           if (!allowed) {
             await hooks.onRefused?.(tx);
-            return { submissionsDeleted: 0, refused: true };
+            return { submissionsDeleted: 0, refused: true, fileIds: [] };
           }
         }
+        // Every claimed file of the form, collected before any row goes (the link rows are cascaded or
+        // nulled by the deletes below). A claimed row whose submission is already gone (a released row
+        // not yet swept) counts too: its file is still live until its release runs. The rows are locked
+        // FOR UPDATE, so a concurrent release (skip locked) cannot remove a files row between this
+        // select and the discard.
+        const linked = await tx<{ file_id: string }[]>`
+          select file_id::text as file_id from app.form_submission_files
+          where org_id = current_setting('app.org_id')::uuid
+            and community_id = current_setting('app.community_id')::uuid
+            and form_id = ${formId}::uuid
+            and claimed_at is not null
+          order by file_id
+          for update
+        `;
+        const fileIds = linked.map((row) => row.file_id);
+        await hooks?.onDeleting?.(tx, fileIds);
         const removed = await tx<{ id: string }[]>`
           delete from app.form_submissions
           where org_id = current_setting('app.org_id')::uuid
@@ -1066,7 +1096,7 @@ export function createFormsRepository(deps: {
             and id = ${formId}::uuid
         `;
         await hooks?.onCommitting?.(tx, { formId, submissionsDeleted: removed.length });
-        return { submissionsDeleted: removed.length, refused: false };
+        return { submissionsDeleted: removed.length, refused: false, fileIds };
       });
     },
 

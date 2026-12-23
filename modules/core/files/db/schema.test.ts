@@ -8,6 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { applyProductMigrations, withAppTransaction } from "@community-hub/db";
 import { createPlaintextAppSql, createPlaintextDirectSql } from "@community-hub/db/plaintext";
 
+import { PURPOSES } from "../domain/purposes.js";
 import { filesTables } from "./schema.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -234,6 +235,69 @@ describe("core.files schema", () => {
       );
       await directSql`delete from app.files where org_id in (${orgA}, ${orgB})`.catch(() => {});
       await appSql.end({ timeout: 1 });
+      await directSql.end({ timeout: 1 });
+    }
+  });
+
+  it("FU-58 both CHECKs accept every purpose in PURPOSES and form_attachment; created_by is null only for form_attachment", async () => {
+    const directSql = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+    const org = "a9999999-9999-4999-8999-999999999999";
+    const community = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const user = "ab000000-0000-4000-8000-000000000001";
+    const FORM_TYPES = [
+      "application/pdf",
+      "image/jpeg",
+      "image/png",
+      "image/gif",
+      "image/webp",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "text/plain",
+      "text/csv",
+    ];
+    const NEW_TYPES = FORM_TYPES.filter(
+      (type) => !["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(type),
+    );
+    const insert = (purpose: string, contentType: string, createdBy: string | null) => directSql`
+      insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, object_key, created_by, created_at, updated_at)
+      values (${org}, ${community}, gen_random_uuid(), ${purpose}, ${contentType}, 10, 'pending', 'k', ${createdBy}, now(), now())
+    `;
+    // Every PURPOSES entry, form_attachment included (its first type is the PDF).
+    const purposes: [string, string][] = Object.entries(PURPOSES).map(
+      ([purpose, rule]): [string, string] => [purpose, rule.contentTypes[0]],
+    );
+    try {
+      for (const [purpose, contentType] of purposes) {
+        await insert(purpose, contentType, user);
+        if (purpose === "form_attachment") {
+          await insert(purpose, contentType, null);
+        } else {
+          await expect(insert(purpose, contentType, null), purpose).rejects.toMatchObject({
+            code: "23514",
+          });
+        }
+      }
+      for (const contentType of FORM_TYPES) {
+        await insert("form_attachment", contentType, null);
+      }
+      // The seven new types are for form_attachment only; every other purpose refuses them.
+      for (const [purpose] of Object.entries(PURPOSES)) {
+        if (purpose === "form_attachment") {
+          continue;
+        }
+        for (const contentType of NEW_TYPES) {
+          await expect(
+            insert(purpose, contentType, user),
+            `${purpose} ${contentType}`,
+          ).rejects.toMatchObject({
+            code: "23514",
+          });
+        }
+      }
+    } finally {
+      await directSql`delete from app.files where org_id = ${org}`.catch(() => {});
       await directSql.end({ timeout: 1 });
     }
   });

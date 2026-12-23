@@ -16,10 +16,10 @@ const options = [
 ];
 
 describe("field types", () => {
-  it("lists the thirteen types and no file type", () => {
-    expect(FIELD_TYPES).toHaveLength(13);
-    expect(FIELD_TYPES).not.toContain("file");
-    expect(ANSWERABLE_TYPES).toHaveLength(11);
+  it("lists the fourteen types, the file type among them, and twelve answerable types", () => {
+    expect(FIELD_TYPES).toHaveLength(14);
+    expect(FIELD_TYPES).toContain("file");
+    expect(ANSWERABLE_TYPES).toHaveLength(12);
   });
 
   const good: [string, ReturnType<typeof field>, unknown, unknown][] = [

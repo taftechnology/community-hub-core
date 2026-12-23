@@ -55,6 +55,9 @@ importers:
       '@community-hub/faith-church':
         specifier: workspace:*
         version: link:../../modules/verticals/faith-church
+      '@community-hub/forms':
+        specifier: workspace:*
+        version: link:../../modules/features/forms
       '@community-hub/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel

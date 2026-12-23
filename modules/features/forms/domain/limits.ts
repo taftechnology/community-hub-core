@@ -11,6 +11,41 @@ export const REPEATER_MAX_ROWS = 20;
 export const REPEATER_MAX_COLUMNS = 8;
 export const EXPORT_MAX_ROWS = 5_000;
 
+/** Conditional logic (spec B): a rule lists 1 to this many values. */
+export const RULE_VALUES_MAX = 20;
+/** File fields (spec C): fixed rules, not settings. */
+export const MAX_FILE_FIELDS = 3;
+export const FILE_MAX_BYTES = 10_485_760;
+/** The eleven content types a visitor's file may declare (O3). The server checks the bytes, never the name. */
+export const FILE_CONTENT_TYPES = [
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/plain",
+  "text/csv",
+] as const;
+/** The extensions a file field accepts (the builder's `accept` list). */
+export const FILE_EXTENSIONS = [
+  ".pdf",
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".gif",
+  ".webp",
+  ".doc",
+  ".docx",
+  ".xls",
+  ".xlsx",
+  ".txt",
+  ".csv",
+] as const;
+
 export const LABEL_MAX = 200;
 export const HELP_MAX = 300;
 export const PLACEHOLDER_MAX = 100;

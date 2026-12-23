@@ -3,8 +3,13 @@ import type { Sql } from "postgres";
 import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 
 import { FormsError } from "../domain/error.js";
-import { listCells, previewAnswers } from "../domain/enquiry-view.js";
-import { phoneIndexDigits, type FormDefinition } from "../domain/field-types.js";
+import { listCells, previewAnswers, shownAnswers } from "../domain/enquiry-view.js";
+import {
+  answerableFields,
+  classOf,
+  phoneIndexDigits,
+  type FormDefinition,
+} from "../domain/field-types.js";
 import { DEFAULT_TIME_ZONE, EXPORT_MAX_ROWS } from "../domain/limits.js";
 import { periodBounds } from "../domain/periods.js";
 import type { FormClock, FormSealer, FormSealSession } from "./ports.js";
@@ -141,7 +146,47 @@ interface ListDbRow {
   definition: FormDefinition;
 }
 
+/** One adult's file field, as the open route reads it. Ids and facts only, never the name. */
+export type EnquiryAttachment =
+  | { readonly kind: "none" }
+  | { readonly kind: "child" }
+  /** A file field of an adult's submission with no live link. Its restricted flag still counts. */
+  | { readonly kind: "unlinked"; readonly restricted: boolean }
+  | {
+      readonly kind: "found";
+      readonly reference: string;
+      /** The field's place among the answerable questions, from 1: it numbers the download name. */
+      readonly fieldNumber: number;
+      readonly fileId: string;
+      readonly contentType: string;
+      /** The file's status. Only `ready` is opened. */
+      readonly status: string;
+      readonly restricted: boolean;
+    };
+
+/**
+ * The attachment open's lookup. The community predicate is written in the statement (pin 68 reads
+ * it), and a link counts only while it is live: a released link has no submission id, so the join
+ * finds nothing. Parameters: $1 the submission id, $2 the field key.
+ */
+export const ATTACHMENT_LOOKUP_SQL = `
+  select s.reference, s.is_minor, v.definition,
+         l.file_id::text as file_id, f.content_type, f.status as file_status
+  from app.form_submissions s
+  join app.form_versions v
+    on v.org_id = s.org_id and v.community_id = s.community_id and v.id = s.version_id
+  left join app.form_submission_files l
+    on l.org_id = s.org_id and l.community_id = s.community_id
+   and l.submission_id = s.id and l.field_key = $2::uuid
+  left join app.files f
+    on f.org_id = l.org_id and f.community_id = l.community_id and f.id = l.file_id
+  where s.org_id = current_setting('app.org_id')::uuid
+    and s.community_id = current_setting('app.community_id')::uuid
+    and s.id = $1::uuid`;
+
 export interface EnquiriesRepository {
+  /** The open route's lookup for one file field of one submission. Reads nothing else. */
+  attachment(scope: FormScope, submissionId: string, fieldKey: string): Promise<EnquiryAttachment>;
   list(
     scope: FormScope,
     query: { filters?: EnquiryFilters; cursor?: EnquiryCursor | null; pageSize?: number },
@@ -380,6 +425,53 @@ export function createEnquiriesRepository(deps: {
       });
     },
 
+    async attachment(scope, submissionId, fieldKey) {
+      requireScope(scope);
+      requireUuid(submissionId);
+      requireUuid(fieldKey);
+      return withAppTransaction(deps.sql, scope, async (tx) => {
+        const rows = await tx.unsafe<
+          {
+            reference: string;
+            is_minor: boolean;
+            definition: FormDefinition;
+            file_id: string | null;
+            content_type: string | null;
+            file_status: string | null;
+          }[]
+        >(ATTACHMENT_LOOKUP_SQL, [submissionId, fieldKey]);
+        const row = rows[0];
+        if (row === undefined) {
+          return { kind: "none" };
+        }
+        // A child's submission is named as such whatever the field, so the route can refuse it apart
+        // from an unknown id (only a child's refusal is audited).
+        if (row.is_minor) {
+          return { kind: "child" };
+        }
+        const fields = answerableFields(row.definition);
+        const index = fields.findIndex((field) => field.key === fieldKey);
+        const field = fields[index];
+        if (field === undefined || field.type !== "file") {
+          return { kind: "none" };
+        }
+        // The restricted flag comes from the form definition, so it is known with or without a file.
+        const restricted = classOf(field) === "restricted";
+        if (row.file_id === null || row.content_type === null || row.file_status === null) {
+          return { kind: "unlinked", restricted };
+        }
+        return {
+          kind: "found",
+          reference: row.reference,
+          fieldNumber: index + 1,
+          fileId: row.file_id,
+          contentType: row.content_type,
+          status: row.file_status,
+          restricted,
+        };
+      });
+    },
+
     async get(scope, submissionId, options = {}) {
       requireScope(scope);
       requireUuid(submissionId);
@@ -484,7 +576,11 @@ export function createEnquiriesRepository(deps: {
             formTitle: row.form_title,
             submittedAt: row.submitted_at,
             definition: row.definition,
-            confidential: await openAnswers(key, row.id, SEAL_LABELS.answers, row.answers),
+            // A hidden field's answer is left out of the export (CSV cell and contact cells alike).
+            confidential: shownAnswers(
+              row.definition,
+              await openAnswers(key, row.id, SEAL_LABELS.answers, row.answers),
+            ),
           });
         }
         let versions: FormDefinition[] = [];

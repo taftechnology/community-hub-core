@@ -148,8 +148,78 @@ describe("readPrefix", () => {
   });
 });
 
+describe("readRange", () => {
+  it("FU-44 sends a byte range or a suffix, always with IfMatch set to the checked ETag", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({
+      Body: { transformToByteArray: () => Promise.resolve(new Uint8Array([7])) },
+    });
+    expect(await store.readRange(KEY, { start: 0, end: 1023 }, { ifMatchEtag: '"abc"' })).toEqual({
+      status: "ok",
+      bytes: new Uint8Array([7]),
+    });
+    expect(await store.readRange(KEY, { suffix: 65536 }, { ifMatchEtag: '"abc"' })).toEqual({
+      status: "ok",
+      bytes: new Uint8Array([7]),
+    });
+    const [first, second] = send.mock.calls.map((call) => (call[0] as GetObjectCommand).input);
+    expect(first).toEqual({ Bucket: BUCKET, Key: KEY, Range: "bytes=0-1023", IfMatch: '"abc"' });
+    expect(second).toEqual({ Bucket: BUCKET, Key: KEY, Range: "bytes=-65536", IfMatch: '"abc"' });
+  });
+
+  it("FU-44 reports a changed object on 412, and fails without an ETag before any request", async () => {
+    const { store, send } = setup();
+    send.mockRejectedValue(awsError("PreconditionFailed", 412));
+    expect(await store.readRange(KEY, { suffix: 1024 }, { ifMatchEtag: '"abc"' })).toEqual({
+      status: "changed",
+    });
+    send.mockClear();
+    await expect(store.readRange(KEY, { suffix: 1 }, undefined as never)).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("FU-44 a read with an empty or missing ETag fails on the guard's own error, before any request", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({
+      Body: { transformToByteArray: () => Promise.resolve(new Uint8Array([7])) },
+    });
+    const unpinned: unknown[] = [{ ifMatchEtag: "" }, {}];
+    for (const options of unpinned) {
+      send.mockClear();
+      await expect(
+        store.readRange(KEY, { suffix: 1 }, options as never),
+        JSON.stringify(options),
+      ).rejects.toThrow("readRange needs the checked ETag");
+      expect(send, JSON.stringify(options)).not.toHaveBeenCalled();
+    }
+  });
+
+  it("FU-44 refuses a range that is not a safe integer, starts below zero, or ends before it starts, with no request sent", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({
+      Body: { transformToByteArray: () => Promise.resolve(new Uint8Array([7])) },
+    });
+    const bad: { start: number; end: number }[] = [
+      { start: Number.NaN, end: 10 },
+      { start: 0, end: Number.NaN },
+      { start: -1, end: 10 },
+      { start: 5, end: 4 },
+      { start: 0, end: Number.POSITIVE_INFINITY },
+      { start: 0.5, end: 10 },
+    ];
+    for (const range of bad) {
+      send.mockClear();
+      await expect(
+        store.readRange(KEY, range, { ifMatchEtag: '"abc"' }),
+        JSON.stringify(range),
+      ).rejects.toThrow("readRange needs a valid byte range");
+      expect(send, JSON.stringify(range)).not.toHaveBeenCalled();
+    }
+  });
+});
+
 describe("copy", () => {
-  it("sends CopySourceIfMatch, no ACL, and nothing else that widens access", async () => {
+  it("FU-76 copy sends CopySourceIfMatch with the checked ETag, no ACL, and nothing else that widens access", async () => {
     const { store, send } = setup();
     send.mockResolvedValue({});
     await store.copy({ fromKey: "uploads/a", toKey: "files/a", ifMatchEtag: '"abc"' });
@@ -228,6 +298,40 @@ describe("presignGet", () => {
       expect(url.searchParams.get("response-content-type")).toBe("application/pdf");
     },
   );
+
+  // The presigner does not expose the command, so the signed query is what S3 receives.
+  it("FU-66 a form attachment's link signs Response-Cache-Control no-store beside the type and disposition", async () => {
+    const { store } = setup();
+    const url = new URL(
+      await store.presignGet({
+        key: "files/a",
+        expiresSeconds: 300,
+        filename: "REF-1.jpg",
+        contentType: "image/jpeg",
+        disposition: "inline",
+        cacheControl: "no-store",
+      }),
+    );
+    expect(url.searchParams.get("response-cache-control")).toBe("no-store");
+    expect(url.searchParams.get("response-content-type")).toBe("image/jpeg");
+    expect(url.searchParams.get("response-content-disposition")).toBe(
+      'inline; filename="REF-1.jpg"',
+    );
+  });
+
+  it("FU-66 a link given no cache header signs none", async () => {
+    const { store } = setup();
+    const url = new URL(
+      await store.presignGet({
+        key: "files/a",
+        expiresSeconds: 300,
+        filename: "bulletin.pdf",
+        contentType: "application/pdf",
+        disposition: "attachment",
+      }),
+    );
+    expect(url.searchParams.has("response-cache-control")).toBe(false);
+  });
 });
 
 describe("failures", () => {

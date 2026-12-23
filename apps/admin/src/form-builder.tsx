@@ -14,6 +14,18 @@ import { useBlocker } from "react-router";
 
 import { useCommunity } from "./community";
 import { controlId, FormFieldPanel, type UsedMappings } from "./form-field-panel";
+import { FormPreview, type PreviewAnswers } from "./form-preview";
+import {
+  checkChange,
+  checkMove,
+  checkRemove,
+  everyField,
+  labelOf,
+  mapField,
+  sourcesFor,
+  staleRules,
+  type Refusal,
+} from "./form-rules";
 import { FormSettings } from "./form-settings";
 import {
   createFormDraft,
@@ -21,6 +33,7 @@ import {
   DEFAULT_SETTINGS,
   FIELD_TYPE_LABELS,
   FIELD_TYPES,
+  FILE_FIELD_TYPE,
   FORM_LIMITS,
   failureText,
   getForm,
@@ -38,6 +51,7 @@ import {
   type FormSettingsValue,
   type IsCurrent,
 } from "./forms-api";
+import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 
 // Forms: the form builder. A palette adds fields, the canvas lists them in order with Move up and
@@ -59,6 +73,9 @@ const TEXT = {
   duplicateTitle: "Another form already uses that title. Change the title and try again.",
   checkForm: "The form could not be saved. Check it and try again.",
   tooMany: "The form has too many fields. Remove some and try again.",
+  tooManyFiles: "A form has too many file questions. Remove some and try again.",
+  uploadsUnavailable:
+    "File uploads are not available yet, so a form with a file question cannot be published.",
   empty: "Add a field from the list to start your form.",
   nothingSelected: "Choose a field to change its settings.",
   leaveTitle: "Leave without saving?",
@@ -71,7 +88,10 @@ const FIELD_ERRORS: Readonly<Record<string, string>> = {
   invalid_definition:
     "This field needs attention. Check its label, its options and its contact mapping.",
   form_limit: "This field has too many options or columns.",
+  rule_invalid: "Choose at least one answer for this rule, or choose Always shown.",
 };
+
+const RULE_ERROR = "This show-when rule needs attention. Check the question it depends on.";
 
 export interface FormBuilderProps {
   /** The form to edit, or null for a new one. */
@@ -84,37 +104,17 @@ export interface FormBuilderProps {
 
 type Fields = readonly BuilderField[];
 
-function everyField(fields: Fields): BuilderField[] {
-  return fields.flatMap((field) => [field, ...everyField(field.fields)]);
-}
-
-function mapField(
-  fields: Fields,
-  key: string,
-  change: (field: BuilderField) => BuilderField | null,
-): BuilderField[] {
-  const out: BuilderField[] = [];
-  for (const field of fields) {
-    if (field.key === key) {
-      const next = change(field);
-      if (next !== null) {
-        out.push(next);
-      }
-      continue;
-    }
-    out.push(
-      field.fields.length > 0 ? { ...field, fields: mapField(field.fields, key, change) } : field,
-    );
-  }
-  return out;
-}
-
-/** A copy of a field, and of everything inside it, with new keys. */
-function cloneField(field: BuilderField, top: boolean): BuilderField {
+/**
+ * A copy of a field, and of everything inside it, with new keys. `keys` collects old key -> new key
+ * for each field copied, so the rules can be pointed at the copies (see remapRules).
+ */
+function cloneField(field: BuilderField, top: boolean, keys: Map<string, string>): BuilderField {
   const label = top ? `${field.label} copy`.slice(0, FORM_LIMITS.label) : field.label;
+  const key = newKey();
+  keys.set(field.key, key);
   return {
     ...field,
-    key: newKey(),
+    key,
     label,
     options: field.options.map((option) => ({ ...option, id: newKey() })),
     columns: field.columns.map((column): BuilderColumn => ({
@@ -122,7 +122,23 @@ function cloneField(field: BuilderField, top: boolean): BuilderField {
       key: newKey(),
       options: column.options.map((option) => ({ ...option, id: newKey() })),
     })),
-    fields: field.fields.map((inner) => cloneField(inner, false)),
+    fields: field.fields.map((inner) => cloneField(inner, false, keys)),
+  };
+}
+
+/**
+ * Points a rule at the copy of its source when the source was copied too. A rule whose source is
+ * outside the copied subtree keeps that source.
+ */
+function remapRules(field: BuilderField, keys: ReadonlyMap<string, string>): BuilderField {
+  const rule = field.visibleWhen;
+  const copied = rule === undefined ? undefined : keys.get(rule.field);
+  return {
+    ...field,
+    ...(rule !== undefined && copied !== undefined
+      ? { visibleWhen: { ...rule, field: copied } }
+      : {}),
+    fields: field.fields.map((inner) => remapRules(inner, keys)),
   };
 }
 
@@ -156,8 +172,13 @@ function ownerOf(fields: Fields, key: string): string | null {
   return null;
 }
 
-function labelOf(field: BuilderField): string {
-  return field.label === "" ? FIELD_TYPE_LABELS[field.type] : field.label;
+/** The keys of the file questions in the draft, at any depth. */
+function fileKeys(fields: Fields): ReadonlySet<string> {
+  return new Set(
+    everyField(fields)
+      .filter((field) => field.type === "file")
+      .map((field) => field.key),
+  );
 }
 
 function nameOf(fields: Fields, key: string): string {
@@ -189,164 +210,6 @@ function usedBy(fields: Fields, except: string): UsedMappings {
   return used;
 }
 
-// ---- Preview, drawn from state ---------------------------------------------------------------
-
-function previewId(key: string): string {
-  return `pv-${key}`;
-}
-
-function PreviewField({ field }: { field: BuilderField }) {
-  const id = previewId(field.key);
-  const help = field.help === "" ? {} : { help: field.help };
-  const label = (
-    <>
-      {labelOf(field)}
-      {field.required ? <span aria-hidden="true"> *</span> : null}
-    </>
-  );
-  const helpLine =
-    field.help === "" ? null : <p className="m-0 text-sm text-muted-foreground">{field.help}</p>;
-  switch (field.type) {
-    case "title": {
-      const Tag = `h${String(Math.min(6, (field.layout.size ?? 2) + 1))}` as "h2";
-      return (
-        <Tag className="m-0 font-semibold" style={{ textAlign: field.layout.align ?? "left" }}>
-          {labelOf(field)}
-        </Tag>
-      );
-    }
-    case "section":
-      return (
-        <fieldset className="grid gap-3 rounded-lg border border-border p-3">
-          <legend className="px-1 font-semibold">{labelOf(field)}</legend>
-          <div
-            className="grid gap-3"
-            style={{
-              gridTemplateColumns: `repeat(${String(field.layout.columns ?? 1)}, minmax(0, 1fr))`,
-            }}
-          >
-            {field.fields.map((inner) => (
-              <PreviewField key={inner.key} field={inner} />
-            ))}
-          </div>
-        </fieldset>
-      );
-    case "name":
-      return (
-        <fieldset className="grid gap-2">
-          <legend className="font-semibold">{label}</legend>
-          {helpLine}
-          <Input aria-label={`${labelOf(field)}, first name`} disabled placeholder="First name" />
-          <Input aria-label={`${labelOf(field)}, last name`} disabled placeholder="Last name" />
-        </fieldset>
-      );
-    case "textarea":
-      return (
-        <Field label={labelOf(field)} {...help}>
-          <Textarea id={id} disabled placeholder={field.placeholder} />
-        </Field>
-      );
-    case "dropdown":
-      return (
-        <Field label={labelOf(field)} {...help}>
-          <Select id={id} disabled>
-            <option>Choose…</option>
-            {field.options.map((option) => (
-              <option key={option.id}>{option.label}</option>
-            ))}
-          </Select>
-        </Field>
-      );
-    case "radio":
-    case "checkbox":
-      return (
-        <fieldset className="grid gap-2">
-          <legend className="font-semibold">{label}</legend>
-          {helpLine}
-          {(field.options.length > 0
-            ? field.options
-            : [{ id: "single", label: labelOf(field) }]
-          ).map((option) => (
-            <label key={option.id} className="flex items-center gap-2 text-sm">
-              <input type={field.type} name={id} disabled />
-              <span>{option.label}</span>
-            </label>
-          ))}
-        </fieldset>
-      );
-    case "consent":
-      return (
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" disabled />
-          <span>{label}</span>
-        </label>
-      );
-    case "repeater":
-      return (
-        <fieldset className="grid gap-2">
-          <legend className="font-semibold">{label}</legend>
-          {helpLine}
-          <div className="grid gap-2 sm:grid-cols-2">
-            {field.columns.map((column) => (
-              <Field key={column.key} label={column.label}>
-                {column.type === "dropdown" ? (
-                  <Select id={previewId(column.key)} disabled>
-                    <option>Choose…</option>
-                    {column.options.map((option) => (
-                      <option key={option.id}>{option.label}</option>
-                    ))}
-                  </Select>
-                ) : (
-                  <Input
-                    id={previewId(column.key)}
-                    disabled
-                    type={
-                      column.type === "date" ? "date" : column.type === "number" ? "number" : "text"
-                    }
-                  />
-                )}
-              </Field>
-            ))}
-          </div>
-        </fieldset>
-      );
-    case "date":
-      return (
-        <Field label={labelOf(field)} {...help}>
-          <Input id={id} type="date" disabled />
-        </Field>
-      );
-    default:
-      return (
-        <Field label={labelOf(field)} {...help}>
-          <Input
-            id={id}
-            disabled
-            type={field.type === "email" ? "email" : field.type === "phone" ? "tel" : "text"}
-            placeholder={field.placeholder}
-          />
-        </Field>
-      );
-  }
-}
-
-function Preview(props: { title: string; description: string; fields: Fields }) {
-  return (
-    <section
-      aria-label="Preview"
-      className="grid gap-4 rounded-lg border border-border bg-card p-4"
-    >
-      <h2 className="m-0 text-xl font-semibold">
-        {props.title === "" ? "Untitled form" : props.title}
-      </h2>
-      {props.description === "" ? null : <p className="m-0">{props.description}</p>}
-      {props.fields.map((field) => (
-        <PreviewField key={field.key} field={field} />
-      ))}
-    </section>
-  );
-}
-
 // ---- The screen ----------------------------------------------------------------------------
 
 type Load = { kind: "loading" } | { kind: "error"; text: string } | { kind: "ready" };
@@ -354,6 +217,7 @@ type FieldError = { code: string; message: string };
 
 export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   const { slug } = useCommunity();
+  const { access } = usePeopleAccess();
 
   const [load, setLoad] = useState<Load>(
     editingId === null ? { kind: "ready" } : { kind: "loading" },
@@ -366,6 +230,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   });
   const [settings, setSettings] = useState<FormSettingsValue>(DEFAULT_SETTINGS);
   const [recipientUserIds, setRecipientUserIds] = useState<readonly string[]>([]);
+  // Whether this server takes uploads, from the last form the service answered. Null until one has.
+  const [uploadsAvailable, setUploadsAvailable] = useState<boolean | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [addTo, setAddTo] = useState("");
   const [previewing, setPreviewing] = useState(false);
@@ -378,6 +244,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   const [fieldErrors, setFieldErrors] = useState<Readonly<Record<string, FieldError>>>({});
   const [errorStamp, setErrorStamp] = useState(0);
   const [focusId, setFocusId] = useState<string | null>(null);
+  // The answers in the preview. They are not part of the draft, so they are not saved or compared.
+  const [answers, setAnswers] = useState<PreviewAnswers>({});
   // What was last saved (or read). A new form starts from the empty one, so it is not changed yet.
   const [baseline, setBaseline] = useState(() =>
     editingId === null
@@ -442,6 +310,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     const loadedSettings = toSettingsValue(version?.settings);
     const loadedRecipients = detail.recipientUserIds ?? [];
     saved.current = { id: detail.id, rowVersion: detail.rowVersion };
+    setUploadsAvailable(detail.uploads_available === true);
     setTitle(detail.title);
     setDescription(loadedDescription);
     setDefinition(loaded);
@@ -504,6 +373,11 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   }, [dirty]);
 
   const fields = definition.fields;
+  // The file type is offered only under module.forms and only while the server takes uploads.
+  const fileOffered = access.entitlements["module.forms"] === true && uploadsAvailable === true;
+  const paletteTypes: readonly FieldType[] = fileOffered
+    ? [...FIELD_TYPES, FILE_FIELD_TYPE]
+    : FIELD_TYPES;
   const selected = useMemo(
     () => everyField(fields).find((field) => field.key === selectedKey) ?? null,
     [fields, selectedKey],
@@ -516,8 +390,46 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     setMessage("");
   }
 
+  /** Puts the refusals on the summary, each on the element it names, and changes nothing. */
+  function refuse(refusals: readonly Refusal[]) {
+    setFieldErrors((current) => ({
+      ...current,
+      ...Object.fromEntries(
+        refusals.map((refusal) => [refusal.key, { code: "rule", message: refusal.message }]),
+      ),
+    }));
+    setErrorStamp((stamp) => stamp + 1);
+  }
+
+  /** Takes the show-when refusals off the summary: a move or delete that went through has answered them. */
+  function clearRefusals() {
+    setFieldErrors((current) =>
+      Object.fromEntries(Object.entries(current).filter(([, error]) => error.code !== "rule")),
+    );
+  }
+
+  /** Applies a whole new definition, unless a show-when rule would break. */
+  function changeChecked(
+    next: readonly BuilderField[],
+    check: (after: readonly BuilderField[]) => Refusal[],
+  ) {
+    const refusals = check(next);
+    if (refusals.length > 0) {
+      refuse(refusals);
+      return;
+    }
+    clearRefusals();
+    changeDefinition(next);
+  }
+
   function changeField(next: BuilderField) {
-    changeDefinition(mapField(fields, next.key, () => next));
+    const after = mapField(fields, next.key, () => next);
+    const refusals = checkChange(fields, after);
+    if (refusals.length > 0) {
+      refuse(refusals);
+      return;
+    }
+    changeDefinition(after);
     // A field that was changed is no longer the one the service refused.
     const keys = new Set([next.key, ...next.columns.map((column) => column.key)]);
     if (Object.keys(fieldErrors).some((key) => keys.has(key))) {
@@ -544,7 +456,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     if (selected === null) {
       return;
     }
-    const copy = cloneField(selected, true);
+    const keys = new Map<string, string>();
+    const copy = remapRules(cloneField(selected, true, keys), keys);
     changeDefinition(insertAfter(fields, selected.key, copy));
     setSelectedKey(copy.key);
   }
@@ -553,17 +466,31 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     if (deleteKey === null) {
       return;
     }
-    changeDefinition(mapField(fields, deleteKey, () => null));
+    const after = mapField(fields, deleteKey, () => null);
+    const refusals = checkRemove(fields, after);
+    setDeleteKey(null);
+    if (refusals.length > 0) {
+      refuse(refusals);
+      return;
+    }
+    clearRefusals();
+    changeDefinition(after);
     if (selectedKey === deleteKey) {
       setSelectedKey(null);
     }
-    setDeleteKey(null);
   }
 
   function showFieldErrors(code: string, keys: readonly string[]) {
     const next: Record<string, FieldError> = {};
+    const files = fileKeys(fields);
+    const general =
+      FIELD_ERRORS[code] ??
+      (code.startsWith("rule_") ? RULE_ERROR : FIELD_ERRORS.invalid_definition!);
     for (const key of keys) {
-      next[key] = { code, message: FIELD_ERRORS[code] ?? FIELD_ERRORS.invalid_definition! };
+      // The service's form_limit is the same code for too many options, columns and file questions;
+      // a file question's key tells them apart.
+      const message = code === "form_limit" && files.has(key) ? TEXT.tooManyFiles : general;
+      next[key] = { code, message };
     }
     setFieldErrors(next);
     setErrorStamp((stamp) => stamp + 1);
@@ -573,6 +500,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     const code = error ?? "invalid_definition";
     if (keys.length > 0) {
       showFieldErrors(code, keys);
+    } else if (code === "uploads_unavailable") {
+      setProblem(TEXT.uploadsUnavailable);
     } else {
       setProblem(code === "form_limit" ? TEXT.tooMany : TEXT.checkForm);
     }
@@ -583,6 +512,11 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     if (title.trim() === "") {
       setTitleError(TEXT.titleRequired);
       setErrorStamp((stamp) => stamp + 1);
+      return null;
+    }
+    const stale = staleRules(definition.fields);
+    if (stale.length > 0) {
+      refuse(stale);
       return null;
     }
     const sent = snapshotOf();
@@ -602,6 +536,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     }
     if (outcome.kind === "ok") {
       saved.current = { id: outcome.data.id, rowVersion: outcome.data.rowVersion };
+      setUploadsAvailable(outcome.data.uploads_available === true);
       setBaseline(sent);
       return saved.current;
     }
@@ -647,6 +582,13 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   async function publish() {
     const isCurrent = begin();
     if (isCurrent === null) {
+      return;
+    }
+    // Checked even when nothing changed: a stored rule with no valid source must not be published.
+    const stale = staleRules(fields);
+    if (stale.length > 0) {
+      refuse(stale);
+      setBusy(false);
       return;
     }
     let where = saved.current;
@@ -728,6 +670,11 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       const content: ReactNode = (
         <span className="inline-flex items-center gap-2">
           <span>{FIELD_TYPE_LABELS[field.type]}</span>
+          {field.visibleWhen !== undefined ? (
+            <span className="rounded-md border border-border px-1.5 text-xs text-muted-foreground">
+              Conditional
+            </span>
+          ) : null}
           <Button
             type="button"
             variant="outline"
@@ -859,7 +806,15 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       </div>
 
       {previewing ? (
-        <Preview title={title} description={description} fields={fields} />
+        <FormPreview
+          title={title}
+          description={description}
+          fields={fields}
+          answers={answers}
+          onAnswer={(key, value) => {
+            setAnswers((current) => ({ ...current, [key]: value }));
+          }}
+        />
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-[14rem_minmax(0,1fr)_minmax(0,22rem)]">
           <Panel title="Add a field" level={2}>
@@ -883,8 +838,9 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
                 </Field>
               ) : null}
               <div role="group" aria-label="Field types" className="grid gap-2">
-                {FIELD_TYPES.filter((type) => !(type === "section" && target !== "")).map(
-                  (type) => (
+                {paletteTypes
+                  .filter((type) => !(type === "section" && target !== ""))
+                  .map((type) => (
                     <Button
                       key={type}
                       type="button"
@@ -896,8 +852,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
                     >
                       {`Add ${FIELD_TYPE_LABELS[type]}`}
                     </Button>
-                  ),
-                )}
+                  ))}
               </div>
             </div>
           </Panel>
@@ -911,7 +866,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
                   label="Form fields"
                   items={canvasItems(fields)}
                   onReorder={(ids) => {
-                    changeDefinition(reorder(fields, ids));
+                    const next = reorder(fields, ids);
+                    changeChecked(next, (after) => checkMove(fields, after));
                   }}
                 />
               )}
@@ -923,12 +879,11 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
                     label={`Fields in ${labelOf(section)}`}
                     items={canvasItems(section.fields)}
                     onReorder={(ids) => {
-                      changeDefinition(
-                        mapField(fields, section.key, (current) => ({
-                          ...current,
-                          fields: reorder(current.fields, ids),
-                        })),
-                      );
+                      const next = mapField(fields, section.key, (current) => ({
+                        ...current,
+                        fields: reorder(current.fields, ids),
+                      }));
+                      changeChecked(next, (after) => checkMove(fields, after));
                     }}
                   />
                 ))}
@@ -945,6 +900,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
               field={selected}
               usedMappings={usedBy(fields, selected.key)}
               errors={errorsByKey}
+              sources={sourcesFor(fields, selected.key)}
+              uploadsOff={uploadsAvailable === false}
               onChange={changeField}
               onDuplicate={duplicateSelected}
               onDelete={() => {

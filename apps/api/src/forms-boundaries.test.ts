@@ -134,3 +134,12 @@ describe("the forms child View import boundary", () => {
     expect(entry.text).not.toContain("openUnderSubmissionKey");
   });
 });
+
+describe("the forms module's files port", () => {
+  it("FU-80 the forms files port is built only in forms-files-port.ts, the one file that meets core/files", () => {
+    const builders = SOURCES.filter((file) => file.text.includes("createFormFilesPort")).map(
+      (file) => file.path,
+    );
+    expect(builders).toEqual(["apps/api/src/forms-files-port.ts"]);
+  });
+});

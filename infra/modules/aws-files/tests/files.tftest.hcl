@@ -67,13 +67,12 @@ run "happy" {
   command = plan
 
   variables {
-    name         = "ch-staging"
-    environment  = "staging"
-    project      = "community-hub"
-    aws_region   = "ap-southeast-2"
-    zone_name    = "example.net"
-    zone_id      = "ZMOCKZONE"
-    admin_origin = "https://admin.example.net"
+    name        = "ch-staging"
+    environment = "staging"
+    project     = "community-hub"
+    aws_region  = "ap-southeast-2"
+    zone_name   = "example.net"
+    zone_id     = "ZMOCKZONE"
   }
 
   # Setting 1: both buckets block public access, the public bucket is read only through this distribution.
@@ -157,9 +156,10 @@ run "happy" {
     condition = (
       length(aws_s3_bucket_cors_configuration.files.cors_rule) == 1 &&
       one(aws_s3_bucket_cors_configuration.files.cors_rule).allowed_methods == toset(["POST"]) &&
-      one(aws_s3_bucket_cors_configuration.files.cors_rule).allowed_origins == toset(["https://admin.example.net"])
+      one(aws_s3_bucket_cors_configuration.files.cors_rule).allowed_origins == toset(["*"]) &&
+      length(coalesce(one(aws_s3_bucket_cors_configuration.files.cors_rule).expose_headers, toset([]))) == 0
     )
-    error_message = "CORS allows POST from the admin origin only"
+    error_message = "CORS allows POST only, from any origin (the presigned policy is the guard), and exposes no response header"
   }
 
   # Setting 5: versioning and lifecycle.
@@ -270,30 +270,13 @@ run "region_must_be_sydney" {
   command = plan
 
   variables {
-    name         = "ch-staging"
-    environment  = "staging"
-    project      = "community-hub"
-    aws_region   = "us-east-1"
-    zone_name    = "example.net"
-    zone_id      = "ZMOCKZONE"
-    admin_origin = "https://admin.example.net"
+    name        = "ch-staging"
+    environment = "staging"
+    project     = "community-hub"
+    aws_region  = "us-east-1"
+    zone_name   = "example.net"
+    zone_id     = "ZMOCKZONE"
   }
 
   expect_failures = [var.aws_region]
-}
-
-run "admin_origin_must_be_https" {
-  command = plan
-
-  variables {
-    name         = "ch-staging"
-    environment  = "staging"
-    project      = "community-hub"
-    aws_region   = "ap-southeast-2"
-    zone_name    = "example.net"
-    zone_id      = "ZMOCKZONE"
-    admin_origin = "http://admin.example.net"
-  }
-
-  expect_failures = [var.admin_origin]
 }

@@ -79,6 +79,20 @@ function legacyField(field: PublicField): LegacyField {
   return out;
 }
 
+type NestedField = { readonly type: string; readonly fields?: readonly NestedField[] };
+
+/** A file field anywhere in the fields, a section's own fields included. */
+export function hasFileField(fields: readonly NestedField[]): boolean {
+  return fields.some(
+    (field) => field.type === "file" || (field.fields !== undefined && hasFileField(field.fields)),
+  );
+}
+
+/** The app cannot upload, so a form with a file field is not served to it (spec, "Mobile app (M9)"). */
+function servedToApp(form: ActiveForm): boolean {
+  return !hasFileField(form.version.definition.fields);
+}
+
 export function mapForm(form: ActiveForm) {
   const projected = projectPublicSchema(
     { slug: form.slug, title: form.title, description: form.description },
@@ -140,9 +154,10 @@ export function formSpecs(home: MobileHomePublicDeps, forms: FormsPublicDeps): C
     if (result.kind !== "ok") {
       return result.kind === "not_found" ? legacyError(404, NOT_FOUND) : readRefusal(result);
     }
-    return result.body.form === null
+    const form = result.body.form;
+    return form === null || !servedToApp(form)
       ? legacyError(404, NOT_FOUND)
-      : legacyJson(200, { success: true, data: mapForm(result.body.form) });
+      : legacyJson(200, { success: true, data: mapForm(form) });
   };
 
   const submit: CompatSpec["run"] = async ({ request, community, address, params }) => {
@@ -165,7 +180,7 @@ export function formSpecs(home: MobileHomePublicDeps, forms: FormsPublicDeps): C
       return found.kind === "not_found" ? legacyError(404, NOT_FOUND) : readRefusal(found);
     }
     const form = found.body.form;
-    if (form === null) {
+    if (form === null || !servedToApp(form)) {
       return legacyError(404, NOT_FOUND);
     }
     // The box is read here and taken out of the answers, so it is never a form answer.

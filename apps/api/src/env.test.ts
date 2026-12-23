@@ -918,3 +918,16 @@ describe("FORM_MAIL_ENABLED", () => {
     expect(on.ok && on.env.FORM_MAIL_ENABLED).toBe(true);
   });
 });
+
+describe("FORM_UPLOADS_ENABLED", () => {
+  it("FU-25 defaults off when it is not set, and is on only for the exact text true", () => {
+    const unset = readServiceEnv(complete(), pem);
+    expect(unset.ok && unset.env.FORM_UPLOADS_ENABLED).toBe(false);
+    for (const value of ["", "false", "TRUE", "1", "yes", " true", "true "]) {
+      const read = readServiceEnv({ ...complete(), FORM_UPLOADS_ENABLED: value }, pem);
+      expect(read.ok && read.env.FORM_UPLOADS_ENABLED, JSON.stringify(value)).toBe(false);
+    }
+    const on = readServiceEnv({ ...complete(), FORM_UPLOADS_ENABLED: "true" }, pem);
+    expect(on.ok && on.env.FORM_UPLOADS_ENABLED).toBe(true);
+  });
+});

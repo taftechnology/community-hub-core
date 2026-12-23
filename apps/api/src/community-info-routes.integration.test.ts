@@ -498,6 +498,36 @@ describe("community info routes integration tests (real DB, in-memory file store
     expect(queuedSecond.length > 0 || !store.publicObjects.has(secondKey)).toBe(true);
   });
 
+  it("FU-54 refuses a visitor's form attachment given as the logo, and nothing reaches the public bucket", async () => {
+    const visitor = { kind: "visitor" } as const;
+    const files = createFilesService({ sql: app, store, cdn, now: () => sessionNow });
+    const scope = { orgId: orgA, communityId: communityA2 };
+    const created = await files.createUpload(scope, visitor, {
+      purpose: "form_attachment",
+      contentType: "image/png",
+      size: 2048,
+    });
+    store.put(`uploads/${orgA}/${communityA2}/${created.uploadId}`, pngBytes());
+    await files.completeUpload(scope, visitor, created.uploadId);
+
+    const putsBefore = store.callsOf("putPublicCopy").length;
+    const publicBefore = store.publicObjects.size;
+    const invalidationsBefore = cdn.invalidations.length;
+    const res = await post(
+      `${BASE}/save`,
+      saveBody(slugA2, { version: 2, logoFileId: created.uploadId }),
+      tokenA,
+    );
+    // The route maps the files service's invalid_input refusal to a 400 invalid answer on the logo.
+    expect(res.status).toBe(400);
+    const refused = communityInfoFieldErrors.parse(await res.json());
+    expect(refused.error).toBe("invalid");
+    expect(Object.keys(refused.fields)).toEqual(["logo"]);
+    expect(store.callsOf("putPublicCopy").length).toBe(putsBefore);
+    expect(store.publicObjects.size).toBe(publicBefore);
+    expect(cdn.invalidations.length).toBe(invalidationsBefore);
+  });
+
   it("refuses a logo file of another community, and a file that is not a logo", async () => {
     const foreign = await checkedLogo(orgB, communityB);
     const res = await post(

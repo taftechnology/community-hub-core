@@ -20,6 +20,7 @@ import {
   PUBLIC_EVENT_RSVP,
   PUBLIC_FORMS_SCHEMA,
   PUBLIC_FORMS_SUBMIT,
+  PUBLIC_FORMS_UPLOAD,
 } from "./gate.js";
 
 const HOSTS = {
@@ -899,6 +900,31 @@ describe("assertRoutes", () => {
           [],
         );
       }
+      expect(handle).not.toHaveBeenCalled();
+    });
+
+    it("FU-27 answers the upload path with the same CORS headers, and no other new path", async () => {
+      const { gate, handle } = formsGate();
+      const response = await preflight(
+        gate,
+        HOSTS.api,
+        PUBLIC_FORMS_UPLOAD,
+        "https://parish.example.org",
+      );
+      expect(response.status).toBe(204);
+      expect(response.headers.get("access-control-allow-origin")).toBe(
+        "https://parish.example.org",
+      );
+      expect(response.headers.get("access-control-allow-methods")).toBe("GET, POST, OPTIONS");
+      expect(response.headers.get("vary")).toBe("origin");
+      expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+      const other = await preflight(
+        gate,
+        HOSTS.api,
+        "/v1/public/forms/uploads/other",
+        "https://parish.example.org",
+      );
+      expect(other.headers.get("access-control-allow-origin")).toBeNull();
       expect(handle).not.toHaveBeenCalled();
     });
 

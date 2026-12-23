@@ -23,10 +23,22 @@ export const FORM_FIELD_TYPES = [
   "checkbox",
   "consent",
   "repeater",
+  "file",
 ] as const;
 export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
 
 export const FORM_COLUMN_TYPES = ["text", "number", "dropdown", "date"] as const;
+
+/** The "Show this only when" rule of spec B: the shape the builder stores on an element (not on a repeater column). */
+export const FORM_VISIBLE_WHEN_OPERATORS = ["equals", "includes"] as const;
+export const formVisibleWhen = z
+  .object({
+    field: uuid,
+    operator: z.enum(FORM_VISIBLE_WHEN_OPERATORS),
+    values: z.array(z.string().min(1).max(100)).min(1).max(20),
+  })
+  .strict();
+export type FormVisibleWhen = z.infer<typeof formVisibleWhen>;
 
 export const FORM_TURNSTILE_TOKEN_MAX = 2_048;
 export const FORM_ANSWERS_MAX_BYTES = 48 * 1024;
@@ -74,6 +86,9 @@ export interface PublicFormField {
   columns?: z.infer<typeof publicColumn>[] | undefined;
   layout?: z.infer<typeof publicLayout> | undefined;
   fields?: PublicFormField[] | undefined;
+  accept?: string[] | undefined;
+  max_bytes?: number | undefined;
+  visible_when?: FormVisibleWhen | undefined;
 }
 
 /**
@@ -96,6 +111,11 @@ export const publicFormField: z.ZodType<PublicFormField> = z.lazy(() =>
       columns: z.array(publicColumn).optional(),
       layout: publicLayout.optional(),
       fields: z.array(publicFormField).optional(),
+      /** A file item only: the accepted extensions and the byte limit. Never a bucket, key or policy. */
+      accept: z.array(z.string()).optional(),
+      max_bytes: z.number().int().positive().optional(),
+      /** The rule that shows this element, on any element (spec B). */
+      visible_when: formVisibleWhen.optional(),
     })
     .strict(),
 );
@@ -104,6 +124,7 @@ export const publicFormSchema = z
   .object({
     form: z.object({ slug, title: z.string(), description: z.string().nullable() }).strict(),
     version: z.number().int().positive(),
+    schema_version: z.literal(2),
     asks_under_18: z.literal(true),
     confirmation_message: z.string(),
     fields: z.array(publicFormField),
@@ -135,6 +156,58 @@ export const formSubmitResponse = z
   .object({ reference: z.string().regex(FORM_REFERENCE_PATTERN) })
   .strict();
 export type FormSubmitResponse = z.infer<typeof formSubmitResponse>;
+
+// ---- Public upload: POST /v1/public/forms/uploads --------------------------------------------
+
+/** The eleven content types a visitor's file may declare. The server checks the bytes, never the name. */
+export const FORM_UPLOAD_CONTENT_TYPES = [
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/plain",
+  "text/csv",
+] as const;
+export const FORM_UPLOAD_MAX_BYTES = 10_485_760;
+
+/** No file name is sent at this step: the request names the field and declares a type and a size. */
+export const publicFormUploadRequest = z
+  .object({
+    community: uuid,
+    form: slug,
+    version: z.number().int().positive(),
+    field: uuid,
+    content_type: z.enum(FORM_UPLOAD_CONTENT_TYPES),
+    size: z.number().int().min(1).max(FORM_UPLOAD_MAX_BYTES),
+    turnstile_token: z.string().min(1).max(FORM_TURNSTILE_TOKEN_MAX),
+  })
+  .strict();
+export type PublicFormUploadRequest = z.infer<typeof publicFormUploadRequest>;
+
+/** 200: the single-use token, its expiry, and the presigned POST the browser sends the file to. */
+export const publicFormUploadAnswer = z
+  .object({
+    upload: uuid,
+    expires_at: z.string().datetime(),
+    post: z.object({ url: z.string().url(), fields: z.record(z.string(), z.string()) }).strict(),
+  })
+  .strict();
+
+/** The refusals that carry a body. 404 and 415 are bare and have none. */
+export const publicFormUploadRefusal = z
+  .object({
+    error: z.enum(["invalid", "turnstile_failed", "form_changed", "rate_limited", "unavailable"]),
+    fields: z.array(z.string()).optional(),
+  })
+  .strict();
+
+export const publicFormUploadResponse = z.union([publicFormUploadAnswer, publicFormUploadRefusal]);
+export type PublicFormUploadResponse = z.infer<typeof publicFormUploadResponse>;
 
 // ---- Staff Forms routes: POST /v1/forms/... --------------------------------------------------
 // Camel-case bodies with the community slug (the Events convention). The definition and the
@@ -252,6 +325,7 @@ export const formDetailJson = z
     draft: formVersionJson.nullable(),
     published: formVersionJson.nullable(),
     recipientUserIds: z.array(uuid),
+    uploads_available: z.boolean(),
   })
   .strict();
 export type FormDetailJson = z.infer<typeof formDetailJson>;
@@ -414,9 +488,12 @@ export type EnquiryViewItemJson =
       readonly key: string;
       readonly type: FormFieldType;
       readonly label: string;
-      readonly state: "answered" | "empty" | "restricted";
+      readonly state: "answered" | "empty" | "restricted" | "not_asked";
       readonly text?: string | undefined;
       readonly value?: unknown;
+      /** A file answer's name, type and size (A25): an adult who may read the field only. */
+      readonly file?:
+        { readonly name: string; readonly type: string; readonly size: number } | undefined;
     };
 
 const enquiryViewItem: z.ZodType<EnquiryViewItemJson> = z.lazy(() =>
@@ -436,9 +513,13 @@ const enquiryViewItem: z.ZodType<EnquiryViewItemJson> = z.lazy(() =>
         key: z.string(),
         type: z.enum(FORM_FIELD_TYPES),
         label: z.string(),
-        state: z.enum(["answered", "empty", "restricted"]),
+        state: z.enum(["answered", "empty", "restricted", "not_asked"]),
         text: z.string().optional(),
         value: z.unknown().optional(),
+        file: z
+          .object({ name: z.string(), type: z.string(), size: z.number().int().min(0) })
+          .strict()
+          .optional(),
       })
       .strict(),
   ]),
@@ -488,6 +569,42 @@ export type EnquiriesDeleteResponse = z.infer<typeof enquiriesDeleteResponse>;
 
 export const enquiriesChildFieldViewResponse = z.object({ value: z.unknown() }).strict();
 export type EnquiriesChildFieldViewResponse = z.infer<typeof enquiriesChildFieldViewResponse>;
+
+/** An adult's attachment open: the submission and the file field of that submission. */
+export const enquiriesAttachmentOpenRequest = z
+  .object({ communitySlug, submissionId: uuid, fieldKey: uuid })
+  .strict();
+export type EnquiriesAttachmentOpenRequest = z.infer<typeof enquiriesAttachmentOpenRequest>;
+
+/** The short link: inline only for a PDF or a raster image; `expires_in` is the link's lifetime. */
+export const enquiriesAttachmentOpenResponse = z
+  .object({
+    url: z.string().min(1),
+    disposition: z.enum(["inline", "attachment"]),
+    expires_in: z.literal(300),
+  })
+  .strict();
+export type EnquiriesAttachmentOpenResponse = z.infer<typeof enquiriesAttachmentOpenResponse>;
+
+/** A child's attachment open: the submission and the file field of that submission (ADR 0017). */
+export const enquiriesChildAttachmentOpenRequest = z
+  .object({ communitySlug, submissionId: uuid, fieldKey: uuid })
+  .strict();
+export type EnquiriesChildAttachmentOpenRequest = z.infer<
+  typeof enquiriesChildAttachmentOpenRequest
+>;
+
+/** A child's link: always `attachment` (never inline), and it lasts 60 seconds. */
+export const enquiriesChildAttachmentOpenResponse = z
+  .object({
+    url: z.string().min(1),
+    disposition: z.literal("attachment"),
+    expires_in: z.literal(60),
+  })
+  .strict();
+export type EnquiriesChildAttachmentOpenResponse = z.infer<
+  typeof enquiriesChildAttachmentOpenResponse
+>;
 
 /** The refusal codes of the child View that a client can act on. */
 export const enquiriesChildFieldViewRefusal = z

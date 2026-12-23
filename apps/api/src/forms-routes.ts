@@ -32,6 +32,7 @@ import {
   type OriginsRepository,
   type RecipientsRepository,
 } from "@community-hub/forms";
+import type { FilesService } from "@community-hub/files";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import { findCommunityBySlug } from "@community-hub/tenancy";
@@ -39,6 +40,7 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
+import { discardAttachments, purgeAttachments } from "./forms-files-port.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
@@ -89,6 +91,17 @@ export type FormsRouteDeps = {
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
   ports: (sql: FormsSql) => FormsPorts;
+  /**
+   * Form file fields (FORM_UPLOADS_ENABLED). Read at each request: only the exact value true is on.
+   * Off, the builder reads `uploads_available` as false and publishing a file field is refused.
+   */
+  uploadsEnabled?: boolean;
+  /**
+   * The files service for the delete's attachment release (spec, Deleting). Absent when no bucket is
+   * set up: a form that holds no attachment then deletes as before, and one that does fails with 500
+   * and deletes nothing.
+   */
+  files?: ((sql: FormsSql) => FilesService) | undefined;
 };
 
 function presentedHostname(request: Request): string | undefined {
@@ -146,7 +159,30 @@ function versionJson(version: FormVersionRecord | null): FormDetailJson["draft"]
   };
 }
 
-function detailJson(detail: FormDetail, recipientUserIds: readonly string[]): FormDetailJson {
+/**
+ * True when a field of type `file` sits anywhere in a definition's fields: at the top, inside a
+ * section, or as a repeater column. Reads the saved shape only; no key, label or value is returned.
+ */
+function holdsFileField(fields: unknown): boolean {
+  if (!Array.isArray(fields)) {
+    return false;
+  }
+  return fields.some((field: unknown) => {
+    if (typeof field !== "object" || field === null) {
+      return false;
+    }
+    const node = field as Record<string, unknown>;
+    return (
+      node["type"] === "file" || holdsFileField(node["fields"]) || holdsFileField(node["columns"])
+    );
+  });
+}
+
+function detailJson(
+  detail: FormDetail,
+  recipientUserIds: readonly string[],
+  uploadsAvailable: boolean,
+): FormDetailJson {
   return {
     id: detail.id,
     slug: detail.slug,
@@ -160,6 +196,7 @@ function detailJson(detail: FormDetail, recipientUserIds: readonly string[]): Fo
     draft: versionJson(detail.draft),
     published: versionJson(detail.published),
     recipientUserIds: [...recipientUserIds],
+    uploads_available: uploadsAvailable,
   };
 }
 
@@ -187,6 +224,11 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
     return { userId: session.userId };
   }
 
+  /** The form's detail for a response, with the builder's upload capability read at this request. */
+  function detailBody(detail: FormDetail, recipientUserIds: readonly string[]): FormDetailJson {
+    return detailJson(detail, recipientUserIds, deps.uploadsEnabled === true);
+  }
+
   function mapError(request: Request, error: unknown): Response {
     if (error instanceof FormsError) {
       switch (error.code) {
@@ -201,6 +243,18 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
         case "date_kind_required":
         case "mapping_restricted":
         case "form_limit":
+        case "rule_invalid":
+        case "rule_unknown_field":
+        case "rule_self_reference":
+        case "rule_forward_reference":
+        case "rule_source_type":
+        case "rule_source_restricted":
+        case "rule_source_in_repeater":
+        case "rule_on_repeater_column":
+        case "rule_unknown_option":
+        case "rule_operator_mismatch":
+        case "file_field_invalid":
+        case "uploads_unavailable":
           return finish(request, refusal(422, error.code, error.fields));
         default:
           return finish(request, empty(500));
@@ -363,7 +417,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
     handle(request, context, formsGetBody, async ({ body, scope, ports }) => {
       const detail = await ports.forms.getForm(scope, body.formId);
       const recipients = await ports.recipients.read(scope, body.formId);
-      return answer(detailJson(detail, recipients));
+      return answer(detailBody(detail, recipients));
     });
 
   const create = (request: Request, context: RouteContext): Promise<Response> =>
@@ -391,7 +445,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
           },
         },
       );
-      return answer(detailJson(detail, saved));
+      return answer(detailBody(detail, saved));
     });
 
   const saveDraft = (request: Request, context: RouteContext): Promise<Response> =>
@@ -421,7 +475,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
           },
         },
       );
-      return answer(detailJson(detail, saved));
+      return answer(detailBody(detail, saved));
     });
 
   const publish = (request: Request, context: RouteContext): Promise<Response> =>
@@ -429,9 +483,18 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
       const detail = await ports.forms.publish(
         scope,
         { formId: body.formId, expectedRowVersion: body.expectedRowVersion },
-        { onCommitting: (tx, made) => record(tx, userId, PUBLISHED, [made.id]) },
+        {
+          onCommitting: async (tx, made) => {
+            // Runs after the definition checks (so a definition code wins, by PRIORITY) and inside the
+            // publish transaction: a throw here rolls the publish back and the draft is unchanged.
+            if (deps.uploadsEnabled !== true && holdsFileField(made.published?.definition.fields)) {
+              throw new FormsError("uploads_unavailable");
+            }
+            await record(tx, userId, PUBLISHED, [made.id]);
+          },
+        },
       );
-      return answer(detailJson(detail, await ports.recipients.read(scope, detail.id)));
+      return answer(detailBody(detail, await ports.recipients.read(scope, detail.id)));
     });
 
   const setStatus = (request: Request, context: RouteContext): Promise<Response> =>
@@ -445,9 +508,22 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
             ? {}
             : { expectedRowVersion: body.expectedRowVersion }),
         },
-        { onCommitting: (tx, made) => record(tx, userId, STATUS_CHANGED, [made.id]) },
+        {
+          onCommitting: async (tx, made) => {
+            // A form cannot be switched on with a file field that cannot be uploaded to (A14). Inside the
+            // status transaction: a throw here rolls the status change back, so the form stays as it was.
+            if (
+              made.status === "active" &&
+              deps.uploadsEnabled !== true &&
+              holdsFileField(made.published?.definition.fields)
+            ) {
+              throw new FormsError("uploads_unavailable");
+            }
+            await record(tx, userId, STATUS_CHANGED, [made.id]);
+          },
+        },
       );
-      return answer(detailJson(detail, await ports.recipients.read(scope, detail.id)));
+      return answer(detailBody(detail, await ports.recipients.read(scope, detail.id)));
     });
 
   const duplicate = (request: Request, context: RouteContext): Promise<Response> =>
@@ -458,11 +534,12 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
         { onCommitting: (tx, made) => record(tx, userId, DUPLICATED, [body.formId, made.id]) },
       );
       // A copy never carries the recipients.
-      return answer(detailJson(detail, []));
+      return answer(detailBody(detail, []));
     });
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, formsDeleteBody, async ({ body, userId, scope, ports }) => {
+    handle(request, context, formsDeleteBody, async ({ body, userId, scope, sql, ports }) => {
+      const files = deps.files?.(sql);
       // The form row is locked, its submissions counted, the permission checked and the delete
       // made in one transaction, so a submission cannot arrive between the check and the delete.
       const removed = await ports.forms.deleteForm(scope, body.formId, {
@@ -470,11 +547,15 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
         onLocked: async (tx, { submissionCount }) =>
           submissionCount === 0 || (await holdsPermission(tx, userId, ENQUIRIES_VIEW)),
         onRefused: (tx) => record(tx, userId, DENIED, [scope.orgId, scope.communityId]),
+        // Every attachment of the form's submissions is marked discarded in this transaction.
+        onDeleting: (tx, fileIds) => discardAttachments(files, tx, scope, fileIds),
         onCommitting: (tx, gone) => record(tx, userId, DELETED, [gone.formId]),
       });
       if (removed.refused) {
         return empty(403);
       }
+      // After the commit, in this request and before the answer: the objects and rows go now.
+      await purgeAttachments(files, scope, removed.fileIds, deps.log);
       const response: FormsDeleteResponse = { submissionsDeleted: removed.submissionsDeleted };
       return answer(response);
     });

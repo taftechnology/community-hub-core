@@ -2543,6 +2543,24 @@ describe("household read routes (Task 9: list and read)", () => {
       expect(sweeps.contacts).not.toHaveBeenCalled();
     });
 
+    it("FU-72 the household routes hand releaseFiles to the contact sweep, which runs after a 200", async () => {
+      access.isCommunityAdmin.mockResolvedValue(true);
+      const releaseFiles = () => ({ releaseFiles: () => Promise.resolve(0) });
+      sweeps.contacts.mockClear();
+      const res = await call(
+        "/v1/households/read",
+        { communitySlug: SLUG, householdId: HOUSEHOLD_ID },
+        undefined,
+        API_HOSTNAME,
+        makeDeps({ releaseFiles: releaseFiles as HouseholdDeps["releaseFiles"] }),
+      );
+      expect(res.status).toBe(200);
+      expect(sweeps.contacts).toHaveBeenCalledTimes(1);
+      const sweepDeps = (sweeps.contacts.mock.calls as unknown[][])[0]?.[0] as
+        { releaseFiles?: unknown } | undefined;
+      expect(sweepDeps?.releaseFiles).toBe(releaseFiles);
+    });
+
     it("pin 59: statusForMinorWrites answers the six codes as JSON, not_found as an empty 404, and every other code as statusForHouseholds does", async () => {
       const coded = [
         ["same_household", 422],
