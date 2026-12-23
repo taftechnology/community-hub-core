@@ -128,12 +128,12 @@ run "staging_unset" {
     condition = (
       length(aws_apigatewayv2_api.tenant.cors_configuration) == 1 &&
       aws_apigatewayv2_api.tenant.cors_configuration[0].allow_credentials == false &&
-      join(",", tolist(aws_apigatewayv2_api.tenant.cors_configuration[0].allow_origins)) == "https://admin.communityhub-staging.net" &&
+      join(",", tolist(aws_apigatewayv2_api.tenant.cors_configuration[0].allow_origins)) == "https://*" &&
       join(",", sort(tolist(aws_apigatewayv2_api.tenant.cors_configuration[0].allow_methods))) == "GET,OPTIONS,POST" &&
       join(",", sort(tolist(aws_apigatewayv2_api.tenant.cors_configuration[0].allow_headers))) == "authorization,content-type" &&
       length(aws_apigatewayv2_api.ops.cors_configuration) == 0
     )
-    error_message = "tenant CORS allows the admin origin, GET, POST, and OPTIONS, and the authorization and content-type headers, without credentials"
+    error_message = "tenant CORS allows any https origin, GET, POST, and OPTIONS, and the authorization and content-type headers, without credentials"
   }
 
   assert {
@@ -160,16 +160,17 @@ run "staging_unset" {
       aws_apigatewayv2_stage.ops.default_route_settings[0].throttling_burst_limit == 20 &&
       length(aws_apigatewayv2_stage.ops.route_settings) == 0 &&
       toset([for key, route in aws_apigatewayv2_route.tenant_write : route.route_key]) == toset(keys(output.tenant_write_throttle)) &&
-      length(output.tenant_write_throttle) == 8 &&
+      length(output.tenant_write_throttle) == 11 &&
+      alltrue([for key in ["POST /api/{proxy+}", "POST /v1/member/{proxy+}", "POST /v1/public/{proxy+}"] : contains(keys(output.tenant_write_throttle), key)]) &&
       alltrue([for key, throttle in output.tenant_write_throttle : throttle.rate == 10 && throttle.burst == 20]) &&
-      length([for setting in aws_apigatewayv2_stage.tenant.route_settings : setting.route_key]) == 8 &&
+      length([for setting in aws_apigatewayv2_stage.tenant.route_settings : setting.route_key]) == 11 &&
       toset([for setting in aws_apigatewayv2_stage.tenant.route_settings : setting.route_key]) == toset(keys(output.tenant_write_throttle)) &&
       alltrue([
         for setting in aws_apigatewayv2_stage.tenant.route_settings :
         setting.throttling_rate_limit == 10 && setting.throttling_burst_limit == 20
       ])
     )
-    error_message = "the stage write caps are the eight keys at 10 and 20, the output matches, and ops has no write route"
+    error_message = "the stage write caps are the eight staff keys and three public keys at 10 and 20, the output matches, and ops has no write route"
   }
 
   assert {
@@ -990,9 +991,9 @@ run "billing_variables_into_task" {
 
   assert {
     condition = (
-      output.service_environment["ADMIN_ORIGIN"] == one(aws_apigatewayv2_api.tenant.cors_configuration[0].allow_origins)
+      output.service_environment["ADMIN_ORIGIN"] == "https://admin.communityhub-staging.net"
     )
-    error_message = "ADMIN_ORIGIN must equal one(allow_origins)"
+    error_message = "ADMIN_ORIGIN is the admin address"
   }
 
   assert {

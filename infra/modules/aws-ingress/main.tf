@@ -139,6 +139,13 @@ locals {
     (local.ops_hostname)      = aws_apigatewayv2_api.ops.id
   } : {}
 
+  # Public and app writes get their own caps, so a flood of them cannot use up the staff's.
+  tenant_public_route_keys = [
+    "POST /api/{proxy+}",
+    "POST /v1/member/{proxy+}",
+    "POST /v1/public/{proxy+}",
+  ]
+
   tenant_write_rate  = 10
   tenant_write_burst = 20
   tenant_write_route_keys = flatten([
@@ -198,11 +205,12 @@ resource "aws_apigatewayv2_api" "tenant" {
   protocol_type                = "HTTP"
   disable_execute_api_endpoint = var.disable_execute_api_endpoint
 
+  # Every parish website must pass and the gateway cannot list them: the service checks Origin on writes.
   cors_configuration {
     allow_credentials = false
     allow_headers     = ["authorization", "content-type"]
     allow_methods     = ["GET", "POST", "OPTIONS"]
-    allow_origins     = [local.admin_origin]
+    allow_origins     = ["https://*"]
   }
 
   tags = {
@@ -264,7 +272,7 @@ resource "aws_apigatewayv2_route" "ops_default" {
 }
 
 resource "aws_apigatewayv2_route" "tenant_write" {
-  for_each = toset(local.tenant_write_route_keys)
+  for_each = toset(concat(local.tenant_write_route_keys, local.tenant_public_route_keys))
 
   region    = var.aws_region
   api_id    = aws_apigatewayv2_api.tenant.id
@@ -291,7 +299,7 @@ resource "aws_apigatewayv2_stage" "tenant" {
   }
 
   dynamic "route_settings" {
-    for_each = toset(local.tenant_write_route_keys)
+    for_each = toset(concat(local.tenant_write_route_keys, local.tenant_public_route_keys))
     content {
       route_key              = route_settings.value
       throttling_rate_limit  = local.tenant_write_rate
