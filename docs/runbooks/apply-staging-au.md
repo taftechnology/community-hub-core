@@ -1212,7 +1212,7 @@ Run **Apply product migrations** twice (same network as 2d). First run: one `app
 
 Shapes only. Never paste hostnames or the synthetic address into evidence.
 
-**Proof 4 — preflight.** `OPTIONS` to `/v1/access/grants/list` on the api hostname and again on the auth hostname. Headers: `Origin` set to the admin origin, `Access-Control-Request-Method: POST`, `Access-Control-Request-Headers: authorization,content-type`. Repeat both with an origin that is not the admin origin. Expected for the admin origin: status 204; CORS headers match `cors_configuration` in `infra/modules/aws-ingress/main.tf` (`access-control-allow-origin` reflects the admin origin, methods include `GET`, `POST` and `OPTIONS`, headers include `authorization` and `content-type`, no `access-control-allow-credentials`). Record status and that the headers match; do not paste origin strings or full header values. Other origin: no `access-control-allow-origin`; record status, do not assert it. Control: the same preflight to the ops hostname `/health` → expect 404 and no `access-control-allow-origin`. Record whether the service log group shows an `OPTIONS` line. The webhooks hostname answer is recorded and not asserted.
+**Proof 4 — preflight.** `OPTIONS` to `/v1/access/grants/list` on the api hostname and again on the auth hostname. Headers: `Origin` set to the admin origin, `Access-Control-Request-Method: POST`, `Access-Control-Request-Headers: authorization,content-type`. Repeat both with an origin that is not the admin origin. Expected for the admin origin: status 204; CORS headers match `cors_configuration` in `infra/modules/aws-ingress/main.tf` (`access-control-allow-origin` reflects the admin origin, methods include `GET`, `POST` and `OPTIONS`, headers include `authorization` and `content-type`, no `access-control-allow-credentials`). Record status and that the headers match; do not paste origin strings or full header values. Other `https://` origin: the preflight passes too, because parish websites must pass. Then send the same path a `POST` with that origin and no token: expect 403 with an empty body, where no `Origin` gives 401. An `http://` origin gets no `access-control-allow-origin`. Control: the same preflight to the ops hostname `/health` → expect 404 and no `access-control-allow-origin`. Record whether the service log group shows an `OPTIONS` line. The webhooks hostname answer is recorded and not asserted.
 
 **Proof 5 — email OTP.** Two `POST` requests to the auth hostname path `/v1/auth/email-otp/start`, header `content-type: application/json`, body `{"email":"<synthetic>"}`. The synthetic address uses local part `proof` plus eight random hex digits and a domain reserved for tests under RFC 2606; generate it for the run and never write it into the runbook. Then one `POST` with a malformed address. Expected: both valid requests return 503 with an empty body; malformed returns 400 with an empty body. A 500 means stop and record `errorClass` / `errorCode` from the request log at once. A 204 means a mail port other than the boot port is running; stop.
 
@@ -4271,7 +4271,7 @@ Run pre-checks (assistant and owner; any failure is a stop before spend):
 
    Expected: domain identity and DKIM status `SUCCESS`, MAIL FROM domain status `SUCCESS`, production access `False` (sandbox).
 
-8. **A3 admin build target (owner, own shell, never printed):** Each origin must equal its host exactly, with no trailing slash, because the admin builds `${origins.api}${path}` (`apps/admin/src/api.ts:99`) and CORS allows one exact origin (`infra/modules/aws-ingress/main.tf:195-200`):
+8. **A3 admin build target (owner, own shell, never printed):** Each origin must equal its host exactly, with no trailing slash, because the admin builds `${origins.api}${path}` (`apps/admin/src/api.ts:99`) and the service refuses a write from any origin that is not exactly the admin app's:
 
         [[ "$(gh variable get ADMIN_API_ORIGIN)" == "https://${API_HOST}" ]] && print yes || print no
 
@@ -5274,6 +5274,14 @@ The rehearsal is not a proof. It finds harness bugs before the unpark. The stagi
    aws sesv2 get-email-identity --profile ${AWS_PROFILE} --region ap-southeast-2 --email-identity "inbox.${ZONE_NAME}" --query 'DkimAttributes.Status' --output text
 
    aws s3api list-objects-v2 --profile ${AWS_PROFILE} --region ap-southeast-2 --bucket ${PROOF_INBOX_BUCKET} --prefix mail/ --query 'length(Contents || `[]`)' --output text
+
+### Before the next unpark: the public route settings
+
+Once only, for `docs/specs/2026-12-23-public-route-settings.md`. The next unpark's service task can't start until the Turnstile secret has a value, so do this first, while staging is parked:
+
+1. Apply `main` with the committed, parked `env/staging.tfvars`. It creates the two secrets, the gateway's browser access and rate caps, and the files bucket's CORS rule.
+2. Put Cloudflare's test secret key in and check it, as in [`turnstile-setup.md`](turnstile-setup.md) step 4.
+3. Then the unpark apply below. The two secrets cost USD 0.80 a month together, also while staging is parked.
 
 ### Unpark apply
 
