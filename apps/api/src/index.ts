@@ -1586,7 +1586,7 @@ export function buildRoutes(
     ...compatSecondStepRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatMyChildrenRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatGuestRsvpRoutes(bound.compat, bound.guestRsvp),
-    ...compatGivingRoutes(bound.compat, bound.appGiving),
+    ...compatGivingRoutes(bound.compat, bound.appGiving, bound.givingCheckout),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...appLinkRoutes(bound.appLinks),

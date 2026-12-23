@@ -246,6 +246,10 @@ GET /api/mobile-app/campaigns tenant exempt
 GET /api/v1/mobile-app/campaigns tenant exempt
 POST /api/mobile-app/donation tenant exempt
 POST /api/v1/mobile-app/donation tenant exempt
+GET /api/mobile-app/give tenant exempt
+GET /api/v1/mobile-app/give tenant exempt
+POST /api/mobile-app/give/checkout tenant exempt
+POST /api/v1/mobile-app/give/checkout tenant exempt
 POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt

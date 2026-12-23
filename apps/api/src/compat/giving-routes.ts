@@ -1,4 +1,9 @@
+import { randomBytes } from "node:crypto";
+
+import { readCommunityFacts } from "@community-hub/community-info";
+import { givingAppCheckoutBody } from "@community-hub/contracts/giving";
 import {
+  CHECKOUT_FREQUENCIES,
   CheckoutRefusal,
   checkGiftIn,
   paymentsReadyIn,
@@ -11,18 +16,24 @@ import {
 import { findGivingAccountByCommunity } from "@community-hub/tenancy";
 
 import type { GateRoute } from "../gate.js";
+import { startGivingCheckout, type StartGivingCheckoutDeps } from "../giving-checkout.js";
+import { givingCancelledPath, givingDonePath } from "../giving-return-routes.js";
 import { GIVING_ENTITLEMENT } from "../giving-route-kit.js";
 import {
+  MOBILE_ENTITLEMENT,
   servePublicRead,
   type MobileHomePublicDeps,
   type PublicReadResult,
 } from "../mobile-home-public-routes.js";
-import { entitledIn } from "../public-submit-kit.js";
+import { CLIENT_IP_HEADER, entitledIn, resolvePublicTarget } from "../public-submit-kit.js";
+import { giveHeaders, giveMessagePage, givePage, type PageGift } from "./give-page.js";
 import { readRefusal } from "./home-routes.js";
 import {
   compatRoutes,
   legacyJson,
+  notAvailable,
   readLegacyBody,
+  tooMany,
   type CompatDeps,
   type CompatSpec,
 } from "./router.js";
@@ -40,6 +51,12 @@ export type AppGivingDeps = {
   >;
   /** Turnstile's site key, which the give page cannot do without. */
   readonly siteKey: string | undefined;
+};
+
+/** What the give page's checkout needs: the website checkout's own ports, and the API hostname. */
+export type AppGivingPayDeps = StartGivingCheckoutDeps & {
+  /** Stripe sends the donor back to pages on this hostname. */
+  readonly apiHostname: string;
 };
 
 /** Preset gifts in dollars when a campaign sets none, as Laravel's app list has them. */
@@ -68,6 +85,21 @@ const REFUSAL_WORDS: Record<CheckoutRefusalCode, string> = {
 export function refusalWords(code: CheckoutRefusalCode): string {
   return REFUSAL_WORDS[code];
 }
+
+const REPEATING_WORDS = "Repeating gifts aren't available for this parish yet. Please give once.";
+const TURNSTILE_WORDS = "Please complete the check and try again.";
+const PAYMENT_PAGE_WORDS =
+  "We couldn't open the payment page. You haven't been charged. Please try again.";
+
+/** The status of a refused checkout, as the website's route answers it. */
+const REFUSAL_STATUS: Record<CheckoutRefusalCode, number> = {
+  campaign_not_found: 404,
+  campaign_closed: 409,
+  payments_not_ready: 409,
+  amount_out_of_range: 400,
+  recurring_not_allowed: 400,
+  splits_invalid: 400,
+};
 
 // ---- The gift -----------------------------------------------------------------------------------
 
@@ -330,6 +362,200 @@ export function givingSpecs(deps: AppGivingDeps, zone: string | undefined): Comp
   ];
 }
 
-export function compatGivingRoutes(compat: CompatDeps, deps: AppGivingDeps): GateRoute[] {
-  return compatRoutes(compat, givingSpecs(deps, compat.communityHostZone));
+// ---- The give page and its checkout -------------------------------------------------------------
+
+type LinkGift = Omit<AppGift, "splits"> & { readonly splits: readonly LinkSplit[] };
+
+/** The give link's query, or nothing when it can't be read. */
+function parseGiveQuery(query: URLSearchParams): LinkGift | undefined {
+  const campaign = query.get("c") ?? "";
+  const amount = query.get("a") ?? "";
+  const frequency = query.get("f") as CheckoutFrequency;
+  const anonymous = query.get("n");
+  const splits = query.getAll("s").map((s) => /^(\d{1,2}):(\d{1,9})$/.exec(s));
+  if (
+    !UUID.test(campaign) ||
+    !/^\d{1,9}$/.test(amount) ||
+    !CHECKOUT_FREQUENCIES.includes(frequency) ||
+    (anonymous !== null && anonymous !== "1") ||
+    splits.length > 8 ||
+    splits.includes(null)
+  ) {
+    return undefined;
+  }
+  return {
+    campaign: campaign.toLowerCase(),
+    amountCents: Number(amount),
+    frequency,
+    splits: splits.map((s) => ({ index: Number(s![1]), cents: Number(s![2]) })),
+    anonymous: anonymous === "1",
+  };
+}
+
+type GivePage =
+  | { readonly refused: string }
+  | { readonly parish: string; readonly title: string; readonly gift: PageGift };
+
+/**
+ * The link's gift, checked, with each index turned into the campaign's split name. This is the only
+ * place that happens: the page posts the names it showed.
+ */
+async function readGivePage(
+  tx: Parameters<typeof checkGiftIn>[0],
+  scope: Parameters<typeof checkGiftIn>[1],
+  input: { readonly gift: LinkGift; readonly stripeEmailsOff: boolean; readonly now: Date },
+): Promise<GivePage> {
+  const { gift, now } = input;
+  const campaign = (await readPublicCampaignsIn(tx, scope, { now })).find(
+    (c) => c.id === gift.campaign,
+  );
+  if (campaign === undefined) {
+    return { refused: CAMPAIGN_CLOSED_WORDS };
+  }
+  const splits: CheckoutSplitInput[] = [];
+  for (const { index, cents } of gift.splits) {
+    const name = campaign.splits[index]?.name;
+    if (name === undefined) {
+      return { refused: CHECK_GIFT_WORDS };
+    }
+    splits.push({ name, cents });
+  }
+  try {
+    // A repeated index is a repeated name, which the check refuses.
+    await checkGiftIn(tx, scope, { ...gift, splits, stripeEmailsOff: input.stripeEmailsOff }, now);
+  } catch (error) {
+    // A value, not a throw: `servePublicRead` turns a thrown error into a 503.
+    if (error instanceof CheckoutRefusal) {
+      return { refused: refusalWords(error.code) };
+    }
+    throw error;
+  }
+  const facts = await readCommunityFacts(tx, scope);
+  return {
+    parish: facts.siteTitle ?? "Your parish",
+    title: campaign.title,
+    gift: {
+      campaign: gift.campaign,
+      amount_cents: gift.amountCents,
+      frequency: gift.frequency,
+      splits,
+      anonymous: gift.anonymous,
+    },
+  };
+}
+
+function htmlAnswer(build: (nonce: string) => string): Response {
+  const nonce = randomBytes(16).toString("base64");
+  return new Response(build(nonce), { status: 200, headers: giveHeaders(nonce) });
+}
+
+function givePageSpecs(deps: AppGivingDeps, pay: AppGivingPayDeps): CompatSpec[] {
+  const page: CompatSpec["run"] = async ({ request, community, address }) => {
+    const gift = parseGiveQuery(new URL(request.url).searchParams);
+    const emailsOff = await stripeEmailsOff(deps.home, community.id);
+    const result = await serveGivingRead<GivePage>(deps.home, {
+      communityId: community.id,
+      address,
+      work: async (tx, scope, now) =>
+        gift === undefined
+          ? { refused: CHECK_GIFT_WORDS }
+          : readGivePage(tx, scope, { gift, stripeEmailsOff: emailsOff, now }),
+    });
+    if (result.kind !== "ok") {
+      return readRefusal(result);
+    }
+    const found = result.body;
+    const message = (words: string) => htmlAnswer((nonce) => giveMessagePage({ words, nonce }));
+    if ("refused" in found) {
+      return message(found.refused);
+    }
+    const siteKey = deps.siteKey ?? "";
+    try {
+      return htmlAnswer((nonce) => givePage({ ...found, siteKey, nonce }));
+    } catch {
+      // No site key, or one outside the allowed shape: the checkout could never pass.
+      return message(NOT_READY_WORDS);
+    }
+  };
+
+  const checkout: CompatSpec["run"] = async ({ request, community }) => {
+    const refused = (status: number, message: string) => legacyJson(status, { message });
+    const type = (request.headers.get("content-type") ?? "").toLowerCase();
+    if (!/^application\/json\s*(;|$)/.test(type)) {
+      await request.body?.cancel().catch(() => undefined);
+      return refused(415, CHECK_GIFT_WORDS);
+    }
+    const parsed = givingAppCheckoutBody.safeParse(await readLegacyBody(request));
+    if (!parsed.success) {
+      return refused(400, CHECK_GIFT_WORDS);
+    }
+    const body = parsed.data;
+    // The app listing, before a Turnstile token is spent. The checkout itself checks giving.
+    const listed = await resolvePublicTarget<true>(deps.home, {
+      communityId: community.id,
+      origin: undefined,
+      entitlement: MOBILE_ENTITLEMENT,
+      mode: "read",
+      find: () => Promise.resolve(true),
+    });
+    if (!listed.ok) {
+      return notAvailable();
+    }
+    const pages = `https://${pay.apiHostname}`;
+    const result = await startGivingCheckout(pay, {
+      turnstileToken: body.turnstile_token,
+      communityId: community.id,
+      campaign: body.campaign,
+      amountCents: body.amount_cents,
+      frequency: body.frequency,
+      splits: body.splits,
+      anonymous: body.anonymous,
+      // Read exactly as the website's route reads it, so both count one address once.
+      address: request.headers.get(CLIENT_IP_HEADER) ?? "unknown",
+      returnUrls: () =>
+        Promise.resolve({
+          successUrl: `${pages}${givingDonePath(community.id)}?session_id={CHECKOUT_SESSION_ID}`,
+          cancelUrl: `${pages}${givingCancelledPath(community.id)}`,
+        }),
+    });
+    switch (result.kind) {
+      case "started":
+        return legacyJson(201, { url: result.url });
+      case "turnstile_failed":
+        return refused(403, TURNSTILE_WORDS);
+      case "community_not_found":
+        return notAvailable();
+      case "rate_limited":
+        return tooMany();
+      case "refused":
+        return refused(REFUSAL_STATUS[result.code], refusalWords(result.code));
+      case "recurring_not_available":
+        return refused(409, REPEATING_WORDS);
+      case "payments_not_ready":
+        return refused(409, NOT_READY_WORDS);
+      case "turnstile_unavailable":
+        return refused(503, PAYMENT_PAGE_WORDS);
+      case "provider_unavailable":
+        return refused(502, PAYMENT_PAGE_WORDS);
+      case "unexpected":
+        return refused(500, PAYMENT_PAGE_WORDS);
+    }
+  };
+
+  return [
+    { method: "GET", path: "/mobile-app/give", run: page },
+    // Room for a Turnstile token and eight split names.
+    { method: "POST", path: "/mobile-app/give/checkout", bodyMaxBytes: 8_192, run: checkout },
+  ];
+}
+
+export function compatGivingRoutes(
+  compat: CompatDeps,
+  deps: AppGivingDeps,
+  pay: AppGivingPayDeps,
+): GateRoute[] {
+  return compatRoutes(compat, [
+    ...givingSpecs(deps, compat.communityHostZone),
+    ...givePageSpecs(deps, pay),
+  ]);
 }

@@ -14,7 +14,7 @@ import { recordStripeEmailsOff, registerGivingAccount } from "@community-hub/ten
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CLOCK, REQUEST_ID, ZONE, createCompatHarness } from "../test-support/compat-harness.js";
-import { compatGivingRoutes, type AppGivingDeps } from "./giving-routes.js";
+import { compatGivingRoutes, type AppGivingDeps, type AppGivingPayDeps } from "./giving-routes.js";
 import { NOT_AVAILABLE_MESSAGE } from "./router.js";
 
 // The app's campaign list and donation call (spec 2026-12-22-app-giving) through the real routes,
@@ -54,7 +54,9 @@ const home: AppGivingDeps["home"] = {
     }),
 };
 
-const routes = (siteKey: string | undefined) => compatGivingRoutes(h.compatDeps, { home, siteKey });
+// The checkout behind the give page is never reached here (give-page.integration.test.ts).
+const routes = (siteKey: string | undefined) =>
+  compatGivingRoutes(h.compatDeps, { home, siteKey }, {} as AppGivingPayDeps);
 
 describe("compat giving routes, real database", { timeout: 180_000 }, () => {
   beforeAll(async () => {
