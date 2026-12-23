@@ -30,9 +30,9 @@ Seven tasks, one commit each, each with its test first. There is no migration, n
 ## Task 4: the give page and its checkout call
 
 - **Files:** `apps/api/src/compat/give-page.ts` (new), `apps/api/src/compat/giving-routes.ts`, `packages/contracts/src/giving.ts`, the route count and snapshot, and tests.
-- The page builder takes the names, amounts, site key and nonce, and escapes every name with one shared `escapeHtml`. The gift reaches the script as a JSON block with `<` escaped, never by joining strings.
-- `POST /api/mobile-app/give/checkout` (and its `/api/v1` form) parses the strict body, maps split indexes to names through the campaign, and calls `startGivingCheckout` with the return pages' addresses.
-- **Tests:** the exact policy and headers; a title holding `<script>`, quotes and `</script>` stays text; a bad query shows the message page; a refused gift is a message and not a 503; `recurring_not_available` has its words; Turnstile failed, unavailable and passed; the shared limit; the provider called with the two exact return addresses.
+- The page maps the link's split indexes to names through the campaign, once; an index out of range or repeated is a refused gift. The page builder takes the names, amounts, site key and nonce, and escapes every name with one shared `escapeHtml`. The gift reaches the script as a JSON block with `<` escaped, never by joining strings.
+- `POST /api/mobile-app/give/checkout` (and its `/api/v1` form) parses the strict body, which carries the split names the page showed, and calls `startGivingCheckout` with the return pages' addresses.
+- **Tests:** the exact policy and headers; a title holding `<script>`, quotes and `</script>` stays text; a bad query shows the message page; a refused gift is a message and not a 503; `recurring_not_available` has its words; Turnstile failed, unavailable and passed; the shared limit; splits reordered after the page loaded keep their names, and a renamed one is refused; the provider called with the two exact return addresses.
 - **By eye:** screenshots at 320, 375 and 1280 pixels of the waiting, error and refused states, from the local stack.
 
 ## Task 5: the return pages

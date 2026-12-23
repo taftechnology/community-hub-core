@@ -97,7 +97,7 @@ Too many requests answers the router's 429 and an outage its 503.
 
 ### Starting the checkout
 
-`POST /mobile-app/give/checkout`, on community hosts. JSON only, with exactly `campaign`, `amount_cents`, `frequency`, `splits` (index and cents), `anonymous` and `turnstile_token`. There is no community field, because the host names it.
+`POST /mobile-app/give/checkout`, on community hosts. JSON only, with exactly `campaign`, `amount_cents`, `frequency`, `splits` (name and cents, as the website sends them), `anonymous` and `turnstile_token`. There is no community field, because the host names it. The names are the ones the page showed. Only the page turns the link's indexes into names, once, so a parish that reorders its splits in the meantime can't move a gift to another one, and a renamed or removed split is refused.
 
 It runs the website checkout's steps in the same order through one shared function: Turnstile, community and entitlement, the limit of 10 a minute per address and community (one count shared with the website), the pending rows, then GivingJar. It answers `201 {"url": "<Stripe's page>"}`, or `{"message": "..."}` with the website's status codes and the words the page shows. The website's own route keeps its `{"error": "<code>"}` answers.
 
