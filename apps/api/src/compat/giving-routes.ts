@@ -6,23 +6,31 @@ import {
   type CheckoutFrequency,
   type CheckoutRefusalCode,
   type CheckoutSplitInput,
+  type DonorGift,
   type PublicCampaign,
 } from "@community-hub/giving";
 import { findGivingAccountByCommunity } from "@community-hub/tenancy";
 
+import { bearer } from "../auth-routes.js";
 import type { GateRoute } from "../gate.js";
 import { GIVING_ENTITLEMENT } from "../giving-route-kit.js";
+import type { MemberHandlers } from "../member-routes.js";
 import {
   servePublicRead,
   type MobileHomePublicDeps,
   type PublicReadResult,
 } from "../mobile-home-public-routes.js";
 import { entitledIn } from "../public-submit-kit.js";
+import { DEACTIVATED_MESSAGE } from "./auth-routes.js";
 import { readRefusal } from "./home-routes.js";
 import {
   compatRoutes,
+  legacyError,
   legacyJson,
+  notAvailable,
   readLegacyBody,
+  serviceUnavailable,
+  tooMany,
   type CompatDeps,
   type CompatSpec,
 } from "./router.js";
@@ -30,7 +38,8 @@ import {
 // The app's giving calls (spec 2026-12-22-app-giving), in Laravel's shapes. The community comes from
 // the host only. The donation call checks a gift and answers a link to the give page: it writes
 // nothing and calls no provider. It never reads the donor's email or phone, and reads the name only
-// to see whether it is "Anonymous".
+// to see whether it is "Anonymous". The history is the signed-in member's own: the handler goes by
+// the account's address, so the address the app sends in the query is never read.
 
 export type AppGivingDeps = {
   /** For `servePublicRead`: the community's listing and the app's read limit. */
@@ -332,4 +341,67 @@ export function givingSpecs(deps: AppGivingDeps, zone: string | undefined): Comp
 
 export function compatGivingRoutes(compat: CompatDeps, deps: AppGivingDeps): GateRoute[] {
   return compatRoutes(compat, givingSpecs(deps, compat.communityHostZone));
+}
+
+// ---- The donation history -----------------------------------------------------------------------
+
+/** A gift as Laravel lists it. The donor's details are never read back, so they are null. */
+function giftAnswer(gift: DonorGift) {
+  return {
+    id: gift.id,
+    cause: gift.campaignTitle ?? "Deleted campaign",
+    amount: gift.amountCents,
+    currency: "aud",
+    payment_type: gift.frequency === "once" ? "one_time" : "recurring",
+    status: gift.status,
+    // Six decimal places, as Laravel writes a time.
+    donated_at: gift.donatedAt.toISOString().replace("Z", "000Z"),
+    name: null,
+    email: null,
+    phone: null,
+    donation_categories: null,
+    other_data: null,
+  };
+}
+
+export function givingHistorySpecs(handlers: Pick<MemberHandlers, "givingHistory">): CompatSpec[] {
+  const history: CompatSpec["run"] = async ({ request, community, address }) => {
+    const result = await handlers.givingHistory({
+      communityId: community.id,
+      accessToken: bearer(request),
+      address,
+    });
+    switch (result.kind) {
+      case "history":
+        return legacyJson(200, {
+          status: "success",
+          data: {
+            history: result.history.gifts.map(giftAnswer),
+            stats: {
+              currentYear: result.history.currentYearCents / 100,
+              lastYear: result.history.lastYearCents / 100,
+            },
+          },
+        });
+      case "unauthenticated":
+        return legacyJson(401, { message: "Unauthenticated." });
+      case "blocked":
+        return legacyError(403, DEACTIVATED_MESSAGE);
+      case "not_available":
+        return notAvailable();
+      case "rate_limited":
+        return tooMany();
+      default:
+        return serviceUnavailable();
+    }
+  };
+
+  return [{ method: "GET", path: "/mobile-app/donation-history", run: history }];
+}
+
+export function compatGivingHistoryRoutes(
+  compat: CompatDeps,
+  handlers: Pick<MemberHandlers, "givingHistory">,
+): GateRoute[] {
+  return compatRoutes(compat, givingHistorySpecs(handlers));
 }

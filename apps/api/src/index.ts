@@ -50,7 +50,11 @@ import { communityInfoRoutes, type CommunityInfoRouteDeps } from "./community-in
 import { mobileHomeRoutes, type MobileHomeRouteDeps } from "./mobile-home-routes.js";
 import { compatAuthRoutes } from "./compat/auth-routes.js";
 import { compatFormRoutes } from "./compat/form-routes.js";
-import { compatGivingRoutes, type AppGivingDeps } from "./compat/giving-routes.js";
+import {
+  compatGivingHistoryRoutes,
+  compatGivingRoutes,
+  type AppGivingDeps,
+} from "./compat/giving-routes.js";
 import { compatGuestRsvpRoutes, type GuestRsvpDeps } from "./compat/guest-rsvp-routes.js";
 import { compatContentRoutes } from "./compat/content-routes.js";
 import { compatHomeRoutes } from "./compat/home-routes.js";
@@ -1585,6 +1589,7 @@ export function buildRoutes(
     ...compatMyChildrenRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatGuestRsvpRoutes(bound.compat, bound.guestRsvp),
     ...compatGivingRoutes(bound.compat, bound.appGiving),
+    ...compatGivingHistoryRoutes(bound.compat, memberHandlers(bound.member)),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...appLinkRoutes(bound.appLinks),

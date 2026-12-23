@@ -29,6 +29,12 @@ import {
   type RateLimitRule,
 } from "@community-hub/forms";
 import {
+  DONOR_EMAIL_PURPOSE,
+  normaliseDonorEmail,
+  readDonorHistoryIn,
+  type DonorHistory,
+} from "@community-hub/giving";
+import {
   androidApkKeyHashOrigin,
   beginMemberPasskeyConfirm,
   beginMemberPasskeySetUp,
@@ -116,6 +122,8 @@ export const MEMBER_ENTITLEMENT = "mobile.listing" as const;
 /** RSVPs and My RSVPs also need the events module, as the website RSVP does. */
 export const MEMBER_RSVP_ADDED = "engagement.event.rsvp_added";
 const MEMBER_RSVP_ENTITLEMENT = "module.engagement" as const;
+/** Donation history also needs the giving module. */
+const MEMBER_GIVING_ENTITLEMENT = "module.giving" as const;
 /** Certificate requests also need the household records, as the staff screen does. */
 const MEMBER_CERTIFICATE_ENTITLEMENT = "people.households" as const;
 
@@ -162,6 +170,14 @@ export const MEMBER_CHILDREN_LIMIT: RateLimitRule = {
   windowSeconds: 60,
   limit: 30,
 };
+/** Donation history reads: per member account and community, a minute. */
+export const MEMBER_GIVING_HISTORY_LIMIT: RateLimitRule = {
+  name: "member.giving_history",
+  windowSeconds: 60,
+  limit: 30,
+};
+/** The most gifts the history lists. The year totals are over every gift. */
+const GIVING_HISTORY_MAX = 500;
 /** The link to a certificate PDF lasts fifteen minutes. */
 const CERTIFICATE_LINK_SECONDS = 900;
 /** The RSVP count the website RSVP also uses as its ceiling per event. */
@@ -449,7 +465,13 @@ export type MyChildRemoveResult =
 
 type SessionInput = { communityId: string; accessToken: string | undefined } & MemberCaller;
 
+type MemberGivingHistoryResult =
+  | { kind: "history"; history: DonorHistory }
+  | { kind: "unauthenticated" | "blocked" | "not_available" | "rate_limited" | "unavailable" };
+
 export type MemberHandlers = {
+  /** The gifts made with the account's own address, newest first, and the year totals. */
+  givingHistory(input: SessionInput): Promise<MemberGivingHistoryResult>;
   /** Whether a passkey is set up, how long the step is open, and whether one may be set up. */
   secondStepState(input: SessionInput): Promise<SecondStepStateResult>;
   secondStepSetUpOptions(input: SessionInput): Promise<SecondStepSetUpOptionsResult>;
@@ -1257,6 +1279,91 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
     }
   };
 
+  // ---- Donation history (A10e) ---------------------------------------------------------------
+
+  /** The community, entitled to mobile listing and giving; its time zone. */
+  function givingTarget(communityId: string) {
+    return resolvePublicTarget(targetDeps, {
+      communityId,
+      origin: undefined,
+      entitlement: MEMBER_ENTITLEMENT,
+      mode: "read",
+      find: async (tx, scope) => {
+        const at = deps.now();
+        if (!(await entitledIn(tx, scope, MEMBER_GIVING_ENTITLEMENT, at, deps.guardLog))) {
+          return null;
+        }
+        const facts = await readCommunityFacts(tx, scope);
+        return { timeZone: facts.timeZone ?? DEFAULT_TIME_ZONE };
+      },
+    });
+  }
+
+  const givingHistory: MemberHandlers["givingHistory"] = async (input) => {
+    try {
+      const userId = await memberUserOf(input.communityId, input.accessToken);
+      if (userId === null) {
+        return { kind: "unauthenticated" };
+      }
+      const key = deps.config.limiterKey;
+      if (key === undefined || key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES) {
+        return { kind: "unavailable" };
+      }
+      const target = await givingTarget(input.communityId);
+      if (target.scope !== null) {
+        // Keyed by the account, not the client address.
+        const rule = MEMBER_GIVING_HISTORY_LIMIT;
+        if (!(await within(target.scope, rule, key, input.communityId, userId))) {
+          return { kind: "rate_limited" };
+        }
+      }
+      if (!target.ok) {
+        return { kind: "not_available" };
+      }
+      const scope = target.scope;
+      const access = await inCommunity(scope, (tx) => memberAccess(tx, userId));
+      if (access.kind === "blocked") {
+        return { kind: "blocked" };
+      }
+      if (access.kind !== "ok") {
+        return { kind: "unauthenticated" };
+      }
+      // Always the account's own address, never one the request or the contact holds.
+      const held = await identity(async (sql) =>
+        (await readUserEmails(sql, deps.kms(), deps.keyArn, [userId])).get(userId),
+      );
+      const email = normaliseDonorEmail(held ?? null);
+      return await inCommunity(scope, async (tx): Promise<MemberGivingHistoryResult> => {
+        const none = { gifts: [], currentYearCents: 0, lastYearCents: 0 };
+        if (email === null) {
+          return { kind: "history", history: none };
+        }
+        let emailBidx: Uint8Array;
+        try {
+          // A read: a community with no key yet has no gift to find, and none is created.
+          const keys = await openCommunityKeySession(tx, deps.kms(), deps.keyArn, {
+            create: false,
+          });
+          emailBidx = await keys.blind({ purpose: DONOR_EMAIL_PURPOSE, value: email });
+        } catch (error) {
+          if (error instanceof Error && MISSING_KEY.has(error.message)) {
+            return { kind: "history", history: none };
+          }
+          throw error;
+        }
+        const history = await readDonorHistoryIn(tx, scope, {
+          emailBidx,
+          timeZone: target.target.timeZone,
+          now: deps.now(),
+          limit: GIVING_HISTORY_MAX,
+        });
+        return { kind: "history", history };
+      });
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
   // ---- Certificate requests (A10d3c) ---------------------------------------------------------
 
   /** The community, entitled to mobile listing and the household records; its time zone. */
@@ -1886,6 +1993,7 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
   };
 
   return {
+    givingHistory,
     secondStepState,
     secondStepSetUpOptions,
     secondStepSetUp,

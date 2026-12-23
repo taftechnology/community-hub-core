@@ -5,16 +5,33 @@ import {
   createPlaintextIdentitySql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
-import { newId } from "@community-hub/db";
+import { newId, withAppTransaction } from "@community-hub/db";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFormsRateLimiter } from "@community-hub/forms";
-import { createCampaignRepository, type CampaignInput } from "@community-hub/giving";
+import {
+  createCampaignRepository,
+  DONOR_EMAIL_PURPOSE,
+  normaliseDonorEmail,
+  type CampaignInput,
+} from "@community-hub/giving";
 import { withRequest } from "@community-hub/kernel";
 import { recordStripeEmailsOff, registerGivingAccount } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { CLOCK, REQUEST_ID, ZONE, createCompatHarness } from "../test-support/compat-harness.js";
-import { compatGivingRoutes, type AppGivingDeps } from "./giving-routes.js";
+import { createDonorSealer } from "../giving-donor-sealer.js";
+import {
+  CLOCK,
+  KEY_ARN,
+  REQUEST_ID,
+  ZONE,
+  createCompatHarness,
+} from "../test-support/compat-harness.js";
+import { compatAuthRoutes, DEACTIVATED_MESSAGE } from "./auth-routes.js";
+import {
+  compatGivingHistoryRoutes,
+  compatGivingRoutes,
+  type AppGivingDeps,
+} from "./giving-routes.js";
 import { NOT_AVAILABLE_MESSAGE } from "./router.js";
 
 // The app's campaign list and donation call (spec 2026-12-22-app-giving) through the real routes,
@@ -54,7 +71,11 @@ const home: AppGivingDeps["home"] = {
     }),
 };
 
-const routes = (siteKey: string | undefined) => compatGivingRoutes(h.compatDeps, { home, siteKey });
+const routes = (siteKey: string | undefined) => [
+  ...compatAuthRoutes(h.compatDeps, h.handlers),
+  ...compatGivingRoutes(h.compatDeps, { home, siteKey }),
+  ...compatGivingHistoryRoutes(h.compatDeps, h.handlers),
+];
 
 describe("compat giving routes, real database", { timeout: 180_000 }, () => {
   beforeAll(async () => {
@@ -400,5 +421,249 @@ describe("compat giving routes, real database", { timeout: 180_000 }, () => {
     }
     const answer = await h.call(unknown, "GET", "/api/mobile-app/campaigns");
     expect(answer.status).toBe(404);
+  });
+
+  // ---- the donation history ------------------------------------------------------------------
+
+  const sealer = createDonorSealer({ kms: () => h.kms, keyArn: KEY_ARN });
+
+  async function member(w: W, email = h.address()) {
+    const personId = await h.contact(w, { email });
+    const { token, userId } = await h.signIn(w, email);
+    return { email, personId, userId, auth: { authorization: `Bearer ${token}` } };
+  }
+
+  /** A donation as the ledger leaves it, indexed by the composition root's own sealer. */
+  async function gift(
+    w: W,
+    email: string,
+    campaignId: string,
+    over: {
+      cents?: number;
+      status?: "paid" | "review" | "refunded" | "pending";
+      frequency?: "once" | "month";
+      at?: string;
+    } = {},
+  ): Promise<string> {
+    const value = normaliseDonorEmail(email) ?? "";
+    const index = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(h.app, w, (tx) =>
+        sealer.index(tx, { purpose: DONOR_EMAIL_PURPOSE, value }),
+      ),
+    );
+    const paymentId = newId();
+    const donationId = newId();
+    const cents = over.cents ?? 2500;
+    const at = over.at ?? new Date().toISOString();
+    await h.direct`
+      insert into app.payments
+        (org_id, community_id, id, reference, purpose, purpose_id, amount_cents, refunded_cents,
+         provider_account_id, status, created_at, settled_at, review_reason)
+      values (${w.orgId}, ${w.communityId}, ${paymentId}, ${`ref${newId().replaceAll("-", "")}`},
+              'donation', ${donationId}, ${cents}, ${over.status === "refunded" ? cents : 0},
+              'acct_synthetic', ${over.status === "refunded" ? "paid" : (over.status ?? "paid")}, ${at}, ${at},
+              ${over.status === "review" ? "synthetic review" : null})
+    `;
+    await h.direct`
+      insert into app.donations
+        (org_id, community_id, id, campaign_id, payment_id, frequency, donor_email, donor_email_bidx)
+      values (${w.orgId}, ${w.communityId}, ${donationId}, ${campaignId}, ${paymentId},
+              ${over.frequency ?? "once"}, ${Buffer.from("sealed")}, ${Buffer.from(index)})
+    `;
+    return donationId;
+  }
+
+  const history = (w: W, headers: Record<string, string>, query = "", prefix = "/api") =>
+    h.call(w, "GET", `${prefix}/mobile-app/donation-history${query}`, { headers });
+
+  const NOTHING = {
+    status: "success",
+    data: { history: [], stats: { currentYear: 0, lastYear: 0 } },
+  };
+
+  it("answers the member's own gifts in Laravel's shape, newest first, with year totals", async () => {
+    const w = await giving("gv-hist");
+    const me = await member(w);
+    const kept = await campaign(w, { title: "Bell tower" });
+    const gone = await campaign(w, { title: "Old appeal" });
+    await h.direct`update app.giving_campaigns set deleted_at = now() where id = ${gone}::uuid`;
+    const year = Number(
+      new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric" }).format(
+        new Date(),
+      ),
+    );
+    const last = String(year - 1);
+    const first = await gift(w, me.email, kept, {
+      cents: 1050,
+      frequency: "month",
+      at: `${String(year)}-06-01T01:02:03.456Z`,
+    });
+    const refunded = await gift(w, me.email, kept, {
+      status: "refunded",
+      at: `${last}-06-02T00:00:00.000Z`,
+    });
+    const deleted = await gift(w, me.email, gone, {
+      cents: 4000,
+      status: "review",
+      at: `${last}-06-01T00:00:00.000Z`,
+    });
+    const old = await gift(w, me.email, kept, { cents: 3000, at: `${last}-05-01T00:00:00.000Z` });
+    await gift(w, me.email, kept, { status: "pending" });
+    await gift(w, h.address(), kept, { cents: 9900 });
+
+    const answer = await history(w, me.auth);
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    const item = (
+      id: string,
+      cause: string,
+      amount: number,
+      type: string,
+      status: string,
+      at: string,
+    ) => ({
+      id,
+      cause,
+      amount,
+      currency: "aud",
+      payment_type: type,
+      status,
+      donated_at: at,
+      name: null,
+      email: null,
+      phone: null,
+      donation_categories: null,
+      other_data: null,
+    });
+    expect(answer.json).toEqual({
+      status: "success",
+      data: {
+        history: [
+          item(
+            first,
+            "Bell tower",
+            1050,
+            "recurring",
+            "completed",
+            `${String(year)}-06-01T01:02:03.456000Z`,
+          ),
+          item(
+            refunded,
+            "Bell tower",
+            2500,
+            "one_time",
+            "refunded",
+            `${last}-06-02T00:00:00.000000Z`,
+          ),
+          item(
+            deleted,
+            "Deleted campaign",
+            4000,
+            "one_time",
+            "processing",
+            `${last}-06-01T00:00:00.000000Z`,
+          ),
+          item(old, "Bell tower", 3000, "one_time", "completed", `${last}-05-01T00:00:00.000000Z`),
+        ],
+        stats: { currentYear: 10.5, lastYear: 30 },
+      },
+    });
+    expect((await history(w, me.auth, "", "/api/v1")).json).toEqual(answer.json);
+  });
+
+  it("answers an empty list and zeros to a member who has given nothing", async () => {
+    const w = await giving("gv-none");
+    const me = await member(w);
+    expect((await history(w, me.auth)).json).toEqual(NOTHING);
+  });
+
+  it("goes by the account's own address, not the query's or the contact's", async () => {
+    const w = await giving("gv-own");
+    const me = await member(w);
+    const other = h.address();
+    await gift(w, other, await campaign(w));
+    expect((await history(w, me.auth, `?email=${encodeURIComponent(other)}`)).json).toEqual(
+      NOTHING,
+    );
+    await h.direct`update app.persons set email = ${other} where id = ${me.personId}::uuid`;
+    expect((await history(w, me.auth)).json).toEqual(NOTHING);
+  });
+
+  it("matches the ledger's index for an address typed with capitals and spaces", async () => {
+    const w = await giving("gv-caps");
+    const me = await member(w);
+    await gift(w, `  ${me.email.toUpperCase()} `, await campaign(w));
+    const data = (await history(w, me.auth)).json?.["data"] as { history: unknown[] };
+    expect(data.history).toHaveLength(1);
+  });
+
+  it("is one community's: another community's session answers 401", async () => {
+    const a = await giving("gv-ca");
+    const b = await giving("gv-cb");
+    const email = h.address();
+    const inA = await member(a, email);
+    const inB = await member(b, email);
+    expect(inB.userId).toBe(inA.userId);
+    await gift(b, email, await campaign(b));
+    for (const headers of [{}, { authorization: "Bearer not-a-token" }, inA.auth]) {
+      const answer = await history(b, headers as Record<string, string>);
+      expect([answer.status, answer.json]).toEqual([401, { message: "Unauthenticated." }]);
+    }
+    expect((await history(a, inA.auth)).json).toEqual(NOTHING);
+  });
+
+  it("answers 403 for a deactivated member and 401 for one who is now a minor", async () => {
+    const w = await giving("gv-who");
+    const off = await member(w);
+    await h.direct`
+      update app.organisation_members set status = 'deactivated'
+      where org_id = ${w.orgId}::uuid and user_id = ${off.userId}::uuid
+    `;
+    const blocked = await history(w, off.auth);
+    expect([blocked.status, blocked.json]).toEqual([
+      403,
+      { success: false, message: DEACTIVATED_MESSAGE },
+    ]);
+
+    const child = await member(w);
+    await gift(w, child.email, await campaign(w));
+    const householdId = newId();
+    const blob = Buffer.from("0123456789abcdef0123456789abcdef");
+    await h.direct`
+      insert into app.households (id, org_id, community_id)
+      values (${householdId}, ${w.orgId}, ${w.communityId})
+    `;
+    await h.direct`
+      update app.persons
+      set is_minor = true, age_basis = 'unknown', household_id = ${householdId}::uuid,
+          given_name = null, family_name = null,
+          given_name_restricted = ${blob}, family_name_restricted = ${blob}
+      where id = ${child.personId}::uuid and org_id = ${w.orgId}::uuid
+    `;
+    const minor = await history(w, child.auth);
+    expect([minor.status, minor.json]).toEqual([401, { message: "Unauthenticated." }]);
+  });
+
+  it("answers 429 after 30 reads a minute by one account", async () => {
+    const w = await giving("gv-limit");
+    const me = await member(w);
+    const statuses: number[] = [];
+    for (let i = 0; i < 31; i += 1) {
+      statuses.push((await history(w, me.auth)).status);
+    }
+    expect(statuses.slice(0, 30)).toEqual(Array<number>(30).fill(200));
+    expect(statuses[30]).toBe(429);
+    const another = await member(w);
+    expect((await history(w, another.auth)).status).toBe(200);
+  });
+
+  it("answers the one 404 for history without giving", async () => {
+    const w = await h.world("gv-hist-nomod");
+    const me = await member(w);
+    const answer = await history(w, me.auth);
+    expect([answer.status, answer.json]).toEqual([
+      404,
+      { success: false, message: NOT_AVAILABLE_MESSAGE },
+    ]);
   });
 });
