@@ -29,6 +29,8 @@ const KEY_ALLOW_LIST: Record<string, string> = {
   "modules/core/people/infrastructure/update-person.ts": "an adult is edited",
   "modules/core/people/infrastructure/minor-update.ts": "a child is edited",
   "modules/core/people/infrastructure/minor-move.ts": "a child moves to another family",
+  "modules/core/people/infrastructure/guardian-children.ts":
+    "a guardian's own children are listed, and one is removed (ADR 0045)",
 };
 
 // The modules that define a key function. A namespace or dynamic import of one counts as a use.

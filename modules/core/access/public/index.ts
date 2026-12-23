@@ -64,6 +64,9 @@ defineAuditAction("access.member.reactivated");
 defineAuditPurpose("access.member.reactivated");
 defineAuditAction("access.member.removed");
 defineAuditPurpose("access.member.removed");
+// "Reset app passkey" from Contact Details (ADR 0045). IDs only.
+defineAuditAction("access.member.app_passkey_reset");
+defineAuditPurpose("access.member.app_passkey_reset");
 // A parishioner deletes their own account (ADR 0040). IDs only: the account and the contact.
 defineAuditAction("access.member.self_deleted");
 defineAuditPurpose("access.member.self_deleted");
@@ -144,6 +147,11 @@ export {
   removeMember,
   type MemberRemovalInput,
 } from "../infrastructure/member-removal.js";
+export {
+  authoriseAppPasskeyReset,
+  recordAppPasskeyReset,
+  type AppPasskeyResetInput,
+} from "../infrastructure/member-passkey-reset.js";
 export {
   authoriseSecondFactorReset,
   recordAdminReset,

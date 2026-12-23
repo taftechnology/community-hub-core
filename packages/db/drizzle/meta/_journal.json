@@ -414,6 +414,13 @@
       "when": 1797902871688,
       "tag": "0059_app_guest_rsvp_source",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797922940667,
+      "tag": "0060_member_passkeys",
+      "breakpoints": true
     }
   ]
 }

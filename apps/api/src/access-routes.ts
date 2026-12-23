@@ -20,6 +20,7 @@ import {
 } from "@community-hub/contracts/access";
 import {
   AccessError,
+  authoriseAppPasskeyReset,
   authoriseMemberRemoval,
   readAppMember,
   authoriseSecondFactorReset,
@@ -33,6 +34,7 @@ import {
   linkUser,
   listUserCommunities,
   recordAdminReset,
+  recordAppPasskeyReset,
   recordSetupCodeIssued,
   recordSupportRequired,
   removeMember,
@@ -58,6 +60,10 @@ import {
 } from "@community-hub/tenancy";
 import {
   consumeFreshFactor,
+  hasMemberPasskey,
+  resetMemberPasskeys,
+  sendMemberPasskeyResetNotice,
+  type MemberAccountMail,
   deleteSetupCode,
   endMemberSessions,
   formatSetupCode,
@@ -157,6 +163,8 @@ export type AccessDeps = {
   // optional so the tests that build accessRoutes by hand need not carry them; either route
   // answers 500 and changes nothing when a required dependency is missing (fail closed).
   notice?: SecondFactorNotice | undefined;
+  // "Reset app passkey" needs it, and likewise answers 500 and changes nothing without it.
+  memberAccountMail?: MemberAccountMail | undefined;
   adminOrigin?: string | undefined;
   // Whether Help & Support is switched on (SUPPORT_REQUESTS_ENABLED). The capabilities answer
   // carries it so the admin knows whether to show the menu item. Not given means off.
@@ -1088,6 +1096,131 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     }
   }
 
+  // "Reset app passkey" (ADR 0045 point 6). Every answer carries Cache-Control: no-store, and none
+  // echoes the user id or personal data. It follows the steps of "Remove from organisation": 1 to 4
+  // are the same, with a person who is not an app member answered as app-status answers them
+  // (200 `{app: null}`). Then:
+  //
+  //   5. transaction B authorises again, writes the audit row and then, still open, resets in
+  //      identity. If the identity write fails, B rolls back: no audit row and no reset, and the
+  //      factor stays spent. If B fails to commit after it, the identity event names both people
+  //   6. after both commits the person gets an email; a send failure never changes the answer
+  async function resetAppPasskey(request: Request, context: RouteContext): Promise<Response> {
+    try {
+      const resolved = await resolveScopedTarget(request, context, memberActionBody);
+      if (resolved instanceof Response) {
+        return resolved;
+      }
+      const input = {
+        actorUserId: resolved.actorUserId,
+        targetUserId: resolved.targetUserId,
+      };
+      const refusal = (authorised: "forbidden" | "self_reset" | "not_found"): Response => {
+        if (authorised === "forbidden") {
+          return noStore(empty(403));
+        }
+        if (authorised === "self_reset") {
+          return errorBody(422, "self_reset");
+        }
+        return noStore(Response.json({ app: null }));
+      };
+      const authorise = (tx: AppTransaction) => authoriseAppPasskeyReset(tx, input);
+
+      const first = await transact(resolved.scope, authorise);
+      if (first instanceof AccessError) {
+        throw first;
+      }
+      if (first !== "ok") {
+        return refusal(first);
+      }
+
+      const freshnessRefusal = await readFreshnessRefusal(resolved.token);
+      if (freshnessRefusal !== null) {
+        return freshnessRefusal;
+      }
+
+      // Fail closed before anything is spent: without a sender the person gets no email.
+      const mail = deps.memberAccountMail;
+      if (mail === undefined) {
+        deps.log("request", {
+          path: new URL(request.url).pathname,
+          status: 500,
+          requestId: getRequestContext().requestId,
+          errorClass: "ResetNotConfigured",
+        });
+        return noStore(empty(500));
+      }
+
+      const spent = await deps.checkout("identity", (sql) =>
+        consumeFreshFactor({
+          sql,
+          kms: deps.kms,
+          keyArn: deps.keyArn,
+          accessToken: resolved.token,
+          now: deps.now(),
+        }),
+      );
+      if (spent.outcome === "recovery") {
+        return errorBody(403, "recovery_session");
+      }
+      if (spent.outcome === "not_fresh") {
+        return errorBody(403, "fresh_required");
+      }
+
+      const second = await transact(resolved.scope, async (tx) => {
+        const authorised = await authorise(tx);
+        if (authorised !== "ok") {
+          return authorised;
+        }
+        await recordAppPasskeyReset(tx, input);
+        await deps.checkout("identity", (sql) =>
+          resetMemberPasskeys(
+            sql,
+            deps.kms,
+            deps.keyArn,
+            {
+              userId: resolved.targetUserId,
+              orgId: resolved.scope.orgId,
+              actorUserId: resolved.actorUserId,
+              now: deps.now(),
+            },
+            "notice_by_caller",
+          ),
+        );
+        return "ok" as const;
+      });
+      if (second instanceof AccessError) {
+        throw second;
+      }
+      if (second !== "ok") {
+        return refusal(second);
+      }
+
+      const logNotice = ({ event, kind }: { event: string; kind: string }): void => {
+        deps.log(event, { kind });
+      };
+      try {
+        await deps.checkout("identity", (sql) =>
+          sendMemberPasskeyResetNotice(sql, deps.kms, deps.keyArn, resolved.targetUserId, {
+            mail,
+            log: logNotice,
+          }),
+        );
+      } catch {
+        logNotice({ event: "member_passkey_notice_failed", kind: "member_passkey_reset" });
+      }
+      return noStore(empty(204));
+    } catch (error) {
+      deps.log("request", {
+        path: new URL(request.url).pathname,
+        status: 500,
+        requestId: getRequestContext().requestId,
+        errorClass: errorClassFor(error),
+      });
+      return noStore(empty(500));
+    }
+  }
+
   return [
     {
       method: "POST",
@@ -1843,7 +1976,13 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
               readAppMember(tx, { actorUserId: actor.userId, personId: body.personId }),
             ),
           );
-          return noStore(Response.json({ app }));
+          if (app === null) {
+            return noStore(Response.json({ app }));
+          }
+          const passkey = await deps.checkout("identity", (sql) =>
+            hasMemberPasskey(sql, app.userId),
+          );
+          return noStore(Response.json({ app: { ...app, passkey } }));
         } catch (error) {
           deps.log("request", {
             path: new URL(request.url).pathname,
@@ -1875,6 +2014,13 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
       surface: "tenant",
       billing: "read",
       handle: (request, context) => removeFromOrganisation(request, context),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/access/members/app-passkey/reset",
+      surface: "tenant",
+      billing: "write",
+      handle: (request, context) => resetAppPasskey(request, context),
     },
   ];
 }

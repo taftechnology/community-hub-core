@@ -2,6 +2,8 @@ import { AccessError, enrolMember, memberAccess, selfDeleteMember } from "@commu
 import { readCommunityFacts } from "@community-hub/community-info";
 import {
   MEMBER_TOKEN_SECONDS,
+  appPasskeyConfirmBody,
+  appPasskeySetUpBody,
   memberDeleteBody,
   memberRegisterBody,
   memberStartBody,
@@ -27,19 +29,30 @@ import {
   type RateLimitRule,
 } from "@community-hub/forms";
 import {
+  androidApkKeyHashOrigin,
+  beginMemberPasskeyConfirm,
+  beginMemberPasskeySetUp,
   closeAccount,
   createMemberSession,
   endMemberSessions,
   findUserByEmail,
+  finishMemberPasskeyConfirm,
+  finishMemberPasskeySetUp,
   isLiveOperator,
+  isMemberStepOpen,
   isReviewAddress,
+  memberStepState,
   readSession,
   readUserEmails,
   startMemberSignIn,
   startReviewSignIn,
   verifyMemberSignIn,
   type MemberAccountMail,
+  type MemberPasskeyConfig,
+  type MemberPasskeyConfirmOptions,
+  type MemberPasskeyDeps,
   type OtpMail,
+  type PasskeyRegistrationOptions,
 } from "@community-hub/identity";
 import type { FilesService } from "@community-hub/files";
 import { getRequestContext } from "@community-hub/kernel";
@@ -60,15 +73,19 @@ import {
   findVisibleAdultByEmail,
   findVisibleAdultById,
   listFamilyIn,
+  listOwnChildrenIn,
   openCommunityKeySession,
   removeFamilyMemberIn,
+  removeOwnChildIn,
+  type OwnChild,
 } from "@community-hub/people";
 
-import { bearer } from "./auth-routes.js";
+import { bearer, bytesFrom } from "./auth-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { displayName, fieldErrorFor, initialsOf, parseFamilyAddBody } from "./family-body.js";
 import type { Checkout } from "./checkout.js";
 import type { DeferredTracker } from "./deferred.js";
+import type { AppPasskeyEnv } from "./env.js";
 import { PUBLIC_RATE_LIMIT_KEY_MIN_BYTES } from "./env.js";
 import type { EntitlementGuardDeps } from "./entitlement-guard.js";
 import type { GateRoute } from "./gate.js";
@@ -133,6 +150,18 @@ export const MEMBER_FAMILY_LIMIT: RateLimitRule = {
   windowSeconds: 60,
   limit: 10,
 };
+/** The app's second step: set-up and confirm calls, per member account and community, a minute. */
+export const MEMBER_SECOND_STEP_LIMIT: RateLimitRule = {
+  name: "app.second_step",
+  windowSeconds: 60,
+  limit: 10,
+};
+/** The children list and the second-step state read, per member account and community, a minute. */
+export const MEMBER_CHILDREN_LIMIT: RateLimitRule = {
+  name: "member.children",
+  windowSeconds: 60,
+  limit: 30,
+};
 /** The link to a certificate PDF lasts fifteen minutes. */
 const CERTIFICATE_LINK_SECONDS = 900;
 /** The RSVP count the website RSVP also uses as its ceiling per event. */
@@ -168,6 +197,11 @@ export type MemberRouteDeps = {
   readonly deferred: DeferredTracker;
   readonly tracer?: TargetTracer;
   /**
+   * The app's passkey domain and origins (ADR 0045). Absent while the `APP_PASSKEY_*` settings are
+   * unset, and the second-step and my-children calls answer not available.
+   */
+  readonly passkey?: MemberPasskeyConfig | undefined;
+  /**
    * The certificate requests (A10d3c): the community key sealer and the files service for one
    * connection. Absent when no bucket is set up, and the calls answer unavailable.
    */
@@ -201,6 +235,20 @@ export function splitAtLastSpace(name: string): { given: string; family: string 
     return { given: trimmed, family: "-" };
   }
   return { given: trimmed.slice(0, at).trim(), family: trimmed.slice(at + 1).trim() };
+}
+
+/** The passkey's domain and the app's own origins, or nothing while the settings are unset. */
+export function memberPasskeyConfig(
+  zone: string | undefined,
+  settings: AppPasskeyEnv | undefined,
+): MemberPasskeyConfig | undefined {
+  if (zone === undefined || settings === undefined) {
+    return undefined;
+  }
+  return {
+    rpId: zone,
+    origins: [`https://${zone}`, ...settings.androidCertSha256.map(androidApkKeyHashOrigin)],
+  };
 }
 
 // ---- The handlers: one set of rules, two front doors -----------------------------------------
@@ -360,7 +408,59 @@ export type FamilyRemoveResult =
   | { readonly kind: "guardian" }
   | { readonly kind: "removed" };
 
+/** What every second-step and my-children call can answer before its own work. */
+export type MemberStepRefusal = MemberRefusal | MemberUnauthenticated | MemberUnauthorized;
+export type SecondStepStateResult =
+  | MemberStepRefusal
+  | {
+      readonly kind: "state";
+      readonly setUp: boolean;
+      readonly openUntil: Date | null;
+      readonly canSetUp: boolean;
+    };
+export type SecondStepSetUpRefusalKind =
+  "sign_in_again" | "second_step_required" | "too_many_passkeys";
+export type SecondStepSetUpOptionsResult =
+  | MemberStepRefusal
+  | { readonly kind: SecondStepSetUpRefusalKind }
+  | { readonly kind: "options"; readonly options: PasskeyRegistrationOptions };
+export type SecondStepSetUpResult =
+  | MemberStepRefusal
+  | { readonly kind: SecondStepSetUpRefusalKind | "not_confirmed" }
+  | { readonly kind: "open"; readonly openUntil: Date };
+export type SecondStepConfirmOptionsResult =
+  | MemberStepRefusal
+  | { readonly kind: "not_set_up" }
+  | { readonly kind: "options"; readonly options: MemberPasskeyConfirmOptions };
+export type SecondStepConfirmResult =
+  | MemberStepRefusal
+  | { readonly kind: "not_set_up" | "not_confirmed" }
+  | { readonly kind: "open"; readonly openUntil: Date };
+export type MyChildrenResult =
+  | MemberStepRefusal
+  | { readonly kind: "second_step_required" }
+  | { readonly kind: "children"; readonly children: readonly OwnChild[] };
+export type MyChildRemoveResult =
+  | MemberStepRefusal
+  | { readonly kind: "second_step_required" }
+  /** An unknown or malformed id and every child the list would not show: one answer. */
+  | { readonly kind: "not_found" }
+  | { readonly kind: "removed" };
+
+type SessionInput = { communityId: string; accessToken: string | undefined } & MemberCaller;
+
 export type MemberHandlers = {
+  /** Whether a passkey is set up, how long the step is open, and whether one may be set up. */
+  secondStepState(input: SessionInput): Promise<SecondStepStateResult>;
+  secondStepSetUpOptions(input: SessionInput): Promise<SecondStepSetUpOptionsResult>;
+  /** `body` is the parsed JSON, or undefined. */
+  secondStepSetUp(input: SessionInput & { body: unknown }): Promise<SecondStepSetUpResult>;
+  secondStepConfirmOptions(input: SessionInput): Promise<SecondStepConfirmOptionsResult>;
+  secondStepConfirm(input: SessionInput & { body: unknown }): Promise<SecondStepConfirmResult>;
+  /** The member's own children, only while the second step is open. */
+  myChildren(input: SessionInput): Promise<MyChildrenResult>;
+  /** Hides one of the member's own children, only while the second step is open. */
+  myChildRemove(input: SessionInput & { childId: string }): Promise<MyChildRemoveResult>;
   start(input: { communityId: string; email: string } & MemberCaller): Promise<MemberStartResult>;
   verify(
     input: { communityId: string; email: string; code: string } & MemberCaller,
@@ -1536,7 +1636,263 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
     }
   };
 
+  // ---- The second step and the member's own children (A10d3e, ADR 0045) ----------------------
+
+  // Order of checks, every call: a malformed id (remove only), the member session and its
+  // community, the limit, the community (mobile listing, household records and the passkey
+  // settings), an active member linked to a visible adult contact, the second step, then the work.
+  // Nothing here reads a child before the second step has passed.
+
+  type StepCaller = {
+    readonly kind: "go";
+    readonly userId: string;
+    readonly accessToken: string;
+    readonly scope: FormScope;
+    readonly config: MemberPasskeyConfig;
+  };
+
+  /** The checks up to the active member. */
+  async function stepCaller(
+    input: SessionInput,
+    mode: "read" | "write",
+    rule: RateLimitRule,
+  ): Promise<StepCaller | MemberStepRefusal> {
+    const userId = await memberUserOf(input.communityId, input.accessToken);
+    if (userId === null || input.accessToken === undefined) {
+      return { kind: "unauthenticated" };
+    }
+    const key = deps.config.limiterKey;
+    if (key === undefined || key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES) {
+      return { kind: "unavailable" };
+    }
+    const target = await certificateTarget(input.communityId, mode);
+    if (target.scope !== null) {
+      if (!(await within(target.scope, rule, key, input.communityId, userId))) {
+        return { kind: "rate_limited" };
+      }
+    }
+    const config = deps.passkey;
+    if (!target.ok || config === undefined) {
+      return { kind: "not_available" };
+    }
+    const access = await inCommunity(target.scope, (tx) => memberAccess(tx, userId));
+    if (access.kind !== "ok") {
+      return { kind: "unauthorized" };
+    }
+    return { kind: "go", userId, accessToken: input.accessToken, scope: target.scope, config };
+  }
+
+  const stepInput = (caller: StepCaller, communityId: string) => ({
+    accessToken: caller.accessToken,
+    communityId,
+    now: deps.now(),
+  });
+
+  const stepOpen = (caller: StepCaller, communityId: string): Promise<boolean> =>
+    identity((sql) =>
+      isMemberStepOpen(sql, deps.kms(), deps.keyArn, stepInput(caller, communityId)),
+    );
+
+  const passkeyDeps: MemberPasskeyDeps = {
+    mail: deps.accountMail,
+    // A failed notice is logged by its kind only.
+    log: (fields) => {
+      deps.report(fields.event, { errorClass: fields.kind });
+    },
+  };
+
+  const secondStepState: MemberHandlers["secondStepState"] = async (input) => {
+    try {
+      const caller = await stepCaller(input, "read", MEMBER_CHILDREN_LIMIT);
+      if (caller.kind !== "go") {
+        return caller;
+      }
+      const state = await identity((sql) =>
+        memberStepState(sql, deps.kms(), deps.keyArn, stepInput(caller, input.communityId)),
+      );
+      if (state.outcome === "refused") {
+        return { kind: "unauthenticated" };
+      }
+      return {
+        kind: "state",
+        setUp: state.setUp,
+        openUntil: state.openUntil,
+        canSetUp: state.canSetUp,
+      };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const secondStepSetUpOptions: MemberHandlers["secondStepSetUpOptions"] = async (input) => {
+    try {
+      const caller = await stepCaller(input, "read", MEMBER_SECOND_STEP_LIMIT);
+      if (caller.kind !== "go") {
+        return caller;
+      }
+      const begun = await identity((sql) =>
+        beginMemberPasskeySetUp(sql, deps.kms(), deps.keyArn, {
+          ...stepInput(caller, input.communityId),
+          config: caller.config,
+        }),
+      );
+      if (begun.outcome === "started") {
+        return { kind: "options", options: begun.options };
+      }
+      return { kind: begun.outcome === "refused" ? "unauthenticated" : begun.outcome };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const secondStepSetUp: MemberHandlers["secondStepSetUp"] = async (input) => {
+    try {
+      const caller = await stepCaller(input, "read", MEMBER_SECOND_STEP_LIMIT);
+      if (caller.kind !== "go") {
+        return caller;
+      }
+      // A field that is missing, too long or not base64url is sent on as no bytes: the module's
+      // own order of refusals holds, and no bytes are never confirmed.
+      const parsed = appPasskeySetUpBody.safeParse(input.body);
+      const bytes = (value: string | undefined) => bytesFrom(value ?? "");
+      const finished = await identity((sql) =>
+        finishMemberPasskeySetUp(
+          sql,
+          deps.kms(),
+          deps.keyArn,
+          {
+            ...stepInput(caller, input.communityId),
+            config: caller.config,
+            clientDataJSON: bytes(parsed.data?.clientDataJSON),
+            attestationObject: bytes(parsed.data?.attestationObject),
+          },
+          passkeyDeps,
+        ),
+      );
+      if (finished.outcome === "set_up") {
+        return { kind: "open", openUntil: finished.openUntil };
+      }
+      return { kind: finished.outcome === "refused" ? "unauthenticated" : finished.outcome };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const secondStepConfirmOptions: MemberHandlers["secondStepConfirmOptions"] = async (input) => {
+    try {
+      const caller = await stepCaller(input, "read", MEMBER_SECOND_STEP_LIMIT);
+      if (caller.kind !== "go") {
+        return caller;
+      }
+      const begun = await identity((sql) =>
+        beginMemberPasskeyConfirm(sql, deps.kms(), deps.keyArn, {
+          ...stepInput(caller, input.communityId),
+          config: caller.config,
+        }),
+      );
+      if (begun.outcome === "started") {
+        return { kind: "options", options: begun.options };
+      }
+      return { kind: begun.outcome === "refused" ? "unauthenticated" : begun.outcome };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const secondStepConfirm: MemberHandlers["secondStepConfirm"] = async (input) => {
+    try {
+      const caller = await stepCaller(input, "read", MEMBER_SECOND_STEP_LIMIT);
+      if (caller.kind !== "go") {
+        return caller;
+      }
+      const parsed = appPasskeyConfirmBody.safeParse(input.body);
+      const bytes = (value: string | undefined) => bytesFrom(value ?? "");
+      const finished = await identity((sql) =>
+        finishMemberPasskeyConfirm(sql, deps.kms(), deps.keyArn, {
+          ...stepInput(caller, input.communityId),
+          config: caller.config,
+          credentialId: bytes(parsed.data?.credentialId),
+          clientDataJSON: bytes(parsed.data?.clientDataJSON),
+          authenticatorData: bytes(parsed.data?.authenticatorData),
+          signature: bytes(parsed.data?.signature),
+        }),
+      );
+      if (finished.outcome === "confirmed") {
+        return { kind: "open", openUntil: finished.openUntil };
+      }
+      return { kind: finished.outcome === "refused" ? "unauthenticated" : finished.outcome };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const myChildren: MemberHandlers["myChildren"] = async (input) => {
+    try {
+      const caller = await stepCaller(input, "read", MEMBER_CHILDREN_LIMIT);
+      if (caller.kind !== "go") {
+        return caller;
+      }
+      if (!(await stepOpen(caller, input.communityId))) {
+        return { kind: "second_step_required" };
+      }
+      // The audit row is written in this transaction: without it no child is returned.
+      return await inCommunity(caller.scope, async (tx): Promise<MyChildrenResult> => {
+        const access = await memberAccess(tx, caller.userId);
+        if (access.kind !== "ok") {
+          return { kind: "unauthorized" };
+        }
+        const held = await listOwnChildrenIn(tx, deps.kms(), deps.keyArn, {
+          now: deps.now(),
+          actorUserId: caller.userId,
+          callerPersonId: access.personId,
+        });
+        return { kind: "children", children: held.children };
+      });
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const myChildRemove: MemberHandlers["myChildRemove"] = async (input) => {
+    try {
+      // A malformed id answers before anything is read, the session included.
+      if (!UUID_PATTERN.test(input.childId)) {
+        return { kind: "not_found" };
+      }
+      const caller = await stepCaller(input, "write", MEMBER_FAMILY_LIMIT);
+      if (caller.kind !== "go") {
+        return caller;
+      }
+      if (!(await stepOpen(caller, input.communityId))) {
+        return { kind: "second_step_required" };
+      }
+      return await inCommunity(caller.scope, async (tx): Promise<MyChildRemoveResult> => {
+        const access = await memberAccess(tx, caller.userId);
+        if (access.kind !== "ok") {
+          return { kind: "unauthorized" };
+        }
+        // A refusal is a value: this transaction commits, and its denial row with it.
+        const outcome = await removeOwnChildIn(tx, deps.kms(), deps.keyArn, {
+          now: deps.now(),
+          actorUserId: caller.userId,
+          callerPersonId: access.personId,
+          childPersonId: input.childId.toLowerCase(),
+        });
+        return { kind: outcome.kind === "removed" ? "removed" : "not_found" };
+      });
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
   return {
+    secondStepState,
+    secondStepSetUpOptions,
+    secondStepSetUp,
+    secondStepConfirmOptions,
+    secondStepConfirm,
+    myChildren,
+    myChildRemove,
     start,
     verify,
     register,

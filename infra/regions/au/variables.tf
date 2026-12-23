@@ -80,6 +80,16 @@ variable "turnstile_site_key" {
   default     = null
 }
 
+variable "app_passkey" {
+  type = object({
+    ios_app_id          = string
+    android_package     = string
+    android_cert_sha256 = list(string)
+  })
+  description = "The app's public identifiers for passkeys on the zone's apex (public, not secrets). Null until the project owner collects them: the two well-known files and the app's passkey calls are then off."
+  default     = null
+}
+
 variable "service_image" {
   type        = string
   description = "Service image digest. Null plans no task definition and no ECS service."

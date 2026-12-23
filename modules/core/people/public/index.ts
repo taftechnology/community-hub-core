@@ -65,6 +65,9 @@ defineAuditAction("people.minor.deleted");
 defineAuditPurpose("people.minor.deleted");
 defineAuditAction("people.minor.restored");
 defineAuditPurpose("people.minor.restored");
+defineAuditAction("people.minor.guardian_viewed");
+defineAuditPurpose("people.minor.guardian_viewed");
+defineAuditPurpose("people.minor.guardian_removed");
 defineAuditAction("people.family.member_added");
 defineAuditPurpose("people.family.member_added");
 defineAuditAction("people.family.member_removed");
@@ -176,6 +179,16 @@ export {
   type RemoveFamilyMemberInput,
   type RemoveFamilyMemberResult,
 } from "../infrastructure/member-family.js";
+// A guardian's own children (ADR 0045). Only apps/api's member routes may import these two.
+export {
+  listOwnChildrenIn,
+  removeOwnChildIn,
+  type ListOwnChildrenInput,
+  type ListOwnChildrenResult,
+  type OwnChild,
+  type RemoveOwnChildInput,
+  type RemoveOwnChildResult,
+} from "../infrastructure/guardian-children.js";
 export {
   decideFamilyMember,
   FAMILY_RELATIONSHIPS,

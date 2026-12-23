@@ -241,6 +241,7 @@ module "ingress" {
   service_image            = var.service_image
   turnstile_secret_arn     = var.turnstile_secret_arn
   turnstile_site_key       = var.turnstile_site_key
+  app_passkey              = var.app_passkey
   capacity_provider        = var.environment == "prod" ? "FARGATE" : "FARGATE_SPOT"
   task_subnet_ids          = var.environment == "prod" ? module.network.public_subnet_ids : [module.network.public_subnet_id]
   execution_role_arn       = module.envelope.execution_role_arn

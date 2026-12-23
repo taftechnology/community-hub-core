@@ -352,3 +352,25 @@ variable "support_requests_enabled" {
   default     = false
   description = "Sets SUPPORT_REQUESTS_ENABLED on the task: true turns Help & Support (and the ops console support area) on. Staging only until the proof; production stays false."
 }
+
+variable "app_passkey" {
+  type = object({
+    ios_app_id          = string
+    android_package     = string
+    android_cert_sha256 = list(string)
+  })
+  default     = null
+  description = "The app's public identifiers for passkeys on the zone's apex (ADR 0045): the iOS app id (team id and bundle id), the Android package, and one to five signing certificate fingerprints. Public values, passed as plain environment variables. Null leaves all three out, and the two well-known files and the app's passkey calls answer 404."
+
+  validation {
+    condition = var.app_passkey == null ? true : (
+      can(regex("^[A-Z0-9]{10}\\.[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*$", var.app_passkey.ios_app_id)) &&
+      can(regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$", var.app_passkey.android_package)) &&
+      length(var.app_passkey.android_cert_sha256) >= 1 &&
+      length(var.app_passkey.android_cert_sha256) <= 5 &&
+      length(distinct(var.app_passkey.android_cert_sha256)) == length(var.app_passkey.android_cert_sha256) &&
+      alltrue([for c in var.app_passkey.android_cert_sha256 : can(regex("^([0-9A-F]{2}:){31}[0-9A-F]{2}$", c))])
+    )
+    error_message = "app_passkey is null, or an iOS app id (team id, dot, bundle id), an Android package, and one to five different upper-case colon-separated SHA-256 fingerprints."
+  }
+}

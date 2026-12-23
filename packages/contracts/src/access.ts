@@ -338,6 +338,8 @@ export const appMemberResponse = z
       .object({
         userId: uuid,
         state: z.enum(["signed_in", "blocked"]),
+        // Whether the account has an app passkey, which "Reset app passkey" deletes.
+        passkey: z.boolean(),
       })
       .strict()
       .nullable(),

@@ -360,6 +360,7 @@ describe("access routes", () => {
       "POST /v1/access/members/deactivate",
       "POST /v1/access/members/reactivate",
       "POST /v1/access/members/remove",
+      "POST /v1/access/members/app-passkey/reset",
     ]);
     expect(routes.every((item) => item.surface === "tenant")).toBe(true);
   });

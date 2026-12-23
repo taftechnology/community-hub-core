@@ -20,6 +20,8 @@ const SKIP_DIRS = new Set(["node_modules", "dist", "build", "coverage", ".turbo"
 const CONTACT_READ_ALLOW_LIST: Record<string, string> = {
   "modules/core/people/infrastructure/minor-field.ts":
     "the one opener of a child's field (View): it reads a child's sealed field under the household key, for a Community Admin's fresh view (pin 39b)",
+  "modules/core/people/infrastructure/guardian-children.ts":
+    "a guardian's own children: the query joins the caller's guardian link with view, and the list opens a child's gender under the household key (ADR 0045 point 9, guardian-children.integration.test.ts)",
   "modules/core/people/infrastructure/minor-move.ts":
     "the move re-seals a child's sealed fields under the new family's key, inside one transaction (spec O1)",
   "modules/core/people/infrastructure/linked-contacts.ts":

@@ -85,6 +85,16 @@ describe("createLogger", () => {
     expect(logger.getDroppedFieldCount()).toBe(0);
   });
 
+  it("keeps the directory-only gate reason (ADR 0045)", () => {
+    const lines: string[] = [];
+    const logger = createLogger({ write: (line) => lines.push(line) });
+    logger.info("request", { reason: "directory_route_on_other_hostname", hostname: "api" });
+    expect((JSON.parse(lines[0] ?? "{}") as { reason: string }).reason).toBe(
+      "directory_route_on_other_hostname",
+    );
+    expect(logger.getDroppedFieldCount()).toBe(0);
+  });
+
   it("keeps send_email operation and drops unknown operations", () => {
     const lines: string[] = [];
     const logger = createLogger({ write: (line) => lines.push(line) });

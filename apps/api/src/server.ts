@@ -226,7 +226,7 @@ export function startServer(options: {
           if (read === "over") {
             const status = isLargeBody ? 413 : 400;
             if (!res.headersSent && !res.writableEnded && !res.socket?.destroyed) {
-              res.writeHead(status, { "Content-Length": "0" });
+              res.writeHead(status, { "Content-Length": "0", "Cache-Control": "no-store" });
               res.end();
             }
             req.destroy();
