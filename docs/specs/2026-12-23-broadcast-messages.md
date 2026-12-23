@@ -42,16 +42,16 @@ Out:
 
 **Who gets it.** Adult contacts in the community that are active, not deleted, have an email address, and haven't unsubscribed. The list is made when sending starts, not when the message is scheduled. Each person is checked again just before their own email goes.
 
-**The email.** From `<Site Title> <no-reply@mail…>`, reply-to the community's General email when it has one. Plain text: the message, then the community's name, its postal address when set, and the unsubscribe link. Headers `List-Unsubscribe` and `List-Unsubscribe-Post` carry the same link.
+**The email.** From `<Site Title> <no-reply@mail…>`, or the community's name in our records before a Site Title is saved, reply-to the community's General email when it has one. Plain text: the message, then the community's name, its postal address when set, and the unsubscribe link. Headers `List-Unsubscribe` and `List-Unsubscribe-Post` carry the same link.
 
 **Sending.** One email per person, never a shared To line. A person is marked before their email is handed to SES:
 
-| What happens                                    | Result                                                         |
-| ----------------------------------------------- | -------------------------------------------------------------- |
-| SES accepts it                                  | `sent`                                                         |
-| SES refuses this email                          | `failed`                                                       |
-| No clear answer (timeout, crash)                | `unsure`, never retried, so nobody is emailed twice            |
-| SES says we're too fast or over the day's limit | the person goes back to waiting; the message pauses 15 minutes |
+| What happens                                                                                      | Result                                                                                                                   |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| SES accepts it                                                                                    | `sent`                                                                                                                   |
+| SES refuses this email                                                                            | `failed`                                                                                                                 |
+| No clear answer (timeout, crash)                                                                  | `unsure`, never retried, so nobody is emailed twice; the message pauses 15 minutes, so an outage doesn't use up the list |
+| SES can't take mail from us now: too fast, over the day's limit, account paused, or a setup fault | the person goes back to waiting; the message pauses 15 minutes                                                           |
 
 A message still unfinished 48 hours after the time it was due stops, and the rest are counted as not sent.
 
