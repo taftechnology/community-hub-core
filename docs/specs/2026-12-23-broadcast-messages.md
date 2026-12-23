@@ -38,7 +38,7 @@ Out:
 
 **Who can use it.** New permission `broadcasts.send`, held by `org_owner`, `org_admin` and `community_admin`, and available to custom roles. The community's plan needs `communications.email`; without it the page shows the upgrade prompt.
 
-**Compose.** Subject (1 to 150 characters, one line), message (1 to 10,000 characters, plain text), and Send now or Schedule. A schedule is a date and time in the community's time zone, at least 5 minutes and at most 1 year ahead. The page shows how many people will get it and how many are left out because they unsubscribed, and says not to include private details. Send asks "Send to 214 people?" before anything is queued. The browser sends an id it made for the message, so a double click or a retry queues it once.
+**Compose.** Subject (1 to 150 characters, one line), message (1 to 10,000 characters, plain text), and Send now or Schedule. A schedule is a date and time in the community's time zone, at least 5 minutes and at most 1 year ahead. The page shows how many people will get it and how many are left out because they unsubscribed, and says not to include private details. Send asks "Send to 214 people?" before anything is queued. The browser sends an id it made for the message, so a double click or a retry queues it once. The same id with a different subject, message or time is refused. Tabs in pasted text become spaces.
 
 **Who gets it.** Adult contacts in the community that are active, not deleted, have an email address, and haven't unsubscribed. The list is made when sending starts, not when the message is scheduled. Each person is checked again just before their own email goes.
 
@@ -53,11 +53,11 @@ Out:
 | No clear answer (timeout, crash)                | `unsure`, never retried, so nobody is emailed twice            |
 | SES says we're too fast or over the day's limit | the person goes back to waiting; the message pauses 15 minutes |
 
-A message still unfinished 48 hours after its start time stops, and the rest are counted as not sent.
+A message still unfinished 48 hours after the time it was due stops, and the rest are counted as not sent.
 
 **History.** Newest first, 25 a page, with status, time, who sent it, and counts: people, sent, failed, unsure, not sent. "Sent" means our mail service accepted it; the page says so and never says "delivered". Cards: Total, Sent, Scheduled. A status filter works. Empty and error states follow the other admin pages.
 
-**Delete.** Deleting a scheduled message cancels it. Deleting a sending one stops it. Deleting a finished one removes its subject, text and history entry. Its recipient rows stay for their year, so the unsubscribe links already sent keep working.
+**Delete.** Every delete removes the subject, the text and the history entry. Deleting a scheduled message also cancels it, and deleting a sending one also stops it. The confirm step says how many people may already have it. Its recipient rows stay for their year, so the unsubscribe links already sent keep working.
 
 **Unsubscribe.** The link opens a small page that names the community and has one button; opening it changes nothing, because mail scanners open links. The button, or a mail app's one-click request, blocks that address for that community at once. A link works for 1 year. After that, or for an unknown link, the page says the link has expired and to use the one in a newer email. It never says "done" when nothing was blocked. Staff can't undo a block. Someone who changes their mind signs up again through the newsletter, which comes with A3b. Sign-in codes, receipts, invitations and form confirmations still arrive.
 
