@@ -353,6 +353,18 @@ variable "support_requests_enabled" {
   description = "Sets SUPPORT_REQUESTS_ENABLED on the task: true turns Help & Support (and the ops console support area) on. Staging only until the proof; production stays false."
 }
 
+variable "form_mail_enabled" {
+  type        = bool
+  default     = false
+  description = "Sets FORM_MAIL_ENABLED on the task: true turns the emails a form sends on. Staging only until the proof; production stays false."
+}
+
+variable "form_uploads_enabled" {
+  type        = bool
+  default     = false
+  description = "Sets FORM_UPLOADS_ENABLED on the task: true turns file fields and file uploads on forms on. Staging only until the proof; production stays false."
+}
+
 variable "app_passkey" {
   type = object({
     ios_app_id          = string

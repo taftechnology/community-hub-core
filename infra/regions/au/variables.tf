@@ -125,3 +125,15 @@ variable "support_requests_enabled" {
   default     = false
   description = "Turns Help & Support on for the service task (SUPPORT_REQUESTS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
 }
+
+variable "form_mail_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns the emails a form sends on for the service task (FORM_MAIL_ENABLED). Set in staging.tfvars only; production stays off until the proof."
+}
+
+variable "form_uploads_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns file uploads on forms on for the service task (FORM_UPLOADS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
+}
