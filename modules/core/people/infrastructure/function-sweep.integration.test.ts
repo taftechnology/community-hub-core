@@ -180,6 +180,10 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   readRosterNames: ["checked", "adults by name; a minor is only counted, or an id and a label"],
   visiblePersonIds: ["checked", "ids only; a minor's id only for a Community Admin"],
   readRosterContacts: ["minor-refused", "a minor has no row; adults' contact details only"],
+  readMailableAddress: [
+    "minor-refused",
+    "a minor has no address here; returns one adult's email or null",
+  ],
   readLinkedContacts: ["checked", "a minor is absent, or { minor: true } for a Community Admin"],
   createLifeEvent: ["writer", "returns an id and a version"],
   listLifeEvents: ["checked", "a minor's events are ids only, for a Community Admin only"],
@@ -814,6 +818,9 @@ add("readEmergencyContacts", false, "", (x) =>
   }),
 );
 
+addForEachChild("readMailableAddress", false, (x, child) =>
+  people.readMailableAddress(x.tx, x.kms, KEY_ARN, { personId: child.id }),
+);
 addForEachChild("findVisibleAdultById", false, (x, child) =>
   people.findVisibleAdultById(x.tx, child.id),
 );

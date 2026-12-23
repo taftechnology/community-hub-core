@@ -19,9 +19,12 @@
     "build": "tsc --build"
   },
   "dependencies": {
+    "@community-hub/crypto": "workspace:*",
     "@community-hub/db": "workspace:*",
     "@community-hub/kernel": "workspace:*",
-    "drizzle-orm": "0.45.2"
+    "@community-hub/people": "workspace:*",
+    "drizzle-orm": "0.45.2",
+    "postgres": "3.4.9"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",
