@@ -991,7 +991,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(377);
+    expect(routes).toHaveLength(380);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1190,6 +1190,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["GET /v1/public/giving/checkouts/{session_id}", "exempt"],
         ["GET /v1/public/forms/schema", "exempt"],
         ["POST /v1/public/forms/submissions", "exempt"],
+        ["POST /v1/public/forms/uploads", "exempt"],
         ["GET /v1/public/app-home", "exempt"],
         ["GET /v1/public/app-home/screen", "exempt"],
         ["POST /v1/member/auth/start", "exempt"],
@@ -1286,7 +1287,9 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/enquiries/get", "read"],
         ["POST /v1/enquiries/export", "read"],
         ["POST /v1/enquiries/delete", "write"],
+        ["POST /v1/enquiries/attachment/open", "read"],
         ["POST /v1/enquiries/child-field/view", "read"],
+        ["POST /v1/enquiries/child-attachment/open", "read"],
         ["POST /v1/certifications/list", "read"],
         ["POST /v1/certifications/read", "read"],
         ["POST /v1/certifications/status", "write"],
@@ -1602,5 +1605,73 @@ describe("api boot wiring of ADMIN_ORIGIN without billing secret", () => {
     );
     expect(checkoutRes.status).toBe(503);
     expect(await checkoutRes.text()).toBe("");
+  });
+});
+
+describe("api boot wiring of the form uploads flag", () => {
+  const keyArn = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
+
+  it("FU-23 production wiring passes the uploads flag to the forms routes", () => {
+    const unset = readServiceEnv({ ...source(), ENVELOPE_KEY_ARN: keyArn }, pem);
+    expect(unset.ok).toBe(true);
+    if (!unset.ok) {
+      throw new Error("expected readServiceEnv to accept env without FORM_UPLOADS_ENABLED");
+    }
+    expect(bindServices(unset.env, pem).forms.uploadsEnabled).toBe(false);
+    // The public upload route ships off with the same switch (A26, M2).
+    expect(bindServices(unset.env, pem).formsUpload.uploadsEnabled).toBe(false);
+    const formRead = productionRoutes(unset.env, pem).find(
+      (r) => r.method === "POST" && r.pattern === "/v1/forms/get",
+    );
+    expect(formRead).toBeDefined();
+
+    const set = readServiceEnv(
+      { ...source(), ENVELOPE_KEY_ARN: keyArn, FORM_UPLOADS_ENABLED: "true" },
+      pem,
+    );
+    expect(set.ok).toBe(true);
+    if (!set.ok) {
+      throw new Error("expected readServiceEnv to accept FORM_UPLOADS_ENABLED=true");
+    }
+    expect(bindServices(set.env, pem).forms.uploadsEnabled).toBe(true);
+    expect(bindServices(set.env, pem).formsUpload.uploadsEnabled).toBe(true);
+  });
+
+  it("FU-A26-L1 with the bucket variables set, each files-backed bind has a files service", () => {
+    const withFiles = readServiceEnv(
+      {
+        ...source(),
+        ENVELOPE_KEY_ARN: keyArn,
+        FILES_BUCKET: "synthetic-private-files",
+        PUBLIC_FILES_BUCKET: "synthetic-public-files",
+        PUBLIC_FILES_BASE_URL: "https://files.example.test",
+        PUBLIC_FILES_DISTRIBUTION_ID: "ESYNTHETIC0001",
+      },
+      pem,
+    );
+    expect(withFiles.ok).toBe(true);
+    if (!withFiles.ok) {
+      throw new Error("expected readServiceEnv to accept the files bucket variables");
+    }
+    const bound = bindServices(withFiles.env, pem);
+    expect(bound.formsPublic.files).toBeTypeOf("function");
+    expect(bound.formsUpload.files).toBeTypeOf("function");
+    expect(bound.enquiries.files).toBeTypeOf("function");
+    expect(bound.enquiriesChildView.files).toBeTypeOf("function");
+    expect(bound.people.releaseFiles).toBeTypeOf("function");
+    // A27 L2: the forms delete and the household release each hold the files service.
+    expect(bound.forms.files).toBeTypeOf("function");
+    expect(bound.households.releaseFiles).toBeTypeOf("function");
+
+    const unset = readServiceEnv({ ...source(), ENVELOPE_KEY_ARN: keyArn }, pem);
+    expect(unset.ok).toBe(true);
+    if (!unset.ok) {
+      throw new Error("expected readServiceEnv to accept env without the bucket variables");
+    }
+    const bare = bindServices(unset.env, pem);
+    expect(bare.formsUpload.files).toBeUndefined();
+    expect(bare.people.releaseFiles).toBeUndefined();
+    expect(bare.forms.files).toBeUndefined();
+    expect(bare.households.releaseFiles).toBeUndefined();
   });
 });

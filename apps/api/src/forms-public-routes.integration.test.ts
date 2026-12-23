@@ -11,9 +11,20 @@ import {
   createPlaintextDirectSql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
-import { createEnquiriesRepository, createFormsRepository } from "@community-hub/forms";
+import { FilesError, fileKey, type FilesService } from "@community-hub/files";
+import {
+  CLAIM_SQL,
+  createEnquiriesRepository,
+  createFormsRepository,
+  type FormDefinition,
+  readSubmissionKeyIn,
+  SEAL_LABELS,
+  STEP11_TIMEOUT_SQL,
+} from "@community-hub/forms";
 import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { DeadlineExceeded } from "./deadline.js";
 
 import {
   CLOCK,
@@ -26,6 +37,8 @@ import {
   type AppSql,
   type Harness,
   type PlatformSql,
+  pdfBytes,
+  type TwoFileForm,
   type World,
 } from "./test-support/forms-public-harness.js";
 
@@ -114,6 +127,9 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     h.state.offsetMs = 0;
     h.state.contact = () => Promise.resolve();
     h.state.mail = () => Promise.resolve();
+    h.state.withDeadline = undefined;
+    h.state.afterReplayCheck = undefined;
+    h.state.afterFilesChecked = undefined;
   };
 
   async function aWorld(label: string, options: Parameters<Harness["newWorld"]>[1] = {}) {
@@ -132,6 +148,7 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
       "confirmation_message",
       "fields",
       "form",
+      "schema_version",
       "version",
     ]);
     for (const banned of [
@@ -753,5 +770,1396 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect(repeated).toEqual(first);
     expect(failing).toEqual(first);
     await h.settle();
+  });
+
+  // ---- Conditional logic at submit (Task 3). Each test uses two organisations, each with its own
+  // community and the same ruled form, and shows the other community is untouched.
+
+  type Ruled = { slug: string; formId: string; version: number; keys: RuledKeys };
+  type RuledKeys = { choose: string; detail: string; dob: string; mail: string };
+
+  /** A ruled form: a radio, then a text, a date of birth and an email that show only for "a". */
+  async function ruledForm(w: World): Promise<Ruled> {
+    const keys: RuledKeys = { choose: newId(), detail: newId(), dob: newId(), mail: newId() };
+    const showWhenA = { field: keys.choose, operator: "equals" as const, values: ["a"] };
+    const definition: FormDefinition = {
+      confirmationMessage: "Thank you. We have received your message.",
+      fields: [
+        {
+          key: keys.choose,
+          type: "radio",
+          label: "Choose",
+          required: false,
+          width: "full",
+          options: [
+            { value: "a", label: "A" },
+            { value: "b", label: "B" },
+          ],
+        },
+        {
+          key: keys.detail,
+          type: "text",
+          label: "Detail",
+          required: false,
+          width: "full",
+          visibleWhen: showWhenA,
+        },
+        {
+          key: keys.dob,
+          type: "date",
+          label: "Date of birth",
+          required: false,
+          width: "half",
+          dateKind: "date_of_birth",
+          visibleWhen: showWhenA,
+        },
+        {
+          key: keys.mail,
+          type: "email",
+          label: "Email",
+          required: false,
+          width: "full",
+          mapping: "email",
+          visibleWhen: showWhenA,
+        },
+      ],
+    };
+    const forms = createFormsRepository({ sql: app as never, clock: h.clock });
+    const created = await forms.createForm(w.scope, {
+      actorUserId: newId(),
+      title: "Ruled form",
+      definition,
+      settings: { saveContacts: true, confirmationFieldKey: null },
+    });
+    const published = await forms.publish(w.scope, {
+      formId: created.id,
+      expectedRowVersion: created.rowVersion,
+    });
+    return {
+      slug: created.slug,
+      formId: created.id,
+      version: published.published?.number ?? 1,
+      keys,
+    };
+  }
+
+  function ruledBody(
+    w: World,
+    r: Ruled,
+    answers: Record<string, unknown>,
+    over: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    return {
+      community: w.scope.communityId,
+      form: r.slug,
+      version: r.version,
+      token: newId(),
+      turnstile_token: "synthetic-token",
+      under_18: false,
+      answers,
+      ...over,
+    };
+  }
+
+  it("FU-12 an answer sent for a hidden field gets 201 and is absent from the opened answers (pin 12)", async () => {
+    reset();
+    const w = await aWorld("hidden-answer");
+    const other = await aWorld("hidden-answer-other");
+    const r = await ruledForm(w);
+    await ruledForm(other);
+    const hidden = await h.post(
+      ruledBody(w, r, { [r.keys.choose]: "b", [r.keys.detail]: "HiddenDetailSentinel" }),
+    );
+    expect(hidden.status).toBe(201);
+    expect(hidden.text).not.toContain("HiddenDetailSentinel");
+    const nested = await h.post(
+      ruledBody(w, r, { [r.keys.choose]: "b", [r.keys.detail]: { nested: "x" } }),
+    );
+    expect(nested.status).toBe(201);
+    const shown = await h.post(
+      ruledBody(w, r, { [r.keys.choose]: "a", [r.keys.detail]: "ShownDetail" }),
+    );
+    expect(shown.status).toBe(201);
+    const rows = await h.submissionRows(w.scope);
+    const enquiries = createEnquiriesRepository({
+      sql: app as never,
+      clock: h.clock,
+      sealer: h.sealer,
+    });
+    const opened = async (reference: string) => {
+      const row = rows.find((x) => x.reference === reference);
+      return (await enquiries.get(w.scope, row?.id ?? "")).confidential;
+    };
+    expect(await opened(json<{ reference: string }>(hidden).reference)).toEqual({
+      [r.keys.choose]: "b",
+    });
+    expect(await opened(json<{ reference: string }>(nested).reference)).toEqual({
+      [r.keys.choose]: "b",
+    });
+    expect(await opened(json<{ reference: string }>(shown).reference)).toEqual({
+      [r.keys.choose]: "a",
+      [r.keys.detail]: "ShownDetail",
+    });
+    expect((await rowsOf(other)).submissions).toBe(0);
+  });
+
+  it("FU-13 a hidden date of birth under 18 does not make a child's submission (pin 13)", async () => {
+    reset();
+    const w = await aWorld("hidden-dob");
+    const other = await aWorld("hidden-dob-other");
+    const r = await ruledForm(w);
+    await ruledForm(other);
+    const hidden = await h.post(
+      ruledBody(w, r, { [r.keys.choose]: "b", [r.keys.dob]: yearsBefore(TODAY, 12) }),
+    );
+    expect(hidden.status).toBe(201);
+    const reference = json<{ reference: string }>(hidden).reference;
+    const row = (await h.submissionRows(w.scope)).find((x) => x.reference === reference);
+    expect(row?.is_minor).toBe(false);
+    expect(row?.child_answers).toBeNull();
+    expect((await rowsOf(other)).submissions).toBe(0);
+  });
+
+  it("FU-14 a hidden email neither calls the contact indexes with a value nor maps a contact (pin 14)", async () => {
+    reset();
+    const w = await aWorld("hidden-email");
+    const other = await aWorld("hidden-email-other");
+    const r = await ruledForm(w);
+    await ruledForm(other);
+    const email = `sentinel.${newId().slice(-8)}@example.org`;
+    const shown = await h.post(ruledBody(w, r, { [r.keys.choose]: "a", [r.keys.mail]: email }));
+    expect(shown.status).toBe(201);
+    await h.settle();
+    expect(h.calls.contactIndexes).toEqual([{ email, phone: null }]);
+    h.resetCounters();
+    const hidden = await h.post(ruledBody(w, r, { [r.keys.choose]: "b", [r.keys.mail]: email }));
+    expect(hidden.status).toBe(201);
+    await h.settle();
+    expect(h.calls.contactIndexes).toEqual([{ email: null, phone: null }]);
+    expect(h.calls.contact).toHaveLength(1);
+    expect(h.calls.contact[0]?.mapped).toEqual({});
+    const reference = json<{ reference: string }>(hidden).reference;
+    const row = (await h.submissionRows(w.scope)).find((x) => x.reference === reference);
+    expect(row?.submitter_email_bidx).toBeNull();
+    expect(row?.submitter_phone_bidx).toBeNull();
+    expect((await rowsOf(other)).submissions).toBe(0);
+  });
+
+  it("FU-22 under_18 true with every date of birth hidden is still a child's submission (pin 22, flag half)", async () => {
+    reset();
+    const w = await aWorld("flag-hidden");
+    const other = await aWorld("flag-hidden-other");
+    const r = await ruledForm(w);
+    await ruledForm(other);
+    const flagged = await h.post(ruledBody(w, r, { [r.keys.choose]: "b" }, { under_18: true }));
+    expect(flagged.status).toBe(201);
+    const reference = json<{ reference: string }>(flagged).reference;
+    const row = (await h.submissionRows(w.scope)).find((x) => x.reference === reference);
+    expect(row?.is_minor).toBe(true);
+    expect(row?.child_answers).not.toBeNull();
+    expect(row?.answers).toBeNull();
+    expect((await rowsOf(other)).submissions).toBe(0);
+  });
+
+  // Step 10a (Task 15): the files of a submission are checked before anything is saved. Synthetic
+  // bytes only; every object is put in the harness's fake bucket, the way the browser's POST would.
+  const TEN_MIB = 10 * 1024 * 1024;
+
+  async function fileWorld(label: string) {
+    const w = await aWorld(label);
+    const form = await h.addFileForm(w.scope, `Files ${label}`);
+    return { w, form };
+  }
+
+  it("FU-46 a replay returns the first reference before any file work", async () => {
+    reset();
+    const { w, form } = await fileWorld("replay");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(w.scope, form, up.token);
+    const first = await h.post(body);
+    expect(first.status).toBe(201);
+    // The first submit ran step 10a: it read the object (head, then the copy's source).
+    expect(h.store.callsOf("head").length).toBeGreaterThan(0);
+    const reference = json<{ reference: string }>(first).reference;
+    // The object is gone. A replay that looked at the file would now be refused.
+    h.store.objects.delete(up.key);
+    const before = h.store.calls.length;
+    const again = await h.post(body);
+    expect(again.status).toBe(201);
+    expect(json<{ reference: string }>(again).reference).toBe(reference);
+    expect(h.store.calls.slice(before)).toEqual([]);
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-46 the named hooks run in order: after the replay check, then after 10a, before the save", async () => {
+    reset();
+    const { w, form } = await fileWorld("hooks");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const order: string[] = [];
+    h.state.afterReplayCheck = () => {
+      order.push("replay");
+    };
+    h.state.afterFilesChecked = async () => {
+      const saved = await rowsOf(w);
+      order.push(`files:${saved.submissions}`);
+    };
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(answer.status).toBe(201);
+    expect(order).toEqual(["replay", "files:0"]);
+  });
+
+  it("FU-38 an expired token is refused at 10a with its field key, and nothing is saved", async () => {
+    reset();
+    const { w, form } = await fileWorld("expired");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    // The literal 3,600 second life of the token: expires_at <= now.
+    h.state.offsetMs = 3_600_000;
+    const heads = h.store.callsOf("head").length;
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    // Refused on the token row, before the object was looked at.
+    expect(h.store.callsOf("head")).toHaveLength(heads);
+  });
+
+  it("FU-15 a token of another form, another version, another field or another community is refused at 10a", async () => {
+    reset();
+    const { w, form } = await fileWorld("scope");
+    const other = await h.addFileForm(w.scope, "Another form in the same community");
+    const elsewhere = await aWorld("scope-elsewhere");
+    const elsewhereForm = await h.addFileForm(elsewhere.scope, "Form elsewhere");
+    const otherForm = await h.uploadFile(w.scope, other, pdfBytes());
+    // A real version of another form in this community: the foreign keys hold, the version differs.
+    const otherVersion = await h.uploadFile(
+      w.scope,
+      { ...form, versionId: other.versionId },
+      pdfBytes(),
+    );
+    const otherField = await h.uploadFile(w.scope, form, pdfBytes(), { fieldKey: newId() });
+    const otherCommunity = await h.uploadFile(elsewhere.scope, elsewhereForm, pdfBytes());
+    const heads = h.store.callsOf("head").length;
+    for (const up of [otherForm, otherVersion, otherField, otherCommunity]) {
+      const answer = await h.post(h.fileBody(w.scope, form, up.token));
+      expect(answer.status).toBe(422);
+      expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    }
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect(h.store.callsOf("head")).toHaveLength(heads);
+  });
+
+  it("FU-39 a missing, over-size, wrong-bytes or changed object is 422 with the field key, and nothing is saved", async () => {
+    reset();
+    const { w, form } = await fileWorld("refusals");
+    const missing = await h.uploadFile(w.scope, form, pdfBytes());
+    h.store.objects.delete(missing.key);
+    // The declared size is 2,048; the object is 11 MiB. The check is against the object.
+    const tooLarge = await h.uploadFile(w.scope, form, pdfBytes(TEN_MIB + 1024 * 1024), {
+      declaredSize: 2048,
+    });
+    const wrongBytes = await h.uploadFile(
+      w.scope,
+      form,
+      new TextEncoder().encode("plain text, not a PDF"),
+    );
+    for (const up of [missing, tooLarge, wrongBytes]) {
+      const answer = await h.post(h.fileBody(w.scope, form, up.token));
+      expect(answer.status).toBe(422);
+      expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    }
+    // The object is replaced after its head was read: the ranged read is pinned to the old ETag.
+    const changed = await h.uploadFile(w.scope, form, pdfBytes());
+    h.store.before.set("readPrefix", () => {
+      h.store.put(changed.key, pdfBytes(2048));
+    });
+    const replaced = await h.post(h.fileBody(w.scope, form, changed.token));
+    expect(replaced.status).toBe(422);
+    expect(json(replaced)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-39 a store failure is 503, saves nothing, and a retry with the same body succeeds", async () => {
+    reset();
+    const { w, form } = await fileWorld("store-failure");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(w.scope, form, up.token);
+    h.store.failOn.add("head");
+    const failed = await h.post(body);
+    h.store.failOn.delete("head");
+    expect(failed.status).toBe(503);
+    expect(json(failed)).toEqual({ error: "unavailable" });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    // The same failure, named by the files service as a store failure: still a 503, not a refusal.
+    h.store.before.set("head", () => {
+      throw new FilesError("store_failed");
+    });
+    const named = await h.post(body);
+    expect(named.status).toBe(503);
+    expect(json(named)).toEqual({ error: "unavailable" });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    const retry = await h.post(body);
+    expect(retry.status).toBe(201);
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-50 a child's file takes the same checks and the 10 MiB limit, and a valid one is accepted at 10a", async () => {
+    reset();
+    const { w, form } = await fileWorld("child");
+    const tooLarge = await h.uploadFile(w.scope, form, pdfBytes(TEN_MIB + 1024 * 1024), {
+      declaredSize: 2048,
+    });
+    const wrongBytes = await h.uploadFile(
+      w.scope,
+      form,
+      new TextEncoder().encode("plain text, not a PDF"),
+    );
+    for (const up of [tooLarge, wrongBytes]) {
+      const answer = await h.post(h.fileBody(w.scope, form, up.token, { under_18: true }));
+      expect(answer.status).toBe(422);
+      expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    }
+    expect((await rowsOf(w)).submissions).toBe(0);
+    const valid = await h.uploadFile(w.scope, form, pdfBytes());
+    const accepted = await h.post(h.fileBody(w.scope, form, valid.token, { under_18: true }));
+    expect(accepted.status).toBe(201);
+    const row = (await h.submissionRows(w.scope))[0];
+    expect(row?.is_minor).toBe(true);
+  });
+
+  it("FU-86 an overrun of 10a answers 503, saves nothing, and a retry succeeds; the budget is 20 seconds", async () => {
+    reset();
+    const { w, form } = await fileWorld("budget");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const budgets: number[] = [];
+    h.state.withDeadline = (ms) => {
+      budgets.push(ms);
+      return Promise.reject(new Error("deadline_exceeded"));
+    };
+    const body = h.fileBody(w.scope, form, up.token);
+    const overrun = await h.post(body);
+    expect(overrun.status).toBe(503);
+    expect(json(overrun)).toEqual({ error: "unavailable" });
+    expect(budgets).toEqual([20_000]);
+    expect((await rowsOf(w)).submissions).toBe(0);
+    h.state.withDeadline = undefined;
+    const retry = await h.post(body);
+    expect(retry.status).toBe(201);
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  // Review of Task 15 (amendment A18): the refusals of 10a, read from the rows and the store.
+  type Scope = World["scope"];
+
+  /** The link row of one upload token, read as the app role. */
+  async function linkOf(scope: Scope, token: string) {
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const [row] = await tx<
+        { file_id: string; claimed_at: Date | null; submission_id: string | null }[]
+      >`select file_id, claimed_at, submission_id from app.form_submission_files where id = ${token}::uuid`;
+      return row;
+    });
+  }
+
+  async function fileStatusOf(scope: Scope, fileId: string): Promise<string | undefined> {
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const [row] = await tx<{ status: string }[]>`
+        select status from app.files where id = ${fileId}::uuid`;
+      return row?.status;
+    });
+  }
+
+  async function setLink(
+    scope: Scope,
+    token: string,
+    change: {
+      claimedAt?: Date;
+      submissionId?: string;
+      fieldKey?: string;
+      fileId?: string;
+      formId?: string;
+      versionId?: string;
+    },
+  ): Promise<void> {
+    await withAppTransaction(app as never, scope, async (tx) => {
+      if (change.claimedAt !== undefined) {
+        await tx`update app.form_submission_files set claimed_at = ${change.claimedAt} where id = ${token}::uuid`;
+      }
+      if (change.submissionId !== undefined) {
+        await tx`update app.form_submission_files set submission_id = ${change.submissionId}::uuid where id = ${token}::uuid`;
+      }
+      if (change.fieldKey !== undefined) {
+        await tx`update app.form_submission_files set field_key = ${change.fieldKey}::uuid where id = ${token}::uuid`;
+      }
+      if (change.fileId !== undefined) {
+        await tx`update app.form_submission_files set file_id = ${change.fileId}::uuid where id = ${token}::uuid`;
+      }
+      if (change.formId !== undefined && change.versionId !== undefined) {
+        await tx`
+          update app.form_submission_files
+          set form_id = ${change.formId}::uuid, version_id = ${change.versionId}::uuid
+          where id = ${token}::uuid`;
+      }
+    });
+  }
+
+  /** A barrier: each caller waits until `parties` callers have arrived. No timer and no sleep. */
+  function barrier(parties: number): () => Promise<void> {
+    let arrived = 0;
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return async () => {
+      arrived += 1;
+      if (arrived === parties) {
+        open();
+      }
+      await gate;
+    };
+  }
+
+  /** Runs every transaction of the requests through a session that records each statement's text. */
+  function recordStatements(into: string[]): () => void {
+    const original = h.deps.checkout;
+    Object.assign(h.deps, {
+      checkout: (role: "app" | "platform", run: (sql: unknown) => Promise<unknown>) =>
+        original(role, (sql) => run(recordingSql(sql as object, into))),
+    });
+    return () => Object.assign(h.deps, { checkout: original });
+  }
+
+  /** Swaps the files service the route builds, for one test; the returned function puts it back. */
+  function wrapFiles(wrap: (service: FilesService) => FilesService): () => void {
+    const original = h.deps.files;
+    if (original === undefined) {
+      throw new Error("the harness builds a files service");
+    }
+    Object.assign(h.deps, { files: (sql: unknown) => wrap(original(sql)) });
+    return () => Object.assign(h.deps, { files: original });
+  }
+
+  /** Wraps a session or a transaction: each tagged statement and each `unsafe` text lands in `into`. */
+  function recordingSql(target: object, into: string[]): object {
+    const call = (self: object, name: PropertyKey, args: unknown[]): unknown => {
+      const method = Reflect.get(self, name, self) as (...a: unknown[]) => unknown;
+      return Reflect.apply(method, self, args);
+    };
+    return new Proxy(target, {
+      apply(fn, self, args: unknown[]) {
+        const [first] = args;
+        into.push(Array.isArray(first) ? first.join("?") : String(first));
+        return Reflect.apply(fn as (...a: unknown[]) => unknown, self, args) as unknown;
+      },
+      get(obj, property) {
+        if (property === "begin") {
+          return (...args: unknown[]) => {
+            const body = args[args.length - 1] as (tx: object) => unknown;
+            return call(obj, "begin", [
+              ...args.slice(0, -1),
+              (tx: object) => body(recordingSql(tx, into)),
+            ]);
+          };
+        }
+        if (property === "unsafe") {
+          return (text: string, ...rest: unknown[]) => {
+            into.push(text);
+            return call(obj, "unsafe", [text, ...rest]);
+          };
+        }
+        const value = Reflect.get(obj, property, obj) as unknown;
+        return typeof value === "function"
+          ? (value as (...a: unknown[]) => unknown).bind(obj)
+          : value;
+      },
+    });
+  }
+
+  async function onlySubmissionId(scope: Scope): Promise<string> {
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const [row] = await tx<{ id: string }[]>`
+        select id from app.form_submissions
+        where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid`;
+      return row?.id ?? "";
+    });
+  }
+
+  it("FU-39 a refused file's upload rows are discarded", async () => {
+    reset();
+    const { w, form } = await fileWorld("discard");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const link = await linkOf(w.scope, up.token);
+    expect(await fileStatusOf(w.scope, link?.file_id ?? "")).toBe("pending");
+    // The files service refuses the file with not_found, a refusal the route discards.
+    h.store.before.set("head", () => {
+      throw new FilesError("not_found");
+    });
+    const refused = await h.post(h.fileBody(w.scope, form, up.token));
+    h.store.before.delete("head");
+    expect(refused.status).toBe(422);
+    expect(json(refused)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    // The refused file's row is discarded, and its link row is no use to a later submit.
+    expect(await fileStatusOf(w.scope, link?.file_id ?? "")).toBe("discarded");
+    const again = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(again.status).toBe(422);
+    expect(json(again)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-39 not_ready and invalid_input from the files service are refusals (422), not 503", async () => {
+    reset();
+    const { w, form } = await fileWorld("codes");
+    for (const code of ["not_ready", "invalid_input"] as const) {
+      const up = await h.uploadFile(w.scope, form, pdfBytes());
+      h.store.before.set("head", () => {
+        throw new FilesError(code);
+      });
+      const answer = await h.post(h.fileBody(w.scope, form, up.token));
+      h.store.before.delete("head");
+      expect(answer.status, code).toBe(422);
+      expect(json(answer), code).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    }
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-38 a claimed token and a token with a submission are refused at 10a", async () => {
+    reset();
+    const { w, form } = await fileWorld("claimed");
+    // A token already claimed, with no submission: refused on the token row, before the object.
+    const claimed = await h.uploadFile(w.scope, form, pdfBytes());
+    await setLink(w.scope, claimed.token, { claimedAt: CLOCK });
+    const heads = h.store.callsOf("head").length;
+    const taken = await h.post(h.fileBody(w.scope, form, claimed.token));
+    expect(taken.status).toBe(422);
+    expect(json(taken)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect(h.store.callsOf("head")).toHaveLength(heads);
+    // A token that has a submission: its own first submit claims it, then a new client token
+    // (not a replay) meets the same upload token at 10a.
+    const used = await h.uploadFile(w.scope, form, pdfBytes());
+    const saved = await h.post(h.fileBody(w.scope, form, used.token));
+    expect(saved.status).toBe(201);
+    expect((await linkOf(w.scope, used.token))?.submission_id).toBe(
+      await onlySubmissionId(w.scope),
+    );
+    const headsAgain = h.store.callsOf("head").length;
+    const again = await h.post(h.fileBody(w.scope, form, used.token));
+    expect(again.status).toBe(422);
+    expect(json(again)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect(h.store.callsOf("head")).toHaveLength(headsAgain);
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-39 a 10a failure logs its class and nothing else", async () => {
+    reset();
+    const { w, form } = await fileWorld("log-class");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const start = h.logs.length;
+    // A store failure named by the files service.
+    h.store.before.set("head", () => {
+      throw new FilesError("store_failed");
+    });
+    expect((await h.post(h.fileBody(w.scope, form, up.token))).status).toBe(503);
+    h.store.before.delete("head");
+    // An unknown error: its message must never reach a log.
+    h.store.failOn.add("head");
+    expect((await h.post(h.fileBody(w.scope, form, up.token))).status).toBe(503);
+    h.store.failOn.delete("head");
+    // An overrun of the budget.
+    h.state.withDeadline = () => Promise.reject(new DeadlineExceeded(20_000));
+    expect((await h.post(h.fileBody(w.scope, form, up.token))).status).toBe(503);
+    h.state.withDeadline = undefined;
+    const logged = h.logs.slice(start);
+    const failures = logged.filter((entry) => entry.message === "forms_files_failed");
+    expect(failures.map((entry) => entry.fields)).toEqual([
+      { errorClass: "store_failed" },
+      { errorClass: "unknown" },
+      { errorClass: "deadline" },
+    ]);
+    const text = JSON.stringify(logged);
+    expect(text).not.toContain("fake_head_failed");
+    expect(text).not.toContain(up.key);
+    expect(text).not.toContain("tax.pdf");
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  // Step 11 (Task 16): the claim is one conditional update, bound to the token's community, form,
+  // version, field and clock; a replay claims nothing; the statement timeout is the first statement.
+  it("FU-34 the claim is bound to the community, the bound clock and no SQL now()", () => {
+    expect(CLAIM_SQL).toContain("org_id = current_setting('app.org_id')::uuid");
+    expect(CLAIM_SQL).toContain("community_id = current_setting('app.community_id')::uuid");
+    expect(CLAIM_SQL).toContain("expires_at > $2");
+    expect(CLAIM_SQL).not.toMatch(/\bnow\(\)/);
+  });
+
+  it("FU-35 a token moved to another form and version is refused at step 11, and nothing is saved", async () => {
+    reset();
+    const { w, form } = await fileWorld("form-version");
+    const other = await h.addFileForm(w.scope, "Another form, same community");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    h.state.afterFilesChecked = () =>
+      setLink(w.scope, up.token, { formId: other.formId, versionId: other.versionId });
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    h.state.afterFilesChecked = undefined;
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect((await linkOf(w.scope, up.token))?.submission_id ?? null).toBeNull();
+  });
+
+  it("FU-35 the claim statement is bound to the form and the version", () => {
+    expect(CLAIM_SQL).toContain("form_id = $4::uuid");
+    expect(CLAIM_SQL).toContain("version_id = $5::uuid");
+  });
+
+  it("FU-36 a token whose field key differs at step 11 is refused there, and nothing is saved", async () => {
+    reset();
+    const { w, form } = await fileWorld("field");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    h.state.afterFilesChecked = () => setLink(w.scope, up.token, { fieldKey: newId() });
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    h.state.afterFilesChecked = undefined;
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-36 the claim statement is bound to the field key", () => {
+    expect(CLAIM_SQL).toContain("field_key = $6::uuid");
+  });
+
+  it("FU-37 two submits with different client tokens and one upload token: exactly one 201, the other 422", async () => {
+    reset();
+    const { w, form } = await fileWorld("race");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    h.state.afterFilesChecked = barrier(2);
+    let answers: Answer[] = [];
+    try {
+      answers = await Promise.all([
+        h.post(h.fileBody(w.scope, form, up.token)),
+        h.post(h.fileBody(w.scope, form, up.token)),
+      ]);
+    } finally {
+      h.state.afterFilesChecked = undefined;
+    }
+    expect(answers.map((answer) => answer.status).sort()).toEqual([201, 422]);
+    const refused = answers.find((answer) => answer.status === 422);
+    expect(refused === undefined ? null : json(refused)).toEqual({
+      error: "invalid_answers",
+      fields: [form.fileKey],
+    });
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-37 the claim is one conditional update: one statement on the link table, and a used token is refused", async () => {
+    reset();
+    const { w, form } = await fileWorld("one-statement");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const seen: string[] = [];
+    const restore = recordStatements(seen);
+    h.state.afterFilesChecked = () => {
+      seen.length = 0;
+    };
+    let first: Answer;
+    try {
+      first = await h.post(h.fileBody(w.scope, form, up.token));
+    } finally {
+      restore();
+      h.state.afterFilesChecked = undefined;
+    }
+    expect(first.status).toBe(201);
+    expect(seen.filter((text) => text.includes("form_submission_files"))).toEqual([CLAIM_SQL]);
+    const again = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(again.status).toBe(422);
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-38 a token that expires before step 11 is refused there, at the literal 3,600 second boundary", async () => {
+    reset();
+    const { w, form } = await fileWorld("expiry-step11");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    // 10a sees the token unexpired; step 11's bound clock is exactly the expiry instant.
+    h.state.afterFilesChecked = () => {
+      h.state.offsetMs = 3_600_000;
+    };
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    h.state.afterFilesChecked = undefined;
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-40 a FilesError from claimForAttach is a 422 with the field key, not a 500", async () => {
+    reset();
+    const { w, form } = await fileWorld("claim-error");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const restore = wrapFiles((service) => ({
+      ...service,
+      claimForAttach: () => Promise.reject(new FilesError("not_ready")),
+    }));
+    let answer: Answer;
+    try {
+      answer = await h.post(h.fileBody(w.scope, form, up.token));
+    } finally {
+      restore();
+    }
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-45 a fault after the claim saves nothing, and the claim rolls back with it", async () => {
+    reset();
+    const { w, form } = await fileWorld("rollback");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const fileId = (await linkOf(w.scope, up.token))?.file_id ?? "";
+    // The file's state as step 10a left it, read just before step 11 begins.
+    let statusBefore: string | undefined;
+    h.state.afterFilesChecked = async () => {
+      statusBefore = await fileStatusOf(w.scope, fileId);
+    };
+    Object.assign(h.deps, {
+      afterClaimed: () => {
+        throw new Error("fault_after_claim");
+      },
+    });
+    let answer: Answer;
+    try {
+      answer = await h.post(h.fileBody(w.scope, form, up.token));
+    } finally {
+      h.state.afterFilesChecked = undefined;
+      Object.assign(h.deps, { afterClaimed: undefined });
+    }
+    expect(answer.status).toBe(500);
+    expect(answer.text).not.toContain("fault_after_claim");
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect(await fileStatusOf(w.scope, fileId)).toBe(statusBefore);
+    const link = await linkOf(w.scope, up.token);
+    expect(link?.claimed_at ?? null).toBeNull();
+    expect(link?.submission_id ?? null).toBeNull();
+    // The token was not used up: a later submit with it saves.
+    const retry = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(retry.status).toBe(201);
+  });
+
+  it("FU-47 two concurrent identical submits both get 201, one reference, one submission and one claim", async () => {
+    reset();
+    const { w, form } = await fileWorld("replay-race");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(w.scope, form, up.token);
+    h.state.afterFilesChecked = barrier(2);
+    h.store.calls.length = 0;
+    let answers: Answer[] = [];
+    try {
+      answers = await Promise.all([h.post(body), h.post(body)]);
+    } finally {
+      h.state.afterFilesChecked = undefined;
+    }
+    expect(answers.map((answer) => answer.status)).toEqual([201, 201]);
+    const references = answers.map((answer) => json<{ reference: string }>(answer).reference);
+    expect(references[1]).toBe(references[0]);
+    expect((await rowsOf(w)).submissions).toBe(1);
+    const submission = await onlySubmissionId(w.scope);
+    expect((await linkOf(w.scope, up.token))?.submission_id).toBe(submission);
+    // Only the inserting request deletes the source; the replay deletes nothing (A20, step 13).
+    expect(h.store.callsOf("delete").map((c) => c.args)).toEqual([{ key: up.key }]);
+  });
+
+  it("FU-75 a released token cannot be claimed again at step 11; the link and the file are unchanged", async () => {
+    reset();
+    const { w, form } = await fileWorld("released");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const fileId = (await linkOf(w.scope, up.token))?.file_id ?? "";
+    // Released after 10a: the link row is claimed with no submission. The file row is as 10a left it.
+    let statusBefore: string | undefined;
+    h.state.afterFilesChecked = async () => {
+      await setLink(w.scope, up.token, { claimedAt: CLOCK });
+      statusBefore = await fileStatusOf(w.scope, fileId);
+    };
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    h.state.afterFilesChecked = undefined;
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect(await fileStatusOf(w.scope, fileId)).toBe(statusBefore);
+    expect((await linkOf(w.scope, up.token))?.submission_id ?? null).toBeNull();
+  });
+
+  /**
+   * Two uploads, one for each file field of `form`, the first field's file with the larger id, so the
+   * form's field order is the reverse of the id order. Ids are time-ordered (newId), so the second
+   * field's upload is made first; a same-millisecond draw is made again (A19).
+   */
+  async function reversedPair(scope: Scope, form: TwoFileForm) {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const second = await h.uploadFile(scope, form, pdfBytes(), { fieldKey: form.secondFileKey });
+      const first = await h.uploadFile(scope, form, pdfBytes(), { fieldKey: form.fileKey });
+      const firstId = (await linkOf(scope, first.token))?.file_id ?? "";
+      const secondId = (await linkOf(scope, second.token))?.file_id ?? "";
+      if (firstId.localeCompare(secondId) > 0) {
+        return { first, second, firstId, secondId };
+      }
+    }
+    throw new Error("no reversed pair in 50 draws");
+  }
+
+  it("FU-37 two submissions with two files each claim in file-id order", async () => {
+    reset();
+    const w = await aWorld("claim-order");
+    const form = await h.addTwoFileForm(w.scope, "Two files");
+    const claimed: string[] = [];
+    const restore = wrapFiles((service) => ({
+      ...service,
+      claimForAttach: (tx, scope, fileId, purpose) => {
+        claimed.push(fileId);
+        return service.claimForAttach(tx, scope, fileId, purpose);
+      },
+    }));
+    try {
+      for (let round = 0; round < 2; round += 1) {
+        const pair = await reversedPair(w.scope, form);
+        claimed.length = 0;
+        const answer = await h.post({
+          community: w.scope.communityId,
+          form: form.slug,
+          version: form.version,
+          token: newId(),
+          turnstile_token: "synthetic-token",
+          under_18: false,
+          answers: {
+            [form.nameKey]: { first: "Sentinel", last: "Alpha" },
+            [form.fileKey]: { upload: pair.first.token, name: "one.pdf" },
+            [form.secondFileKey]: { upload: pair.second.token, name: "two.pdf" },
+          },
+        });
+        expect(answer.status).toBe(201);
+        // Ascending file id, whatever the order of the fields: the second field's file is smaller.
+        expect(claimed).toEqual([pair.secondId, pair.firstId]);
+      }
+    } finally {
+      restore();
+    }
+    expect((await rowsOf(w)).submissions).toBe(2);
+  });
+
+  it("FU-36 a token whose file changed between 10a and step 11 is refused", async () => {
+    reset();
+    const { w, form } = await fileWorld("file-id");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const fileId = (await linkOf(w.scope, up.token))?.file_id ?? "";
+    const other = await h.pendingFile(w.scope);
+    let statusBefore: string | undefined;
+    h.state.afterFilesChecked = async () => {
+      statusBefore = await fileStatusOf(w.scope, fileId);
+      await setLink(w.scope, up.token, { fileId: other });
+    };
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    h.state.afterFilesChecked = undefined;
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    // The claim rolled back: the file 10a checked is still only checked, and the token is unused.
+    expect(statusBefore).toBe("checked");
+    expect(await fileStatusOf(w.scope, fileId)).toBe("checked");
+    expect((await linkOf(w.scope, up.token))?.submission_id ?? null).toBeNull();
+  });
+
+  it("FU-86 a step 11 statement timeout answers 503", async () => {
+    reset();
+    const { w, form } = await fileWorld("timeout-503");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(w.scope, form, up.token);
+    const restore = wrapFiles((service) => ({
+      ...service,
+      // A statement cancelled by statement_timeout (SQLSTATE 57014), raised inside step 11.
+      claimForAttach: () =>
+        Promise.reject(
+          Object.assign(new Error("canceling statement due to statement timeout"), {
+            code: "57014",
+          }),
+        ),
+    }));
+    let timedOut: Answer;
+    try {
+      timedOut = await h.post(body);
+    } finally {
+      restore();
+    }
+    expect(timedOut.status).toBe(503);
+    expect(json(timedOut)).toEqual({ error: "unavailable" });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect((await linkOf(w.scope, up.token))?.claimed_at ?? null).toBeNull();
+    // Safe to retry: the same body saves once step 11 runs to the end.
+    const retry = await h.post(body);
+    expect(retry.status).toBe(201);
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-86 the first statement of step 11 sets a 5 second statement timeout, transaction-local", async () => {
+    reset();
+    const { w, form } = await fileWorld("timeout");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    expect(STEP11_TIMEOUT_SQL).toBe("select set_config('statement_timeout', '5000', true)");
+    const seen: string[] = [];
+    const restore = recordStatements(seen);
+    h.state.afterFilesChecked = () => {
+      seen.length = 0;
+    };
+    let answer: Answer;
+    try {
+      answer = await h.post(h.fileBody(w.scope, form, up.token));
+    } finally {
+      restore();
+      h.state.afterFilesChecked = undefined;
+    }
+    expect(answer.status).toBe(201);
+    // The two statements withAppTransaction runs for the scope come first; then the step's own.
+    expect(seen.slice(0, 2).every((text) => text.includes("'app."))).toBe(true);
+    expect(seen[2]).toBe(STEP11_TIMEOUT_SQL);
+  });
+
+  // Task 17 (A20): the sealed file entries, the claims, the source delete and the sentinel sweep.
+  // The file name in these tests is synthetic; the store and the rows are the harness's own.
+  const SENTINEL_NAME = "SENTINEL-FU67-name.pdf";
+
+  type FileRuledKeys = { name: string; choose: string; dob: string; file: string };
+  type FileRuled = {
+    slug: string;
+    formId: string;
+    versionId: string;
+    version: number;
+    keys: FileRuledKeys;
+  };
+  type SealedRow = {
+    id: string;
+    reference: string;
+    is_minor: boolean;
+    answers: Uint8Array | null;
+    answers_restricted: Uint8Array | null;
+    child_answers: Uint8Array | null;
+    text: string;
+  };
+
+  /**
+   * A form with a name, a choice, a date of birth shown only for choice "a", and one file field. The
+   * file is shown only for choice "a" when `fileWhenA` is set; `fileClass` puts it in restricted.
+   */
+  async function fileRuled(
+    w: World,
+    options: { fileWhenA?: boolean; fileClass?: "confidential" | "restricted" } = {},
+  ): Promise<FileRuled> {
+    const keys: FileRuledKeys = { name: newId(), choose: newId(), dob: newId(), file: newId() };
+    const showWhenA = { field: keys.choose, operator: "equals" as const, values: ["a"] };
+    const definition: FormDefinition = {
+      confirmationMessage: "Thank you. We have received your message.",
+      fields: [
+        { key: keys.name, type: "name", label: "Your name", required: true, width: "full" },
+        {
+          key: keys.choose,
+          type: "radio",
+          label: "Choose",
+          required: false,
+          width: "full",
+          options: [
+            { value: "a", label: "A" },
+            { value: "b", label: "B" },
+          ],
+        },
+        {
+          key: keys.dob,
+          type: "date",
+          label: "Date of birth",
+          required: false,
+          width: "half",
+          dateKind: "date_of_birth",
+          visibleWhen: showWhenA,
+        },
+        {
+          key: keys.file,
+          type: "file",
+          label: "Attachment",
+          required: false,
+          width: "full",
+          ...(options.fileClass === undefined ? {} : { classification: options.fileClass }),
+          ...(options.fileWhenA === true ? { visibleWhen: showWhenA } : {}),
+        },
+      ],
+    };
+    const forms = createFormsRepository({ sql: app as never, clock: h.clock });
+    const created = await forms.createForm(w.scope, {
+      actorUserId: newId(),
+      title: "File ruled form",
+      definition,
+      settings: { saveContacts: false, confirmationFieldKey: null },
+    });
+    const published = await forms.publish(w.scope, {
+      formId: created.id,
+      expectedRowVersion: created.rowVersion,
+    });
+    return {
+      slug: created.slug,
+      formId: created.id,
+      versionId: published.published?.id ?? "",
+      version: published.published?.number ?? 1,
+      keys,
+    };
+  }
+
+  function asFileForm(r: FileRuled) {
+    return {
+      slug: r.slug,
+      formId: r.formId,
+      versionId: r.versionId,
+      version: r.version,
+      nameKey: r.keys.name,
+      fileKey: r.keys.file,
+    };
+  }
+
+  function fileRuledBody(
+    w: World,
+    r: FileRuled,
+    answers: Record<string, unknown>,
+    over: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    return {
+      community: w.scope.communityId,
+      form: r.slug,
+      version: r.version,
+      token: newId(),
+      turnstile_token: "synthetic-token",
+      under_18: false,
+      answers: { [r.keys.name]: { first: "Sentinel", last: "Alpha" }, ...answers },
+      ...over,
+    };
+  }
+
+  /** The stored row of one reference, with its sealed bytes and the whole clear row as text. */
+  async function sealedRowOf(scope: Scope, reference: string): Promise<SealedRow> {
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const rows = await tx<SealedRow[]>`
+        select s.id::text as id, s.reference, s.is_minor, s.answers, s.answers_restricted,
+               s.child_answers, to_jsonb(s)::text as text
+        from app.form_submissions s
+        where s.reference = ${reference}`;
+      const row = rows[0];
+      if (row === undefined) {
+        throw new Error("no submission row for the reference");
+      }
+      return row;
+    });
+  }
+
+  /** Opens an adult's sealed object (the community key) the way the harness's sealer does. */
+  async function openSealed(
+    scope: Scope,
+    row: SealedRow,
+    label: string,
+    bytes: Uint8Array | null,
+  ): Promise<Record<string, unknown>> {
+    if (bytes === null) {
+      throw new Error("the object is not sealed on this row");
+    }
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const session = await h.sealer.openExisting(tx);
+      if (session === null) {
+        throw new Error("the community has no key");
+      }
+      const plain = await session.open({ label, rowId: row.id, bytes: new Uint8Array(bytes) });
+      return JSON.parse(plain) as Record<string, unknown>;
+    });
+  }
+
+  /** Opens a child's `child_answers` with the submission's own key, as the one View route does. */
+  async function openChildSealed(scope: Scope, row: SealedRow): Promise<Record<string, unknown>> {
+    if (row.child_answers === null) {
+      throw new Error("a child's answers are not sealed on this row");
+    }
+    const bytes = new Uint8Array(row.child_answers);
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const key = await readSubmissionKeyIn(tx, row.id);
+      const session = await h.sealer.openExisting(tx);
+      if (key === null || session === null) {
+        throw new Error("the child's key is missing");
+      }
+      const plain = await session.openUnderSubmissionKey({
+        submissionId: row.id,
+        keyId: key.keyId,
+        parentKeyId: key.parentKeyId,
+        wrapped: key.wrapped,
+        label: SEAL_LABELS.child,
+        bytes,
+      });
+      return JSON.parse(plain) as Record<string, unknown>;
+    });
+  }
+
+  it("FU-22 a file under_18 true with every date of birth hidden is sealed in child_answers only", async () => {
+    reset();
+    const w = await aWorld("file-child");
+    const r = await fileRuled(w);
+    const up = await h.uploadFile(w.scope, asFileForm(r), pdfBytes());
+    const answer = await h.post(
+      fileRuledBody(
+        w,
+        r,
+        { [r.keys.choose]: "b", [r.keys.file]: { upload: up.token, name: "child-tax.pdf" } },
+        { under_18: true },
+      ),
+    );
+    expect(answer.status).toBe(201);
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    expect(row.is_minor).toBe(true);
+    expect(row.answers).toBeNull();
+    expect(row.answers_restricted).toBeNull();
+    const child = await openChildSealed(w.scope, row);
+    expect(child[r.keys.file]).toEqual({
+      name: "child-tax.pdf",
+      type: "application/pdf",
+      size: 2048,
+    });
+    expect(child).not.toHaveProperty(r.keys.dob);
+  });
+
+  it("FU-48 a hidden file field's token is ignored and stays unclaimed, and its file is not checked", async () => {
+    reset();
+    const w = await aWorld("hidden-file");
+    const r = await fileRuled(w, { fileWhenA: true });
+    const up = await h.uploadFile(w.scope, asFileForm(r), pdfBytes(), { fieldKey: r.keys.file });
+    const answer = await h.post(
+      fileRuledBody(w, r, {
+        [r.keys.choose]: "b",
+        [r.keys.file]: { upload: up.token, name: "hidden.pdf" },
+      }),
+    );
+    expect(answer.status).toBe(201);
+    const link = await linkOf(w.scope, up.token);
+    expect(link?.claimed_at ?? null).toBeNull();
+    expect(link?.submission_id ?? null).toBeNull();
+    expect(await fileStatusOf(w.scope, link?.file_id ?? "")).toBe("pending");
+    expect(h.store.objects.has(up.key)).toBe(true);
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    const adult = await openSealed(w.scope, row, SEAL_LABELS.answers, row.answers);
+    expect(adult).not.toHaveProperty(r.keys.file);
+    expect(row.text).not.toContain("hidden.pdf");
+  });
+
+  it("FU-50 a child's file is claimed in the submission's transaction and sealed in child_answers only", async () => {
+    reset();
+    const { w, form } = await fileWorld("child-seal");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const answer = await h.post(h.fileBody(w.scope, form, up.token, { under_18: true }));
+    expect(answer.status).toBe(201);
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    expect(row.is_minor).toBe(true);
+    expect(row.answers).toBeNull();
+    const child = await openChildSealed(w.scope, row);
+    expect(child[form.fileKey]).toEqual({ name: "tax.pdf", type: "application/pdf", size: 2048 });
+    const link = await linkOf(w.scope, up.token);
+    expect(link?.submission_id).toBe(row.id);
+    expect(link?.claimed_at).not.toBeNull();
+    expect(row.text).not.toContain("tax.pdf");
+  });
+
+  it("FU-60 the sealed size is the verified object's size, not the size the upload declared", async () => {
+    reset();
+    const { w, form } = await fileWorld("true-values");
+    // The upload declares 2,048 bytes; the object that arrives is 3,000 bytes, and that is what is sealed.
+    const up = await h.uploadFile(w.scope, form, pdfBytes(3000), { declaredSize: 2048 });
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(answer.status).toBe(201);
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    const adult = await openSealed(w.scope, row, SEAL_LABELS.answers, row.answers);
+    expect(adult[form.fileKey]).toEqual({ name: "tax.pdf", type: "application/pdf", size: 3000 });
+  });
+
+  it("FU-61 a restricted file field is sealed in answers_restricted and not in answers", async () => {
+    reset();
+    const w = await aWorld("restricted-file");
+    const r = await fileRuled(w, { fileClass: "restricted" });
+    const up = await h.uploadFile(w.scope, asFileForm(r), pdfBytes());
+    const answer = await h.post(
+      fileRuledBody(w, r, { [r.keys.file]: { upload: up.token, name: "restricted.pdf" } }),
+    );
+    expect(answer.status).toBe(201);
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    const restricted = await openSealed(
+      w.scope,
+      row,
+      SEAL_LABELS.restricted,
+      row.answers_restricted,
+    );
+    expect(restricted[r.keys.file]).toEqual({
+      name: "restricted.pdf",
+      type: "application/pdf",
+      size: 2048,
+    });
+    const confidential = await openSealed(w.scope, row, SEAL_LABELS.answers, row.answers);
+    expect(confidential).not.toHaveProperty(r.keys.file);
+  });
+
+  it("FU-A26-H1 a timed-out first submit that wakes after the retry was saved leaves the saved file alone", async () => {
+    reset();
+    const { w, form } = await fileWorld("late-first");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(w.scope, form, up.token);
+    // The first request stalls in its S3 copy and its 20 second budget runs out (503).
+    let wake: () => void = () => undefined;
+    const stalled = new Promise<void>((resolve) => (wake = resolve));
+    let reached: () => void = () => undefined;
+    const atCopy = new Promise<void>((resolve) => (reached = resolve));
+    const realCopy = h.store.copy.bind(h.store);
+    let copies = 0;
+    h.store.copy = async (input) => {
+      copies += 1;
+      if (copies === 1) {
+        reached();
+        await stalled;
+        throw new Error("synthetic_copy_timeout");
+      }
+      return realCopy(input);
+    };
+    let background: Promise<unknown> = Promise.resolve();
+    h.state.withDeadline = async (_ms, work) => {
+      background = work().catch(() => undefined);
+      await atCopy;
+      throw new Error("deadline_exceeded");
+    };
+    try {
+      expect((await h.post(body)).status).toBe(503);
+      h.state.withDeadline = undefined;
+      expect((await h.post(body)).status).toBe(201);
+      const fileId = (await linkOf(w.scope, up.token))?.file_id ?? "";
+      expect(await fileStatusOf(w.scope, fileId)).toBe("ready");
+      wake();
+      await background;
+      const after = {
+        status: await fileStatusOf(w.scope, fileId),
+        link: (await linkOf(w.scope, up.token))?.file_id,
+        object: h.store.objects.has(fileKey(w.scope, fileId)),
+      };
+      expect(after).toEqual({ status: "ready", link: fileId, object: true });
+    } finally {
+      h.state.withDeadline = undefined;
+      h.store.copy = realCopy;
+    }
+  });
+
+  it("FU-73 the uploads/ copy is deleted after a successful submit and the files/ copy is kept", async () => {
+    reset();
+    const { w, form } = await fileWorld("source-delete");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    h.store.calls.length = 0;
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(answer.status).toBe(201);
+    const fileId = (await linkOf(w.scope, up.token))?.file_id ?? "";
+    expect(h.store.objects.has(up.key)).toBe(false);
+    expect(h.store.objects.has(fileKey(w.scope, fileId))).toBe(true);
+    expect(h.store.callsOf("delete").map((c) => c.args)).toEqual([{ key: up.key }]);
+  });
+
+  /**
+   * Every place a file name could leak, as text: the logs, the answer body, the store's calls and keys,
+   * the submission row's clear columns, the file's link row and the audit rows. Each entry is searched.
+   */
+  async function sentinelSweep(
+    scope: Scope,
+    answer: { readonly text: string },
+    token: string,
+  ): Promise<string[]> {
+    const link = await withAppTransaction(app as never, scope, async (tx) => {
+      const rows = await tx<{ text: string }[]>`
+        select to_jsonb(l)::text as text from app.form_submission_files l where l.id = ${token}::uuid`;
+      return rows[0]?.text ?? "";
+    });
+    const audit = await direct<
+      { text: string }[]
+    >`select to_jsonb(a)::text as text from app.audit_events a`;
+    return [
+      JSON.stringify(h.logs),
+      JSON.stringify(h.deferredLogs),
+      JSON.stringify(h.fileLogger.events),
+      answer.text,
+      ...h.store.calls.map((c) => JSON.stringify(c)),
+      ...[...h.store.objects.keys()],
+      ...(await h.submissionRows(scope)).map((r) => r.text),
+      link,
+      ...audit.map((r) => r.text),
+    ];
+  }
+
+  it("FU-67 a sentinel file name is in no log line, error body, audit row, clear column or store key, even when the source delete fails", async () => {
+    reset();
+    const { w, form } = await fileWorld("sentinel");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(
+      w.scope,
+      form,
+      up.token,
+      {},
+      {
+        [form.fileKey]: { upload: up.token, name: SENTINEL_NAME },
+      },
+    );
+    // The source delete fails after the commit: the answer is still 201 and the failure is logged by class.
+    h.store.calls.length = 0;
+    h.store.failOn.add("delete");
+    let answer: Answer;
+    try {
+      answer = await h.post(body);
+    } finally {
+      h.store.failOn.delete("delete");
+    }
+    expect(answer.status).toBe(201);
+    expect(h.logs.some((l) => l.message === "forms_upload_source_failed")).toBe(true);
+    // The name is there, sealed, so the sweep below is not vacuous.
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    const adult = await openSealed(w.scope, row, SEAL_LABELS.answers, row.answers);
+    expect(adult[form.fileKey]).toEqual({
+      name: SENTINEL_NAME,
+      type: "application/pdf",
+      size: 2048,
+    });
+    for (const text of await sentinelSweep(w.scope, answer, up.token)) {
+      expect(text).not.toContain(SENTINEL_NAME);
+    }
+  });
+
+  it("FU-67 a child's sentinel file name is in no log line, error body, audit row, clear column or store key", async () => {
+    reset();
+    const { w, form } = await fileWorld("sentinel-child");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(
+      w.scope,
+      form,
+      up.token,
+      { under_18: true },
+      {
+        [form.fileKey]: { upload: up.token, name: SENTINEL_NAME },
+      },
+    );
+    // The same failing source delete as the adult test: the answer is 201 and the failure is logged by class.
+    h.store.calls.length = 0;
+    h.store.failOn.add("delete");
+    let answer: Answer;
+    try {
+      answer = await h.post(body);
+    } finally {
+      h.store.failOn.delete("delete");
+    }
+    expect(answer.status).toBe(201);
+    expect(h.logs.some((l) => l.message === "forms_upload_source_failed")).toBe(true);
+    // The name is there, sealed in child_answers, so the sweep below is not vacuous.
+    const row = await sealedRowOf(w.scope, json<{ reference: string }>(answer).reference);
+    expect(row.is_minor).toBe(true);
+    expect(row.answers).toBeNull();
+    const child = await openChildSealed(w.scope, row);
+    expect(child[form.fileKey]).toEqual({
+      name: SENTINEL_NAME,
+      type: "application/pdf",
+      size: 2048,
+    });
+    for (const text of await sentinelSweep(w.scope, answer, up.token)) {
+      expect(text).not.toContain(SENTINEL_NAME);
+    }
   });
 });

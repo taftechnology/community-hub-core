@@ -3,6 +3,7 @@ import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
+import type { ValidatedUpload } from "../domain/answers.js";
 import { FormsError } from "../domain/error.js";
 import { phoneIndexDigits } from "../domain/field-types.js";
 import { MAX_SUBMISSIONS_PER_FORM } from "../domain/limits.js";
@@ -26,6 +27,58 @@ export const INDEX_PURPOSES = {
 
 const REFERENCE_ATTEMPTS = 8;
 
+/** The statement timeout of step 11's transaction, in milliseconds (spec: 5 seconds). */
+export const STEP11_STATEMENT_TIMEOUT_MS = "5000";
+
+/**
+ * The first statement of step 11's own code. Bound and transaction-local: `set_config(..., true)`.
+ * Never `SET LOCAL` and never `set_config(..., false)` (tooling/checks/sql-session-ban).
+ */
+export const STEP11_TIMEOUT_SQL = `select set_config('statement_timeout', '${STEP11_STATEMENT_TIMEOUT_MS}', true)`;
+
+/**
+ * The single-use claim of one file token (spec, step 11): one conditional update, never a read then a
+ * write. Zero rows means the token is no longer this submission's to take, and the whole transaction
+ * rolls back. `now` is a bound parameter (`deps.now()`), never SQL `now()`.
+ * Parameters: $1 submission id, $2 now, $3 token, $4 form, $5 version, $6 field key.
+ */
+export const CLAIM_SQL = `
+  update app.form_submission_files
+  set submission_id = $1::uuid, claimed_at = $2
+  where org_id = current_setting('app.org_id')::uuid
+    and community_id = current_setting('app.community_id')::uuid
+    and form_id = $4::uuid
+    and version_id = $5::uuid
+    and field_key = $6::uuid
+    and id = $3::uuid
+    and submission_id is null
+    and claimed_at is null
+    and expires_at > $2
+  returning file_id::text as file_id`;
+
+/** Claims one token for a submission in the caller's transaction. Returns its file id, or null. */
+export async function claimTokenIn(
+  tx: AppTransaction,
+  input: {
+    readonly submissionId: string;
+    readonly now: Date;
+    readonly token: string;
+    readonly formId: string;
+    readonly versionId: string;
+    readonly fieldKey: string;
+  },
+): Promise<string | null> {
+  const rows = await tx.unsafe<{ file_id: string }[]>(CLAIM_SQL, [
+    requireUuid(input.submissionId),
+    input.now,
+    requireUuid(input.token),
+    requireUuid(input.formId),
+    requireUuid(input.versionId),
+    requireUuid(input.fieldKey),
+  ]);
+  return rows[0]?.file_id ?? null;
+}
+
 export interface InsertSubmissionInput {
   readonly formId: string;
   readonly versionId: string;
@@ -38,6 +91,11 @@ export interface InsertSubmissionInput {
   readonly restricted: Record<string, unknown>;
   /** Every answer of a child's submission. Null for an adult. */
   readonly childAnswers: Record<string, unknown> | null;
+  /**
+   * The visible file answers, carried to the writer. Not written yet: the link rows and the sealed
+   * file entries come with the files steps (Tasks 15 and 17). Tokens never enter a sealed answer.
+   */
+  readonly uploads?: readonly ValidatedUpload[];
   /** The mapped email and phone, for the two search indexes. Adults only; ignored for a child. */
   readonly email?: string | undefined;
   readonly phone?: string | undefined;
@@ -118,8 +176,25 @@ export async function readSubmissionKeyIn(
 }
 
 export interface SubmissionDeleteHooks {
+  /**
+   * Runs in the delete's transaction after the claimed file ids of the submission are collected and
+   * before the row is deleted (spec, Deleting). The route marks those files discarded here.
+   */
+  readonly onDeleting?: (tx: AppTransaction, fileIds: readonly string[]) => Promise<void>;
   /** Runs in the delete's own transaction when a row was deleted, so the audit row commits with it. */
   readonly onCommitting?: (tx: AppTransaction) => Promise<void>;
+}
+
+/** What a submission delete answers: whether a row was deleted, and the claimed file ids it collected. */
+export interface SubmissionDeleteResult {
+  readonly deleted: boolean;
+  readonly fileIds: readonly string[];
+}
+
+/** The first submission of a client token: its id and the reference it was given. */
+export interface ReplayRecord {
+  readonly id: string;
+  readonly reference: string;
 }
 
 export interface SubmissionsRepository {
@@ -134,13 +209,21 @@ export interface SubmissionsRepository {
   ): Promise<InsertSubmissionResult>;
   /** Links a contact to an adult's submission (see `linkContactIn`). */
   linkContact(scope: FormScope, submissionId: string, personId: string): Promise<boolean>;
-  /** Deletes the submission; its key row goes with it (cascade). True when a row was deleted. */
+  /**
+   * Deletes the submission; its key row goes with it (cascade). Its claimed files are collected first
+   * and handed to `onDeleting`; the caller releases them after the commit.
+   */
   deleteSubmission(
     scope: FormScope,
     submissionId: string,
     hooks?: SubmissionDeleteHooks,
-  ): Promise<boolean>;
+  ): Promise<SubmissionDeleteResult>;
   readSubmissionKey(scope: FormScope, submissionId: string): Promise<SubmissionKeyRecord | null>;
+  /**
+   * The submission already made with this client token in this form, or null. Read before any file
+   * work, so a replay is answered first (step 10a (i)).
+   */
+  findReplay(scope: FormScope, formId: string, token: string): Promise<ReplayRecord | null>;
 }
 
 export function createSubmissionsRepository(deps: {
@@ -304,6 +387,16 @@ export function createSubmissionsRepository(deps: {
       requireScope(scope);
       requireUuid(submissionId);
       return withAppTransaction(deps.sql, scope, async (tx) => {
+        // Collected before the delete: the delete sets the link rows' submission to null.
+        const linked = await tx<{ file_id: string }[]>`
+          select file_id::text as file_id from app.form_submission_files
+          where org_id = current_setting('app.org_id')::uuid
+            and community_id = current_setting('app.community_id')::uuid
+            and submission_id = ${submissionId}::uuid
+          order by file_id
+        `;
+        const fileIds = linked.map((row) => row.file_id);
+        await hooks.onDeleting?.(tx, fileIds);
         const rows = await tx<{ id: string }[]>`
           delete from app.form_submissions
           where org_id = current_setting('app.org_id')::uuid
@@ -311,10 +404,11 @@ export function createSubmissionsRepository(deps: {
             and id = ${submissionId}::uuid
           returning id::text as id
         `;
-        if (rows.length === 1) {
+        const deleted = rows.length === 1;
+        if (deleted) {
           await hooks.onCommitting?.(tx);
         }
-        return rows.length === 1;
+        return { deleted, fileIds };
       });
     },
 
@@ -322,6 +416,21 @@ export function createSubmissionsRepository(deps: {
       requireScope(scope);
       requireUuid(submissionId);
       return withAppTransaction(deps.sql, scope, (tx) => readSubmissionKeyIn(tx, submissionId));
+    },
+    async findReplay(scope, formId, token) {
+      requireScope(scope);
+      requireUuid(formId);
+      requireUuid(token);
+      return withAppTransaction(deps.sql, scope, async (tx) => {
+        const rows = await tx<{ id: string; reference: string }[]>`
+          select id::text as id, reference from app.form_submissions
+          where org_id = current_setting('app.org_id')::uuid
+            and community_id = current_setting('app.community_id')::uuid
+            and form_id = ${formId}::uuid and token = ${token}::uuid
+        `;
+        const row = rows[0];
+        return row === undefined ? null : { id: row.id, reference: row.reference };
+      });
     },
   };
 }

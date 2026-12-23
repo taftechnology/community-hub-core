@@ -167,6 +167,7 @@ GET /v1/public/giving/checkouts/{session_id} tenant exempt
 POST /v1/webhooks/giving/stripe tenant exempt
 GET /v1/public/forms/schema tenant exempt
 POST /v1/public/forms/submissions tenant exempt
+POST /v1/public/forms/uploads tenant exempt
 GET /v1/public/app-home tenant exempt
 GET /v1/public/app-home/screen tenant exempt
 POST /v1/member/auth/start tenant exempt
@@ -263,7 +264,9 @@ POST /v1/enquiries/recent tenant read
 POST /v1/enquiries/get tenant read
 POST /v1/enquiries/export tenant read
 POST /v1/enquiries/delete tenant write
+POST /v1/enquiries/attachment/open tenant read
 POST /v1/enquiries/child-field/view tenant read
+POST /v1/enquiries/child-attachment/open tenant read
 POST /v1/certifications/list tenant read
 POST /v1/certifications/read tenant read
 POST /v1/certifications/status tenant write

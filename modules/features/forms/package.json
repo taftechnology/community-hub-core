@@ -14,6 +14,10 @@
     "./child-view": {
       "types": "./dist/child-view/index.d.ts",
       "import": "./dist/child-view/index.js"
+    },
+    "./visibility": {
+      "types": "./dist/domain/visibility.d.ts",
+      "import": "./dist/domain/visibility.js"
     }
   },
   "scripts": {

@@ -458,6 +458,17 @@ describe("decide", () => {
     ).toBe(true);
   });
 
+  it("lets community_admin decide enquiries.view (the child View and attachment check ask for it, Task 19)", () => {
+    expect(
+      decide(
+        actor("enquiries.view", {
+          organisationRoleKeys: [],
+          communityRoleKeys: ["community_admin"],
+        }),
+      ),
+    ).toBe(true);
+  });
+
   it("denies every community role both billing permissions", () => {
     const communityRoles = [
       "community_admin",

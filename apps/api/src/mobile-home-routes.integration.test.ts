@@ -629,6 +629,46 @@ describe("mobile home routes integration tests (real DB, in-memory file store)",
     expect(store.publicObjects.has(stray)).toBe(false);
   });
 
+  it("FU-54 refuses a visitor's form attachment given as the picture, and nothing reaches the public bucket", async () => {
+    const visitor = { kind: "visitor" } as const;
+    const files = createFilesService({ sql: app, store, cdn, now: () => sessionNow });
+    const scope = { orgId: orgA, communityId: communityA };
+    const created = await files.createUpload(scope, visitor, {
+      purpose: "form_attachment",
+      contentType: "image/png",
+      size: 2048,
+    });
+    store.put(`uploads/${orgA}/${communityA}/${created.uploadId}`, pngBytes());
+    await files.completeUpload(scope, visitor, created.uploadId);
+
+    const putsBefore = store.callsOf("putPublicCopy").length;
+    const publicBefore = store.publicObjects.size;
+    const invalidationsBefore = cdn.invalidations.length;
+    // The community may already have a home, so the save names its current version: the save then
+    // reaches the picture publish, and the refusal below is the purpose's, not a version conflict.
+    const current = (await (
+      await post(`${BASE}/get`, { communitySlug: slugA }, tokenA)
+    ).json()) as {
+      version: number | null;
+    };
+    const saved = await post(
+      `${BASE}/save`,
+      latestBody(slugA, { version: current.version, logoFileId: created.uploadId }),
+      tokenA,
+    );
+    // The route maps the service's invalid_input refusal of the purpose to a 400 validation_failed
+    // answer that names the picture field.
+    expect(saved.status).toBe(400);
+    const refused = (await saved.json()) as { error: string; fields: Record<string, string> };
+    expect(refused.error).toBe("validation_failed");
+    expect(Object.keys(refused.fields)).toEqual(["picture"]);
+    expect(store.callsOf("putPublicCopy").length).toBe(putsBefore);
+    expect(store.publicObjects.size).toBe(publicBefore);
+    expect(cdn.invalidations.length).toBe(invalidationsBefore);
+    const got = await post(`${BASE}/get`, { communitySlug: slugA }, tokenA);
+    expect(await got.text()).not.toContain(created.uploadId);
+  });
+
   it("refuses a picture that was never uploaded", async () => {
     const res = await post(
       `${BASE}/save`,

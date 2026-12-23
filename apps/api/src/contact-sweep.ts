@@ -1,5 +1,6 @@
 import { withAppTransaction } from "@community-hub/db";
 import type { FilesService } from "@community-hub/files";
+import type { FormFiles } from "@community-hub/forms";
 import type { readSession } from "@community-hub/identity";
 import { purgeDeletedPersons } from "@community-hub/people";
 
@@ -13,6 +14,9 @@ type SweepSql = Parameters<typeof readSession>[0];
 // One call purges at most this many contacts; the people function itself refuses more than 50.
 const SWEEP_LIMIT = 50;
 
+// One purge releases at most this many attachments; the next release takes the rest (spec, Deleting).
+const RELEASE_LIMIT = 50;
+
 const ERROR_CLASS = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
 export type SweepDeps = {
@@ -25,6 +29,11 @@ export type SweepDeps = {
    * (ADR 0042 point 6); the sweep after it deletes the objects. Absent when no bucket is set up.
    */
   readonly files?: ((sql: SweepSql) => Pick<FilesService, "sweepStale">) | undefined;
+  /**
+   * The forms release for one connection: after a purge, the attachments of the purged contacts'
+   * submissions are discarded and their objects removed (spec, Deleting). Not gated on module.forms.
+   */
+  readonly releaseFiles?: ((sql: SweepSql) => Pick<FormFiles, "releaseFiles">) | undefined;
 };
 
 export function errorClassFor(error: unknown): string {
@@ -76,8 +85,32 @@ export async function sweepDeletedContacts(
       path: context.pattern,
     });
   }
+  // The release runs on every permitted sweep, not only after a purge: a release that took fewer than
+  // all of a purged contact's files (A26, M1) is finished by the next sweep, even one that purges nobody.
+  await releaseAttachments(deps, scope, context.pattern);
   if (purged > 0) {
     await sweepFiles(deps, scope, context.pattern);
+  }
+}
+
+/**
+ * Releases the attachments of the contacts a purge just removed: their link rows are released by the
+ * purge, and this discards their files and removes both objects, at most RELEASE_LIMIT per call. Best
+ * effort: a failure is logged by class only, and the next release in the community takes the rest.
+ */
+export async function releaseAttachments(
+  deps: Pick<SweepDeps, "checkout" | "log" | "releaseFiles">,
+  scope: CommunityScope,
+  path: string,
+): Promise<void> {
+  const release = deps.releaseFiles;
+  if (release === undefined) {
+    return;
+  }
+  try {
+    await deps.checkout("app", (sql) => release(sql).releaseFiles(scope, { limit: RELEASE_LIMIT }));
+  } catch (error) {
+    deps.log("contact_release_failed", { errorClass: errorClassFor(error), path });
   }
 }
 

@@ -330,7 +330,9 @@ describe("mobile home migration 0051", () => {
     const pdf = await failureOf(() => file(scope, "mobile_home_picture", "application/pdf"));
     expect(pdf.constraint_name).toBe("files_purpose_content_type");
     const gif = await failureOf(() => file(scope, "mobile_home_picture", "image/gif"));
-    expect(gif.constraint_name).toBe("files_content_type");
+    expect(gif.constraint_name).toBe("files_purpose_content_type");
+    const svg = await failureOf(() => file(scope, "mobile_home_picture", "image/svg+xml"));
+    expect(svg.constraint_name).toBe("files_content_type");
     const bulletin = await failureOf(() => file(scope, "bulletin_pdf", "image/png"));
     expect(bulletin.constraint_name).toBe("files_purpose_content_type");
     const unknown = await failureOf(() => file(scope, "mobile_home_banner", "image/png"));

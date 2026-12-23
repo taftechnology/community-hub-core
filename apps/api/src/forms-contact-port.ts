@@ -183,6 +183,12 @@ export function createFormContactPort(deps: FormContactDeps): FormContactPort {
       if (!entitled) {
         return;
       }
+      // Guard (a): a typed email the people rules refused never links and never creates, even when
+      // the phone matches a contact (RSVP does the same). An absent email keeps the phone rules.
+      const typedEmail = (request.mapped.email ?? "").trim().length > 0;
+      if (typedEmail && request.emailBidx === null) {
+        return;
+      }
       const names = namesOf(request);
       // A value whose index is null was absent or refused: it is dropped from the contact.
       const email = request.emailBidx === null ? null : (request.mapped.email ?? null);
@@ -193,16 +199,30 @@ export function createFormContactPort(deps: FormContactDeps): FormContactPort {
       await deps.checkout("app", (sql) =>
         withRequest({ requestId: newId() }, () =>
           withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, async (tx) => {
-            const resolved = await resolveContactIn(deps, tx, {
-              names,
-              email,
-              phone,
-              address: request.mapped.address ?? null,
-              emailBidx: request.emailBidx,
-              phoneBidx: request.phoneBidx,
-              source: "form",
-              submissionId: request.submissionId,
-            });
+            let resolved: ResolvedContact;
+            try {
+              resolved = await resolveContactIn(deps, tx, {
+                names,
+                email,
+                phone,
+                address: request.mapped.address ?? null,
+                emailBidx: request.emailBidx,
+                phoneBidx: request.phoneBidx,
+                source: "form",
+                submissionId: request.submissionId,
+              });
+            } catch (error) {
+              // Guard (b): a contact made and hidden, or a name the people rules refuse, between the
+              // lookup and the create is a submission with no link, not an error. The savepoint has
+              // already rolled back. Every other error still escapes to forms_contact_failed.
+              if (
+                error instanceof PeopleError &&
+                (error.code === "duplicate_deleted" || error.code === "invalid_name")
+              ) {
+                return;
+              }
+              throw error;
+            }
             if (resolved.kind === "person") {
               await linkContactIn(tx, request.submissionId, resolved.personId);
             }

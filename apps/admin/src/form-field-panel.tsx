@@ -1,4 +1,13 @@
-import { Button, Field, Input, Panel, Select, SortableList, Switch } from "@community-hub/ui";
+import {
+  Button,
+  Checkbox,
+  Field,
+  Input,
+  Panel,
+  Select,
+  SortableList,
+  Switch,
+} from "@community-hub/ui";
 import type { ReactNode } from "react";
 
 import {
@@ -16,10 +25,13 @@ import {
   type BuilderField,
   type BuilderLayout,
   type BuilderOption,
+  type BuilderRule,
   type ColumnType,
   type ContactMapping,
   type DateKind,
 } from "./forms-api";
+import { labelOf, ruleOperatorFor, ruleValuesFor } from "./form-rules";
+import { OPERATOR_WORDS } from "./rule-labels";
 
 // The properties of one field of a form, for the builder. Everything is controlled: the panel holds
 // no state of its own and hands each change up as a whole new field. A date field and a repeating
@@ -31,6 +43,10 @@ const TEXT = {
   mappedNotRestricted: "Remove the contact mapping to make this field restricted.",
   restrictedNotMapped: "A restricted field cannot be mapped to a contact.",
   nameMapping: "A name field fills the contact's given and family name when you save to contacts.",
+  fileHelp: "Large Word and Excel files with many parts may be refused; save as PDF.",
+  uploadsOff:
+    "Uploads are switched off on this server, so visitors cannot send this file and publishing is refused.",
+  unavailableSource: "Unavailable question (choose another or Always shown)",
 } as const;
 
 /** The id of a control in the panel; the builder uses it to move focus to a field in error. */
@@ -46,6 +62,10 @@ export interface FormFieldPanelProps {
   readonly usedMappings: UsedMappings;
   /** Messages by field or column key. */
   readonly errors: Readonly<Record<string, string>>;
+  /** The earlier fields this one may name in its show-when rule (the builder decides which). */
+  readonly sources?: readonly BuilderField[];
+  /** True when the server is known to take no uploads: a file field then shows a note. */
+  readonly uploadsOff?: boolean;
   readonly onChange: (next: BuilderField) => void;
   readonly onDuplicate: () => void;
   readonly onDelete: () => void;
@@ -322,10 +342,80 @@ function LayoutSelect(props: {
   );
 }
 
+/** "Show this only when": one earlier source, and the answers that show the field. */
+function RuleEditor(props: {
+  readonly field: BuilderField;
+  readonly sources: readonly BuilderField[];
+  readonly onChange: (rule: BuilderRule | undefined) => void;
+}) {
+  const { field, sources, onChange } = props;
+  const rule = field.visibleWhen;
+  const source = rule === undefined ? undefined : sources.find((item) => item.key === rule.field);
+  return (
+    <div className="grid gap-3 border-t border-border pt-3">
+      <Field label="Show this only when">
+        <Select
+          id={controlId(field.key, "ruleSource")}
+          value={rule?.field ?? ""}
+          onChange={(event) => {
+            const next = sources.find((item) => item.key === event.target.value);
+            onChange(
+              next === undefined
+                ? undefined
+                : { field: next.key, operator: ruleOperatorFor(next), values: [] },
+            );
+          }}
+        >
+          <option value="">Always shown</option>
+          {rule !== undefined && source === undefined ? (
+            <option value={rule.field} disabled>
+              {TEXT.unavailableSource}
+            </option>
+          ) : null}
+          {sources.map((item) => (
+            <option key={item.key} value={item.key}>
+              {labelOf(item)}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {rule !== undefined && source !== undefined ? (
+        <fieldset className="grid gap-2">
+          <legend className="text-sm font-semibold">
+            {`Answer ${OPERATOR_WORDS[ruleOperatorFor(source)]} one of these`}
+          </legend>
+          {ruleValuesFor(source).map((option) => (
+            <Checkbox
+              key={option.value}
+              label={option.label}
+              checked={rule.values.includes(option.value)}
+              onChange={(event) => {
+                const values = ruleValuesFor(source)
+                  .map((item) => item.value)
+                  .filter((value) =>
+                    value === option.value ? event.target.checked : rule.values.includes(value),
+                  );
+                onChange({ field: source.key, operator: ruleOperatorFor(source), values });
+              }}
+            />
+          ))}
+          {rule.values.length === 0 ? (
+            <p className="m-0 text-sm text-muted-foreground">
+              Choose at least one answer, or choose Always shown.
+            </p>
+          ) : null}
+        </fieldset>
+      ) : null}
+    </div>
+  );
+}
+
 export function FormFieldPanel({
   field,
   usedMappings,
   errors,
+  sources = [],
+  uploadsOff = false,
   onChange,
   onDuplicate,
   onDelete,
@@ -351,6 +441,12 @@ export function FormFieldPanel({
     <Panel title="Field settings" level={3}>
       <div className="grid gap-3" data-field-type={type}>
         <p className="m-0 text-sm text-muted-foreground">{FIELD_TYPE_LABELS[type]}</p>
+        {type === "file" ? (
+          <>
+            <p className="m-0 text-sm text-muted-foreground">{TEXT.fileHelp}</p>
+            {uploadsOff ? <p className="m-0 text-sm font-medium">{TEXT.uploadsOff}</p> : null}
+          </>
+        ) : null}
         <Field
           label="Label"
           {...(errors[field.key] !== undefined && type !== "date"
@@ -639,6 +735,16 @@ export function FormFieldPanel({
             </div>
           </div>
         ) : null}
+
+        <RuleEditor
+          field={field}
+          sources={sources}
+          onChange={(rule) => {
+            onChange(
+              rule === undefined ? without(field, "visibleWhen") : { ...field, visibleWhen: rule },
+            );
+          }}
+        />
 
         <div className="flex flex-wrap gap-2 border-t border-border pt-3">
           <Button type="button" variant="outline" onClick={onDuplicate}>

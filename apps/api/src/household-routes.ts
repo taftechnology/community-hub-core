@@ -53,7 +53,7 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
-import { sweepDeletedContacts } from "./contact-sweep.js";
+import { type SweepDeps, sweepDeletedContacts } from "./contact-sweep.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import { sweepDeletedHouseholds } from "./family-sweep.js";
 import type { GateRoute, RouteContext } from "./gate.js";
@@ -84,6 +84,8 @@ export type HouseholdDeps = {
   apiHostname: string;
   log: HouseholdLog;
   guardLog: (message: string, fields: BillingLogFields) => void;
+  /** The forms release after a contact purge (spec, Deleting). Absent when no bucket is set up. */
+  releaseFiles?: SweepDeps["releaseFiles"];
 };
 
 function empty(status: number): Response {

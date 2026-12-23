@@ -3,7 +3,8 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 
 import { useCommunity } from "./community";
 import { readErrorCode } from "./duplicate-deleted";
-import { viewEnquiryChildField } from "./enquiries-api";
+import { isChildAttachmentLink, openChildAttachment, viewEnquiryChildField } from "./enquiries-api";
+import { fileLine, TAB_BLOCKED, type FileDetails } from "./enquiry-file";
 import { FreshCheck, useFreshCheckCalls } from "./fresh-check";
 import { usePeopleAccess } from "./people-access";
 import { MESSAGES, NoticeAlert, readJson, useAttempt } from "./second-factor";
@@ -16,21 +17,40 @@ import { MESSAGES, NoticeAlert, readJson, useAttempt } from "./second-factor";
 // is never written to the address, to storage, to a log, to the console or to an error message,
 // and no request is cached: a View is a POST that is told not to use a cache. Asking for another
 // field hides the first. Leaving the enquiry unmounts the section and drops the value with it.
+//
+// A child's file is two steps. The View shows its name, type and size (one fresh check). Download
+// asks for a second fresh check and opens a link of 60 seconds in a new tab, whose opener is cleared;
+// the tab is opened in the click and closed on any refusal. The link is never rendered, logged or kept.
 
 const TEXT = {
   recovery: "Sign in again with your authenticator app or passkey to view children's details",
   notAllowed: "Not allowed",
   signedOut: "Your sign-in has ended. Sign in again.",
   reason: "Do this before you view a child's details.",
+  openReason: "Do this before you download a child's file.",
+  gone: "This file is no longer available.",
 } as const;
 
 export interface ChildQuestion {
   readonly key: string;
   readonly label: string;
+  readonly type?: string;
 }
+
+/** A child's file as the View answers it: the name and the type and size of the verified file. */
+export type ChildFile = FileDetails;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isChildFile(value: unknown): value is ChildFile {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    typeof value.type === "string" &&
+    typeof value.size === "number"
+  );
 }
 
 function scalarText(value: unknown): string {
@@ -68,16 +88,26 @@ export function valueText(value: unknown): string | null {
 
 type Slot =
   | { key: string; phase: "loading" }
-  | { key: string; phase: "shown"; text: string | null }
+  | { key: string; phase: "shown"; text: string | null; file?: ChildFile }
   | { key: string; phase: "not_found" }
   | undefined;
 
-function ViewFreshCheck({ onPassed, onCancel }: { onPassed: () => void; onCancel: () => void }) {
+type Panel = { key: string; action: "view" | "open" };
+
+function ViewFreshCheck({
+  reason,
+  onPassed,
+  onCancel,
+}: {
+  reason: string;
+  onPassed: () => void;
+  onCancel: () => void;
+}) {
   const calls = useFreshCheckCalls();
   return (
     <FreshCheck
       level={3}
-      reason={TEXT.reason}
+      reason={reason}
       loading={calls.loading}
       hasApp={calls.hasApp}
       passkeyUsable={calls.passkeyUsable}
@@ -105,24 +135,27 @@ function ChildFieldRow({
   slot,
   busy,
   onView,
+  onDownload,
   onHide,
 }: {
   question: ChildQuestion;
   slot: Slot;
   busy: boolean;
   onView: (key: string, trigger: HTMLElement) => void;
+  onDownload: (key: string, trigger: HTMLElement) => void;
   onHide: () => void;
 }) {
   const mine = slot?.key === question.key ? slot : undefined;
   const shown = mine?.phase === "shown" || mine?.phase === "not_found";
   let content: ReactNode;
   if (mine?.phase === "shown") {
-    content =
-      mine.text === null ? (
-        <span className="text-muted-foreground">Not recorded</span>
-      ) : (
-        <span>{mine.text}</span>
-      );
+    if (mine.file !== undefined) {
+      content = <span>{fileLine(mine.file)}</span>;
+    } else if (mine.text === null) {
+      content = <span className="text-muted-foreground">Not recorded</span>;
+    } else {
+      content = <span>{mine.text}</span>;
+    }
   } else if (mine?.phase === "not_found") {
     content = <span className="text-muted-foreground">Not found</span>;
   } else {
@@ -133,6 +166,21 @@ function ChildFieldRow({
       <span className="text-sm font-medium">{question.label}</span>
       <span className="flex flex-wrap items-center gap-2">
         <span aria-live="polite">{content}</span>
+        {mine?.phase === "shown" && mine.file !== undefined ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label={`Download ${question.label}`}
+            disabled={busy}
+            focusableWhenDisabled
+            onClick={(event) => {
+              onDownload(question.key, event.currentTarget);
+            }}
+          >
+            Download
+          </Button>
+        ) : null}
         <Button
           type="button"
           variant="outline"
@@ -170,7 +218,7 @@ export function EnquiryChildFields({
   const { slug } = useCommunity();
   const attempt = useAttempt();
   const [slot, setSlot] = useState<Slot>(undefined);
-  const [panel, setPanel] = useState<string | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(null);
 
   // False once the section has gone, so a late answer changes nothing.
   const alive = useRef(true);
@@ -202,6 +250,10 @@ export function EnquiryChildFields({
     return null;
   }
 
+  function isFileField(fieldKey: string): boolean {
+    return fields.some((field) => field.key === fieldKey && field.type === "file");
+  }
+
   async function perform(fieldKey: string, retried: boolean): Promise<void> {
     const mine = ++asked.current;
     const current = () => alive.current && asked.current === mine;
@@ -226,6 +278,10 @@ export function EnquiryChildFields({
         attempt.showNotice(MESSAGES.generic);
         return;
       }
+      if (isFileField(fieldKey) && isChildFile(body.value)) {
+        setSlot({ key: fieldKey, phase: "shown", text: null, file: body.value });
+        return;
+      }
       setSlot({ key: fieldKey, phase: "shown", text: valueText(body.value) });
       return;
     }
@@ -243,7 +299,69 @@ export function EnquiryChildFields({
       if (code === "fresh_required" && !retried) {
         // Asked for once. A second answer like this, straight after a check that passed, is an
         // error and not a reason to ask again.
-        setPanel(fieldKey);
+        setPanel({ key: fieldKey, action: "view" });
+        return;
+      }
+      if (code === "recovery_session") {
+        attempt.showNotice(TEXT.recovery);
+        return;
+      }
+      attempt.showNotice(code === null ? TEXT.notAllowed : MESSAGES.generic);
+      return;
+    }
+    attempt.showNotice(response.status === 401 ? TEXT.signedOut : MESSAGES.generic);
+  }
+
+  /**
+   * The second factor of a download: its own fresh check, then one link in a new tab. The tab opens
+   * inside the click, before anything waits, so a pop-up blocker allows it; every answer that is not
+   * a link closes it again, and so does leaving the enquiry.
+   */
+  async function open(fieldKey: string, retried: boolean): Promise<void> {
+    const tab = window.open("", "_blank");
+    if (tab === null) {
+      attempt.showNotice(TAB_BLOCKED);
+      return;
+    }
+    // The new page must not be able to reach this one.
+    tab.opener = null;
+    const response = await openChildAttachment(slug, submissionId, fieldKey);
+    if (!alive.current) {
+      tab.close();
+      return;
+    }
+    if (response === "unavailable") {
+      tab.close();
+      attempt.showNotice(MESSAGES.generic);
+      return;
+    }
+    if (response.status === 200) {
+      const body = await readJson(response);
+      if (!alive.current) {
+        tab.close();
+        return;
+      }
+      if (!isChildAttachmentLink(body)) {
+        tab.close();
+        attempt.showNotice(MESSAGES.generic);
+        return;
+      }
+      // The link is opened and not kept: never rendered, logged or stored.
+      tab.location.href = body.url;
+      return;
+    }
+    tab.close();
+    if (response.status === 404) {
+      attempt.showNotice(TEXT.gone);
+      return;
+    }
+    if (response.status === 403) {
+      const code = await readErrorCode(response);
+      if (!alive.current) {
+        return;
+      }
+      if (code === "fresh_required" && !retried) {
+        setPanel({ key: fieldKey, action: "open" });
         return;
       }
       if (code === "recovery_session") {
@@ -264,15 +382,25 @@ export function EnquiryChildFields({
     void attempt.run(() => perform(fieldKey, false));
   }
 
+  function beginDownload(fieldKey: string, element: HTMLElement): void {
+    if (attempt.busy || panel !== null) {
+      return;
+    }
+    returnTo.current = element;
+    void attempt.run(() => open(fieldKey, false));
+  }
+
   function hide(): void {
     asked.current += 1;
     setSlot(undefined);
   }
 
-  function passed(fieldKey: string): void {
+  function passed(next: Panel): void {
     focusBack.current = true;
     setPanel(null);
-    void attempt.run(() => perform(fieldKey, true));
+    void attempt.run(() =>
+      next.action === "view" ? perform(next.key, true) : open(next.key, true),
+    );
   }
 
   function cancel(): void {
@@ -286,6 +414,7 @@ export function EnquiryChildFields({
       <NoticeAlert notice={attempt.notice} />
       {panel === null ? null : (
         <ViewFreshCheck
+          reason={panel.action === "view" ? TEXT.reason : TEXT.openReason}
           onPassed={() => {
             passed(panel);
           }}
@@ -300,6 +429,7 @@ export function EnquiryChildFields({
             slot={slot}
             busy={attempt.busy || panel !== null}
             onView={begin}
+            onDownload={beginDownload}
             onHide={hide}
           />
         ))}

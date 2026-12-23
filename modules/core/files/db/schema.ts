@@ -30,7 +30,8 @@ export function filesTables(app: PgSchema) {
         status: text("status").notNull(),
         etag: text("etag"),
         objectKey: text("object_key").notNull(),
-        createdBy: uuid("created_by").notNull(),
+        // Null only for a visitor's upload (purpose form_attachment): a visitor has no user id.
+        createdBy: uuid("created_by"),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
         updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
       },
@@ -40,16 +41,20 @@ export function filesTables(app: PgSchema) {
         // cannot be referenced.
         unique("files_org_id_community_id_id_unique").on(t.orgId, t.communityId, t.id),
         check(
+          "files_created_by",
+          sql`${t.createdBy} is not null or ${t.purpose} = 'form_attachment'`,
+        ),
+        check(
           "files_purpose",
-          sql`${t.purpose} in ('bulletin_pdf', 'community_logo', 'mobile_home_picture', 'certificate_pdf')`,
+          sql`${t.purpose} in ('bulletin_pdf', 'community_logo', 'mobile_home_picture', 'certificate_pdf', 'form_attachment')`,
         ),
         check(
           "files_content_type",
-          sql`${t.contentType} in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp')`,
+          sql`${t.contentType} in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/plain', 'text/csv')`,
         ),
         check(
           "files_purpose_content_type",
-          sql`(${t.purpose} in ('bulletin_pdf', 'certificate_pdf') and ${t.contentType} = 'application/pdf') or (${t.purpose} in ('community_logo', 'mobile_home_picture') and ${t.contentType} in ('image/png', 'image/jpeg', 'image/webp'))`,
+          sql`(${t.purpose} in ('bulletin_pdf', 'certificate_pdf') and ${t.contentType} = 'application/pdf') or (${t.purpose} in ('community_logo', 'mobile_home_picture') and ${t.contentType} in ('image/png', 'image/jpeg', 'image/webp')) or (${t.purpose} = 'form_attachment' and ${t.contentType} in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/plain', 'text/csv'))`,
         ),
         check("files_size_bytes", sql`${t.sizeBytes} between 1 and 52428800`),
         check("files_status", sql`${t.status} in ('pending', 'checked', 'ready', 'discarded')`),

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { answerText, listCells, previewAnswers, shapeEnquiry } from "./enquiry-view.js";
+import {
+  answerText,
+  listCells,
+  previewAnswers,
+  shapeEnquiry,
+  shownAnswers,
+} from "./enquiry-view.js";
 import { SENTINELS, column, definition, field, key } from "./fixtures.js";
 
 const options = [
@@ -214,5 +220,233 @@ describe("previewAnswers", () => {
       { label: "Your name", text: `${SENTINELS.first} ${SENTINELS.last}` },
       { label: "Email", text: SENTINELS.email },
     ]);
+  });
+});
+
+const ATTACHMENT_TEXT = "Attachment (open in Community Hub)";
+const attachment = { name: "SentinelInvoice.pdf", type: "application/pdf", size: 1200 };
+const withFile = definition([
+  field("radio", 80, {
+    label: "Pick",
+    options: [
+      { value: "a", label: "Yes, A" },
+      { value: "b", label: "B" },
+    ],
+  }),
+  field("section", 81, {
+    label: "Extra",
+    visibleWhen: { field: key(80), operator: "equals", values: ["a"] },
+    fields: [field("text", 82, { label: "Inside" })],
+  }),
+  field("text", 83, {
+    label: "Only for A",
+    visibleWhen: { field: key(80), operator: "equals", values: ["a"] },
+  }),
+  field("file", 84, { label: "Invoice" }),
+]);
+
+function adultItem(view: ReturnType<typeof shapeEnquiry>, n: number) {
+  if (view.kind !== "adult") {
+    return undefined;
+  }
+  for (const item of view.items) {
+    if (item.kind === "answer" && item.key === key(n)) {
+      return item;
+    }
+    if (item.kind === "group") {
+      const inner = item.items.find((i) => i.kind === "answer" && i.key === key(n));
+      if (inner !== undefined) {
+        return inner;
+      }
+    }
+  }
+  return undefined;
+}
+
+describe("Not asked, and file answers (Task 4)", () => {
+  it("shows a field hidden under the answers as Not asked, with no text or value", () => {
+    const view = shapeEnquiry({
+      definition: withFile,
+      isMinor: false,
+      confidential: { [key(80)]: "b", [key(83)]: "stale answer" },
+      restricted: {},
+      viewer: staff,
+    });
+    expect(adultItem(view, 83)).toEqual({
+      kind: "answer",
+      key: key(83),
+      type: "text",
+      label: "Only for A",
+      state: "not_asked",
+    });
+    expect(JSON.stringify(view)).not.toContain("stale answer");
+  });
+
+  it("shows every field inside a hidden section as Not asked", () => {
+    const view = shapeEnquiry({
+      definition: withFile,
+      isMinor: false,
+      confidential: { [key(80)]: "b" },
+      restricted: {},
+      viewer: staff,
+    });
+    expect(adultItem(view, 82)).toMatchObject({ state: "not_asked" });
+  });
+
+  it("keeps Not asked apart from an unanswered field that is shown", () => {
+    const view = shapeEnquiry({
+      definition: withFile,
+      isMinor: false,
+      confidential: { [key(80)]: "a" },
+      restricted: {},
+      viewer: staff,
+    });
+    expect(adultItem(view, 83)).toMatchObject({ state: "empty" });
+    expect(adultItem(view, 82)).toMatchObject({ state: "empty" });
+  });
+
+  it("A25 an adult's file answer carries its name, type and size as file, with the placeholder text and no value", () => {
+    const view = shapeEnquiry({
+      definition: withFile,
+      isMinor: false,
+      confidential: { [key(80)]: "b", [key(84)]: attachment },
+      restricted: {},
+      viewer: staff,
+    });
+    const item = adultItem(view, 84);
+    expect(item).toEqual({
+      kind: "answer",
+      key: key(84),
+      type: "file",
+      label: "Invoice",
+      state: "answered",
+      text: ATTACHMENT_TEXT,
+      file: { name: "SentinelInvoice.pdf", type: "application/pdf", size: 1200 },
+    });
+    expect(item).not.toHaveProperty("value");
+  });
+
+  it("A25 a file answer whose stored details are malformed carries no file", () => {
+    const view = shapeEnquiry({
+      definition: withFile,
+      isMinor: false,
+      confidential: { [key(80)]: "b", [key(84)]: { name: 7, type: "application/pdf" } },
+      restricted: {},
+      viewer: staff,
+    });
+    expect(adultItem(view, 84)).toEqual({
+      kind: "answer",
+      key: key(84),
+      type: "file",
+      label: "Invoice",
+      state: "answered",
+      text: ATTACHMENT_TEXT,
+    });
+  });
+
+  it("A25 the file item carries ONLY name, type and size, even when the sealed entry has more keys", () => {
+    const sealed = {
+      ...attachment,
+      storageKey: "sentinel-storage-key",
+      url: "https://files.example.org/sentinel-link",
+      uploadedBy: "sentinel-uploader",
+    };
+    const view = shapeEnquiry({
+      definition: withFile,
+      isMinor: false,
+      confidential: { [key(80)]: "b", [key(84)]: sealed },
+      restricted: {},
+      viewer: staff,
+    });
+    expect(adultItem(view, 84)).toEqual({
+      kind: "answer",
+      key: key(84),
+      type: "file",
+      label: "Invoice",
+      state: "answered",
+      text: ATTACHMENT_TEXT,
+      file: { name: "SentinelInvoice.pdf", type: "application/pdf", size: 1200 },
+    });
+    const shown = JSON.stringify(view);
+    expect(shown).not.toContain("sentinel-storage-key");
+    expect(shown).not.toContain("files.example.org");
+    expect(shown).not.toContain("sentinel-uploader");
+  });
+
+  it("A25 a restricted file field gives no file details without people.restricted.read", () => {
+    const restrictedFile = definition([
+      field("file", 85, { label: "Passport", classification: "restricted" }),
+    ]);
+    const withheld = shapeEnquiry({
+      definition: restrictedFile,
+      isMinor: false,
+      confidential: {},
+      restricted: { [key(85)]: attachment },
+      viewer: staff,
+    });
+    expect(adultItem(withheld, 85)).toEqual({
+      kind: "answer",
+      key: key(85),
+      type: "file",
+      label: "Passport",
+      state: "restricted",
+    });
+    const allowed = shapeEnquiry({
+      definition: restrictedFile,
+      isMinor: false,
+      confidential: {},
+      restricted: { [key(85)]: attachment },
+      viewer: { canReadRestricted: true, isCommunityAdmin: false },
+    });
+    expect(adultItem(allowed, 85)).toMatchObject({ state: "answered", file: attachment });
+  });
+
+  it("shows a file field with no attachment as empty", () => {
+    const view = shapeEnquiry({
+      definition: withFile,
+      isMinor: false,
+      confidential: { [key(80)]: "b" },
+      restricted: {},
+      viewer: staff,
+    });
+    expect(adultItem(view, 84)).toMatchObject({ state: "empty" });
+  });
+
+  it("answerText gives the placeholder for a file, never the name", () => {
+    expect(answerText(field("file", 1), attachment)).toBe(ATTACHMENT_TEXT);
+  });
+
+  it("drops a hidden field's stored answer before an export sees it", () => {
+    expect(
+      shownAnswers(withFile, {
+        [key(80)]: "b",
+        [key(83)]: "stale answer",
+        [key(84)]: attachment,
+      }),
+    ).toEqual({ [key(80)]: "b", [key(84)]: attachment });
+  });
+
+  it("FU-78 the recent card skips file answers and fields hidden under the answers", () => {
+    const preview = previewAnswers(
+      withFile,
+      { [key(80)]: "b", [key(83)]: "stale answer", [key(84)]: attachment },
+      5,
+    );
+    expect(preview).toEqual([{ label: "Pick", text: "B" }]);
+    expect(JSON.stringify(preview)).not.toContain("SentinelInvoice");
+  });
+
+  it("FU-78 a child's submission shows no file name, no placeholder and no value to a Community Admin", () => {
+    const view = shapeEnquiry({
+      definition: withFile,
+      isMinor: true,
+      confidential: { [key(80)]: "b", [key(84)]: attachment },
+      restricted: {},
+      viewer: { canReadRestricted: true, isCommunityAdmin: true },
+    });
+    const text = JSON.stringify(view);
+    expect(text).not.toContain("SentinelInvoice");
+    expect(text).not.toContain(ATTACHMENT_TEXT);
+    expect(view).toMatchObject({ kind: "child" });
   });
 });

@@ -52,3 +52,65 @@ const PUBLIC_KEY_RE =
 export function isPublicKey(value: unknown): value is string {
   return typeof value === "string" && PUBLIC_KEY_RE.test(value);
 }
+
+/** The extension a download name carries, for each of the eleven types a visitor may attach. */
+export const DOWNLOAD_EXTENSIONS = [
+  "pdf",
+  "png",
+  "jpg",
+  "gif",
+  "webp",
+  "doc",
+  "docx",
+  "xls",
+  "xlsx",
+  "txt",
+  "csv",
+] as const;
+export type DownloadExtension = (typeof DOWNLOAD_EXTENSIONS)[number];
+
+const DOWNLOAD_EXTENSION_OF: Readonly<Record<string, DownloadExtension>> = {
+  "application/pdf": "pdf",
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.ms-excel": "xls",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "text/plain": "txt",
+  "text/csv": "csv",
+};
+
+/**
+ * The extension of a download name for a verified content type, or null for a type outside the
+ * eleven. It is separate from `extensionFor`, which feeds public keys and must not grow.
+ */
+export function downloadExtensionFor(contentType: string): DownloadExtension | null {
+  return Object.hasOwn(DOWNLOAD_EXTENSION_OF, contentType)
+    ? (DOWNLOAD_EXTENSION_OF[contentType] ?? null)
+    : null;
+}
+
+/**
+ * The one list of types a browser shows inline (N1, decided). Every other type is saved. A later
+ * decision about N1 changes this list and nothing else.
+ */
+export const INLINE_CONTENT_TYPES: readonly string[] = [
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+];
+
+/** The disposition a link gets: inline only for a listed type the caller asked to show inline. */
+export function dispositionFor(
+  contentType: string,
+  requested: "inline" | "attachment",
+): "inline" | "attachment" {
+  return requested === "inline" && INLINE_CONTENT_TYPES.includes(contentType)
+    ? "inline"
+    : "attachment";
+}

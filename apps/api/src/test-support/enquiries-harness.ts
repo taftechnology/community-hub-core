@@ -26,7 +26,10 @@ import { withRequest } from "@community-hub/kernel";
 
 import type { Role } from "../checkout.js";
 import type { GateRoute } from "../gate.js";
-import { enquiriesChildViewRoutes } from "../enquiries-child-view-routes.js";
+import {
+  enquiriesChildViewRoutes,
+  type ChildViewRouteDeps,
+} from "../enquiries-child-view-routes.js";
 import { enquiriesRoutes } from "../enquiries-routes.js";
 import { formsPublicRoutes } from "../forms-public-routes.js";
 import { formsRoutes } from "../forms-routes.js";
@@ -152,6 +155,27 @@ export async function createEnquiriesHarness(
     submissions: createSubmissionsRepository({ sql: sql as typeof app, clock: h.clock }),
   });
 
+  // The route deps the server is built from. The files service and the test-only seams are read at
+  // request time, so a test can unset `files` or set a seam and restore it in a `finally`.
+  const adultRouteDeps = { ...staffDeps, ports: enquiriesPorts, files: h.deps.files };
+  const childRouteDeps: ChildViewRouteDeps = {
+    ...staffDeps,
+    sealer: h.sealer,
+    files: h.deps.files,
+  };
+
+  // The form routes' deps, built once like the two above, so a test can unset `files` and restore it.
+  const formsRouteDeps = {
+    ...staffDeps,
+    // The form delete releases its attachments through the same files service as the reads.
+    files: h.deps.files,
+    ports: (sql: unknown) => ({
+      forms: createFormsRepository({ sql: sql as typeof app, clock: h.clock }),
+      recipients: createRecipientsRepository({ sql: sql as typeof app }),
+      origins: createOriginsRepository({ sql: sql as typeof app }),
+    }),
+  };
+
   let server: Server | undefined;
 
   async function start(): Promise<void> {
@@ -159,16 +183,9 @@ export async function createEnquiriesHarness(
       env: envFor(port),
       routes: [
         ...formsPublicRoutes(h.deps),
-        ...formsRoutes({
-          ...staffDeps,
-          ports: (sql) => ({
-            forms: createFormsRepository({ sql: sql as typeof app, clock: h.clock }),
-            recipients: createRecipientsRepository({ sql: sql as typeof app }),
-            origins: createOriginsRepository({ sql: sql as typeof app }),
-          }),
-        }),
-        ...enquiriesRoutes({ ...staffDeps, ports: enquiriesPorts }),
-        ...enquiriesChildViewRoutes({ ...staffDeps, sealer: h.sealer }),
+        ...formsRoutes(formsRouteDeps),
+        ...enquiriesRoutes(adultRouteDeps),
+        ...enquiriesChildViewRoutes(childRouteDeps),
         ...(extra === undefined ? [] : extra({ staffDeps })),
       ],
     });
@@ -204,10 +221,15 @@ export async function createEnquiriesHarness(
     await app.end({ timeout: 1 });
   }
 
-  async function post(pathName: string, body: unknown, token?: string): Promise<Answer> {
+  async function post(
+    pathName: string,
+    body: unknown,
+    token?: string,
+    hostname: string = API_HOSTNAME,
+  ): Promise<Answer> {
     const headers = new Headers({
       "content-type": "application/json",
-      "x-community-hub-hostname": API_HOSTNAME,
+      "x-community-hub-hostname": hostname,
     });
     if (token !== undefined) {
       headers.set("authorization", `Bearer ${token}`);
@@ -395,6 +417,7 @@ export async function createEnquiriesHarness(
     log,
     start,
     stop,
+    routes: { adult: adultRouteDeps, child: childRouteDeps, forms: formsRouteDeps },
     post,
     inScope,
     slugOf,

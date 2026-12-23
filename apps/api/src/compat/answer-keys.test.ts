@@ -109,6 +109,16 @@ describe("mapAppAnswers", () => {
   it("leaves a blank text answer out", () => {
     expect(mapAppAnswers(fields, { [f(3)]: "  " })).toEqual({});
   });
+
+  it("FU-24 a file field is never projected from the app's data", () => {
+    const withFile: MappableField[] = [
+      { key: K(30), type: "file" },
+      { key: K(31), type: "text" },
+    ];
+    expect(mapAppAnswers(withFile, { [f(30)]: "invoice.pdf", [f(31)]: "Hello" })).toEqual({
+      [K(31)]: "Hello",
+    });
+  });
 });
 
 describe("dataFromFlatEntries", () => {

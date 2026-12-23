@@ -7,6 +7,7 @@ import {
   DATE_KINDS,
   FIELD_TYPES,
   MAPPINGS_BY_TYPE,
+  RULE_OPERATORS,
   answerableFields,
   type FieldLayout,
   type FieldOption,
@@ -15,6 +16,7 @@ import {
   type FormField,
   type FormSettings,
   type RepeaterColumn,
+  type VisibleWhen,
 } from "./field-types.js";
 import {
   CONFIRMATION_MESSAGE_MAX,
@@ -22,24 +24,41 @@ import {
   HELP_MAX,
   LABEL_MAX,
   MAX_ANSWERABLE_FIELDS,
+  MAX_FILE_FIELDS,
   MAX_OPTIONS,
   OPTION_LABEL_MAX,
   OPTION_VALUE_MAX,
   PLACEHOLDER_MAX,
   REPEATER_MAX_COLUMNS,
+  RULE_VALUES_MAX,
   TEXTAREA_MAX,
   TEXT_MAX,
 } from "./limits.js";
 
 const KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-/** The order in which a save with several problems reports them. */
+/** The order in which a save with several problems reports them: the first one listed is the one returned. */
 const PRIORITY: readonly FormsErrorCode[] = [
   "invalid_definition",
   "form_limit",
   "date_kind_required",
   "mapping_restricted",
+  "rule_invalid",
+  "rule_unknown_field",
+  "rule_self_reference",
+  "rule_forward_reference",
+  "rule_source_type",
+  "rule_source_restricted",
+  "rule_source_in_repeater",
+  "rule_on_repeater_column",
+  "rule_unknown_option",
+  "rule_operator_mismatch",
+  "file_field_invalid",
+  "uploads_unavailable",
 ];
+
+/** The field types a rule may read: a choice, a checkbox or a consent. */
+const SOURCE_TYPES: readonly FieldType[] = ["dropdown", "radio", "checkbox", "consent"];
 
 class Problems {
   private readonly byCode = new Map<FormsErrorCode, string[]>();
@@ -87,10 +106,39 @@ function hasOnly(raw: Record<string, unknown>, allowed: readonly string[]): bool
   return Object.keys(raw).every((k) => allowed.includes(k));
 }
 
+interface RuleEntry {
+  readonly key: string;
+  readonly rule: VisibleWhen;
+}
+
 interface Context {
   readonly problems: Problems;
   readonly seen: Set<string>;
   answerable: number;
+  files: number;
+  readonly rules: RuleEntry[];
+}
+
+/** A rule's shape: exactly field, operator and values, 1 to 20 distinct strings. Null when refused. */
+function cleanRule(raw: unknown): VisibleWhen | null {
+  if (
+    !isRecord(raw) ||
+    !hasOnly(raw, ["field", "operator", "values"]) ||
+    typeof raw["field"] !== "string" ||
+    !oneOf(RULE_OPERATORS, raw["operator"]) ||
+    !Array.isArray(raw["values"])
+  ) {
+    return null;
+  }
+  const values: unknown[] = raw["values"];
+  if (values.length === 0 || values.length > RULE_VALUES_MAX) {
+    return null;
+  }
+  const strings = values.filter((value): value is string => typeof value === "string");
+  if (strings.length !== values.length || new Set(strings).size !== strings.length) {
+    return null;
+  }
+  return { field: raw["field"], operator: raw["operator"], values: strings };
 }
 
 function claimKey(raw: Record<string, unknown>, context: Context): string | null {
@@ -211,9 +259,25 @@ function cleanColumns(raw: unknown, key: string, context: Context): RepeaterColu
       return undefined;
     }
     const columnKey = claimKey(item, context);
+    if (item["type"] === "file") {
+      context.problems.add("file_field_invalid", columnKey ?? key);
+      continue;
+    }
+    if (item["visibleWhen"] !== undefined) {
+      context.problems.add("rule_on_repeater_column", columnKey ?? key);
+    }
     if (
       columnKey === null ||
-      !hasOnly(item, ["key", "type", "label", "required", "options", "maxLength", "dateKind"]) ||
+      !hasOnly(item, [
+        "key",
+        "type",
+        "label",
+        "required",
+        "options",
+        "maxLength",
+        "dateKind",
+        "visibleWhen",
+      ]) ||
       !oneOf(COLUMN_TYPES, item["type"])
     ) {
       context.problems.add("invalid_definition", columnKey ?? key);
@@ -282,10 +346,13 @@ const COMMON = [
   "width",
   "classification",
   "mapping",
+  "visibleWhen",
 ];
+/** A file field has no contact mapping and none of the answer-only properties. */
+const FILE_KEYS = COMMON.filter((k) => k !== "mapping");
 const EXTRA: Readonly<Partial<Record<FieldType, readonly string[]>>> = {
-  title: ["key", "type", "label", "layout"],
-  section: ["key", "type", "label", "layout", "fields"],
+  title: ["key", "type", "label", "layout", "visibleWhen"],
+  section: ["key", "type", "label", "layout", "fields", "visibleWhen"],
   text: ["maxLength"],
   textarea: ["maxLength"],
   date: ["dateKind"],
@@ -310,9 +377,13 @@ function cleanField(raw: unknown, context: Context, insideSection: boolean): For
   }
   const type = raw["type"];
   const allowed =
-    type === "title" || type === "section" ? EXTRA[type]! : [...COMMON, ...(EXTRA[type] ?? [])];
+    type === "title" || type === "section"
+      ? EXTRA[type]!
+      : type === "file"
+        ? FILE_KEYS
+        : [...COMMON, ...(EXTRA[type] ?? [])];
   if (!hasOnly(raw, allowed)) {
-    context.problems.add("invalid_definition", key);
+    context.problems.add(type === "file" ? "file_field_invalid" : "invalid_definition", key);
     return null;
   }
   const label = text(
@@ -329,6 +400,15 @@ function cleanField(raw: unknown, context: Context, insideSection: boolean): For
     type,
     label: label ?? "",
   };
+  if (raw["visibleWhen"] !== undefined) {
+    const rule = cleanRule(raw["visibleWhen"]);
+    if (rule === null) {
+      context.problems.add("rule_invalid", key);
+    } else {
+      field.visibleWhen = rule;
+      context.rules.push({ key, rule });
+    }
+  }
 
   if (type === "title") {
     const layout = cleanLayout(type, raw["layout"] ?? {}, key, context);
@@ -364,6 +444,12 @@ function cleanField(raw: unknown, context: Context, insideSection: boolean): For
   }
 
   context.answerable += 1;
+  if (type === "file") {
+    context.files += 1;
+    if (context.files > MAX_FILE_FIELDS) {
+      context.problems.add("form_limit", key);
+    }
+  }
   const help = raw["help"] === undefined ? undefined : text(raw["help"], HELP_MAX);
   const placeholder =
     raw["placeholder"] === undefined ? undefined : text(raw["placeholder"], PLACEHOLDER_MAX);
@@ -447,6 +533,80 @@ function cleanField(raw: unknown, context: Context, insideSection: boolean): For
 }
 
 /**
+ * The rules that need the whole tree. A source must be an element of this version, come strictly
+ * before the element that carries the rule, and be a choice, checkbox or consent that is not
+ * restricted and not a repeater column. Each value and the operator must fit the source. The earlier
+ * checks stop the rule at their first failure (`continue`). The value check and the operator check
+ * both run, so one rule may record both `rule_unknown_option` and `rule_operator_mismatch`; PRIORITY
+ * picks the one reported. Only the element key is reported, never a value.
+ */
+function checkRules(
+  fields: readonly FormField[],
+  rules: readonly RuleEntry[],
+  problems: Problems,
+): void {
+  const flat: FormField[] = [];
+  for (const item of fields) {
+    flat.push(item, ...(item.fields ?? []));
+  }
+  const position = new Map<string, number>();
+  const byKey = new Map<string, FormField>();
+  const columnKeys = new Set<string>();
+  flat.forEach((element, index) => {
+    position.set(element.key, index);
+    byKey.set(element.key, element);
+    for (const column of element.columns ?? []) {
+      columnKeys.add(column.key);
+    }
+  });
+
+  for (const { key, rule } of rules) {
+    const element = byKey.get(key);
+    if (element === undefined) {
+      continue;
+    }
+    if (columnKeys.has(rule.field)) {
+      problems.add("rule_source_in_repeater", key);
+      continue;
+    }
+    const source = byKey.get(rule.field);
+    if (source === undefined) {
+      problems.add("rule_unknown_field", key);
+      continue;
+    }
+    const ownChild =
+      element.type === "section" && (element.fields ?? []).some((c) => c.key === source.key);
+    if (source.key === key || ownChild) {
+      problems.add("rule_self_reference", key);
+      continue;
+    }
+    if (position.get(source.key)! >= position.get(key)!) {
+      problems.add("rule_forward_reference", key);
+      continue;
+    }
+    if (!SOURCE_TYPES.includes(source.type)) {
+      problems.add("rule_source_type", key);
+      continue;
+    }
+    if (source.classification === "restricted") {
+      problems.add("rule_source_restricted", key);
+      continue;
+    }
+    const multi = source.type === "checkbox" && (source.options?.length ?? 0) > 0;
+    const yesNo = source.type === "consent" || (source.type === "checkbox" && !multi);
+    const allowed: readonly string[] = yesNo
+      ? ["yes", "no"]
+      : (source.options ?? []).map((option) => option.value);
+    if (rule.values.some((value) => !allowed.includes(value))) {
+      problems.add("rule_unknown_option", key);
+    }
+    if (rule.operator !== (multi ? "includes" : "equals")) {
+      problems.add("rule_operator_mismatch", key);
+    }
+  }
+}
+
+/**
  * Checks a saved definition and returns the cleaned copy. Limits, unique server-made keys, no nested
  * section, the contact mapping rules, a required `dateKind` on every date field and repeater date
  * column, and options. A failure carries a code and field keys only, never a label or a value.
@@ -463,7 +623,7 @@ export function validateDefinition(
   ) {
     throw new FormsError("invalid_definition");
   }
-  const context: Context = { problems, seen: new Set(), answerable: 0 };
+  const context: Context = { problems, seen: new Set(), answerable: 0, files: 0, rules: [] };
   const fields: FormField[] = [];
   for (const raw of input["fields"]) {
     const field = cleanField(raw, context, false);
@@ -507,6 +667,8 @@ export function validateDefinition(
     }
     used.add(use);
   }
+
+  checkRules(fields, context.rules, problems);
 
   if (options.forPublish === true && answerableFields(cleaned).length === 0) {
     problems.add("invalid_definition");

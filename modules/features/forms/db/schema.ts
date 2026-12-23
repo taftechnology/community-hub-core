@@ -30,6 +30,12 @@ export interface FormsSchemaRefs {
     readonly orgId: PgColumn;
     readonly id: PgColumn;
   };
+  // core.files, injected as a type-only reference: the link table's composite foreign key.
+  readonly files: {
+    readonly orgId: PgColumn;
+    readonly communityId: PgColumn;
+    readonly id: PgColumn;
+  };
 }
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
@@ -235,6 +241,72 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
     )
     .enableRLS();
 
+  const formSubmissionFiles = app
+    .table(
+      "form_submission_files",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        // The single-use upload token, returned once to the uploader.
+        id: uuid("id").notNull(),
+        formId: uuid("form_id").notNull(),
+        versionId: uuid("version_id").notNull(),
+        fieldKey: uuid("field_key").notNull(),
+        fileId: uuid("file_id").notNull(),
+        // Null until the submission claims the token; a released token keeps claimed_at.
+        submissionId: uuid("submission_id"),
+        createdAt: tz("created_at").notNull(),
+        expiresAt: tz("expires_at").notNull(),
+        claimedAt: tz("claimed_at"),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        // A file has at most one link, so one upload cannot back two fields.
+        unique("form_submission_files_file_unique").on(t.orgId, t.fileId),
+        // One file per field per submission.
+        uniqueIndex("form_submission_files_one_per_field")
+          .on(t.orgId, t.submissionId, t.fieldKey)
+          .where(sql`${t.submissionId} is not null`),
+        index("form_submission_files_submission_idx").on(t.orgId, t.communityId, t.submissionId),
+        // The per-community cap and the sweep of unused tokens.
+        index("form_submission_files_unclaimed_idx")
+          .on(t.orgId, t.communityId, t.createdAt)
+          .where(sql`${t.submissionId} is null`),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.formId],
+          foreignColumns: [forms.orgId, forms.communityId, forms.id],
+          name: "form_submission_files_form_fk",
+        }).onDelete("cascade"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.versionId],
+          foreignColumns: [formVersions.orgId, formVersions.communityId, formVersions.id],
+          name: "form_submission_files_version_fk",
+        }).onDelete("cascade"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.fileId],
+          foreignColumns: [refs.files.orgId, refs.files.communityId, refs.files.id],
+          name: "form_submission_files_file_fk",
+        }).onDelete("cascade"),
+        // The column list (submission_id only) is written by hand in the migration; see the
+        // migration's comment and the catalogue test. Drizzle cannot express it.
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.submissionId],
+          foreignColumns: [formSubmissions.orgId, formSubmissions.communityId, formSubmissions.id],
+          name: "form_submission_files_submission_fk",
+        }),
+        check(
+          "form_submission_files_claimed",
+          sql`${t.submissionId} is null or ${t.claimedAt} is not null`,
+        ),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
   const formRecipients = app
     .table(
       "form_recipients",
@@ -320,6 +392,7 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
     formVersions,
     formSubmissions,
     formSubmissionKeys,
+    formSubmissionFiles,
     formRecipients,
     publicSiteOrigins,
     publicRateLimits,

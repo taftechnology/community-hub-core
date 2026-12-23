@@ -12,7 +12,7 @@ import {
 } from "@community-hub/db/plaintext";
 import { linkContactIn, type FormContactRequest, type MappedValues } from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
-import { createHousehold, createPerson } from "@community-hub/people";
+import { PeopleError, createHousehold, createPerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createFormContactPort } from "./forms-contact-port.js";
@@ -552,5 +552,124 @@ describe("form contact work after the answer", { timeout: 120_000 }, () => {
     expect(outcome.visible).toBe("1");
     expect(outcome.linked).toBe(false);
     expect((await h.submissionRows(a.scope))[0]?.person_id).toBeNull();
+  });
+
+  // ---- Contact step fixes (spec A, pins 1 to 7) -------------------------------------------------
+
+  it("FU-1 a typed email the people rules refuse never links, even when the phone matches a contact (pin 1)", async () => {
+    reset();
+    const w = await h.newWorld("fu1");
+    h.state.contact = () => Promise.resolve();
+    const port = realPort();
+    await addAdult(w.scope, { phone: "0491 570 151" });
+    const base = await personsIn(w.scope);
+    const noEmail = await submit(w, { [w.keys.email]: undefined });
+    const refused = "o'brien@example.org";
+    const request = await craft(
+      w.scope,
+      noEmail.row.id,
+      { givenName: "Sentinel", familyName: "Alpha", email: refused, phone: "0491 570 151" },
+      { email: refused, phone: "0491 570 151" },
+    );
+    expect(request.emailBidx).toBeNull();
+    expect(request.phoneBidx).not.toBeNull();
+    await port.saveContact(request);
+    const after = (await h.submissionRows(w.scope)).find((r) => r.id === noEmail.row.id);
+    expect(after?.person_id).toBeNull();
+    expect(await personsIn(w.scope)).toBe(base);
+  });
+
+  it("FU-2 a typed email the people rules refuse, with a valid phone and no match, creates no contact (pin 2)", async () => {
+    reset();
+    const w = await h.newWorld("fu2");
+    h.state.contact = () => Promise.resolve();
+    const port = realPort();
+    const noEmail = await submit(w, { [w.keys.email]: undefined });
+    const base = await personsIn(w.scope);
+    const refused = "o'brien@example.org";
+    const request = await craft(
+      w.scope,
+      noEmail.row.id,
+      { givenName: "Sentinel", familyName: "Beta", email: refused, phone: "0491 570 152" },
+      { email: refused, phone: "0491 570 152" },
+    );
+    expect(request.emailBidx).toBeNull();
+    expect(request.phoneBidx).not.toBeNull();
+    await port.saveContact(request);
+    expect(await personsIn(w.scope)).toBe(base);
+    const after = (await h.submissionRows(w.scope)).find((r) => r.id === noEmail.row.id);
+    expect(after?.person_id).toBeNull();
+  });
+
+  it("FU-3 no email typed still links an existing contact by phone and creates one by phone (pin 3)", async () => {
+    reset();
+    const w = await h.newWorld("fu3");
+    const existing = await addAdult(w.scope, { phone: "0491 570 153" });
+    const base = await personsIn(w.scope);
+    const linked = await submit(w, { [w.keys.email]: undefined, [w.keys.phone]: "0491 570 153" });
+    expect(linked.row.person_id).toBe(existing);
+    expect(await personsIn(w.scope)).toBe(base);
+    const created = await submit(w, { [w.keys.email]: undefined, [w.keys.phone]: "0491 570 154" });
+    expect(created.row.person_id).not.toBeNull();
+    expect(created.row.person_id).not.toBe(existing);
+    expect(await personsIn(w.scope)).toBe(base + 1);
+  });
+
+  it("FU-4 a contact made and hidden between the lookup and the create gives no link, no throw and no forms_contact_failed line (pin 4)", async () => {
+    reset();
+    const w = await h.newWorld("fu4");
+    const typed = email();
+    const base = await personsIn(w.scope);
+    beforeCreate = async () => {
+      const rival = await addAdult(w.scope, { email: typed });
+      await hide(w.scope, rival);
+    };
+    const { row } = await submit(w, { [w.keys.email]: typed });
+    expect(row.person_id).toBeNull();
+    expect(await personsIn(w.scope)).toBe(base + 1);
+    expect(h.logs.filter((l) => l.message === "forms_contact_failed")).toHaveLength(0);
+  });
+
+  it("FU-5 a name the people rules refuse gives no link and no throw (pin 5)", async () => {
+    reset();
+    const w = await h.newWorld("fu5");
+    h.state.contact = () => Promise.resolve();
+    const port = realPort();
+    const a = await submit(w, { [w.keys.email]: undefined });
+    const base = await personsIn(w.scope);
+    const typed = email();
+    const request = await craft(
+      w.scope,
+      a.row.id,
+      { givenName: "Sentinel".repeat(12), familyName: "Alpha", email: typed },
+      { email: typed, phone: null },
+    );
+    await expect(port.saveContact(request)).resolves.toBeUndefined();
+    expect(await personsIn(w.scope)).toBe(base);
+    const after = (await h.submissionRows(w.scope)).find((r) => r.id === a.row.id);
+    expect(after?.person_id).toBeNull();
+  });
+
+  it("FU-7 another people error, not one of the two mapped codes, still reaches forms_contact_failed by class only, and mail still goes (pin 7 boundary)", async () => {
+    const failing = createFormContactPort({
+      checkout,
+      kms: () => {
+        throw new PeopleError("conflict");
+      },
+      keyArn: arn(),
+      now: () => CLOCK,
+    });
+    reset(failing);
+    const w = await h.newWorld("fu7");
+    const base = await personsIn(w.scope);
+    const typed = email();
+    const { row } = await submit(w, { [w.keys.email]: typed });
+    expect(row.person_id).toBeNull();
+    expect(await personsIn(w.scope)).toBe(base);
+    const failed = h.logs.filter((l) => l.message === "forms_contact_failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0]?.fields).toEqual({ errorClass: "PeopleError" });
+    expect(JSON.stringify(h.logs)).not.toContain(typed);
+    expect(h.calls.mail).toHaveLength(1);
   });
 });

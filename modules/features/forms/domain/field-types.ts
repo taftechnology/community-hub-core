@@ -23,6 +23,7 @@ export const FIELD_TYPES = [
   "checkbox",
   "consent",
   "repeater",
+  "file",
 ] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
@@ -58,6 +59,7 @@ export const MAPPINGS_BY_TYPE: Readonly<Record<FieldType, readonly ContactMappin
   checkbox: [],
   consent: [],
   repeater: [],
+  file: [],
 };
 
 /** The classes the builder may set on each type. */
@@ -75,6 +77,7 @@ export const CLASSES_BY_TYPE: Readonly<Record<FieldType, readonly Classification
   checkbox: ["confidential", "restricted"],
   consent: ["confidential"],
   repeater: ["confidential", "restricted"],
+  file: ["confidential", "restricted"],
 };
 
 export interface FieldOption {
@@ -103,6 +106,17 @@ export interface RepeaterColumn {
   readonly dateKind?: DateKind;
 }
 
+/** The operators a rule may use. The operator follows the source type (spec B). */
+export const RULE_OPERATORS = ["equals", "includes"] as const;
+export type RuleOperator = (typeof RULE_OPERATORS)[number];
+
+/** "Show this only when": the element is shown when its source answer matches. */
+export interface VisibleWhen {
+  readonly field: string;
+  readonly operator: RuleOperator;
+  readonly values: readonly string[];
+}
+
 export interface FormField {
   readonly key: string;
   readonly type: FieldType;
@@ -118,6 +132,7 @@ export interface FormField {
   readonly dateKind?: DateKind;
   readonly columns?: readonly RepeaterColumn[];
   readonly layout?: FieldLayout;
+  readonly visibleWhen?: VisibleWhen;
   /** The fields a section holds. A section never holds a section. */
   readonly fields?: readonly FormField[];
 }

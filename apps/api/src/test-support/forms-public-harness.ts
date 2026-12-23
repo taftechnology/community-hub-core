@@ -11,6 +11,12 @@ import {
   type createPlatformSql,
 } from "@community-hub/db";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { createFilesService, uploadKey } from "@community-hub/files";
+import {
+  CapturingLogger,
+  FakeObjectStore,
+  FakePublicFileCdn,
+} from "@community-hub/files/test-support";
 import {
   createFormsRateLimiter,
   createFormsRepository,
@@ -24,6 +30,7 @@ import {
 
 import { createDeferredTracker, type DeferredTracker } from "../deferred.js";
 import { readServiceEnv, type ServiceEnv } from "../env.js";
+import { createFormFilesFor } from "../forms-files-port.js";
 import { createFormSealer } from "../forms-sealer.js";
 import {
   formsPublicRoutes,
@@ -172,7 +179,15 @@ export function createHarness(options: HarnessOptions) {
     tracer: undefined as TracerRecord[] | undefined,
     /** Replaces the answer check; undefined runs the real one. */
     validate: undefined as typeof validateSubmission | undefined,
+    /** Replaces the time budget of step 10a; undefined runs the production one. */
+    withDeadline: undefined as (<T>(ms: number, work: () => Promise<T>) => Promise<T>) | undefined,
+    afterReplayCheck: undefined as (() => void | Promise<void>) | undefined,
+    afterFilesChecked: undefined as (() => void | Promise<void>) | undefined,
   };
+  /** The private bucket the browser's upload lands in, shared by every request of the harness. */
+  const store = new FakeObjectStore();
+  const cdn = new FakePublicFileCdn();
+  const fileLogger = new CapturingLogger();
   const logs: { message: string; fields: unknown }[] = [];
   const deferredLogs: { message: string; fields: unknown }[] = [];
 
@@ -220,6 +235,16 @@ export function createHarness(options: HarnessOptions) {
     deferred,
     sealer,
     validate: (...args) => (state.validate ?? validateSubmission)(...args),
+    get withDeadline() {
+      return state.withDeadline;
+    },
+    get afterReplayCheck() {
+      return state.afterReplayCheck;
+    },
+    get afterFilesChecked() {
+      return state.afterFilesChecked;
+    },
+    files: (sql) => createFilesService({ sql: sql as never, store, cdn, logger: fileLogger, now }),
     ports: (sql) => ({
       submissions: createSubmissionsRepository({
         sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
@@ -539,6 +564,139 @@ export function createHarness(options: HarnessOptions) {
     );
   }
 
+  /** A published form with a name field and one optional file field. */
+  async function addFileForm(scope: Scope, title: string): Promise<FileForm> {
+    const forms = createFormsRepository({ sql: app as never, clock });
+    const nameKey = newId();
+    const fileKey = newId();
+    const created = await forms.createForm(scope, {
+      actorUserId: newId(),
+      title,
+      definition: {
+        confirmationMessage: "Thank you. We have received your message.",
+        fields: [
+          { key: nameKey, type: "name", label: "Your name", required: true, width: "full" },
+          { key: fileKey, type: "file", label: "Attachment", required: false, width: "full" },
+        ] as never,
+      },
+      settings: { saveContacts: false, confirmationFieldKey: null },
+    });
+    const published = await forms.publish(scope, {
+      formId: created.id,
+      expectedRowVersion: created.rowVersion,
+    });
+    return {
+      slug: created.slug,
+      formId: created.id,
+      versionId: published.published?.id ?? "",
+      version: published.published?.number ?? 1,
+      nameKey,
+      fileKey,
+    };
+  }
+
+  /** A published form with a name field and two optional file fields, in that order (A19). */
+  async function addTwoFileForm(scope: Scope, title: string): Promise<TwoFileForm> {
+    const forms = createFormsRepository({ sql: app as never, clock });
+    const nameKey = newId();
+    const firstFileKey = newId();
+    const secondFileKey = newId();
+    const created = await forms.createForm(scope, {
+      actorUserId: newId(),
+      title,
+      definition: {
+        confirmationMessage: "Thank you. We have received your message.",
+        fields: [
+          { key: nameKey, type: "name", label: "Your name", required: true, width: "full" },
+          { key: firstFileKey, type: "file", label: "First", required: false, width: "full" },
+          { key: secondFileKey, type: "file", label: "Second", required: false, width: "full" },
+        ] as never,
+      },
+      settings: { saveContacts: false, confirmationFieldKey: null },
+    });
+    const published = await forms.publish(scope, {
+      formId: created.id,
+      expectedRowVersion: created.rowVersion,
+    });
+    return {
+      slug: created.slug,
+      formId: created.id,
+      versionId: published.published?.id ?? "",
+      version: published.published?.number ?? 1,
+      nameKey,
+      fileKey: firstFileKey,
+      secondFileKey,
+    };
+  }
+
+  /** A file row with no token: a second file, for a test that changes a token's file (A19). */
+  async function pendingFile(scope: Scope): Promise<string> {
+    const files = createFilesService({ sql: app as never, store, cdn, logger: fileLogger, now });
+    const created = await files.createUpload(
+      scope,
+      { kind: "visitor" },
+      { purpose: "form_attachment", contentType: "application/pdf", size: 2048, sweep: false },
+    );
+    return created.uploadId;
+  }
+
+  /**
+   * The browser's side of one file: the bytes land in the bucket under the upload's key, and a
+   * single-use token names them for one field. Returns the token the visitor sends and the key.
+   */
+  async function uploadFile(
+    scope: Scope,
+    form: FileForm,
+    bytes: Uint8Array,
+    options: { contentType?: string; declaredSize?: number; fieldKey?: string } = {},
+  ): Promise<{ token: string; key: string }> {
+    const contentType = options.contentType ?? "application/pdf";
+    const files = createFilesService({ sql: app as never, store, cdn, logger: fileLogger, now });
+    const created = await files.createUpload(
+      scope,
+      { kind: "visitor" },
+      {
+        purpose: "form_attachment",
+        contentType,
+        size: options.declaredSize ?? bytes.length,
+        sweep: false,
+      },
+    );
+    const key = uploadKey(scope, created.uploadId);
+    store.put(key, bytes, contentType);
+    const row = await createFormFilesFor(app as never, files, clock).insertToken(scope, {
+      formId: form.formId,
+      versionId: form.versionId,
+      fieldKey: options.fieldKey ?? form.fileKey,
+      fileId: created.uploadId,
+    });
+    return { token: row.id, key };
+  }
+
+  /** A valid adult submit body for a file form; `over` replaces top-level keys. */
+  function fileBody(
+    scope: Scope,
+    form: FileForm,
+    upload: string,
+    over: Record<string, unknown> = {},
+    answers: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    return {
+      community: scope.communityId,
+      form: form.slug,
+      version: form.version,
+      token: newId(),
+      turnstile_token: "synthetic-token",
+      under_18: false,
+      answers: {
+        [form.nameKey]: { first: "Sentinel", last: "Alpha" },
+        [form.fileKey]: { upload, name: "tax.pdf" },
+        ...answers,
+      },
+      ...over,
+    };
+  }
+
   function resetCounters(): void {
     calls.turnstile = 0;
     calls.contactIndexes.length = 0;
@@ -556,6 +714,8 @@ export function createHarness(options: HarnessOptions) {
     state,
     logs,
     deferredLogs,
+    /** The files service's own log events: ids, outcomes and error classes only. */
+    fileLogger,
     deferred,
     sealer,
     start,
@@ -565,6 +725,12 @@ export function createHarness(options: HarnessOptions) {
     preflight,
     newWorld,
     addForm,
+    addFileForm,
+    addTwoFileForm,
+    pendingFile,
+    uploadFile,
+    fileBody,
+    store,
     body,
     count,
     submissionRows,
@@ -574,6 +740,26 @@ export function createHarness(options: HarnessOptions) {
     clock,
     kms,
   };
+}
+
+/** A file form: its slug, the version the visitor sees, and the keys of its name and file fields. */
+export type FileForm = {
+  slug: string;
+  formId: string;
+  versionId: string;
+  version: number;
+  nameKey: string;
+  fileKey: string;
+};
+
+/** A form with two file fields. `fileKey` is the first one, in form order; `secondFileKey` the other. */
+export type TwoFileForm = FileForm & { secondFileKey: string };
+
+/** Bytes that start with a PDF signature, padded to `size`. Synthetic: no real document. */
+export function pdfBytes(size = 2048): Uint8Array {
+  const bytes = new Uint8Array(size).fill(0x20);
+  bytes.set(new TextEncoder().encode("%PDF-1.7\n"), 0);
+  return bytes;
 }
 
 export type Harness = ReturnType<typeof createHarness>;

@@ -36,6 +36,11 @@ function sourceFiles(directory: string): string[] {
 
 /** The string and template literals of a source file that touch the passkey table. */
 function passkeyStatements(source: string): string[] {
+  // A literal can only match TOUCHES when its source text names the table, so a file that does not
+  // name it is not parsed (the scan of every source file is slow on a loaded runner).
+  if (!/passkey_credentials/i.test(source)) {
+    return [];
+  }
   const file = ts.createSourceFile("source.ts", source, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
   const visit = (node: ts.Node): void => {
@@ -101,6 +106,11 @@ describe("reads of identity.passkey_credentials", () => {
     "sql`insert into identity.passkey_credentials (id) values (${id})`;",
   ])("accepts %s", (fixture) => {
     expect(unfiltered(fixture, "fixture.ts")).toEqual([]);
+  });
+
+  it("FU-A30-N2 an upper-case delete that names neither side is flagged", () => {
+    const fixture = "sql`DELETE FROM IDENTITY.PASSKEY_CREDENTIALS`;";
+    expect(unfiltered(fixture, "fixture.ts")).toHaveLength(1);
   });
 
   it("allows an entry only in its own file", () => {

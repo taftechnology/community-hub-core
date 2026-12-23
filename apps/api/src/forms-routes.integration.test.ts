@@ -217,6 +217,8 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
   };
 
   let tick = 0;
+  // The flag the publish check and the builder read see. Read at each request through the getter below.
+  let uploadsOn = false;
   const now = () => new Date(CLOCK.getTime() + tick++);
 
   function portsFor(sql: unknown): FormsPorts {
@@ -241,6 +243,9 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
       capturedLogs.push({ message, fields });
     },
     ports: portsFor,
+    get uploadsEnabled() {
+      return uploadsOn;
+    },
   });
 
   async function signIn(email: string): Promise<Session> {
@@ -746,6 +751,459 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
       a.owner.accessToken,
     );
     expect(formDetailJson.parse(json(after)).status).toBe("draft");
+  });
+
+  it("FU-16 route: a draft save with a forward-reference rule and a publish with four file fields are 422 with the code and element keys, and no option value or label", async () => {
+    const { a } = world;
+    const scope = a.scopes[0] as Scope;
+    const before = await formCount(scope);
+    const created = await createForm(a.owner.accessToken, a.slug);
+
+    const sourceKey = newId();
+    const dependantKey = newId();
+    const forward = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+        title: created.title,
+        definition: definitionOf([
+          {
+            key: dependantKey,
+            type: "text",
+            label: "Sentinel Dependant",
+            visibleWhen: {
+              field: sourceKey,
+              operator: "equals",
+              values: ["sentinel-option-alpha"],
+            },
+          },
+          {
+            key: sourceKey,
+            type: "dropdown",
+            label: "Sentinel Source",
+            options: [{ value: "sentinel-option-alpha", label: "Sentinel Option Alpha" }],
+          },
+        ]),
+      },
+      a.owner.accessToken,
+    );
+    expect(forward.status).toBe(422);
+    expect(json<{ error: string; fields?: string[] }>(forward)).toEqual({
+      error: "rule_forward_reference",
+      fields: [dependantKey],
+    });
+    for (const secret of [
+      "sentinel-option-alpha",
+      "Sentinel Option Alpha",
+      "Sentinel Source",
+      "Sentinel Dependant",
+    ]) {
+      expect(forward.text).not.toContain(secret);
+    }
+
+    // Four file fields reached the draft row (an older save): publish refuses the fourth by key.
+    const fileKeys = [newId(), newId(), newId(), newId()];
+    const files = fileKeys.map((fileKey, i) => ({
+      key: fileKey,
+      type: "file",
+      label: `Sentinel Upload ${i + 1}`,
+    }));
+    await inScope(
+      scope,
+      (tx) => tx`
+        update app.form_versions
+        set definition = ${JSON.stringify(definitionOf(files))}::text::jsonb
+        where org_id = current_setting('app.org_id')::uuid
+          and community_id = current_setting('app.community_id')::uuid
+          and form_id = ${created.id}::uuid and state = 'draft'
+      `,
+    );
+    const publish = await post(
+      `${BASE}/publish`,
+      { communitySlug: a.slug, formId: created.id, expectedRowVersion: created.rowVersion },
+      a.owner.accessToken,
+    );
+    expect(publish.status).toBe(422);
+    expect(json<{ error: string; fields?: string[] }>(publish)).toEqual({
+      error: "form_limit",
+      fields: [fileKeys[3]],
+    });
+    expect(publish.text).not.toContain("Sentinel Upload");
+    expect(await formCount(scope)).toBe(before + 1);
+  });
+
+  it("FU-16 route: every new definition code is a 422 with that code, the element keys and no value or label", async () => {
+    const { a } = world;
+    const created = await createForm(a.owner.accessToken, a.slug);
+    const option = { value: "sentinel-option-alpha", label: "Sentinel Option Alpha" };
+    const source = (k: string, extra: Record<string, unknown> = {}) => ({
+      key: k,
+      type: "dropdown",
+      label: "Sentinel Source",
+      options: [option],
+      ...extra,
+    });
+    const dependant = (k: string, visibleWhen: unknown) => ({
+      key: k,
+      type: "text",
+      label: "Sentinel Dependant",
+      visibleWhen,
+    });
+    const ruleOn = (field: string, operator = "equals", values = ["sentinel-option-alpha"]) => ({
+      field,
+      operator,
+      values,
+    });
+    // One save per code. Fresh keys each time. Every case is refused, so the draft row never changes.
+    // uploads_unavailable is raised by publish, not by a save, so it has its own test below.
+    const cases = (): { code: string; fields: unknown[]; want: string[] }[] => {
+      const s = newId();
+      const d = newId();
+      const fileKeys = [newId(), newId(), newId(), newId()];
+      const repeaterKey = newId();
+      const columnKey = newId();
+      return [
+        {
+          code: "rule_invalid",
+          fields: [source(s), dependant(d, { ...ruleOn(s), operator: "bad" })],
+          want: [d],
+        },
+        {
+          code: "rule_unknown_field",
+          fields: [source(s), dependant(d, ruleOn(newId()))],
+          want: [d],
+        },
+        { code: "rule_self_reference", fields: [source(s, { visibleWhen: ruleOn(s) })], want: [s] },
+        {
+          code: "rule_forward_reference",
+          fields: [dependant(d, ruleOn(s)), source(s)],
+          want: [d],
+        },
+        {
+          code: "rule_source_type",
+          fields: [{ key: s, type: "text", label: "Sentinel Source" }, dependant(d, ruleOn(s))],
+          want: [d],
+        },
+        {
+          code: "rule_source_restricted",
+          fields: [source(s, { classification: "restricted" }), dependant(d, ruleOn(s))],
+          want: [d],
+        },
+        {
+          code: "rule_source_in_repeater",
+          fields: [
+            {
+              key: repeaterKey,
+              type: "repeater",
+              label: "Sentinel Repeater",
+              columns: [
+                { key: columnKey, type: "dropdown", label: "Sentinel Column", options: [option] },
+              ],
+            },
+            dependant(d, ruleOn(columnKey)),
+          ],
+          want: [d],
+        },
+        {
+          code: "rule_on_repeater_column",
+          fields: [
+            {
+              key: repeaterKey,
+              type: "repeater",
+              label: "Sentinel Repeater",
+              columns: [
+                {
+                  key: columnKey,
+                  type: "text",
+                  label: "Sentinel Column",
+                  visibleWhen: ruleOn(s),
+                },
+              ],
+            },
+          ],
+          want: [columnKey],
+        },
+        {
+          code: "rule_unknown_option",
+          fields: [source(s), dependant(d, ruleOn(s, "equals", ["sentinel-option-beta"]))],
+          want: [d],
+        },
+        {
+          code: "rule_operator_mismatch",
+          fields: [source(s), dependant(d, ruleOn(s, "includes"))],
+          want: [d],
+        },
+        {
+          code: "file_field_invalid",
+          fields: [{ key: fileKeys[0], type: "file", label: "Sentinel Upload", options: [option] }],
+          want: [fileKeys[0]!],
+        },
+        {
+          code: "form_limit",
+          fields: fileKeys.map((fileKey, i) => ({
+            key: fileKey,
+            type: "file",
+            label: `Sentinel Upload ${i + 1}`,
+          })),
+          want: [fileKeys[3]!],
+        },
+      ];
+    };
+    const secrets = [
+      "sentinel-option-alpha",
+      "sentinel-option-beta",
+      "Sentinel Option Alpha",
+      "Sentinel Source",
+      "Sentinel Dependant",
+      "Sentinel Column",
+      "Sentinel Upload",
+    ];
+    for (const { code, fields, want } of cases()) {
+      const answer = await post(
+        `${BASE}/save-draft`,
+        {
+          communitySlug: a.slug,
+          formId: created.id,
+          expectedRowVersion: created.rowVersion,
+          title: created.title,
+          definition: definitionOf(fields),
+        },
+        a.owner.accessToken,
+      );
+      expect(answer.status, `${code}: ${answer.text}`).toBe(422);
+      expect(json<{ error: string; fields?: string[] }>(answer), code).toEqual({
+        error: code,
+        fields: want,
+      });
+      for (const secret of secrets) {
+        expect(answer.text, `${code} must not echo ${secret}`).not.toContain(secret);
+      }
+    }
+  });
+
+  it("FU-16 route: uploads_unavailable is a 422", async () => {
+    const { a } = world;
+    const created = await createForm(a.owner.accessToken, a.slug);
+    const field = { key: newId(), type: "file", label: "Sentinel Upload" };
+    const saved = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+        title: created.title,
+        definition: definitionOf([field]),
+      },
+      a.owner.accessToken,
+    );
+    expect(saved.status, saved.text).toBe(200);
+    const draft = formDetailJson.parse(json(saved));
+    const publish = await post(
+      `${BASE}/publish`,
+      { communitySlug: a.slug, formId: created.id, expectedRowVersion: draft.rowVersion },
+      a.owner.accessToken,
+    );
+    expect(publish.status).toBe(422);
+    expect(json<{ error: string; fields?: string[] }>(publish)).toEqual({
+      error: "uploads_unavailable",
+    });
+    expect(publish.text).not.toContain("Sentinel Upload");
+    const after = await post(
+      `${BASE}/get`,
+      { communitySlug: a.slug, formId: created.id },
+      a.owner.accessToken,
+    );
+    expect(formDetailJson.parse(json(after)).status).toBe("draft");
+  });
+
+  it("FU-23 route: uploads_available follows the flag, and a publish with a file field waits for it", async () => {
+    const { a } = world;
+    const created = await createForm(a.owner.accessToken, a.slug);
+    const flagRead = async (): Promise<boolean> => {
+      const answer = await post(
+        `${BASE}/get`,
+        { communitySlug: a.slug, formId: created.id },
+        a.owner.accessToken,
+      );
+      expect(answer.status, answer.text).toBe(200);
+      return json<{ uploads_available: boolean }>(answer).uploads_available;
+    };
+    const field = { key: newId(), type: "file", label: "Sentinel Upload" };
+    const save = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+        title: created.title,
+        definition: definitionOf([field]),
+      },
+      a.owner.accessToken,
+    );
+    expect(save.status, save.text).toBe(200);
+    const draft = formDetailJson.parse(json(save));
+    const publish = () =>
+      post(
+        `${BASE}/publish`,
+        { communitySlug: a.slug, formId: created.id, expectedRowVersion: draft.rowVersion },
+        a.owner.accessToken,
+      );
+
+    expect(await flagRead()).toBe(false);
+    expect((await publish()).status).toBe(422);
+
+    uploadsOn = true;
+    try {
+      expect(await flagRead()).toBe(true);
+      const published = await publish();
+      expect(published.status, published.text).toBe(200);
+      const detail = formDetailJson.parse(json(published));
+      expect(detail.status).toBe("active");
+      expect(detail.published?.number).toBe(1);
+    } finally {
+      uploadsOn = false;
+    }
+  });
+
+  it("FU-16 publish refuses a file field inside a section while uploads are off", async () => {
+    const { a } = world;
+    const created = await createForm(a.owner.accessToken, a.slug);
+    const field = { key: newId(), type: "file", label: "Sentinel Upload" };
+    const section = { key: newId(), type: "section", label: "Sentinel Section", fields: [field] };
+    const saved = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+        title: created.title,
+        definition: definitionOf([section]),
+      },
+      a.owner.accessToken,
+    );
+    expect(saved.status, saved.text).toBe(200);
+    const draft = formDetailJson.parse(json(saved));
+    const publish = await post(
+      `${BASE}/publish`,
+      { communitySlug: a.slug, formId: created.id, expectedRowVersion: draft.rowVersion },
+      a.owner.accessToken,
+    );
+    expect(publish.status, publish.text).toBe(422);
+    expect(json<{ error: string }>(publish)).toEqual({ error: "uploads_unavailable" });
+    expect(publish.text).not.toContain("Sentinel Upload");
+    const after = await post(
+      `${BASE}/get`,
+      { communitySlug: a.slug, formId: created.id },
+      a.owner.accessToken,
+    );
+    expect(formDetailJson.parse(json(after)).status).toBe("draft");
+  });
+
+  it("FU-16 setting a form with a file field active while uploads are off is 422 uploads_unavailable", async () => {
+    const { a } = world;
+    const created = await createForm(a.owner.accessToken, a.slug);
+    const field = { key: newId(), type: "file", label: "Sentinel Upload" };
+    const saved = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+        title: created.title,
+        definition: definitionOf([field]),
+      },
+      a.owner.accessToken,
+    );
+    expect(saved.status, saved.text).toBe(200);
+    const draft = formDetailJson.parse(json(saved));
+    const move = (action: string): Promise<Answer> =>
+      post(
+        `${BASE}/set-status`,
+        { communitySlug: a.slug, formId: created.id, action },
+        a.owner.accessToken,
+      );
+
+    uploadsOn = true;
+    try {
+      await publishForm(a.owner.accessToken, a.slug, draft);
+    } finally {
+      uploadsOn = false;
+    }
+    expect(formDetailJson.parse(json(await move("deactivate"))).status).toBe("inactive");
+
+    const refused = await move("activate");
+    expect(refused.status, refused.text).toBe(422);
+    expect(json<{ error: string }>(refused)).toEqual({ error: "uploads_unavailable" });
+    expect(refused.text).not.toContain("Sentinel Upload");
+    const after = await post(
+      `${BASE}/get`,
+      { communitySlug: a.slug, formId: created.id },
+      a.owner.accessToken,
+    );
+    expect(formDetailJson.parse(json(after)).status).toBe("inactive");
+  });
+
+  it("FU-16 a form with a file field can be set active once the flag is on, and a form with no file field always can", async () => {
+    const { a } = world;
+    const withFile = await createForm(a.owner.accessToken, a.slug);
+    const field = { key: newId(), type: "file", label: "Sentinel Upload" };
+    const saved = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: withFile.id,
+        expectedRowVersion: withFile.rowVersion,
+        title: withFile.title,
+        definition: definitionOf([field]),
+      },
+      a.owner.accessToken,
+    );
+    expect(saved.status, saved.text).toBe(200);
+    uploadsOn = true;
+    try {
+      const live = await publishForm(
+        a.owner.accessToken,
+        a.slug,
+        formDetailJson.parse(json(saved)),
+      );
+      expect(live.status).toBe("active");
+      const off = await post(
+        `${BASE}/set-status`,
+        { communitySlug: a.slug, formId: withFile.id, action: "deactivate" },
+        a.owner.accessToken,
+      );
+      expect(formDetailJson.parse(json(off)).status).toBe("inactive");
+      const on = await post(
+        `${BASE}/set-status`,
+        { communitySlug: a.slug, formId: withFile.id, action: "activate" },
+        a.owner.accessToken,
+      );
+      expect(on.status, on.text).toBe(200);
+      expect(formDetailJson.parse(json(on)).status).toBe("active");
+    } finally {
+      uploadsOn = false;
+    }
+
+    const plain = await publishForm(
+      a.owner.accessToken,
+      a.slug,
+      await createForm(a.owner.accessToken, a.slug),
+    );
+    const stopped = await post(
+      `${BASE}/set-status`,
+      { communitySlug: a.slug, formId: plain.id, action: "deactivate" },
+      a.owner.accessToken,
+    );
+    expect(formDetailJson.parse(json(stopped)).status).toBe("inactive");
+    const restarted = await post(
+      `${BASE}/set-status`,
+      { communitySlug: a.slug, formId: plain.id, action: "activate" },
+      a.owner.accessToken,
+    );
+    expect(restarted.status, restarted.text).toBe(200);
+    expect(formDetailJson.parse(json(restarted)).status).toBe("active");
   });
 
   // ---- behaviour ------------------------------------------------------------------------------

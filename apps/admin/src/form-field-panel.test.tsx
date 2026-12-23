@@ -6,6 +6,13 @@ import { FormFieldPanel, type FormFieldPanelProps } from "./form-field-panel";
 import { newColumn, newField, newOption, type BuilderField } from "./forms-api";
 
 const HELP = "Choose Date of birth for any person's birthday.";
+const SOURCE = "00000000-0000-4000-8000-0000000000e1";
+const NOTE = "00000000-0000-4000-8000-0000000000e2";
+const CONSENT = "00000000-0000-4000-8000-0000000000e3";
+const FILE = "00000000-0000-4000-8000-0000000000e5";
+const HOBBIES = "00000000-0000-4000-8000-0000000000e4";
+const RED = { id: "r1", value: "red", label: "Red" };
+const BLUE = { id: "b1", value: "blue", label: "Blue" };
 
 function setup(field: BuilderField, over: Partial<FormFieldPanelProps> = {}) {
   const onChange = vi.fn();
@@ -211,6 +218,72 @@ describe("FormFieldPanel", () => {
     });
   });
 
+  describe("show-when rule (pins 19 to 21, builder half)", () => {
+    const colour = { ...newField("dropdown", "Colour"), key: SOURCE, options: [RED, BLUE] };
+    const agree = { ...newField("consent", "Agree"), key: CONSENT };
+    const hobbies = {
+      ...newField("checkbox", "Hobbies"),
+      key: HOBBIES,
+      options: [{ id: "h1", value: "Chess", label: "Chess" }],
+    };
+    const rule = (field: string, operator: "equals" | "includes", values: string[]) => ({
+      ...newField("text", "Note"),
+      key: NOTE,
+      visibleWhen: { field, operator, values },
+    });
+
+    it("FU-21 the rule panel offers the sources it is given, and Always shown", () => {
+      setup(newField("text", "Note"), { sources: [colour] });
+      const select = screen.getByLabelText("Show this only when") as HTMLSelectElement;
+      const names = [...select.options].map((option) => option.textContent);
+      expect(names).toEqual(["Always shown", "Colour"]);
+    });
+
+    it("FU-21 the operator follows the source: is for a choice, includes for a checklist, and consent offers Yes and No", () => {
+      const first = setup(rule(SOURCE, "equals", []), { sources: [colour] });
+      expect(screen.getByText("Answer is one of these")).toBeTruthy();
+      first.unmount();
+
+      const second = setup(rule(HOBBIES, "includes", []), { sources: [hobbies] });
+      expect(screen.getByText("Answer includes one of these")).toBeTruthy();
+      second.unmount();
+
+      setup(rule(CONSENT, "equals", []), { sources: [agree] });
+      expect(screen.getByRole("checkbox", { name: "Yes" })).toBeTruthy();
+      expect(screen.getByRole("checkbox", { name: "No" })).toBeTruthy();
+    });
+
+    it("FU-21 ticking an answer sets the rule's values in the source's order", () => {
+      const { onChange } = setup(rule(SOURCE, "equals", ["blue"]), { sources: [colour] });
+      fireEvent.click(screen.getByRole("checkbox", { name: "Red" }));
+      expect(lastChange(onChange).visibleWhen).toEqual({
+        field: SOURCE,
+        operator: "equals",
+        values: ["red", "blue"],
+      });
+    });
+
+    it("FU-21 choosing Always shown removes the rule, and choosing a source starts it with no answers", () => {
+      const first = setup(rule(SOURCE, "equals", ["red"]), { sources: [colour] });
+      fireEvent.change(screen.getByLabelText("Show this only when"), { target: { value: "" } });
+      expect(lastChange(first.onChange).visibleWhen).toBeUndefined();
+      first.unmount();
+
+      const second = setup(newField("text", "Note"), { sources: [colour] });
+      fireEvent.change(screen.getByLabelText("Show this only when"), { target: { value: SOURCE } });
+      expect(lastChange(second.onChange).visibleWhen).toEqual({
+        field: SOURCE,
+        operator: "equals",
+        values: [],
+      });
+    });
+
+    it("FU-21 a rule with no answers says so", () => {
+      setup(rule(SOURCE, "equals", []), { sources: [colour] });
+      expect(screen.getByText("Choose at least one answer, or choose Always shown.")).toBeTruthy();
+    });
+  });
+
   describe("accessibility (pin 87)", () => {
     it("pin 87: no axe violation for any type, in light and dark, with an error showing", async () => {
       for (const theme of ["light", "dark"]) {
@@ -240,5 +313,37 @@ describe("FormFieldPanel", () => {
         }
       }
     }, 60_000);
+  });
+});
+
+describe("FormFieldPanel: the file question (Task 22)", () => {
+  afterEach(() => {
+    cleanup();
+    delete document.documentElement.dataset.theme;
+  });
+
+  const FILE_HELP = "Large Word and Excel files with many parts may be refused; save as PDF.";
+  const NOTE =
+    "Uploads are switched off on this server, so visitors cannot send this file and publishing is refused.";
+  const passport: BuilderField = { ...newField("file", "Passport scan"), key: FILE };
+
+  it("FU-23 a file field shows the help text exactly, and the note only while uploads are off", () => {
+    const first = setup(passport, { uploadsOff: false });
+    expect(screen.getByText(FILE_HELP)).toBeTruthy();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    first.unmount();
+    setup(passport, { uploadsOff: true });
+    expect(screen.getByText(NOTE)).toBeTruthy();
+  });
+
+  it("FU-23 a file field stays editable while uploads are off", () => {
+    const { onChange } = setup(passport, { uploadsOff: true });
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Scan" } });
+    expect(lastChange(onChange).label).toBe("Scan");
+  });
+
+  it("axe finds nothing on a file field with the note showing", async () => {
+    const { container } = setup(passport, { uploadsOff: true });
+    expect((await axe.run(container)).violations).toEqual([]);
   });
 });

@@ -150,7 +150,7 @@ resource "aws_s3_bucket_cors_configuration" "files" {
 
   cors_rule {
     allowed_methods = ["POST"]
-    allowed_origins = [var.admin_origin]
+    allowed_origins = ["*"]
     allowed_headers = ["*"]
     max_age_seconds = 600
   }
