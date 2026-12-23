@@ -136,6 +136,7 @@ describe("access bodies", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       };
       const entitlements = {
         "people.directory": true,
@@ -208,6 +209,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": true,
@@ -260,6 +262,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": true,
@@ -333,6 +336,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": true,
@@ -374,6 +378,7 @@ describe("access bodies", () => {
           "enquiries.export",
           "settings.manage",
           "certifications.manage",
+          "broadcasts.send",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
@@ -408,6 +413,7 @@ describe("access bodies", () => {
         "enquiries.export",
         "settings.manage",
         "certifications.manage",
+        "broadcasts.send",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
@@ -638,6 +644,7 @@ describe("access bodies", () => {
             "enquiries.export",
             "settings.manage",
             "certifications.manage",
+            "broadcasts.send",
             ...keys,
           ].map((key) => [key, key === "giving.refund"]),
         ),
@@ -697,6 +704,7 @@ describe("access bodies", () => {
             "giving.settings",
             "settings.manage",
             "certifications.manage",
+            "broadcasts.send",
             ...keys,
           ].map((key) => [key, key === "enquiries.view"]),
         ),
@@ -757,6 +765,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": false,
@@ -818,6 +827,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": false,
@@ -884,6 +894,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": false,

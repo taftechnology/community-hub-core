@@ -80,6 +80,9 @@
     "@community-hub/records#test": {
       "dependsOn": ["^build", "@community-hub/mobile-home#test"]
     },
+    "@community-hub/communications#test": {
+      "dependsOn": ["^build", "@community-hub/records#test"]
+    },
     "build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**"]

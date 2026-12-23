@@ -33,7 +33,7 @@ const GIVING = [
 const FORMS = ["forms.manage", "enquiries.view", "enquiries.export"] as const;
 
 describe("catalogue", () => {
-  it("lists the twenty-seven permissions in order", () => {
+  it("lists the twenty-eight permissions in order", () => {
     expect(catalogue()).toEqual([
       "access.users.view",
       "access.users.manage",
@@ -62,6 +62,7 @@ describe("catalogue", () => {
       "enquiries.export",
       "settings.manage",
       "certifications.manage",
+      "broadcasts.send",
     ]);
   });
 
@@ -257,6 +258,25 @@ describe("bundle", () => {
       "content_editor",
     ]) {
       expect(bundle(role) ?? [], role).not.toContain("certifications.manage");
+    }
+  });
+
+  // broadcasts.send (Broadcast Messages): the three admin roles, and no other built-in role.
+  it("grants broadcasts.send to org_owner, org_admin and community_admin only", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      expect(bundle(role) ?? [], role).toContain("broadcasts.send");
+    }
+    for (const role of [
+      "staff",
+      "member",
+      "finance",
+      "org_billing",
+      "org_auditor",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+      "content_editor",
+    ]) {
+      expect(bundle(role) ?? [], role).not.toContain("broadcasts.send");
     }
   });
 

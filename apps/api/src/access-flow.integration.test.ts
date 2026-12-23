@@ -360,6 +360,7 @@ describe("access flow", () => {
           "enquiries.export": true,
           "settings.manage": true,
           "certifications.manage": true,
+          "broadcasts.send": true,
         },
         entitlements: {
           "people.directory": true,
@@ -412,6 +413,7 @@ describe("access flow", () => {
           "enquiries.export": true,
           "settings.manage": true,
           "certifications.manage": true,
+          "broadcasts.send": true,
         },
         entitlements: {
           "people.directory": true,
@@ -467,6 +469,7 @@ describe("access flow", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": true,
