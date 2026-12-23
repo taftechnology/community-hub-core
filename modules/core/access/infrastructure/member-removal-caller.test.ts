@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const SELF = "modules/core/access/infrastructure/member-removal-caller.test.ts";
 const SCAN_ROOTS = ["modules", "apps", "packages"] as const;
-const SKIP_DIRS = new Set(["dist", "node_modules"]);
+const SKIP_DIRS = new Set([".turbo", "dist", "node_modules"]);
 const TARGET_SYMBOL = "remove_organisation_member";
 
 const MIGRATION_PATTERN = /^packages\/db\/drizzle\/0033_[^/]+\.sql$/;
