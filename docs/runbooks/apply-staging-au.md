@@ -37,6 +37,10 @@ A task from before `Staff 2FA set-up code` has no gate: it does not read the set
 2. Only then run `provision-owner`, a marking support reset or an import. Apply the migration that adds the mark columns first, as for any expand-only migration.
 3. To roll back the image, stop marking first. A marked account on a reverted build is back in the window ADR 0022 point 7 accepted.
 
+### Apply order for `Settings the public and app routes need`
+
+The gateway's CORS lets any `https://` site call the tenant API, and the service refuses writes from other sites. A task from before `Settings the public and app routes need` doesn't refuse them. So wherever a task is running, the new image goes first and the Terraform change after it. To roll back, revert the Terraform change and apply it first, then roll the image back. Neither staging nor production runs a task today (2026-12-23), so the change can go first there, as long as the next task runs an image that contains it.
+
 ## Bootstrap
 
 This is a one-time step and it is already complete.
@@ -5279,7 +5283,7 @@ The rehearsal is not a proof. It finds harness bugs before the unpark. The stagi
 
 Once only, for `docs/specs/2026-12-23-public-route-settings.md`. The next unpark's service task can't start until the Turnstile secret has a value, so do this first, while staging is parked:
 
-1. Apply `main` with the committed, parked `env/staging.tfvars`. It creates the two secrets, the gateway's browser access and rate caps, and the files bucket's CORS rule.
+1. Run **Before each apply** against the `main` SHA, with the committed, parked `env/staging.tfvars` and no `service_image` in the gitignored file. Then plan and apply with the four commands under **Unpark apply** below. This creates the two secrets, the gateway's browser access and rate caps, and the files bucket's CORS rule, and starts no task.
 2. Put Cloudflare's test secret key in and check it, as in [`turnstile-setup.md`](turnstile-setup.md) step 4.
 3. Then the unpark apply below. The two secrets cost USD 0.80 a month together, also while staging is parked.
 
