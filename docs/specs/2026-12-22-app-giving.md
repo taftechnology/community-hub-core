@@ -93,6 +93,8 @@ Too many requests answers the router's 429 and an outage its 503.
 
   The only difference from the guest check page is `connect-src 'self'`, for the checkout call.
 
+- When the page itself can't load, the donor sees a page and not JSON: status 429 at the read limit and 503 in an outage, with the words above, "Try again" and "Return to the app". "Try again" is built from the parsed gift, never from the query as it was sent.
+- A donor who goes back from Stripe's page may see the page restored from the browser's cache. It then says "We couldn't confirm this gift. If you paid, your receipt will arrive by email." with "Try again" only, and starts nothing by itself.
 - It meets WCAG 2.2 AA, and so do the return pages: a page language, a title, a heading, a status region that announces changes, visible focus, 44-pixel targets, and a layout that works at 320 pixels.
 
 ### Starting the checkout
