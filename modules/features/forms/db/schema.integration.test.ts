@@ -516,6 +516,37 @@ describe("form_submission_files (the upload token and link table)", () => {
     ]);
   });
 
+  it("FU-A27-M3 every primary key, unique constraint and unique index on form_submission_files begins with org_id", async () => {
+    const constraints = await direct<{ conname: string; contype: string; first_column: string }[]>`
+      select c.conname, c.contype::text as contype, a.attname as first_column
+      from pg_constraint c
+      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+      where c.conrelid = 'app.form_submission_files'::regclass and c.contype in ('p', 'u')
+      order by c.conname
+    `;
+    expect(constraints.map((row) => row.conname)).toEqual(
+      expect.arrayContaining([
+        "form_submission_files_org_id_id_pk",
+        "form_submission_files_file_unique",
+      ]),
+    );
+    for (const row of constraints) {
+      expect(row.first_column, row.conname).toBe("org_id");
+    }
+
+    const indexes = await direct<{ indexname: string; first_column: string }[]>`
+      select i.relname as indexname, a.attname as first_column
+      from pg_index x
+      join pg_class i on i.oid = x.indexrelid
+      join pg_attribute a on a.attrelid = x.indrelid and a.attnum = x.indkey[0]
+      where x.indrelid = 'app.form_submission_files'::regclass and x.indisunique
+    `;
+    expect(indexes.map((row) => row.indexname)).toContain("form_submission_files_one_per_field");
+    for (const row of indexes) {
+      expect(row.first_column, row.indexname).toBe("org_id");
+    }
+  });
+
   it("FU-82 the set-null foreign key names exactly submission_id in its column list", async () => {
     const rows = await direct<{ confdeltype: string; cols: string[] }[]>`
       select c.confdeltype, array_agg(a.attname::text order by a.attname) as cols

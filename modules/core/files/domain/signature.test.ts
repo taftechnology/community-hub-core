@@ -346,6 +346,28 @@ describe("FU-42 Office packages: the central directory and macro indicators", ()
   });
 });
 
+describe("FU-A27-L6 the end record: disk numbers and the on-disk entry count", () => {
+  // officeZip has no end-of-directory comment, so its end record is the last 22 bytes.
+  const END_RECORD_BYTES = 22;
+  it.each([
+    ["a non-zero disk number", (view: DataView, end: number) => view.setUint16(end + 4, 1, true)],
+    [
+      "a non-zero disk that holds the directory",
+      (view: DataView, end: number) => view.setUint16(end + 6, 1, true),
+    ],
+    [
+      "an on-disk entry count that differs from the total",
+      (view: DataView, end: number) => view.setUint16(end + 8, 1, true),
+    ],
+  ])("FU-A27-L6 refuses a docx whose end record has %s", (_label, edit) => {
+    const genuine = officeZip("docx");
+    expect(check(DOCX, genuine)).toBe(true);
+    const altered = genuine.slice();
+    edit(new DataView(altered.buffer), altered.length - END_RECORD_BYTES);
+    expect(check(DOCX, altered)).toBe(false);
+  });
+});
+
 describe("FU-43 text and CSV: the first 64 KiB, no control bytes, valid UTF-8", () => {
   /** 70,000 bytes of "a" with one byte changed; the window is the first 65,536. */
   function longText(at: number, value: number): Uint8Array {

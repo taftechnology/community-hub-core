@@ -1642,6 +1642,9 @@ describe("api boot wiring of the form uploads flag", () => {
     expect(bound.enquiries.files).toBeTypeOf("function");
     expect(bound.enquiriesChildView.files).toBeTypeOf("function");
     expect(bound.people.releaseFiles).toBeTypeOf("function");
+    // A27 L2: the forms delete and the household release each hold the files service.
+    expect(bound.forms.files).toBeTypeOf("function");
+    expect(bound.households.releaseFiles).toBeTypeOf("function");
 
     const unset = readServiceEnv({ ...source(), ENVELOPE_KEY_ARN: keyArn }, pem);
     expect(unset.ok).toBe(true);
@@ -1651,5 +1654,7 @@ describe("api boot wiring of the form uploads flag", () => {
     const bare = bindServices(unset.env, pem);
     expect(bare.formsUpload.files).toBeUndefined();
     expect(bare.people.releaseFiles).toBeUndefined();
+    expect(bare.forms.files).toBeUndefined();
+    expect(bare.households.releaseFiles).toBeUndefined();
   });
 });

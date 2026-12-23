@@ -1138,12 +1138,18 @@ describe("enquiries staff routes real-database integration", { timeout: 300_000 
       await t.direct`update app.files set status = 'checked' where id = ${fileId}::uuid`;
       const before = (await auditFor(aw.scope, DENIED_ACTION, astaff.restrictedReader.userId))
         .length;
+      // FU-A27-L5: a not-ready file writes no opened row, only the denial row.
+      const openedBefore = (await auditFor(aw.scope, OPENED_ACTION, astaff.restrictedReader.userId))
+        .length;
       const answer = await open(astaff.restrictedReader, pending.id, pending.fieldKey);
       expect(answer.status).toBe(404);
       expect(answer.text).toBe("");
       expect(t.h.store.callsOf("presignGet")).toHaveLength(0);
       expect((await auditFor(aw.scope, DENIED_ACTION, astaff.restrictedReader.userId)).length).toBe(
         before + 1,
+      );
+      expect((await auditFor(aw.scope, OPENED_ACTION, astaff.restrictedReader.userId)).length).toBe(
+        openedBefore,
       );
       await t.direct`update app.files set status = 'ready' where id = ${fileId}::uuid`;
     });

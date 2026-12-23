@@ -276,7 +276,8 @@ describe("completeUpload and attach", () => {
         ),
       ),
     ).rejects.toBeInstanceOf(FilesError);
-    expect(await rowOf(id)).toBeUndefined();
+    // A checked row is marked discarded (A27 L1); the sweep removes it.
+    expect(await rowOf(id)).toMatchObject({ status: "discarded" });
   });
 
   it("rejects an object swapped between the ETag read and the type check, and never copies it", async () => {
@@ -360,6 +361,55 @@ describe("completeUpload and attach", () => {
       contentType: "application/pdf",
       sizeBytes: 4096,
     });
+    expect(await rowOf(id)).toMatchObject({ status: "ready" });
+    expect(store.objects.has(fileKey(scope, id))).toBe(true);
+    expect(store.objects.has(uploadKey(scope, id))).toBe(false);
+  });
+
+  it("FU-A27-L1 a refused checked upload whose files/ copy an earlier attach made is marked discarded, and the sweep removes both keys and the row", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    // Attach A copies the file to files/<id>. Before attach B's copy, the visitor posts the file again on
+    // the same presigned POST, so B's ETag check fails and B refuses a checked row.
+    const racing = Object.create(store) as FakeObjectStore;
+    racing.copy = async (input) => {
+      await inRequest(() => service.prepareAttach(scope, id, "bulletin_pdf"));
+      store.put(uploadKey(scope, id), pdfBytes(5000));
+      return store.copy(input);
+    };
+    const late = createFilesService({ sql: app, store: racing, cdn, logger, now: () => clock });
+    await expect(late.prepareAttach(scope, id, "bulletin_pdf")).rejects.toMatchObject({
+      reason: "changed",
+    });
+    expect(store.objects.has(uploadKey(scope, id))).toBe(false);
+    expect(await rowOf(id)).toMatchObject({ status: "discarded" });
+    expect(store.objects.has(fileKey(scope, id))).toBe(true);
+
+    clock = new Date(T0.getTime() + 48 * HOUR);
+    await service.sweepStale(scope);
+    expect([...store.objects.keys()]).toEqual([]);
+    expect(await rowOf(id)).toBeUndefined();
+  });
+
+  it("FU-A27-L4 a complete whose head finds the source gone after a concurrent save made the row ready returns that file, throws nothing and keeps files/", async () => {
+    const id = await upload();
+    // This complete loads the row as pending. While its head is in flight, a concurrent complete checks
+    // the file, a saved attach copies it and makes the row ready, and the save removes uploads/.
+    const racing = Object.create(store) as FakeObjectStore;
+    racing.head = async () => {
+      await inRequest(() => service.completeUpload(scope, manager, id));
+      await inRequest(() => service.prepareAttach(scope, id, "bulletin_pdf"));
+      await inRequest(() =>
+        withAppTransaction(app, scope, (tx) =>
+          service.claimForAttach(tx, scope, id, "bulletin_pdf"),
+        ),
+      );
+      store.objects.delete(uploadKey(scope, id));
+      return { status: "missing" as const };
+    };
+    const late = createFilesService({ sql: app, store: racing, cdn, logger, now: () => clock });
+
+    await expect(late.completeUpload(scope, manager, id)).resolves.toBe(id);
     expect(await rowOf(id)).toMatchObject({ status: "ready" });
     expect(store.objects.has(fileKey(scope, id))).toBe(true);
     expect(store.objects.has(uploadKey(scope, id))).toBe(false);

@@ -249,26 +249,43 @@ export function createFilesService(deps: FilesServiceDeps) {
     return rows[0] ?? null;
   }
 
-  /** Deletes the row only while it is pending or checked. Returns whether a row was deleted (A26). */
+  /**
+   * Refuses a row that is still pending by deleting it. A checked row may already have a files/ copy
+   * (an earlier attach made it), so it is marked discarded instead, and the sweep removes both keys
+   * and the row (A27 L1). Returns whether the row was deleted or marked; a ready row is neither (A26).
+   */
   async function deleteRow(scope: Scope, fileId: string): Promise<boolean> {
-    const deleted = await withAppTransaction(sql, scope, async (tx) => {
-      const rows = await tx<{ id: string }[]>`
+    const changed = await withAppTransaction(sql, scope, async (tx) => {
+      const deleted = await tx<{ id: string }[]>`
         delete from app.files
         where org_id = ${scope.orgId}::uuid
           and community_id = ${scope.communityId}::uuid
           and id = ${fileId}::uuid
-          and status in ('pending', 'checked')
+          and status = 'pending'
         returning id
       `;
-      return rows.length;
+      if (deleted.length > 0) {
+        return deleted.length;
+      }
+      const marked = await tx<{ id: string }[]>`
+        update app.files
+        set status = 'discarded', updated_at = ${now()}
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and id = ${fileId}::uuid
+          and status = 'checked'
+        returning id
+      `;
+      return marked.length;
     });
-    return deleted > 0;
+    return changed > 0;
   }
 
   /**
    * Refuses a file whose upload or attach failed. A row that a saved attach has made ready is kept,
    * with its object, and its verified facts are returned, so a late duplicate replays its answer
-   * (A26). Otherwise the row and, when asked, its uploads/ source are removed and the refusal thrown.
+   * (A26). Otherwise the row is deleted (pending) or marked discarded (checked, A27 L1), and, when
+   * asked, its uploads/ source is removed, and the refusal is thrown.
    */
   async function reject(
     scope: Scope,

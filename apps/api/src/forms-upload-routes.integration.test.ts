@@ -678,6 +678,19 @@ describe("public form upload route", { timeout: 300_000 }, () => {
     expect(limiterHits.filter((hit) => hit.rule === "forms.upload").length).toBe(0);
   });
 
+  it("FU-A27-L3 a known community with an unknown form slug counts one forms.upload hit and answers the same 404", async () => {
+    const answer = await post(
+      bodyFor({ scope: good.scope }, { ...upload, slug: `no-such-form-${newId().slice(0, 8)}` }),
+      freshAddress(),
+    );
+    expect(answer.status).toBe(404);
+    expect(
+      limiterHits.filter(
+        (hit) => hit.scope === good.scope.communityId && hit.rule === "forms.upload",
+      ),
+    ).toHaveLength(1);
+  });
+
   it("FU-25 with the flag on and no files service, the answer is 503 before anything is counted", async () => {
     uploads.filesAvailable = false;
     try {
@@ -915,6 +928,54 @@ describe("public form upload route", { timeout: 300_000 }, () => {
     );
     expect(one.upload).not.toBe(two.upload);
     expect(one.post.url.length).toBeGreaterThan(0);
+  });
+
+  it("FU-A27-M2 the token row is bound to the requested form, version and field, the new file, the community and the organisation, with no submission", async () => {
+    const answer = await post(bodyFor({ scope: good.scope }, upload), freshAddress());
+    expect(answer.status).toBe(200);
+    const parsed = publicFormUploadResponse.parse(JSON.parse(answer.text));
+    if (!("upload" in parsed)) {
+      throw new Error("expected an answer");
+    }
+    const rows = await withAppTransaction(
+      runtimes.app as never,
+      good.scope,
+      (tx) => tx<
+        {
+          org_id: string;
+          community_id: string;
+          form_id: string;
+          version_id: string;
+          field_key: string;
+          file_id: string;
+          submission_id: string | null;
+        }[]
+      >`
+      select org_id::text, community_id::text, form_id::text, version_id::text,
+        field_key::text, file_id::text, submission_id::text
+      from app.form_submission_files where id = ${parsed.upload}::uuid
+    `,
+    );
+    expect(rows).toEqual([
+      {
+        org_id: good.scope.orgId,
+        community_id: good.scope.communityId,
+        form_id: upload.formId,
+        version_id: upload.versionId,
+        field_key: upload.fileKey,
+        file_id: expect.any(String),
+        submission_id: null,
+      },
+    ]);
+    const fileId = rows[0]?.file_id;
+    const files = await withAppTransaction(
+      runtimes.app as never,
+      good.scope,
+      (tx) => tx<{ purpose: string; status: string }[]>`
+      select purpose, status from app.files where id = ${fileId ?? ""}::uuid
+    `,
+    );
+    expect(files).toEqual([{ purpose: "form_attachment", status: "pending" }]);
   });
 
   // ---- The sentinel sweep: the address, the community and the form stay out of the logs ---
