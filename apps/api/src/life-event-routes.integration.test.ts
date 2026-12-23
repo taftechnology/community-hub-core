@@ -844,7 +844,9 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
     );
     expect(listRes.status).toBe(200);
     const listText = await listRes.text();
-    expect(JSON.parse(listText)).toEqual({ items: [{ eventId: minorCreated.eventId }] });
+    expect(JSON.parse(listText)).toEqual({
+      items: [{ eventId: minorCreated.eventId, version: 1 }],
+    });
     for (const forbidden of [minorPlace, minorNotes, "2019-06-01", "baptism"]) {
       expect(listText).not.toContain(forbidden);
     }
@@ -960,7 +962,9 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
     const adminText = await adminList.text();
     const adminItems = (JSON.parse(adminText) as { items: Record<string, unknown>[] }).items;
     expect(adminItems.map((item) => item.eventId)).toContain(eventId);
-    expect(adminItems.every((item) => Object.keys(item).join() === "eventId")).toBe(true);
+    expect(adminItems.every((item) => Object.keys(item).sort().join() === "eventId,version")).toBe(
+      true,
+    );
     expect(adminText).not.toContain(place);
 
     // The safeguarding officer holds people.restricted.read and is not a Community Admin

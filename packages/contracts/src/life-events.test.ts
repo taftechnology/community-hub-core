@@ -318,27 +318,30 @@ describe("life-events contract schemas (pins 12, 15)", () => {
     ).toBe(false);
   });
 
-  it("a child's life event in the list is the id only", () => {
+  it("a child's life event in the list is the id and version only", () => {
     expect(
       listLifeEventsResponse.safeParse({
-        items: [{ eventId: VALID_UUID }, { eventId: OTHER_UUID }],
+        items: [
+          { eventId: VALID_UUID, version: 1 },
+          { eventId: OTHER_UUID, version: 2 },
+        ],
       }).success,
     ).toBe(true);
 
     // A child's row cannot carry a field: type, date, place and notes are read one at a time
     expect(
       listLifeEventsResponse.safeParse({
-        items: [{ eventId: VALID_UUID, type: "baptism" }],
+        items: [{ eventId: VALID_UUID, version: 1, type: "baptism" }],
       }).success,
     ).toBe(false);
     expect(
       listLifeEventsResponse.safeParse({
-        items: [{ eventId: VALID_UUID, place: "Chapel" }],
+        items: [{ eventId: VALID_UUID, version: 1, place: "Chapel" }],
       }).success,
     ).toBe(false);
     expect(
       listLifeEventsResponse.safeParse({
-        items: [{ eventId: "not-a-uuid" }],
+        items: [{ eventId: "not-a-uuid", version: 1 }],
       }).success,
     ).toBe(false);
   });
@@ -444,6 +447,19 @@ describe("life-events contract schemas (pins 12, 15)", () => {
       true,
     );
     expect(createLifeEventBody.safeParse({ ...create, title: emoji.repeat(201) }).success).toBe(
+      false,
+    );
+  });
+
+  it("a child's list item is exactly the event id and version", () => {
+    const item = { eventId: VALID_UUID, version: 1 };
+    expect(listLifeEventsResponse.safeParse({ items: [item] }).success).toBe(true);
+    for (const extra of [{ title: "Baptism" }, { title: null }, { type: "baptism" }]) {
+      expect(listLifeEventsResponse.safeParse({ items: [{ ...item, ...extra }] }).success).toBe(
+        false,
+      );
+    }
+    expect(listLifeEventsResponse.safeParse({ items: [{ eventId: VALID_UUID }] }).success).toBe(
       false,
     );
   });

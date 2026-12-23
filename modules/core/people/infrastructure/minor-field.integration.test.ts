@@ -165,7 +165,7 @@ async function seedFamily(scope: Scope): Promise<Family> {
       actorUserId: null,
     });
     const eventOne = await createLifeEvent(tx, kms, KEY_ARN, {
-      title: "Parish record",
+      title: "Zephyr christening",
       personId: childOne.personId,
       type: "baptism",
       date: "2019-03-03",
@@ -321,8 +321,9 @@ describe("openMinorField opens one field of one child", () => {
         date: "2019-03-03",
         place: "Zephyr Chapel",
         notes: "Quillonwick godparents",
+        title: "Zephyr christening",
       } as const;
-      for (const field of ["type", "date", "place", "notes"] as const) {
+      for (const field of ["type", "date", "place", "notes", "title"] as const) {
         const value = await openMinorField(tx, kms, KEY_ARN, {
           personId: family.childOneId,
           lifeEventId: family.eventOneId,
@@ -391,6 +392,22 @@ describe("openMinorField opens one field of one child", () => {
     ]);
   });
 
+  it("answers null for the title of a child's event saved before events had titles", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+
+    await inScope(scope, async (tx) => {
+      await tx`update app.life_events set title = null where id = ${family.eventTwoId}::uuid`;
+      expect(
+        await openMinorField(tx, kms, KEY_ARN, {
+          personId: family.childTwoId,
+          lifeEventId: family.eventTwoId,
+          field: "title",
+        }),
+      ).toBeNull();
+    });
+  });
+
   it("pin 39: openMinorField refuses an adult, and a person that does not exist, as not_found", async () => {
     const scope = await newScope();
     const family = await seedFamily(scope);
@@ -401,7 +418,7 @@ describe("openMinorField opens one field of one child", () => {
           openMinorField(tx, kms, KEY_ARN, { personId: family.adultId, field }),
         ).rejects.toMatchObject({ code: "not_found" });
       }
-      for (const field of ["type", "date", "place", "notes"] as const) {
+      for (const field of ["type", "date", "place", "notes", "title"] as const) {
         await expect(
           openMinorField(tx, kms, KEY_ARN, {
             personId: family.adultId,

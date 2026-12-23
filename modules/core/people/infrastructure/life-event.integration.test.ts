@@ -196,7 +196,7 @@ describe("life events", () => {
             personId: minor.personId,
             actorUserId: null,
           });
-          expect(minorList.items).toEqual([{ eventId: minorCreated.eventId }]);
+          expect(minorList.items).toEqual([{ eventId: minorCreated.eventId, version: 1 }]);
           await expect(
             listLifeEvents(tx, kms, KEY_ARN, {
               childView: "presence",
@@ -391,7 +391,7 @@ describe("life events", () => {
             personId: minor.personId,
             actorUserId: null,
           });
-          expect(listed.items).toEqual([{ eventId: created.eventId }]);
+          expect(listed.items).toEqual([{ eventId: created.eventId, version: 2 }]);
         }),
       );
     } finally {
@@ -2090,12 +2090,46 @@ describe("life events", () => {
       });
       expect(await openTitle(childEvent.eventId, hhKeys.enc)).toBe("Child baptism");
       await expect(openTitle(childEvent.eventId, commKeys.enc)).rejects.toThrow();
+
+      await updateLifeEvent(tx, kms, KEY_ARN, {
+        ...fields,
+        eventId: childEvent.eventId,
+        version: 1,
+        title: "Child baptism, corrected",
+      });
+      expect(await openTitle(childEvent.eventId, hhKeys.enc)).toBe("Child baptism, corrected");
+      await expect(openTitle(childEvent.eventId, commKeys.enc)).rejects.toThrow();
       const childList = await listLifeEvents(tx, kms, KEY_ARN, {
         childView: "admin",
         personId: child,
         actorUserId: null,
       });
-      expect(childList.items).toEqual([{ eventId: childEvent.eventId }]);
+      expect(childList.items).toEqual([{ eventId: childEvent.eventId, version: 2 }]);
+    });
+  });
+
+  it("a child's list item is exactly the event id and version, never its title", async () => {
+    await withTitleTenant("child-item", async (tx, kms) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: null,
+        actorUserId: null,
+      });
+      const child = await createTitlePerson(tx, kms, household.householdId, null);
+      const created = await createLifeEvent(tx, kms, KEY_ARN, {
+        personId: child,
+        title: "Child christening",
+        type: "baptism",
+        date: "2020-01-01",
+        actorUserId: null,
+        now: NOW,
+      });
+      const listed = await listLifeEvents(tx, kms, KEY_ARN, {
+        childView: "admin",
+        personId: child,
+        actorUserId: null,
+      });
+      expect(listed.items).toStrictEqual([{ eventId: created.eventId, version: 1 }]);
     });
   });
 

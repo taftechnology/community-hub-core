@@ -112,11 +112,12 @@ export const lifeEventItemSchema = z
   })
   .strict();
 
-// A child's life event in the list: the id only. Its type, date, place and notes are read one at a
-// time through the Community Admin's View (ADR 0017).
+// A child's life event in the list: the id, and the version a write needs. Its title, type, date,
+// place and notes are read one at a time through the Community Admin's View (ADR 0017).
 export const minorLifeEventItemSchema = z
   .object({
     eventId: uuid,
+    version: z.number().int().positive(),
   })
   .strict();
 

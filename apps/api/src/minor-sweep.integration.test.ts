@@ -404,6 +404,7 @@ function seededChildren(targets: readonly Target[]): SeededChild[] {
           ["date of birth", child.dateOfBirth],
           ["life-event place", child.place],
           ["life-event notes", child.notes],
+          ["life-event title", childEventTitle(index, child.familyName)],
           ["address", childContact(index, child.familyName).address],
           ["gender", `"gender":"${childContact(index, child.familyName).gender}"`],
         ],
@@ -430,6 +431,11 @@ function seededChildren(targets: readonly Target[]): SeededChild[] {
     });
   }
   return out;
+}
+
+// A title only a child's event has, so that the sweep sees a child's title in any answer.
+function childEventTitle(index: number, familyName: string): string {
+  return `${familyName} christening ${index}`;
 }
 
 // The gender and address a seeded child also has (spec D6). createPerson refuses both for a minor,
@@ -1192,6 +1198,11 @@ const ROUTES: Record<string, RouteSpec> = {
         lifeEventId: target.eventIds[0],
         field: "date",
       }),
+      call("a title", {
+        personId: target.childIds[0],
+        lifeEventId: target.eventIds[0],
+        field: "title",
+      }),
     ],
   },
 };
@@ -1342,7 +1353,7 @@ describe("the route sweep (pins 79, 80)", () => {
           });
           childIds.push(person.personId);
           const event = await createLifeEvent(tx, kms, KEY_ARN, {
-            title: "Parish record",
+            title: childEventTitle(index, child.familyName),
             personId: person.personId,
             type: index === 0 ? "baptism" : "first_communion",
             date: index === 0 ? "2019-03-03" : "2026-05-10",

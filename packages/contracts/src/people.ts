@@ -318,7 +318,7 @@ export const MINOR_VIEW_FIELDS = [
 ] as const;
 export type MinorViewField = (typeof MINOR_VIEW_FIELDS)[number];
 
-export const MINOR_LIFE_EVENT_VIEW_FIELDS = ["type", "date", "place", "notes"] as const;
+export const MINOR_LIFE_EVENT_VIEW_FIELDS = ["type", "date", "place", "notes", "title"] as const;
 export type MinorLifeEventViewField = (typeof MINOR_LIFE_EVENT_VIEW_FIELDS)[number];
 
 // POST /v1/people/minors/view

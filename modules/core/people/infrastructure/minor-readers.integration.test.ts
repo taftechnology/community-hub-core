@@ -710,7 +710,10 @@ describe("people readers carry no minor fields", () => {
         actorUserId,
         childView: "admin",
       });
-      expect(forAdmin.items.map((item) => Object.keys(item))).toEqual([["eventId"], ["eventId"]]);
+      expect(forAdmin.items.map((item) => Object.keys(item))).toEqual([
+        ["eventId", "version"],
+        ["eventId", "version"],
+      ]);
       expect(forAdmin.items.map((item) => item.eventId).sort()).toEqual(
         [events.first, events.second].sort(),
       );
@@ -1278,7 +1281,7 @@ async function expectNoChildOfAnotherScope(
         actorUserId: adminUserId,
         childView: "admin",
       });
-      expect(events.items).toEqual([{ eventId: child.eventId }]);
+      expect(events.items).toEqual([{ eventId: child.eventId, version: 1 }]);
       ownEvents.push(events);
     }
     for (const other of others) {

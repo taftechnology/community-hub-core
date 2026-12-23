@@ -36,10 +36,11 @@ export type ListLifeEventsResult = {
   items: LifeEventItem[];
 };
 
-// A child's life event as the Community Admin's list shows it: the id and nothing else. Type, date,
-// place and notes are read one at a time through the View (ADR 0017).
+// A child's life event as the Community Admin's list shows it: the id, and the version a write
+// needs. Title, type, date, place and notes are read one at a time through the View (ADR 0017).
 export type MinorLifeEventItem = {
   eventId: string;
+  version: number;
 };
 
 export type LifeEventListing = {
@@ -163,7 +164,7 @@ async function openField(
 
 // Under "presence" only an adult's events can be listed, so the rows are always LifeEventItem. A
 // child's events are refused as for a person that does not exist. Under "admin" a child's events
-// come back as ids only.
+// come back as ids and versions only.
 export async function listLifeEvents(
   tx: AppTransaction,
   kms: KmsPort,
@@ -208,8 +209,8 @@ export async function listLifeEvents(
     if (input.childView !== "admin") {
       throw new PeopleError("life_event_not_found");
     }
-    const ids = await tx<{ id: string }[]>`
-      select id::text as id
+    const ids = await tx<{ id: string; version: number }[]>`
+      select id::text as id, version
       from app.life_events
       where person_id = ${person.id}::uuid
         and org_id = current_setting('app.org_id')::uuid
@@ -227,7 +228,7 @@ export async function listLifeEvents(
       purpose: LIFE_EVENT_LISTED,
       targetIds: ids.length === 0 ? [person.id] : ids.map((row) => row.id),
     });
-    return { items: ids.map((row) => ({ eventId: row.id })) };
+    return { items: ids.map((row) => ({ eventId: row.id, version: row.version })) };
   }
 
   const rows = await tx<StoredLifeEvent[]>`

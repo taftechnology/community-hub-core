@@ -45,6 +45,7 @@ const LIFE_EVENT_PURPOSE: Readonly<Record<MinorLifeEventField, string>> = {
   date: "people.minor_view.life_event_date",
   place: "people.minor_view.life_event_place",
   notes: "people.minor_view.life_event_notes",
+  title: "people.minor_view.life_event_title",
 };
 
 type OpenMinorField = typeof openMinorField;
