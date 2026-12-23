@@ -3,13 +3,15 @@ provider "aws" {
 }
 
 locals {
-  name           = "ch-${var.environment}"
-  zone_name      = var.environment == "prod" ? "communityhub.one" : "communityhub-staging.net"
-  mail_domain    = "mail.${local.zone_name}"
-  mail_from      = "no-reply@${local.mail_domain}"
-  ses_enabled    = var.environment == "staging"
-  db_ops_count   = var.service_image != null && var.enable_database ? 1 : 0
-  db_ops_log_arn = "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:${module.envelope.log_group_name}"
+  name        = "ch-${var.environment}"
+  zone_name   = var.environment == "prod" ? "communityhub.one" : "communityhub-staging.net"
+  mail_domain = "mail.${local.zone_name}"
+  mail_from   = "no-reply@${local.mail_domain}"
+  ses_enabled = var.enable_ses
+  # The proof inbox takes synthetic mail only, so it never follows production.
+  proof_inbox_enabled = var.environment == "staging" && var.enable_ses
+  db_ops_count        = var.service_image != null && var.enable_database ? 1 : 0
+  db_ops_log_arn      = "arn:aws:logs:${var.aws_region}:${var.aws_account_id}:log-group:${module.envelope.log_group_name}"
   image_publish_count = (
     var.environment == "staging" && var.github_repository_id != null && var.github_repository_owner_id != null
   ) ? 1 : 0
@@ -267,6 +269,8 @@ module "ingress" {
   form_mail_enabled        = var.form_mail_enabled
   form_uploads_enabled     = var.form_uploads_enabled
   ses_configuration_set    = local.ses_enabled ? aws_sesv2_configuration_set.mail[0].configuration_set_name : null
+  broadcast_mail_enabled   = var.broadcast_mail_enabled
+  bulk_mail_per_second     = var.bulk_mail_per_second
   files = {
     bucket          = module.files.bucket_name
     public_bucket   = module.files.public_bucket_name

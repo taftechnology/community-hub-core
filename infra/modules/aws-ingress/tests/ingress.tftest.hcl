@@ -687,6 +687,8 @@ run "staging_image_set" {
         { name = "SUPPORT_REQUESTS_ENABLED", value = "false" },
         { name = "FORM_MAIL_ENABLED", value = "false" },
         { name = "FORM_UPLOADS_ENABLED", value = "false" },
+        { name = "BROADCAST_MAIL_ENABLED", value = "false" },
+        { name = "BULK_MAIL_PER_SECOND", value = "1" },
         { name = "ADMIN_ORIGIN", value = "https://admin.communityhub-staging.net" },
       ] &&
       [for secret in jsondecode(aws_ecs_task_definition.this[0].container_definitions)[0].secrets : secret.name] == ["PGPASSWORD_APP", "PGPASSWORD_IDENTITY", "PGPASSWORD_PLATFORM"] &&
@@ -915,6 +917,8 @@ run "mail_variables_into_task" {
     desired_count          = 0
     mail_from_address      = "no-reply@mail.communityhub-staging.net"
     ses_configuration_set  = "ch-staging-mail"
+    broadcast_mail_enabled = true
+    bulk_mail_per_second   = 7
   }
 
   override_resource {
@@ -931,6 +935,14 @@ run "mail_variables_into_task" {
       output.service_environment["SES_CONFIGURATION_SET"] == "ch-staging-mail"
     )
     error_message = "the task definition environment contains MAIL_FROM_ADDRESS and SES_CONFIGURATION_SET"
+  }
+
+  assert {
+    condition = (
+      output.service_environment["BROADCAST_MAIL_ENABLED"] == "true" &&
+      output.service_environment["BULK_MAIL_PER_SECOND"] == "7"
+    )
+    error_message = "the task carries the two bulk mail settings"
   }
 }
 

@@ -8,3 +8,4 @@ create_public_zone    = true
 attach_public_dns     = false
 desired_count         = 0
 enable_turnstile      = false
+enable_ses            = false
