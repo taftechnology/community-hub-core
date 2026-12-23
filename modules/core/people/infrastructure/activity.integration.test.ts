@@ -82,6 +82,8 @@ const NEW_KINDS_WITH_DETAIL: { kind: string; detail: (id: string) => unknown }[]
   { kind: "household_left", detail: (id) => ({ householdId: id }) },
   { kind: "life_event_added", detail: (id) => ({ lifeEventId: id }) },
   { kind: "life_event_updated", detail: (id) => ({ lifeEventId: id }) },
+  { kind: "life_event_deleted", detail: (id) => ({ lifeEventId: id }) },
+  { kind: "life_event_restored", detail: (id) => ({ lifeEventId: id }) },
   { kind: "status_changed", detail: () => ({ status: "inactive" }) },
 ];
 

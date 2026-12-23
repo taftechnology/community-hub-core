@@ -9,7 +9,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // The most entries the reader returns.
 export const ACTIVITY_LIMIT = 100;
 
-// The kinds `app.person_activity.kind` accepts (migration 0028).
+// The kinds `app.person_activity.kind` accepts (migration 0062).
 export const PERSON_ACTIVITY_KINDS = [
   "created",
   "tagged",
@@ -26,6 +26,8 @@ export const PERSON_ACTIVITY_KINDS = [
   "life_event_updated",
   "status_changed",
   "event_rsvp",
+  "life_event_deleted",
+  "life_event_restored",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -126,6 +128,8 @@ function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDeta
         : "bad";
     case "life_event_added":
     case "life_event_updated":
+    case "life_event_deleted":
+    case "life_event_restored":
       return onlyKeys(input, ["lifeEventId"]) && isUuid(input.lifeEventId)
         ? { lifeEventId: input.lifeEventId }
         : "bad";

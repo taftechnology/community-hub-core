@@ -7707,6 +7707,8 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
         entry("household_joined", { householdId: HOUSEHOLD_ID }),
         entry("household_left", { householdId: HOUSEHOLD_ID }),
         entry("life_event_updated", { lifeEventId: EVENT_ID }),
+        entry("life_event_deleted", { lifeEventId: EVENT_ID }),
+        entry("life_event_restored", { lifeEventId: EVENT_ID }),
       ];
       await openContact({ activity: () => json(200, { items }) });
       const feed = await screen.findByRole("region", { name: "Activity Logs" });
@@ -7730,6 +7732,8 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
         "Added to a family",
         "Removed from a family",
         "Life event updated",
+        "Life event deleted",
+        "Life event restored",
       ]);
       const typeAndAction = (row: HTMLElement) =>
         Array.from(row.querySelectorAll("div > span"))
@@ -7743,6 +7747,8 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       expect(typeAndAction(rows[14] as HTMLElement)).toBe("Family/Added");
       expect(typeAndAction(rows[15] as HTMLElement)).toBe("Family/Removed");
       expect(typeAndAction(rows[16] as HTMLElement)).toBe("Life Event/Updated");
+      expect(typeAndAction(rows[17] as HTMLElement)).toBe("Life Event/Deleted");
+      expect(typeAndAction(rows[18] as HTMLElement)).toBe("Life Event/Restored");
     });
 
     it("pin u10: an updated entry with the field phone reads Phone number updated and nothing else from the entry", async () => {

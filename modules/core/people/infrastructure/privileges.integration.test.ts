@@ -361,12 +361,27 @@ describe("people table privileges", () => {
     }
   });
 
-  it("grants app update on app.life_events only by column for event_type, event_date, place, notes, version (Pin 2)", async () => {
+  it("grants app update on app.life_events only by column for event_type, event_date, place, notes, version, title, deleted_at, deleted_by (Pin 2)", async () => {
     const runtime = loadRuntime();
     const sql = createPlaintextDirectSql(runtime.productOnlyUrl);
     try {
-      const allowedColumns = ["event_date", "event_type", "notes", "place", "version"] as const;
-      const forbiddenColumns = ["id", "org_id", "community_id", "person_id"] as const;
+      const allowedColumns = [
+        "deleted_at",
+        "deleted_by",
+        "event_date",
+        "event_type",
+        "notes",
+        "place",
+        "title",
+        "version",
+      ] as const;
+      const forbiddenColumns = [
+        "id",
+        "org_id",
+        "community_id",
+        "person_id",
+        "household_id",
+      ] as const;
 
       for (const col of allowedColumns) {
         const [row] = await sql<{ granted: boolean }[]>`

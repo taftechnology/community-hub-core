@@ -776,6 +776,10 @@ function activityLabels(
       return { type: "Life Event", action: "Added", title: "Life event added" };
     case "life_event_updated":
       return { type: "Life Event", action: "Updated", title: "Life event updated" };
+    case "life_event_deleted":
+      return { type: "Life Event", action: "Deleted", title: "Life event deleted" };
+    case "life_event_restored":
+      return { type: "Life Event", action: "Restored", title: "Life event restored" };
     default:
       // An unknown kind (and a guardian link, which is never on an adult's feed) is not shown.
       return null;

@@ -20,6 +20,6 @@ export const MINOR_RESEAL = {
     index: ["email_bidx", "phone_bidx"],
   },
   life_events: {
-    sealed: ["event_type", "event_date", "place", "notes"],
+    sealed: ["event_type", "event_date", "place", "notes", "title"],
   },
 } as const;

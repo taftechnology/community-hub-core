@@ -403,7 +403,7 @@ export function peopleTables(
         index("person_activity_person_idx").on(t.orgId, t.personId),
         check(
           "person_activity_kind",
-          sql`${t.kind} in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked', 'updated', 'group_added', 'group_removed', 'group_role_changed', 'household_joined', 'household_left', 'life_event_added', 'life_event_updated', 'status_changed', 'event_rsvp')`,
+          sql`${t.kind} in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked', 'updated', 'group_added', 'group_removed', 'group_role_changed', 'household_joined', 'household_left', 'life_event_added', 'life_event_updated', 'status_changed', 'event_rsvp', 'life_event_deleted', 'life_event_restored')`,
         ),
         check(
           "person_activity_detail_object",
@@ -433,8 +433,12 @@ export function peopleTables(
         id: uuid("id").notNull(),
         orgId: uuid("org_id").notNull(),
         communityId: uuid("community_id").notNull(),
-        personId: uuid("person_id").notNull(),
+        // Exactly one of personId and householdId: a person's event or a family event.
+        personId: uuid("person_id"),
+        householdId: uuid("household_id"),
         version: integer("version").notNull().default(1),
+        // Null only for an event saved before the title existed.
+        title: encryptedColumn("title", { label: "people.life_event_title" }),
         eventType: requiredEncrypted.encryptedColumn("event_type", {
           label: "people.life_event_type",
         }),
@@ -443,6 +447,8 @@ export function peopleTables(
         }),
         place: encryptedColumn("place", { label: "people.life_event_place" }),
         notes: encryptedColumn("notes", { label: "people.life_event_notes" }),
+        deletedAt: timestamp("deleted_at", { withTimezone: true }),
+        deletedBy: uuid("deleted_by"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -451,7 +457,14 @@ export function peopleTables(
           foreignColumns: [persons.orgId, persons.id],
           name: "life_events_person_fk",
         }).onDelete("restrict"),
+        foreignKey({
+          columns: [t.orgId, t.householdId],
+          foreignColumns: [households.orgId, households.id],
+          name: "life_events_household_fk",
+        }).onDelete("restrict"),
         index("life_events_person_idx").on(t.orgId, t.personId),
+        index("life_events_household_idx").on(t.orgId, t.householdId),
+        check("life_events_subject_one", sql`num_nonnulls(${t.personId}, ${t.householdId}) = 1`),
         pgPolicy("community_isolation", {
           for: "all",
           using: communityPredicate(t.orgId, t.communityId),

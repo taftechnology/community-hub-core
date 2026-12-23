@@ -173,6 +173,8 @@ export const PERSON_ACTIVITY_KINDS = [
   "life_event_updated",
   "status_changed",
   "event_rsvp",
+  "life_event_deleted",
+  "life_event_restored",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
