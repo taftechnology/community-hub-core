@@ -98,6 +98,42 @@ export function hashUnsubscribeToken(token: string): Buffer {
   return createHash("sha256").update(token).digest();
 }
 
+// For the definer functions alone: each works across communities, refuses a scope, and answers
+// with ids or a count.
+function unscoped<T>(
+  app: BroadcastSenderDeps["app"],
+  run: Parameters<typeof withUnscopedAppTransaction<T>>[1],
+) {
+  return app((sql) => withUnscopedAppTransaction(sql, run));
+}
+
+export interface UnsubscribeLink {
+  scope: AudienceScope;
+  broadcastId: string;
+}
+
+// Whose community and message a link's token belongs to, or null for an unknown or expired one.
+export async function resolveUnsubscribe(
+  app: BroadcastSenderDeps["app"],
+  token: string,
+): Promise<UnsubscribeLink | null> {
+  const rows = await unscoped(
+    app,
+    (tx) => tx<{ org_id: string; community_id: string; broadcast_id: string }[]>`
+      select org_id::text as org_id, community_id::text as community_id,
+        broadcast_id::text as broadcast_id
+      from app.resolve_unsubscribe(${hashUnsubscribeToken(token)})
+    `,
+  );
+  const row = rows[0];
+  return row === undefined
+    ? null
+    : {
+        scope: { orgId: row.org_id, communityId: row.community_id },
+        broadcastId: row.broadcast_id,
+      };
+}
+
 // Takes the broadcast's row lock and extends the lease, or answers null when this sender no longer
 // holds the message or it was deleted. The lock makes a staff delete and a send take turns. The
 // lease is on the database's clock, as claim_due_broadcasts writes it.
@@ -195,13 +231,9 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
   const scoped = <T>(claim: Claim, run: (tx: AppTransaction) => Promise<T>) =>
     deps.app((sql) => withAppTransaction(sql, claim.scope, run));
 
-  // For the two definer functions alone: each works across communities, refuses a scope, and
-  // answers with ids or a count.
-  const unscoped = <T>(run: Parameters<typeof withUnscopedAppTransaction<T>>[1]) =>
-    deps.app((sql) => withUnscopedAppTransaction(sql, run));
-
   async function claimOne(): Promise<Claim | null> {
     const rows = await unscoped(
+      deps.app,
       (tx) => tx<{ org_id: string; community_id: string; id: string; lease: string }[]>`
         select org_id::text as org_id, community_id::text as community_id,
           broadcast_id::text as id, lease_token::text as lease
@@ -461,6 +493,7 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
       let total = 0;
       for (;;) {
         const rows = await unscoped(
+          deps.app,
           (tx) => tx<{ removed: number }[]>`
             select app.purge_broadcast_recipients(${PURGE_SIZE}) as removed
           `,

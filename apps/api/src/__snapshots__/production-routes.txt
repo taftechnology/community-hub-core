@@ -134,6 +134,8 @@ POST /v1/broadcasts/read tenant read
 POST /v1/broadcasts/audience-count tenant read
 POST /v1/broadcasts/create tenant write
 POST /v1/broadcasts/delete tenant write
+GET /v1/public/unsubscribe tenant exempt
+POST /v1/public/unsubscribe tenant exempt
 POST /v1/engagement/events/list tenant read
 POST /v1/engagement/events/recent tenant read
 POST /v1/engagement/events/get tenant read

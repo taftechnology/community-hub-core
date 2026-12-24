@@ -253,7 +253,8 @@ describe("the unscoped app transaction and the record function (pin 40)", () => 
     // directory reader names it by its import, its type and its one call, which reads the title,
     // description and logo key of live-listed communities through a definer function (ADR 0038). The
     // broadcast sender names it by its import, its type and its one call, which is the file's
-    // `unscoped` helper (claiming due messages and purging old recipient rows, ADR 0046).
+    // `unscoped` helper (claiming due messages, purging old recipient rows and resolving an
+    // unsubscribe link's token to ids, ADR 0046).
     expect([...new Set(helper.map((use) => use.file))].sort()).toEqual([
       "apps/api/src/access-routes.ts",
       "apps/api/src/app-directory.ts",

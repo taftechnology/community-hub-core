@@ -50,6 +50,17 @@ async function blockedReason(
   return evaluate(snapshot, "communications.email", at).ok ? null : "no_plan";
 }
 
+// The community's own name, for one with no Site Title.
+export async function recordedCommunityName(
+  checkout: Checkout<unknown>,
+  scope: CommunityScope,
+): Promise<string> {
+  const name = await checkout("platform", (sql) =>
+    readCommunityName(sql as Parameters<typeof readCommunityName>[0], scope.communityId),
+  );
+  return name ?? COMMUNITY_NAME_FALLBACK;
+}
+
 export function createApiBroadcastSender(
   options: Omit<BroadcastSenderDeps, "app" | "blocked" | "community" | "communityName"> & {
     readonly checkout: Checkout<unknown>;
@@ -68,12 +79,7 @@ export function createApiBroadcastSender(
         replyTo: profile?.generalEmail ?? null,
       };
     },
-    async communityName(scope) {
-      const name = await checkout("platform", (sql) =>
-        readCommunityName(sql as Parameters<typeof readCommunityName>[0], scope.communityId),
-      );
-      return name ?? COMMUNITY_NAME_FALLBACK;
-    },
+    communityName: (scope) => recordedCommunityName(checkout, scope),
   });
 }
 

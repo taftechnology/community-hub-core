@@ -294,6 +294,10 @@ const PUBLIC_ROUTES = new Set<string>([
   // The app's giving return pages (spec 2026-12-22-app-giving): no sign-in.
   "GET /v1/public/giving/app-done/{community}",
   "GET /v1/public/giving/app-cancelled/{community}",
+  // The unsubscribe page and its one-click request (spec 2026-12-23-broadcast-messages): no
+  // sign-in, the link's token says whose it is.
+  "GET /v1/public/unsubscribe",
+  "POST /v1/public/unsubscribe",
   // The app's campaign list, donation link, give page and checkout: no sign-in, and Turnstile
   // guards the checkout.
   "GET /api/mobile-app/campaigns",

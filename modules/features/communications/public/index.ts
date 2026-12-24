@@ -28,13 +28,16 @@ export {
 export {
   createBroadcastSender,
   hashUnsubscribeToken,
+  resolveUnsubscribe,
   UNSUBSCRIBE_PATH,
   type BroadcastSender,
   type BroadcastSenderDeps,
   type CommunityBlock,
   type SenderCommunity,
   type StopReason,
+  type UnsubscribeLink,
 } from "../infrastructure/sender.js";
+export { blockRecipient } from "../infrastructure/unsubscribe.js";
 export {
   audienceQuery,
   countAudience,
