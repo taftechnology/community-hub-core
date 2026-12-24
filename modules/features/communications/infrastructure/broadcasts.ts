@@ -3,6 +3,12 @@ import { appendAuditEvent, newId, type AppTransaction } from "@community-hub/db"
 import { openCommunityKeySession, type CommunityKeySession } from "@community-hub/people";
 
 import { BROADCAST_STATUSES } from "../db/schema.js";
+import {
+  parseMessageAudience,
+  sameAudience,
+  type AudienceChoice,
+  type BroadcastAudience,
+} from "../domain/announcement.js";
 import { parseBody, parseSchedule, parseSubject } from "../domain/broadcast.js";
 import { BroadcastsError } from "../domain/error.js";
 
@@ -36,6 +42,8 @@ export interface CreateBroadcastInput {
   body: unknown;
   // A Date, or null to send now.
   scheduledAt: unknown;
+  // { audience: "event_rsvps", ids: [eventId] }, or left out for everyone.
+  audience?: unknown;
 }
 
 export interface CreatedBroadcast {
@@ -50,6 +58,8 @@ export interface BroadcastSummary {
   stopReason: string | null;
   // Null once the message is deleted.
   subject: string | null;
+  // The event whose RSVPs the message is for; null when it is for everyone.
+  eventId: string | null;
   // The staff member's user id. The route shows their name.
   createdBy: string;
   scheduledAt: Date;
@@ -88,6 +98,8 @@ interface StoredBroadcast {
   failed_count: number;
   unsure_count: number;
   not_sent_count: number;
+  audience: BroadcastAudience;
+  audience_ids: string[];
 }
 
 function parseId(value: unknown): string {
@@ -129,8 +141,8 @@ function sameTime(stored: Date, asked: unknown, now: Date): boolean {
   return asked instanceof Date && asked.getTime() === stored.getTime();
 }
 
-// The message this key already made, or null. The same key with other text or another time is
-// refused, and so is the key of a deleted message, whose text can no longer be compared.
+// The message this key already made, or null. The same key with other text, another time or
+// another audience is refused, and so is the key of a deleted message, whose text can no longer be compared.
 async function alreadyMade(
   tx: AppTransaction,
   ctx: BroadcastContext,
@@ -138,11 +150,20 @@ async function alreadyMade(
   subject: string,
   body: string,
   scheduledAt: unknown,
+  audience: AudienceChoice,
 ): Promise<CreatedBroadcast | null> {
   const rows = await tx<
-    { id: string; subject: Uint8Array | null; body: Uint8Array | null; scheduled_at: Date }[]
+    {
+      id: string;
+      subject: Uint8Array | null;
+      body: Uint8Array | null;
+      scheduled_at: Date;
+      audience: BroadcastAudience;
+      audience_ids: string[];
+    }[]
   >`
-    select id::text as id, subject, body, scheduled_at
+    select id::text as id, subject, body, scheduled_at, audience,
+      audience_ids::text[] as audience_ids
     from app.broadcasts
     where org_id = ${ctx.orgId}::uuid
       and community_id = ${ctx.communityId}::uuid
@@ -155,6 +176,7 @@ async function alreadyMade(
   const session = await openCommunityKeySession(tx, ctx.kms, ctx.keyArn, { create: false });
   if (
     !sameTime(row.scheduled_at, scheduledAt, ctx.now) ||
+    !sameAudience({ audience: row.audience, ids: row.audience_ids }, audience) ||
     (await open(session, SUBJECT_LABEL, row.id, row.subject)) !== subject ||
     (await open(session, BODY_LABEL, row.id, row.body)) !== body
   ) {
@@ -172,10 +194,19 @@ export async function createBroadcast(
   const clientKey = parseId(input.clientKey);
   const subject = parseSubject(input.subject);
   const body = parseBody(input.body);
+  const audience = parseMessageAudience(input.audience);
 
   // Looked up before the schedule is checked: a retry of a scheduled message still answers when
   // its time is by then less than 5 minutes ahead.
-  const existing = await alreadyMade(tx, ctx, clientKey, subject, body, input.scheduledAt);
+  const existing = await alreadyMade(
+    tx,
+    ctx,
+    clientKey,
+    subject,
+    body,
+    input.scheduledAt,
+    audience,
+  );
   if (existing !== null) {
     return existing;
   }
@@ -189,15 +220,23 @@ export async function createBroadcast(
   const inserted = await tx`
     insert into app.broadcasts
       (org_id, community_id, id, client_key, created_by, status, subject, body, scheduled_at,
-       next_attempt_at)
+       next_attempt_at, audience, audience_ids)
     values (${ctx.orgId}::uuid, ${ctx.communityId}::uuid, ${id}::uuid, ${clientKey}::uuid,
       ${ctx.userId}::uuid, 'scheduled', ${sealedSubject}, ${sealedBody}, ${scheduledAt},
-      ${scheduledAt})
+      ${scheduledAt}, ${audience.audience}, ${[...audience.ids]}::uuid[])
     on conflict (org_id, community_id, client_key) do nothing
     returning id
   `;
   if (inserted.length === 0) {
-    const winner = await alreadyMade(tx, ctx, clientKey, subject, body, input.scheduledAt);
+    const winner = await alreadyMade(
+      tx,
+      ctx,
+      clientKey,
+      subject,
+      body,
+      input.scheduledAt,
+      audience,
+    );
     if (winner === null) {
       throw new Error("a broadcast could not be queued");
     }
@@ -213,6 +252,7 @@ function summary(row: StoredBroadcast, subject: string | null): BroadcastSummary
     status: row.status,
     stopReason: row.stop_reason,
     subject,
+    eventId: row.audience === "event_rsvps" ? (row.audience_ids[0] ?? null) : null,
     createdBy: row.created_by,
     scheduledAt: row.scheduled_at,
     startedAt: row.started_at,
@@ -227,7 +267,7 @@ function summary(row: StoredBroadcast, subject: string | null): BroadcastSummary
   };
 }
 
-// The history, newest first, 25 to a page. Ids are UUIDv7, so their order is the order the
+// The history, newest first, 25 to a page. Announcements are not in it: they show on their item. Ids are UUIDv7, so their order is the order the
 // messages were written, and the cursor is the last id of the page.
 export async function listBroadcasts(
   tx: AppTransaction,
@@ -250,15 +290,17 @@ export async function listBroadcasts(
     from app.broadcasts
     where org_id = ${ctx.orgId}::uuid
       and community_id = ${ctx.communityId}::uuid
+      and kind = 'message'
       and deleted_at is null
   `;
   const rows = await tx<StoredBroadcast[]>`
     select id::text as id, status, stop_reason, subject, created_by::text as created_by,
       scheduled_at, started_at, finished_at, people_count, sent_count, failed_count,
-      unsure_count, not_sent_count
+      unsure_count, not_sent_count, audience, audience_ids::text[] as audience_ids
     from app.broadcasts
     where org_id = ${ctx.orgId}::uuid
       and community_id = ${ctx.communityId}::uuid
+      and kind = 'message'
       and deleted_at is null
       ${status === null ? tx`` : tx`and status = ${status}`}
       ${cursor === null ? tx`` : tx`and id < ${cursor}::uuid`}
@@ -291,10 +333,11 @@ export async function readBroadcast(
   const rows = await tx<StoredBroadcast[]>`
     select id::text as id, status, stop_reason, subject, body, created_by::text as created_by,
       scheduled_at, started_at, finished_at, deleted_at, people_count, sent_count, failed_count,
-      unsure_count, not_sent_count
+      unsure_count, not_sent_count, audience, audience_ids::text[] as audience_ids
     from app.broadcasts
     where org_id = ${ctx.orgId}::uuid
       and community_id = ${ctx.communityId}::uuid
+      and kind = 'message'
       and id = ${broadcastId}::uuid
   `;
   const row = rows[0];
@@ -341,6 +384,7 @@ export async function deleteBroadcast(
     where org_id = ${ctx.orgId}::uuid
       and community_id = ${ctx.communityId}::uuid
       and id = ${broadcastId}::uuid
+      and kind = 'message'
       and deleted_at is null
     returning id
   `;
@@ -352,6 +396,7 @@ export async function deleteBroadcast(
     select 1 from app.broadcasts
     where org_id = ${ctx.orgId}::uuid
       and community_id = ${ctx.communityId}::uuid
+      and kind = 'message'
       and id = ${broadcastId}::uuid
   `;
   if (found.length === 0) {

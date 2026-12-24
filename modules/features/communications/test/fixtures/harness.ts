@@ -117,6 +117,8 @@ export async function openHarness(prefix: string): Promise<Harness> {
           "broadcasts",
           "email_unsubscribes",
           "person_activity",
+          "group_members",
+          "groups",
           "audit_events",
           "persons",
           "household_keys",

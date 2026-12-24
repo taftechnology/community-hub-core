@@ -370,3 +370,32 @@ describe("deleteBroadcast", () => {
     await expect(remove(scope, newId())).rejects.toMatchObject({ code: "not_found" });
   });
 });
+
+describe("a message to the people who RSVP'd", () => {
+  it("is stored with its event, and the key can't be reused for another audience", async () => {
+    const scope = await h.newScope();
+    const clientKey = newId();
+    const eventId = newId();
+    const audience = { audience: "event_rsvps", ids: [eventId] };
+    const made = await create(scope, { clientKey, audience });
+    expect(await create(scope, { clientKey, audience })).toEqual({ id: made.id, created: false });
+    for (const other of [undefined, { audience: "event_rsvps", ids: [newId()] }]) {
+      await expect(create(scope, { clientKey, audience: other })).rejects.toMatchObject({
+        code: "key_reused",
+      });
+    }
+    expect((await read(scope, made.id)).eventId).toBe(eventId);
+    expect((await list(scope)).broadcasts.map((row) => row.eventId)).toEqual([eventId]);
+  });
+
+  it("is refused for an audience a message can't have", async () => {
+    const scope = await h.newScope();
+    for (const audience of [
+      { audience: "contacts", ids: [newId()] },
+      { audience: "event_rsvps", ids: [] },
+    ]) {
+      await expect(create(scope, { audience })).rejects.toMatchObject({ code: "invalid_input" });
+    }
+    expect((await list(scope)).broadcasts).toEqual([]);
+  });
+});

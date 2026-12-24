@@ -18,7 +18,7 @@ import {
   type BulkMailMessage,
   type BulkMailResult,
 } from "../domain/bulk-mail.js";
-import { audienceQuery, type AudienceScope } from "./audience.js";
+import { audienceQuery, type AudienceScope, type ResolvedAudience } from "./audience.js";
 import { BODY_LABEL, SUBJECT_LABEL } from "./broadcasts.js";
 
 // The send queue (ADR 0046). A message is leased, its people are taken one at a time, and each is
@@ -32,6 +32,8 @@ const PASS_SIZE = 25;
 const PAUSE_MS = 15 * 60_000;
 const SEND_WINDOW_MS = 48 * 60 * 60_000;
 const PURGE_SIZE = 10_000;
+// Every message is sent to everyone until the sender reads the audience of its row.
+const TO_EVERYONE: ResolvedAudience = { newsletter: true, only: null };
 
 // Why a community can't send, and why the sender stops a message ('deleted' is staff's own).
 export type CommunityBlock = "suspended" | "read_only" | "no_plan";
@@ -283,7 +285,7 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
           insert into app.broadcast_recipients
             (org_id, community_id, broadcast_id, person_id, status)
           select ${orgId}::uuid, ${communityId}::uuid, ${claim.id}::uuid, a.person_id, 'pending'
-          from (${audienceQuery(tx, claim.scope)}) a
+          from (${audienceQuery(tx, claim.scope, TO_EVERYONE)}) a
           where not a.blocked
           on conflict do nothing
         `;
@@ -344,7 +346,7 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
         return "lost";
       }
       const eligible = await tx`
-        select 1 from (${audienceQuery(tx, claim.scope)}) a
+        select 1 from (${audienceQuery(tx, claim.scope, TO_EVERYONE)}) a
         where a.person_id = ${personId}::uuid and not a.blocked
       `;
       const to =

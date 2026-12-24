@@ -2,7 +2,15 @@ import { newId, type AppTransaction } from "@community-hub/db";
 import { createHousehold, createPerson, hidePerson, setPersonStatus } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { audienceQuery, blockRecipient, countAudience } from "../public/index.js";
+import {
+  audienceQuery,
+  blockRecipient,
+  countAudience,
+  EVERYONE,
+  resolveAudience,
+  type AudienceChoice,
+  type AudienceMembers,
+} from "../public/index.js";
 import { hashUnsubscribeToken } from "./sender.js";
 import { KEY_ARN, openHarness, type Harness, type Scope } from "../test/fixtures/harness.js";
 
@@ -47,16 +55,44 @@ async function block(scope: Scope, personId: string, emailOf: string | null): Pr
   `;
 }
 
-const count = (scope: Scope) => h.inScope(scope, (tx) => countAudience(tx, scope));
+const count = (scope: Scope, choice?: AudienceChoice, members?: AudienceMembers) =>
+  h.inScope(scope, (tx) => countAudience(tx, scope, choice, members));
 
-const reachable = (scope: Scope) =>
+const reachable = (
+  scope: Scope,
+  choice: AudienceChoice = EVERYONE,
+  members?: AudienceMembers,
+  personId?: string,
+) =>
   h.inScope(scope, async (tx) => {
+    const resolved = await resolveAudience(tx, scope, choice, members, personId);
     const rows = await tx<{ person_id: string }[]>`
-      select a.person_id::text as person_id from (${audienceQuery(tx, scope)}) a
+      select a.person_id::text as person_id from (${audienceQuery(tx, scope, resolved)}) a
       where not a.blocked
     `;
     return rows.map((row) => row.person_id).sort();
   });
+
+// Stands for the groups and events modules: ids by group and by event.
+function fakeMembers(
+  groups: Record<string, string[]>,
+  events: Record<string, string[]> = {},
+): AudienceMembers {
+  const narrow = (ids: string[], personId?: string) =>
+    personId === undefined ? ids : ids.filter((id) => id === personId);
+  return {
+    async groupMemberIds(_tx, _scope, { groupIds, personId }) {
+      const chosen = groupIds ?? Object.keys(groups);
+      return narrow(
+        chosen.flatMap((id) => groups[id] ?? []),
+        personId,
+      );
+    },
+    async rsvpPersonIds(_tx, _scope, { eventId, personId }) {
+      return narrow(events[eventId] ?? [], personId);
+    },
+  };
+}
 
 describe("the audience", () => {
   it("is the community's active adults with an address", async () => {
@@ -233,5 +269,125 @@ describe("a lifted unsubscribe", () => {
     // The first end time stands, because the 1-year retention counts from it.
     await unsubscribe(scope, sent);
     expect(await ended(byPerson)).toEqual(first);
+  });
+});
+
+describe("each choice of audience", () => {
+  async function people() {
+    const scope = await h.newScope();
+    const made = await h.inScope(scope, async (tx) => {
+      const active = await adult(tx, "active@mail.example.test");
+      const second = await adult(tx, "second@mail.example.test");
+      const unsubscribed = await adult(tx, "unsubscribed@mail.example.test");
+      const inactive = await adult(tx, "quiet@mail.example.test");
+      await setPersonStatus(tx, {
+        personId: inactive,
+        version: 1,
+        status: "inactive",
+        actorUserId,
+      });
+      const household = await createHousehold(tx, h.kms, KEY_ARN, {
+        now: NOW,
+        label: "Quillonwick family",
+        actorUserId,
+      });
+      const child = await createPerson(tx, h.kms, KEY_ARN, {
+        now: NOW,
+        declaredAdult: false,
+        householdId: household.householdId,
+        dateOfBirth: `${new Date().getUTCFullYear() - 8}-01-01`,
+        givenName: "Synthetic",
+        familyName: "Child",
+        email: "kid@mail.example.test",
+        phone: null,
+        actorUserId,
+      });
+      return { active, second, unsubscribed, inactive, minor: child.personId };
+    });
+    await block(scope, made.unsubscribed, made.unsubscribed);
+    return { scope, ...made };
+  }
+
+  const choices = async () => {
+    const who = await people();
+    const all = [who.active, who.unsubscribed, who.inactive, who.minor];
+    const groupId = newId();
+    const eventId = newId();
+    // "second" is in another group only.
+    const members = fakeMembers({ [groupId]: all, [newId()]: [who.second] }, { [eventId]: all });
+    const chosen: [AudienceChoice, string[]][] = [
+      [{ audience: "contacts", ids: all }, [who.active]],
+      [{ audience: "groups", ids: [groupId] }, [who.active]],
+      [{ audience: "all_groups", ids: [] }, [who.active, who.second].sort()],
+      [{ audience: "event_rsvps", ids: [eventId] }, [who.active]],
+    ];
+    return { ...who, members, chosen };
+  };
+
+  it("leaves out a minor, an Inactive contact and anyone who unsubscribed", async () => {
+    const { scope, members, chosen, minor, unsubscribed, active } = await choices();
+    for (const [choice, expected] of chosen) {
+      expect(await reachable(scope, choice, members)).toEqual(expected);
+      expect(await count(scope, choice, members)).toEqual({
+        recipients: expected.length,
+        unsubscribed: 1,
+      });
+      // The check of one person gives the same answer.
+      expect(await reachable(scope, choice, members, active)).toEqual([active]);
+      for (const personId of [minor, unsubscribed]) {
+        expect(await reachable(scope, choice, members, personId)).toEqual([]);
+      }
+    }
+  });
+
+  it("reaches nobody when the choice has no members", async () => {
+    const { scope } = await people();
+    const members = fakeMembers({});
+    expect(await reachable(scope, { audience: "all_groups", ids: [] }, members)).toEqual([]);
+    expect(await reachable(scope, { audience: "groups", ids: [newId()] }, members)).toEqual([]);
+    expect(await reachable(scope, { audience: "event_rsvps", ids: [newId()] }, members)).toEqual(
+      [],
+    );
+  });
+
+  it("never reaches another community's contact by id", async () => {
+    const { scope } = await people();
+    const elsewhere = await people();
+    expect(await reachable(scope, { audience: "contacts", ids: [elsewhere.active] })).toEqual([]);
+  });
+
+  it("takes an Inactive contact into Everyone only with a confirmed newsletter for their address", async () => {
+    const { scope, members, chosen, active, second, inactive } = await choices();
+    const signUp = (bidxOf: string, state: "confirmed" | "unconfirmed" | "ended") => {
+      const id = newId();
+      const open = state === "unconfirmed";
+      const sealed = open ? Buffer.alloc(32) : null;
+      return h.directSql`
+        insert into app.newsletter_sign_ups
+          (org_id, community_id, id, email, given_name, family_name, email_bidx, token_hash,
+           person_id, wording_version, created_at, confirmed_at, ended_at)
+        values (${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid, ${sealed},
+          ${sealed}, ${sealed},
+          (select email_bidx from app.persons where id = ${bidxOf}::uuid),
+          ${hashUnsubscribeToken(id)}, ${open ? null : inactive}::uuid, 1, now(),
+          case when ${!open}::boolean then now() end,
+          case when ${state === "ended"}::boolean then now() end)
+      `;
+    };
+    const everyone = [active, second].sort();
+    const withInactive = [active, second, inactive].sort();
+
+    // Confirmed for another address, not confirmed, or ended: not brought in.
+    await signUp(active, "confirmed");
+    await signUp(inactive, "unconfirmed");
+    await signUp(inactive, "ended");
+    expect(await reachable(scope)).toEqual(everyone);
+
+    await signUp(inactive, "confirmed");
+    expect(await reachable(scope)).toEqual(withInactive);
+    expect(await reachable(scope, EVERYONE, undefined, inactive)).toEqual([inactive]);
+    for (const [choice, expected] of chosen) {
+      expect(await reachable(scope, choice, members)).toEqual(expected);
+    }
   });
 });

@@ -6,6 +6,14 @@ defineAuditAction("communications.broadcast.deleted");
 defineAuditPurpose("communications.broadcast.deleted");
 defineAuditAction("communications.broadcast.stopped");
 defineAuditPurpose("communications.broadcast.stopped");
+defineAuditAction("communications.announcement.enabled");
+defineAuditPurpose("communications.announcement.enabled");
+defineAuditAction("communications.announcement.audience_changed");
+defineAuditPurpose("communications.announcement.audience_changed");
+defineAuditAction("communications.announcement.queued");
+defineAuditPurpose("communications.announcement.queued");
+defineAuditAction("communications.announcement.stopped");
+defineAuditPurpose("communications.announcement.stopped");
 defineAuditAction("communications.permission.denied");
 defineAuditPurpose("communications.permission.denied");
 
@@ -41,9 +49,32 @@ export { blockRecipient } from "../infrastructure/unsubscribe.js";
 export {
   audienceQuery,
   countAudience,
+  resolveAudience,
   type AudienceCount,
+  type AudienceMembers,
   type AudienceScope,
+  type ResolvedAudience,
 } from "../infrastructure/audience.js";
+export {
+  EVERYONE,
+  parseAnnouncementAudience,
+  type AnnouncementAudience,
+  type AnnouncementItemType,
+  type AnnouncementOutcome,
+  type AudienceChoice,
+  type BroadcastAudience,
+  type EmailEffect,
+  type ItemState,
+} from "../domain/announcement.js";
+export {
+  itemChanged,
+  NEVER_SET,
+  readAnnouncements,
+  type AnnouncementSettingInput,
+  type AnnouncementState,
+  type ItemChange,
+  type ItemChangeResult,
+} from "../infrastructure/announcements.js";
 export {
   BROADCAST_PAGE_SIZE,
   createBroadcast,
