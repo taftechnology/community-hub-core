@@ -59,12 +59,13 @@ Bulletin, notice and event forms get a section, **Email this to your community**
 
 An item is announced **once, the first time it goes live**.
 
-| Item     | Live when                                            | The email goes                                                                |
-| -------- | ---------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Bulletin | its status becomes `published`                       | at once; a scheduled one at its time                                          |
-| Event    | it's published and its publish time has passed       | at once, or at its publish time                                               |
-| Notice   | it's approved, active, and its publish date has come | at once; one dated ahead goes at 8:00 am on its date, in the community's zone |
+| Item     | Live when                                            | The email goes                                                                 |
+| -------- | ---------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Bulletin | its status becomes `published`                       | at once; a scheduled one at its time                                           |
+| Event    | it's published and its publish time has passed       | at once, or at its publish time                                                |
+| Notice   | it's approved, active, and its publish date has come | at once, but never before 8:00 am on its publish date, in the community's zone |
 
+- **For its email, a notice goes live at 8:00 am on its publish date,** so until then staff can still change the switch.
 - **Live with the switch off** settles it: the item is never emailed later. Staff can still write a broadcast.
 - **Already live before this chunk:** never emailed.
 - **Edited after it was emailed:** nothing is sent again.
@@ -173,7 +174,7 @@ A confirmed row is the consent record. It's kept until 1 year after it ends, and
 - **The queue doesn't change.** An announcement for a live item, or for an event or notice with a time ahead, is a row in `app.broadcasts`. Moving the time moves that row's `scheduled_at` and `next_attempt_at` together, because the queue waits for both. Cancelling stops it with the reason `withdrawn`. A later publish queues a new one only if the item had never been live.
 - **A scheduled bulletin has no row until it's published.** Publishing it on time is the write that queues its email. So the sender can never reach a bulletin that isn't live yet. The lease, at-most-once and pause rules of ADR 0046 hold as they are.
 - **The sender asks for the item** through a second port at each pass: its subject, its text, and whether it's live, live later, or gone. Gone stops the message as `withdrawn`. Live later, for example because the community's time zone changed, moves the message to the new time. The answer is worked out from the item's times, never from whether a timer has run. Whether it's live is asked again just before each person's email, so an unpublish stops the next one.
-- **The timer publishes due bulletins** once a minute, one community at a time, with the existing `promoteDue`.
+- **The timer publishes due bulletins** once a minute, one community at a time, with the existing `promoteDue`. A suspended or read-only community waits until it can write again, so its email isn't lost.
 
 ## Rules touched
 
