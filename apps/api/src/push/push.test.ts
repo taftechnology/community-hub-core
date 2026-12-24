@@ -48,6 +48,21 @@ describe("the keys", () => {
     expect(readPushKeys("")).toEqual({ state: "missing" });
   });
 
+  it("keeps only the fields it names", () => {
+    const read = readPushKeys(
+      JSON.stringify({
+        apple: { ...made.value.apple, host: "https://attacker.example.test" },
+        google: made.value.google,
+      }),
+    );
+    if (read.state !== "ok") {
+      throw new Error("test keys did not read");
+    }
+    expect(Object.keys(read.keys)).toEqual(["apple", "google"]);
+    expect(Object.keys(read.keys.apple)).toEqual(["teamId", "keyId", "key"]);
+    expect(Object.keys(read.keys.google)).toEqual(["projectId", "clientEmail", "key"]);
+  });
+
   it("refuses anything malformed, with nothing of the value", () => {
     const { apple, google } = made.value;
     const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -372,6 +387,43 @@ describe("Google", () => {
     at += 60_000;
     await stub.provider.send(android);
     expect(stub.tokens()).toHaveLength(2);
+  });
+
+  // Node's fetch can't use a connection again while an answer on it is unread.
+  it("reads an answer to the end when its words aren't needed", async () => {
+    for (const status of [200, 429, 503]) {
+      const response = json(status, {});
+      await google(() => response).provider.send(android);
+      expect([status, response.bodyUsed]).toEqual([status, true]);
+      // The token call too.
+      if (status !== 200) {
+        const refused = json(status, {});
+        await google(
+          () => json(200, {}),
+          () => refused,
+        ).provider.send(android);
+        expect([status, refused.bodyUsed]).toEqual([status, true]);
+      }
+    }
+    const forbidden = json(403, {});
+    await google(
+      () => json(200, {}),
+      () => forbidden,
+    ).provider.send(android);
+    expect(forbidden.bodyUsed).toBe(true);
+  });
+
+  it("stays sent when the rest of the answer can't be read", async () => {
+    const broken = new Response(
+      new ReadableStream({
+        pull: (controller) => {
+          controller.error(new Error("synthetic"));
+        },
+      }),
+      { status: 200 },
+    );
+    expect(await google(() => broken).provider.send(android)).toEqual({ kind: "sent" });
+    expect(broken.bodyUsed).toBe(true);
   });
 
   it("reads each answer", async () => {

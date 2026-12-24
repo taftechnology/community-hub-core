@@ -62,12 +62,20 @@ async function errorCodeOf(response: Response): Promise<string | null> {
   }
 }
 
+// Reads an answer whose words aren't needed: Node's fetch can't use the connection again until it
+// has. The status already says what happened, so a failure here changes nothing.
+async function discard(response: Response): Promise<void> {
+  await response.arrayBuffer().catch(() => undefined);
+}
+
 async function answerOf(response: Response, now: Date): Promise<PushOutcome> {
   const { status } = response;
   if (status === 200) {
+    await discard(response);
     return { kind: "sent" };
   }
   if (status === 429 || status >= 500) {
+    await discard(response);
     return { kind: "platform_wait", ms: waitMs(response.headers.get("retry-after"), now) };
   }
   const code = await errorCodeOf(response);
@@ -127,6 +135,9 @@ export function createGoogleProvider(options: {
           assertion,
         }).toString(),
       );
+      if (response.status !== 200) {
+        await discard(response);
+      }
       if (response.status === 429 || response.status >= 500) {
         return { kind: "platform_wait", ms: waitMs(response.headers.get("retry-after"), now()) };
       }
