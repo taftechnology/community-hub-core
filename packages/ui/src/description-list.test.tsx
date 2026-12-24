@@ -66,4 +66,20 @@ describe("DescriptionList", () => {
     const dl = container.querySelector("dl");
     expect(dl?.className).toContain("custom-dl-class");
   });
+
+  it("keeps the side-by-side columns unless a screen asks to stack them", () => {
+    const { container } = render(<DescriptionList items={[{ term: "Name", value: "Ada" }]} />);
+    const row = container.querySelector("dl > div");
+    expect(row?.className).toContain("sm:grid-cols-[minmax(120px,200px)_minmax(0,1fr)]");
+    expect(row?.className).not.toContain("lg:");
+  });
+
+  it("stacks each term above its value on large screens with stackOnLarge", () => {
+    const { container } = render(
+      <DescriptionList items={[{ term: "Name", value: "Ada" }]} stackOnLarge />,
+    );
+    const row = container.querySelector("dl > div");
+    expect(row?.classList.contains("lg:grid-cols-1")).toBe(true);
+    expect(row?.classList.contains("lg:gap-1")).toBe(true);
+  });
 });

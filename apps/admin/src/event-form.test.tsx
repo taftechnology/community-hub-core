@@ -413,6 +413,17 @@ describe("Event form", () => {
       ]);
       expect(within(aside).queryByText(/cost|free/i)).toBeNull();
     });
+
+    it("stacks each summary term above its value in the narrow desktop column", () => {
+      renderForm();
+      const aside = screen.getByRole("group", { name: "Event Summary" });
+      const rows = Array.from(aside.querySelectorAll("dl > div"));
+      expect(rows).toHaveLength(5);
+      for (const row of rows) {
+        // jsdom has no layout: the class is what keeps the term column from taking the panel.
+        expect(row.classList.contains("lg:grid-cols-1")).toBe(true);
+      }
+    });
   });
 
   describe("saving", () => {
