@@ -185,6 +185,7 @@ function StatusCell({ status }: { status: OpsSupportRequestRow["status"] }) {
 function Details({ row }: { row: OpsSupportRequestRow }) {
   return (
     <DescriptionList
+      stackOnLarge
       items={[
         {
           term: SUPPORT_COLUMN_REFERENCE,
