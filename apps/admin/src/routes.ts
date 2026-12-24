@@ -18,6 +18,7 @@ export const SHELL_PATHS = [
   "/certifications",
   "/enquiries",
   "/forms",
+  "/communication/broadcasts",
   "/engagement/service-times",
   "/engagement/bulletins",
   "/engagement/events",

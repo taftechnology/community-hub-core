@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 
 import { AcceptInvitation } from "./accept-invitation";
+import { BroadcastsPage } from "./broadcasts";
 import { BulletinsPage } from "./bulletins";
 import { BillingStatusProvider } from "./billing-status";
 import { CommunityProvider } from "./community";
@@ -121,6 +122,7 @@ const SHELL_ELEMENTS: Record<ShellPath, ReactNode> = {
   "/certifications": <CertificationsPage />,
   "/enquiries": <EnquiriesPage />,
   "/forms": <FormsScreen />,
+  "/communication/broadcasts": <BroadcastsPage />,
   "/engagement/service-times": <ServiceTimesPage />,
   "/engagement/bulletins": <BulletinsPage />,
   "/engagement/events": <EventsPage />,
