@@ -164,12 +164,59 @@ describe("email and push", () => {
   it("withdraws a waiting push when the item goes live while the service can't send", async () => {
     const scope = await h.newScope();
     const id = newId();
-    const setting = { email: false, push: PUSH_ON };
-    await apply(scope, id, { liveAt: at(24), setting, pushEnabled: false });
+    await apply(scope, id, { liveAt: at(24), setting: { email: false, push: PUSH_ON } });
     expect(await queued(scope, id)).toEqual(["push:scheduled"]);
     expect((await apply(scope, id, { pushEnabled: false })).push).toBe("none");
     expect(await queued(scope, id)).toEqual(["push:stopped"]);
     expect((await read(scope, id))?.push.outcome).toBe("skipped");
+  });
+
+  it.each(["notice", "event", "bulletin"] as const)(
+    "queues and moves nothing for a future %s while push can't be sent",
+    async (type) => {
+      const scope = await h.newScope();
+      const id = newId();
+      const off = { type, pushEnabled: false };
+      const state = async () =>
+        (await h.inScope(scope, (tx) => readAnnouncements(tx, scope, { type, itemIds: [id] }))).get(
+          id,
+        )?.push;
+      const setting = { email: false, push: PUSH_ON };
+      // A bulletin has no message before it is published, only its time.
+      const due = (hours: number) => (type === "bulletin" ? { wasDueAt: at(hours) } : {});
+
+      expect((await apply(scope, id, { ...off, liveAt: at(24), setting })).push).toBe("none");
+      for (const actorKind of ["user", "support"] as const) {
+        const moved = await apply(scope, id, { ...off, liveAt: at(48), ...due(24), actorKind });
+        expect(moved.push).toBe("none");
+      }
+      expect(await queued(scope, id)).toEqual([]);
+      expect(await state()).toMatchObject({ on: true, outcome: null, message: null });
+
+      // Push is on again: an edit that moves or sets it asks, and a notice or event is queued.
+      const on = await apply(scope, id, { type, liveAt: at(72), ...due(48) });
+      expect(on.push).toBe(type === "bulletin" ? "moves" : "queues");
+      expect(await queued(scope, id)).toEqual(type === "bulletin" ? [] : ["push:scheduled"]);
+
+      // Off again: what was waiting is withdrawn by the next edit.
+      expect((await apply(scope, id, { ...off, liveAt: at(96), ...due(72) })).push).toBe("none");
+      expect(await queued(scope, id)).toEqual(type === "bulletin" ? [] : ["push:stopped"]);
+      expect(await state()).toMatchObject({ on: true, outcome: null, message: null });
+
+      const live = await apply(scope, id, { ...off, liveAt: at(96), now: at(96) });
+      expect(live.push).toBe("none");
+      expect((await state())?.outcome).toBe("skipped");
+      expect(await queued(scope, id)).not.toContain("push:scheduled");
+    },
+  );
+
+  it("moves nothing for a published item whose push still waits", async () => {
+    const scope = await h.newScope();
+    const id = newId();
+    await apply(scope, id, { setting: { email: false, push: PUSH_ON } });
+    const made = await apply(scope, id, { wasLive: true, liveAt: at(24), pushEnabled: false });
+    expect(made.push).toBe("none");
+    expect(await queued(scope, id)).toEqual(["push:stopped"]);
   });
 
   it("leaves push as it was for a request that doesn't name it", async () => {
@@ -399,13 +446,13 @@ describe("a phone", () => {
     expect(await save(scope, phone())).toBe("saved");
   });
 
-  it("keeps a saved phone, linked to nobody, when the person already has ten", async () => {
+  it("never refuses a saved phone: linked to nobody when the person already has ten", async () => {
     const scope = await h.newScope();
     const personId = newId();
     const shared = phone({ personId: newId() });
     await save(scope, shared);
     await seed(scope, 10, personId);
-    expect(await save(scope, { ...shared, personId, now: at(1) })).toBe("person_limit");
+    expect(await save(scope, { ...shared, personId, mayAdd: false, now: at(1) })).toBe("saved");
     const [row] = (await phones(scope)).filter((found) => found.token === shared.token);
     expect(row).toMatchObject({ person_id: null });
     expect(row!.last_seen_at).toEqual(at(1));

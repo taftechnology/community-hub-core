@@ -30,8 +30,8 @@ export interface SavePushDeviceInput extends PushDeviceKey {
   now: Date;
 }
 
-// Nothing is written for "check_required" or "daily_limit". For "person_limit" a new phone isn't
-// added; one already saved stays, linked to nobody.
+// A phone already saved is never refused: when the person has ten others it stays, linked to
+// nobody. The three refusals are for a phone that isn't saved yet, and write nothing.
 export type SavePushDeviceResult = "saved" | "check_required" | "person_limit" | "daily_limit";
 
 function parseKey(input: PushDeviceKey) {
@@ -131,7 +131,7 @@ export async function savePushDevice(
     set token = ${token}, person_id = ${full ? null : personId}::uuid, last_seen_at = ${now}
     where ${phone} and id = ${saved.id}::uuid
   `;
-  return full ? "person_limit" : "saved";
+  return "saved";
 }
 
 // A no: the phone's row goes, under its new token or its old one. A first no finds nothing.

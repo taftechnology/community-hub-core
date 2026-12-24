@@ -168,7 +168,8 @@ export function planAnnouncement(input: {
   setting: { enabled: boolean; audience: AudienceChoice; setBy: string };
   settingChanged: boolean;
   message: AnnouncementMessage | null;
-  // Whether the channel can send now. False settles an item going live as never sent.
+  // Whether the channel can send now. False queues and moves nothing, withdraws what is waiting,
+  // and settles an item going live as never sent.
   canSend: boolean;
   now: Date;
 }): AnnouncementPlan {
@@ -183,8 +184,10 @@ export function planAnnouncement(input: {
   if (input.outcome !== null) {
     let step: MessageStep = NOTHING;
     if (unfinished) {
-      if (gone) {
+      if (gone || (!input.canSend && message.status === "scheduled")) {
         step = WITHDRAW;
+      } else if (!input.canSend) {
+        // Already sending: the sender decides what becomes of it.
       } else if (isLive) {
         // A time moved into the past: it goes at once.
         if (message.scheduledAt.getTime() > now.getTime()) {
@@ -197,8 +200,7 @@ export function planAnnouncement(input: {
     return { outcome: input.outcome, step, effect: effectOf(step) };
   }
 
-  // An item whose time is still ahead keeps its queued message: the sender decides then.
-  const wanted = setting.enabled && !item.over && !gone && (input.canSend || !isLive);
+  const wanted = setting.enabled && !item.over && !gone && input.canSend;
   const waiting = message !== null && message.status === "scheduled" ? message : null;
   let step: MessageStep = NOTHING;
   if (wanted) {
@@ -223,7 +225,8 @@ export function planAnnouncement(input: {
 
   let effect = effectOf(step);
   // A scheduled bulletin has no row to compare, but scheduling it still decides when it's sent.
-  if (item.type === "bulletin" && !isLive && liveAt !== null && setting.enabled && !item.over) {
+  const bulletinAhead = item.type === "bulletin" && !isLive && liveAt !== null;
+  if (bulletinAhead && setting.enabled && !item.over && input.canSend) {
     if (input.settingChanged || item.wasDueAt === null) {
       effect = "queues";
     } else if (item.wasDueAt.getTime() !== liveAt.getTime()) {
