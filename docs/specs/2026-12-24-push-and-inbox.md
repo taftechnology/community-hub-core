@@ -67,6 +67,8 @@ Bulletin, notice and event forms get a second section, **Notify people in the ap
 | Stopped                       | Stopped after 2,000 of 3,150 phones: it was unpublished. (The reasons and their words are the email section's)                                |
 | Never sent                    | No notification was sent. An item can only be sent when it's first published.                                                                 |
 
+**For chosen contacts or groups no result has a number,** for the reason the question has none (below): "Sending to the people chosen.", "Sent to the people chosen who had notifications on." and "Stopped before it finished: it was unpublished."
+
 "Sent" means Apple or Google accepted it. Core doesn't learn whether a phone showed it. "Unsure" means their answer was lost.
 
 **Publishing asks first.** The question that email already asks now covers both: "Send this to your community?", with a line for each: "Email: 214 people" and "Notification: 84 phones". For chosen people it says "the people you chose", with no number, because a count for one contact would tell staff whether that person uses the app. When the email is off and no phone would be reached, nothing is asked. The request carries `pushConfirmed: true`. Without it, a change that would send or move a notification answers 409 `push_confirm_required`.
@@ -77,7 +79,7 @@ The rules are those of announcement email, which already share one function: onc
 
 If the service can't send when an item goes live, its push is settled as never sent. It isn't kept for later. While it can't send, nothing is queued and nobody is asked, also for an item with a later time.
 
-- **Everyone:** every phone that said yes for this community, signed in or not.
+- **Everyone:** every phone that said yes for this community, signed in or not. It isn't checked against contacts: the item is public, and a phone may belong to anybody.
 - **Chosen contacts and groups:** phones linked to those people, if they're active adults. An email unsubscribe doesn't count here: the app has its own switch.
 - The list is made when sending starts. Each batch checks again that the phone still says yes and, for a chosen audience, that the person still belongs to it.
 - **At most 4 notifications in 15 minutes** start for one community. The rest wait their turn. Twelve events typed in one morning would otherwise buzz every phone twelve times.
