@@ -92,7 +92,7 @@ async function cleanOrganisation(
   const none = (): void => {};
   await direct`delete from app.person_activity where org_id = ${orgId}::uuid`.catch(none);
   await direct`delete from app.audit_events where org_id = ${orgId}::uuid`.catch(none);
-  await direct`delete from app.life_events where org_id = ${orgId}::uuid`.catch(none);
+  await direct`delete from app.life_events where org_id = ${orgId}::uuid`;
   await direct`delete from app.persons where org_id = ${orgId}::uuid`.catch(none);
   await direct`delete from app.household_keys where org_id = ${orgId}::uuid`.catch(none);
   await direct`delete from app.households where org_id = ${orgId}::uuid`.catch(none);
