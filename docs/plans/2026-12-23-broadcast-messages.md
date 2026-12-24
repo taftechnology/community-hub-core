@@ -85,10 +85,10 @@ Nine tasks, one commit each, each with its test first. One migration (0062), exp
 | --- | --------------------------------------------------------------- | --------------------------------------- | -------------------------------- |
 | 1   | FORCE RLS on the three tables                                   | remove it from one                      | schema and isolation tests (1)   |
 | 2   | `claim_due_broadcasts` refuses a scope                          | remove the check                        | migration test (1)               |
-| 3   | Adults only at send time                                        | drop `is_minor = false` from the reader | audience and sender tests (2, 3) |
+| 3   | Adults only at send time                                        | drop `is_minor = false` from the reader | people's address reader test (2) |
 | 4   | Unsubscribed people are skipped at send time                    | drop the second check                   | sender test (3)                  |
 | 5   | Marked before sending                                           | mark after sending                      | crash test (3)                   |
-| 6   | Lease token checked for each person                             | drop it from the update                 | two-sender test (3)              |
+| 6   | Lease token checked for each person                             | drop it from the update                 | lost-lease test (3)              |
 | 7   | Display name can't inject a header                              | join it raw                             | adapter test (4)                 |
 | 8   | `broadcasts.send` on every staff route                          | remove it from `create`                 | route test (5)                   |
 | 9   | GET doesn't unsubscribe                                         | write the block on GET                  | page test (6)                    |

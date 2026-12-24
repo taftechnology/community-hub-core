@@ -1,6 +1,6 @@
 # Production email
 
-How production starts sending email (ADR 0013, ADR 0046). The project owner runs every step. Until step 6, production sends no broadcasts.
+How production starts sending email (ADR 0013, ADR 0046). The project owner runs every step. Until step 7, production sends no broadcasts.
 
 Print lengths and words only, never an account id, a zone id or a token.
 
@@ -26,9 +26,10 @@ Print lengths and words only, never an account id, a zone id or a token.
    aws sesv2 get-account --profile ${AWS_PROFILE} --region ap-southeast-2 --query '[ProductionAccessEnabled, SendQuota.MaxSendRate, SendQuota.Max24HourSend]' --output text
    ```
 
-   The first word must be `True`. Set `bulk_mail_per_second` in `prod.tfvars` to at most a quarter of the second number. The rate is for each task, and two run during a deploy, so sign-in codes always have room.
+   The first word must be `True`. Set `bulk_mail_per_second` in `prod.tfvars` to at most a quarter of the second number. The rate is for each task, and two run during a deploy, so sign-in codes always have room in each second. It doesn't protect the third number, the daily limit: see step 6.
 
-6. **Switch on.** In the same pull request set `broadcast_mail_enabled = true` and update its test. Merge, plan and apply. Send one broadcast in a test community to your own address, then use its unsubscribe link.
+6. **Protect the daily limit.** Broadcasts and sign-in codes share the account's daily limit, and nothing in the service caps broadcasts by day or by community. If broadcasts use the whole limit, sign-in codes stop until it frees up. Messages take turns, so a community that queues many also gets more turns than one that queues one. Before you switch on, compare the daily limit with the emails you expect on the busiest day. If broadcasts could pass half of it, ask AWS for a higher limit, or add a daily cap for each community first.
+7. **Switch on.** In the same pull request set `broadcast_mail_enabled = true` and update its test. Merge, plan and apply. Send one broadcast in a test community to your own address, then use its unsubscribe link.
 
 ## If an alarm goes off
 

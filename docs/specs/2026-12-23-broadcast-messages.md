@@ -123,7 +123,7 @@ Public routes, no sign-in, `billing: "exempt"`:
 - `GET /v1/public/unsubscribe?t=…`: the page. `no-store`, no referrer, no scripts.
 - `POST /v1/public/unsubscribe?t=…`: the block. The path is fixed, because the gate allows no path value on a `POST`. It has no Turnstile and no per-address limit, because mail apps call it from shared servers without a person. The 256-bit token can't be guessed, and the gateway's cap on public writes still applies.
 
-Settings: `BROADCAST_MAIL_ENABLED` (on in staging, off in production) and `BULK_MAIL_PER_SECOND` (1 in staging). The rate is for each task, and two tasks overlap during a deploy. In production it is set to at most a quarter of the account's limit, so sign-in codes always get through.
+Settings: `BROADCAST_MAIL_ENABLED` (on in staging, off in production) and `BULK_MAIL_PER_SECOND` (1 in staging). The rate is for each task, and two tasks overlap during a deploy. In production it is set to at most a quarter of the account's limit a second, so sign-in codes always have room in each second. The daily limit is separate (see Risks).
 
 Port: `BulkMail` in the new module, with an SES adapter beside the others. ADR 0046 also records that D13's general `EmailProvider` stays split into small ports.
 
@@ -138,6 +138,7 @@ Port: `BulkMail` in the new module, with an SES adapter beside the others. ADR 0
 
 - **Emailing the wrong people or twice.** Unique rows, mark-before-send, a re-check per person, and tests that stop the sender at each step.
 - **Mail reputation.** One bad list could hurt sign-in codes for every parish, because they share a domain and account. SES stops mailing addresses that bounced or complained, and the alarms warn us. Neither isolates one parish from another.
+- **The daily limit is shared.** Nothing caps broadcasts by day or by community, so a very heavy day could use up the account's daily limit and hold up sign-in codes. A community that queues many messages also gets more turns than one that queues one. Neither can happen while production sending is off. The production email runbook makes checking this a step before switching on.
 - **Production email waits for DNS.** AWS checks the mail records on the live domain. Terraform writes them to the new Route 53 zone, which isn't attached to the live domain until the cutover (ADR 0041). So before that, the project owner copies the mail records to the domain's current DNS. The runbook lists them.
 - **Staging can't prove real volume.** The SES sandbox sends 200 emails a day, one a second, to verified addresses only.
 - **Unsubscribe law.** The Spam Act needs a working unsubscribe link and a clear sender. Whether a parish may email each contact is the parish's duty, and the client terms should say so.
