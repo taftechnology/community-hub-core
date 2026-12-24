@@ -111,6 +111,10 @@
       "types": "./dist/ops-billing.d.ts",
       "import": "./dist/ops-billing.js"
     },
+    "./newsletter": {
+      "types": "./dist/newsletter.d.ts",
+      "import": "./dist/newsletter.js"
+    },
     "./broadcasts": {
       "types": "./dist/broadcasts.d.ts",
       "import": "./dist/broadcasts.js"

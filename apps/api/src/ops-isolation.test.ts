@@ -234,7 +234,7 @@ function productionSource(names: readonly string[]): { rel: string; text: string
 const SEARCHED = [UNSCOPED_HELPER, RECORD_FUNCTION, MEMBERSHIPS_READER, MEMBERSHIPS_FUNCTION];
 
 describe("the unscoped app transaction and the record function (pin 40)", () => {
-  it("pin 40: only the support reset, the memberships route, the support metadata reads, the App Registry directory and the broadcast sender use withUnscopedAppTransaction, and only the support reset uses record_support_factor_reset", () => {
+  it("pin 40: only the support reset, the memberships route, the support metadata reads, the App Registry directory, the broadcast sender and the newsletter use withUnscopedAppTransaction, and only the support reset uses record_support_factor_reset", () => {
     const files = productionSource(SEARCHED);
     // The scan did read the files that name them.
     expect(files.map((file) => file.rel)).toContain("apps/api/src/ops-routes.ts");
@@ -247,19 +247,21 @@ describe("the unscoped app transaction and the record function (pin 40)", () => 
     );
     const record = files.flatMap(({ rel, text }) => recordFunctionUses(rel, text, RECORD_FUNCTION));
 
-    // The helper is named in five files. Two name it by its import and its one call, inside a
+    // The helper is named in six files. Two name it by its import and its one call, inside a
     // route. The ops support routes file names it by its import, its type and its one call, which
     // is the file's `unscoped` helper (the inbox, find and locate metadata reads, ADR 0032). The
     // directory reader names it by its import, its type and its one call, which reads the title,
     // description and logo key of live-listed communities through a definer function (ADR 0038). The
     // broadcast sender names it by its import, its type and its one call, which is the file's
     // `unscoped` helper (claiming due messages, purging old recipient rows and resolving an
-    // unsubscribe link's token to ids, ADR 0046).
+    // unsubscribe link's token to ids, ADR 0046). The newsletter names it by its import and its
+    // one call, which resolves a confirmation link's token to ids (ADR 0047).
     expect([...new Set(helper.map((use) => use.file))].sort()).toEqual([
       "apps/api/src/access-routes.ts",
       "apps/api/src/app-directory.ts",
       "apps/api/src/ops-routes.ts",
       "apps/api/src/ops-support-routes.ts",
+      "modules/features/communications/infrastructure/newsletter.ts",
       "modules/features/communications/infrastructure/sender.ts",
     ]);
     expect([...helperCalls].sort((a, b) => a.file.localeCompare(b.file))).toEqual([
@@ -267,6 +269,7 @@ describe("the unscoped app transaction and the record function (pin 40)", () => 
       { file: "apps/api/src/app-directory.ts", route: undefined },
       { file: "apps/api/src/ops-routes.ts", route: SUPPORT_RESET_PATTERN },
       { file: "apps/api/src/ops-support-routes.ts", route: undefined },
+      { file: "modules/features/communications/infrastructure/newsletter.ts", route: undefined },
       { file: "modules/features/communications/infrastructure/sender.ts", route: undefined },
     ]);
     expect(record).toEqual([{ file: "apps/api/src/ops-routes.ts", route: SUPPORT_RESET_PATTERN }]);

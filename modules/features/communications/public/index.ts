@@ -14,6 +14,10 @@ defineAuditAction("communications.announcement.queued");
 defineAuditPurpose("communications.announcement.queued");
 defineAuditAction("communications.announcement.stopped");
 defineAuditPurpose("communications.announcement.stopped");
+defineAuditAction("communications.newsletter.confirmed");
+defineAuditPurpose("communications.newsletter.confirmed");
+defineAuditAction("communications.newsletter.unsubscribe_lifted");
+defineAuditPurpose("communications.newsletter.unsubscribe_lifted");
 defineAuditAction("communications.permission.denied");
 defineAuditPurpose("communications.permission.denied");
 
@@ -92,3 +96,24 @@ export {
   type CreateBroadcastInput,
   type CreatedBroadcast,
 } from "../infrastructure/broadcasts.js";
+export {
+  NEWSLETTER_CONFIRM_PATH,
+  NEWSLETTER_LIMITS,
+  NEWSLETTER_WORDING_VERSION,
+  newsletterConfirmation,
+  newsletterConsent,
+  type NewsletterMail,
+  type NewsletterMailMessage,
+} from "../domain/newsletter.js";
+export {
+  confirmSignUp,
+  isSignUpConfirmed,
+  readContactNewsletter,
+  requestSignUp,
+  resolveConfirmation,
+  type ConfirmationLink,
+  type ConfirmResult,
+  type ContactNewsletter,
+  type SignUpContact,
+  type SignUpResult,
+} from "../infrastructure/newsletter.js";

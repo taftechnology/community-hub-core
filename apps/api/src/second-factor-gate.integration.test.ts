@@ -298,6 +298,9 @@ const PUBLIC_ROUTES = new Set<string>([
   // sign-in, the link's token says whose it is.
   "GET /v1/public/unsubscribe",
   "POST /v1/public/unsubscribe",
+  "POST /v1/public/newsletter/sign-ups",
+  "GET /v1/public/newsletter/confirm",
+  "POST /v1/public/newsletter/confirm",
   // The app's campaign list, donation link, give page and checkout: no sign-in, and Turnstile
   // guards the checkout.
   "GET /api/mobile-app/campaigns",
@@ -1177,6 +1180,10 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       hostname: API_HOSTNAME,
       body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
     },
+  ],
+  [
+    "POST /v1/newsletter/contact-status",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, personId: ZERO_UUID } },
   ],
   ["POST /v1/broadcasts/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [

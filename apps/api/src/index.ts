@@ -74,6 +74,12 @@ import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { broadcastRoutes, type BroadcastRouteDeps } from "./broadcast-routes.js";
 import { unsubscribeRoutes, type UnsubscribeRouteDeps } from "./unsubscribe-routes.js";
+import {
+  newsletterRoutes,
+  type NewsletterBrake,
+  type NewsletterRouteDeps,
+} from "./newsletter-routes.js";
+import { createSesNewsletterMail } from "./mail/ses-newsletter-mail.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
@@ -363,6 +369,7 @@ export type BoundServices = {
   notices: NoticeRouteDeps;
   staffBroadcasts: BroadcastRouteDeps;
   unsubscribe: UnsubscribeRouteDeps;
+  newsletter: NewsletterRouteDeps;
   events: EventRouteDeps;
   giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
   givingCheckout: GivingCheckoutDeps;
@@ -885,9 +892,49 @@ export function bindServices(
         : undefined,
   };
 
+  // The newsletter's confirmations. With no sending address or configuration set nothing is sent,
+  // and sign-ups are refused.
+  const newsletterEnabled =
+    BROADCAST_MAIL_ENABLED &&
+    MAIL_FROM_ADDRESS !== undefined &&
+    SES_CONFIGURATION_SET !== undefined;
+  const newsletterMail = newsletterEnabled
+    ? createSesNewsletterMail({
+        from: MAIL_FROM_ADDRESS,
+        configurationSet: SES_CONFIGURATION_SET,
+        info: (fields) => {
+          logger.info("mail", fields);
+        },
+      })
+    : { send: async () => {} };
+  // The daily brake (mail/ses-send-quota.ts) is wired here. Until it is, sign-ups wait.
+  const newsletterBrake: NewsletterBrake = { holds: async () => true, sent: () => {} };
+
   return {
     broadcasts,
     deferred,
+    newsletter: {
+      checkout: shared.checkout,
+      kms: () => shared.kms,
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+      enabled: () => newsletterEnabled,
+      brake: newsletterBrake,
+      mail: newsletterMail,
+      deferred,
+      limiter: (sql) =>
+        createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+    },
     publicSubmit: {
       config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
       verifyTurnstile,
@@ -1667,6 +1714,7 @@ export function buildRoutes(
     ...noticeRoutes(bound.notices),
     ...broadcastRoutes(bound.staffBroadcasts),
     ...unsubscribeRoutes(bound.unsubscribe),
+    ...newsletterRoutes(bound.newsletter),
     ...eventRoutes(bound.events),
     ...givingCampaignRoutes(bound.giving),
     ...givingDonationRoutes(bound.giving),

@@ -44,12 +44,12 @@ const REFUSED = new Set(["MessageRejected", "BadRequestException"]);
 const PART = String.raw`[^\s@<>()\[\]\\,;:"]+`;
 const ADDRESS = new RegExp(`^${PART}@${PART}\\.${PART}$`);
 
-function isAddress(value: string): boolean {
+export function isAddress(value: string): boolean {
   return value.length <= 254 && /^[\x21-\x7e]+$/.test(value) && ADDRESS.test(value);
 }
 
 // The name as RFC 2047 encoded words, so that nothing in it can change the header.
-function fromHeader(name: string, address: string): string {
+export function fromHeader(name: string, address: string): string {
   const words: string[] = [];
   let word = "";
   for (const character of [...plainLine(name)].slice(0, NAME_MAX)) {
