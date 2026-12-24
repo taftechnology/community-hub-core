@@ -346,6 +346,11 @@ export async function itemChanged(
     }
     const { on, audience, ids } = push as { on?: unknown; audience?: unknown; ids?: unknown };
     pushInput = channelInput(on, audience, ids);
+    // Nobody is asked about a notification that can't be sent, so a switch saved then is stored
+    // off. Left on, it would send once notifications are switched on, with nobody asked.
+    if (!change.pushEnabled) {
+      pushInput = { ...pushInput, on: false };
+    }
   }
 
   const email = await channelChanged(tx, scope, change, "email", emailInput, {

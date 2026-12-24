@@ -152,7 +152,7 @@ describe("email and push", () => {
     });
     expect(made).toEqual({ email: "queues", push: "none" });
     expect(await queued(scope, id)).toEqual(["email:scheduled"]);
-    expect((await read(scope, id))?.push).toMatchObject({ on: true, outcome: "skipped" });
+    expect((await read(scope, id))?.push).toMatchObject({ on: false, outcome: "skipped" });
     // Not kept for later.
     expect(await apply(scope, id, { wasLive: true, setting: { email: true } })).toEqual({
       email: "none",
@@ -185,7 +185,9 @@ describe("email and push", () => {
       // A bulletin has no message before it is published, only its time.
       const due = (hours: number) => (type === "bulletin" ? { wasDueAt: at(hours) } : {});
 
-      expect((await apply(scope, id, { ...off, liveAt: at(24), setting })).push).toBe("none");
+      // Switched on in a draft while push worked; it stops working before the item is scheduled.
+      await apply(scope, id, { type, liveAt: null, setting });
+      expect((await apply(scope, id, { ...off, liveAt: at(24) })).push).toBe("none");
       for (const actorKind of ["user", "support"] as const) {
         const moved = await apply(scope, id, { ...off, liveAt: at(48), ...due(24), actorKind });
         expect(moved.push).toBe("none");
@@ -217,6 +219,40 @@ describe("email and push", () => {
     const made = await apply(scope, id, { wasLive: true, liveAt: at(24), pushEnabled: false });
     expect(made.push).toBe("none");
     expect(await queued(scope, id)).toEqual(["push:stopped"]);
+  });
+
+  it("stores a push switched on while it can't be sent as off, so nothing goes later", async () => {
+    const scope = await h.newScope();
+    const id = newId();
+    const type = "bulletin" as const;
+    await apply(scope, id, {
+      type,
+      liveAt: at(24),
+      pushEnabled: false,
+      setting: { email: false, push: PUSH_ON },
+    });
+    const stored = await h.inScope(scope, (tx) =>
+      readAnnouncements(tx, scope, { type, itemIds: [id] }),
+    );
+    expect(stored.get(id)?.push).toMatchObject({ on: false, audience: "everyone" });
+    // Its time comes, and by then push can be sent.
+    const published = await apply(scope, id, {
+      type,
+      liveAt: at(24),
+      wasDueAt: at(24),
+      now: at(24),
+      actorUserId: null,
+    });
+    expect(published.push).toBe("none");
+    expect(await queued(scope, id)).toEqual([]);
+  });
+
+  it("keeps a push stored on through a save that doesn't name it while it can't be sent", async () => {
+    const scope = await h.newScope();
+    const id = newId();
+    await apply(scope, id, { liveAt: at(24), setting: { email: false, push: PUSH_ON } });
+    await apply(scope, id, { liveAt: at(24), pushEnabled: false, setting: { email: false } });
+    expect((await read(scope, id))?.push).toMatchObject({ on: true, audience: "everyone" });
   });
 
   it("leaves push as it was for a request that doesn't name it", async () => {
