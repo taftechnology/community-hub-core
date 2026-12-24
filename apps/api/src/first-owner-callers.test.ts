@@ -156,7 +156,8 @@ function callSites(files: SourceFile[]): CallSite[] {
 }
 
 describe("the first-owner step has fixed callers", () => {
-  it("is imported only by provision-owner and the ops create route", () => {
+  // It parses every production file: a second alone, but over the default 5 on a busy machine.
+  it("is imported only by provision-owner and the ops create route", { timeout: 30_000 }, () => {
     const files = productionSources();
     // The scan did read the step and its callers.
     expect(files.map(({ rel }) => rel)).toContain(FIRST_OWNER_FILE);
