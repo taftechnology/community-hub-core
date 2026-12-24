@@ -1,3 +1,4 @@
+import { broadcastsMonthCountResponse } from "@community-hub/contracts/broadcasts";
 import {
   bulletinsRecentResponse,
   type BulletinsRecentResponse,
@@ -126,4 +127,11 @@ export function weekComparison(thisWeek: number, lastWeek: number): string | und
   return thisWeek > lastWeek
     ? `${percent}% more than this time last week`
     : `${percent}% less than this time last week`;
+}
+
+export function fetchMonthCount(
+  communitySlug: string,
+  isCurrent: IsCurrent,
+): Promise<Outcome<{ count: number }>> {
+  return read("/v1/broadcasts/month-count", communitySlug, broadcastsMonthCountResponse, isCurrent);
 }

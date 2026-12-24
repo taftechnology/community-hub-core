@@ -192,8 +192,16 @@ export const listBroadcasts = (communitySlug: string, status: string, cursor: st
 export const readBroadcast = (communitySlug: string, id: string) =>
   call("read", { communitySlug, id }, isDetail);
 
-export const countAudience = (communitySlug: string) =>
-  call("audience-count", { communitySlug }, isCount);
+export const countAudience = (communitySlug: string, eventId?: string) =>
+  call("audience-count", { communitySlug, ...(eventId === undefined ? {} : { eventId }) }, isCount);
+
+/** Who a message was for. A row without it went to everyone. */
+export function audienceText(audience: BroadcastRow["audience"]): string {
+  if (audience?.audience !== "event_rsvps") {
+    return "Everyone";
+  }
+  return `People who RSVP'd to ${audience.eventTitle ?? "a deleted event"}`;
+}
 
 export const createBroadcast = (body: BroadcastsCreateBody) => call("create", body, isCreated);
 
@@ -225,6 +233,9 @@ export function createFailureText(outcome: Failure): string {
     "We didn't get an answer, so your message may have been queued. Nothing is sent twice: pressing Send again is safe.";
   if (outcome.kind === "unavailable") {
     return maybeQueued;
+  }
+  if (outcome.error === "audience_unknown") {
+    return "That event can no longer be messaged, so your message was not queued.";
   }
   switch (outcome.status) {
     case 400:

@@ -37,6 +37,8 @@ import {
 } from "./contact-fields";
 import { duplicateDeletedMessage, readErrorCode } from "./duplicate-deleted";
 import { TONE_CHIP, TONE_DOT } from "./groups";
+import { NewsletterStatus } from "./newsletter-status";
+import { isSupportSession } from "./support-session";
 import { ParishHubAppLine } from "./parish-hub-app-line";
 import { ScreenTitle } from "./screen-title";
 
@@ -2055,6 +2057,9 @@ export function AllContactsPage() {
 
         {detailLoaded && detailPerson.isAdultConfirmed && slug ? (
           <>
+            {isSupportSession() ? null : (
+              <NewsletterStatus communitySlug={slug} personId={detailPerson.personId} />
+            )}
             <ParishHubAppLine
               key={`app-${detailPerson.personId}`}
               slug={slug}

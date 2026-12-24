@@ -11,6 +11,7 @@ import {
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  audienceText,
   BODY_MAX,
   countAudience,
   createBroadcast,
@@ -48,8 +49,8 @@ type Audience =
 // The text as the service reads it: a tab is a space, and the ends are trimmed.
 const oneLine = (value: string) => value.replace(/\t/g, " ").trim();
 const manyLines = (value: string) => value.replace(/\t/g, " ").replace(/\r\n/g, "\n").trim();
-const contentKey = (draft: Omit<Draft, "at">) =>
-  JSON.stringify([draft.subject, draft.body, draft.schedule]);
+const contentKey = (draft: Omit<Draft, "at">, eventId: string | undefined) =>
+  JSON.stringify([draft.subject, draft.body, draft.schedule, eventId ?? null]);
 
 function lengthError(value: string, max: number, what: string): string | undefined {
   if (value === "") {
@@ -80,6 +81,8 @@ export interface BroadcastComposeProps {
   readonly onSendingOff: () => void;
   readonly onQueued: (scheduled: boolean) => void;
   readonly onCancel: () => void;
+  /** Set when the message is for the people who RSVP'd to one event. */
+  readonly rsvpEvent?: { readonly id: string; readonly title: string } | undefined;
 }
 
 export function BroadcastCompose({
@@ -89,7 +92,9 @@ export function BroadcastCompose({
   onSendingOff,
   onQueued,
   onCancel,
+  rsvpEvent,
 }: BroadcastComposeProps) {
+  const eventId = rsvpEvent?.id;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
@@ -114,11 +119,11 @@ export function BroadcastCompose({
   const count = useCallback(async () => {
     const mine = ++counting.current;
     setAudience({ kind: "loading" });
-    const outcome = await countAudience(communitySlug);
+    const outcome = await countAudience(communitySlug, eventId);
     if (counting.current === mine) {
       setAudience(outcome.kind === "ok" ? { kind: "ready", ...outcome.data } : { kind: "error" });
     }
-  }, [communitySlug]);
+  }, [communitySlug, eventId]);
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -161,7 +166,7 @@ export function BroadcastCompose({
   // A retry of content already tried is not checked again: the service answers it by its key, even
   // when the time has since come close.
   const timeError =
-    submitted && schedule !== null && !keys.current.has(contentKey(current))
+    submitted && schedule !== null && !keys.current.has(contentKey(current, eventId))
       ? scheduleError(schedule, at)
       : undefined;
 
@@ -175,7 +180,7 @@ export function BroadcastCompose({
       lengthError(current.subject, SUBJECT_MAX, "subject") !== undefined ||
       lengthError(current.body, BODY_MAX, "message") !== undefined ||
       (schedule !== null &&
-        !keys.current.has(contentKey(current)) &&
+        !keys.current.has(contentKey(current, eventId)) &&
         scheduleError(schedule, at) !== undefined)
     ) {
       return;
@@ -192,7 +197,7 @@ export function BroadcastCompose({
     inFlight.current = true;
     setSending(true);
     setProblem(null);
-    const content = contentKey(draft);
+    const content = contentKey(draft, eventId);
     const clientKey =
       keys.current.get(content) ?? (keys.current.size === 0 ? firstKey : crypto.randomUUID());
     keys.current.set(content, clientKey);
@@ -202,6 +207,7 @@ export function BroadcastCompose({
       subject: draft.subject,
       body: draft.body,
       schedule: draft.schedule,
+      ...(eventId === undefined ? {} : { eventId }),
     });
     inFlight.current = false;
     setSending(false);
@@ -226,6 +232,11 @@ export function BroadcastCompose({
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
       {sendingEnabled ? null : <Alert variant="warning">{MESSAGES.sendingOff}</Alert>}
       <Panel title="Write a message" headingRef={headingRef} headingTabIndex={-1}>
+        {rsvpEvent === undefined ? null : (
+          <p className="m-0 text-sm text-foreground">
+            {`To: ${audienceText({ audience: "event_rsvps", eventTitle: rsvpEvent.title })}`}
+          </p>
+        )}
         <Field
           label="Subject"
           help={`${String(codePoints(current.subject))} of ${String(SUBJECT_MAX)}`}
@@ -305,7 +316,9 @@ export function BroadcastCompose({
           {nobody
             ? audience.unsubscribed > 0
               ? "Nobody can get this message: everyone who could get it has unsubscribed."
-              : "Nobody can get this message: no active adult contact has an email address."
+              : rsvpEvent === undefined
+                ? "Nobody can get this message: no active adult contact has an email address."
+                : "Nobody can get this message: no adult who RSVP'd has an email address."
             : null}
         </div>
         {audience.kind === "error" ? (

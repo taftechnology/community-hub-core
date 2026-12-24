@@ -4,6 +4,8 @@ import { Alert, Button, Field, Input, Panel, Select, Switch } from "@community-h
 import { type RichTextEditorHandle, RichTextEditor } from "@community-hub/ui/rich-text-editor";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
+import { needsAsking, useAnnouncement } from "./announcement";
+import { announcementRefusal, useEmailConfirm } from "./announcement-confirm";
 import {
   browserTimeZone,
   CATEGORY_LABELS,
@@ -161,6 +163,10 @@ function saveFailure(outcome: Failure): string {
   if (outcome.kind === "unavailable") {
     return NOTICE_MESSAGES.offline;
   }
+  const refusal = announcementRefusal(outcome.error);
+  if (refusal !== null) {
+    return refusal;
+  }
   switch (outcome.status) {
     case 400:
       return TEXT.checkFields;
@@ -238,6 +244,14 @@ export function NoticeForm({
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  const announcement = useAnnouncement({
+    communitySlug,
+    itemType: "notice",
+    itemId: editingId,
+    stored: original?.announcement,
+  });
+  const { sendAsking, dialog } = useEmailConfirm();
 
   const gens = useRef({ load: 0, write: 0 });
   const mounted = useRef(false);
@@ -344,6 +358,9 @@ export function NoticeForm({
       focusField(first);
       return;
     }
+    if (announcement.check() !== null) {
+      return;
+    }
     const input: NoticeInput = {
       title: title.trim(),
       html: currentHtml,
@@ -353,13 +370,52 @@ export function NoticeForm({
       publishDate,
       expiryDate: expiryDate === "" ? null : expiryDate,
       isActive,
+      ...announcement.fields(),
     };
+    // Whether the notice is approved after this save, as the service decides it.
+    const contentChanged =
+      original !== null &&
+      (input.title !== original.title ||
+        input.link !== original.link ||
+        category !== original.category ||
+        priority !== original.priority ||
+        publishDate !== original.publishDate ||
+        input.expiryDate !== original.expiryDate ||
+        currentHtml !== (baselineHtml ?? original.html));
+    const approved =
+      original === null
+        ? canApprove
+        : original.approvalStatus === "approved" && (canApprove || !contentChanged);
+    const stored = original?.announcement;
+    const ask = needsAsking(announcement, stored, {
+      goesLive:
+        approved &&
+        isActive &&
+        (expiryDate === "" || expiryDate >= todayIn(now(), timeZone ?? browserTimeZone())),
+      wasDue:
+        original?.approvalStatus === "approved" && original.isActive && stored?.email === true,
+      moved: original === null || publishDate !== original.publishDate,
+    });
     const isCurrent = guard("write");
     setSaving(true);
-    const outcome =
-      original === null || editingId === null
-        ? await createNotice(communitySlug, input, isCurrent)
-        : await updateNotice(communitySlug, editingId, original.updatedAt, input, isCurrent);
+    const sent = await sendAsking({
+      ask,
+      count: announcement.countBody(),
+      send: (confirmed) => {
+        const body = confirmed ? { ...input, emailConfirmed: true } : input;
+        return original === null || editingId === null
+          ? createNotice(communitySlug, body, isCurrent)
+          : updateNotice(communitySlug, editingId, original.updatedAt, body, isCurrent);
+      },
+    });
+    if (sent.kind !== "sent") {
+      if (isCurrent()) {
+        setSaving(false);
+        setSaveError(sent.kind === "uncounted" ? sent.message : null);
+      }
+      return;
+    }
+    const { outcome } = sent;
     if (outcome.kind === "stale") {
       return;
     }
@@ -588,6 +644,8 @@ export function NoticeForm({
           }}
         />
 
+        {announcement.section}
+
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={saving}>
             {submitLabel}
@@ -597,6 +655,7 @@ export function NoticeForm({
           </Button>
         </div>
       </Panel>
+      {dialog}
     </form>
   );
 }

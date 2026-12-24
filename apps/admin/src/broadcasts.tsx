@@ -21,6 +21,7 @@ import {
   StatusBadge,
 } from "@community-hub/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 
 import {
   deleteBroadcast,
@@ -30,6 +31,7 @@ import {
   MESSAGES,
   people,
   readBroadcast,
+  audienceText,
   STATUS_LABELS,
   STATUS_TONES,
   STOP_REASONS,
@@ -167,8 +169,27 @@ export function BroadcastsPage() {
   return <History key={`${slug}|${String(version)}`} communitySlug={slug} />;
 }
 
+/** The event the RSVP report asked to write to, or null. */
+function rsvpEventOf(state: unknown): { id: string; title: string } | null {
+  const event = (state as { rsvpEvent?: { id?: unknown; title?: unknown } } | null)?.rsvpEvent;
+  return typeof event?.id === "string" && typeof event.title === "string"
+    ? { id: event.id, title: event.title }
+    : null;
+}
+
 function History({ communitySlug }: { communitySlug: string }) {
-  const [mode, setMode] = useState<Mode>({ kind: "list" });
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [rsvpEvent, setRsvpEvent] = useState(() => rsvpEventOf(location.state));
+  const [mode, setMode] = useState<Mode>(() => ({
+    kind: rsvpEvent === null ? "list" : "compose",
+  }));
+  // Read once: a reload, Back or Forward never repeats it.
+  useEffect(() => {
+    if (rsvpEventOf(location.state) !== null) {
+      void navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.state, location.pathname, navigate]);
   const [status, setStatus] = useState("");
   // The cursor of each page after the first, so Previous page can go back.
   const [cursors, setCursors] = useState<readonly string[]>([]);
@@ -252,6 +273,7 @@ function History({ communitySlug }: { communitySlug: string }) {
   };
 
   function backToList() {
+    setRsvpEvent(null);
     setMode({ kind: "list" });
     reload();
   }
@@ -337,6 +359,7 @@ function History({ communitySlug }: { communitySlug: string }) {
         <ScreenTitle>{TITLE}</ScreenTitle>
         <BroadcastCompose
           communitySlug={communitySlug}
+          rsvpEvent={rsvpEvent ?? undefined}
           timeZone={timeZone}
           sendingEnabled={sendingEnabled}
           onSendingOff={() => {
@@ -388,6 +411,7 @@ function History({ communitySlug }: { communitySlug: string }) {
         </span>
       ),
     },
+    { key: "audience", header: "For", render: (row) => audienceText(row.audience) },
     { key: "time", header: "Time", render: (row) => timeOf(row, timeZone) },
     { key: "sender", header: "Sent by", render: (row) => row.sender },
     { key: "counts", header: "Counts", stacked: true, render: countsOf },

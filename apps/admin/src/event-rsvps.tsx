@@ -1,6 +1,7 @@
 import {
   Alert,
   Button,
+  buttonVariants,
   ConfirmDialog,
   DataTable,
   type DataTableColumn,
@@ -18,6 +19,7 @@ import {
   type StatusBadgeTone,
 } from "@community-hub/ui";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 
 import { AddRsvpDialog } from "./event-rsvp-add";
 import {
@@ -38,6 +40,7 @@ import {
   type RsvpsList,
   type RsvpStatus,
 } from "./events-api";
+import { usePeopleAccess } from "./people-access";
 
 // The RSVP report of one event. It shows contact details, so it is only reachable by someone who
 // may read them. The status filter, the search and the pages are applied by the service; the
@@ -106,6 +109,10 @@ export interface RsvpReportProps {
 }
 
 export function RsvpReport({ communitySlug, event, onBack }: RsvpReportProps) {
+  const { access } = usePeopleAccess();
+  const maySend =
+    access.permissions["broadcasts.send"] === true &&
+    access.entitlements["communications.email"] === true;
   const [query, setQuery] = useState<Query>({ status: "", search: "", page: 1 });
   const [draft, setDraft] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -360,6 +367,16 @@ export function RsvpReport({ communitySlug, event, onBack }: RsvpReportProps) {
         >
           Export report
         </Button>
+        {maySend ? (
+          // The event goes in the navigation state, never in the address.
+          <Link
+            to="/communication/broadcasts"
+            state={{ rsvpEvent: { id: event.id, title: shown.title } }}
+            className={buttonVariants({ variant: "outline" })}
+          >
+            Send message
+          </Link>
+        ) : null}
       </div>
 
       <div role="status" aria-live="polite" className="text-sm font-medium text-primary-ink">

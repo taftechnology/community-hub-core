@@ -27,6 +27,8 @@ import {
   setBulletinStatus,
   viewBulletin,
 } from "./bulletins-api";
+import { announcementRefusal, useEmailConfirm } from "./announcement-confirm";
+import { isSupportSession } from "./support-session";
 import { bulletinsCsv, STATUS_LABELS } from "./bulletins-csv";
 import { useCommunity } from "./community";
 import { type OpenRequest, useOpenRequest } from "./open-request";
@@ -100,6 +102,7 @@ export function BulletinsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
+  const { sendAsking, dialog: emailDialog } = useEmailConfirm();
 
   const reload = useCallback(async () => {
     if (slug === null || slug === "") {
@@ -178,30 +181,43 @@ export function BulletinsPage() {
   }
   const communitySlug = slug;
 
-  async function mutate(action: () => Promise<boolean>, failure: string) {
+  async function mutate(action: () => Promise<boolean | string | null>, failure: string) {
     setBusy(true);
     setProblem(null);
     setMessage(null);
-    const ok = await action();
+    const result = await action();
     setBusy(false);
-    if (!ok) {
-      setProblem(failure);
+    // Null: the person was asked and said no, so nothing was sent.
+    if (result === null) {
+      return;
+    }
+    if (result !== true) {
+      setProblem(result === false ? failure : result);
     }
     await reload();
   }
 
   function togglePublished(row: BulletinRow) {
-    void mutate(
-      async () =>
-        (
-          await setBulletinStatus(
-            communitySlug,
-            row.id,
-            row.status === "published" ? "draft" : "published",
-          )
-        ).kind === "ok",
-      "The status could not be changed. Try again.",
-    );
+    const publishing = row.status !== "published";
+    const emails =
+      publishing && row.emailSwitch?.on === true && !row.emailSwitch.settled && !isSupportSession();
+    void mutate(async () => {
+      const sent = await sendAsking({
+        ask: emails,
+        count: publishing ? { communitySlug, itemType: "bulletin", itemId: row.id } : null,
+        send: (confirmed) =>
+          setBulletinStatus(communitySlug, row.id, publishing ? "published" : "draft", confirmed),
+      });
+      if (sent.kind !== "sent") {
+        return sent.kind === "uncounted" ? sent.message : null;
+      }
+      if (sent.outcome.kind === "ok") {
+        return true;
+      }
+      return sent.outcome.kind === "failed"
+        ? (announcementRefusal(sent.outcome.error) ?? false)
+        : false;
+    }, "The status could not be changed. Try again.");
   }
 
   function duplicate(row: BulletinRow) {
@@ -590,6 +606,7 @@ export function BulletinsPage() {
         {...(dialogError !== undefined ? { error: dialogError } : {})}
         onConfirm={() => void confirmDelete()}
       />
+      {emailDialog}
     </div>
   );
 }

@@ -69,14 +69,17 @@ export function detailOf(row: BroadcastRow, over: Partial<BroadcastDetail> = {})
   return { ...row, body: "Hello all", mayHaveIt: 0, ...over };
 }
 
-export function renderBroadcasts(access: PeopleAccess = accessFor()): RenderResult & {
+export function renderBroadcasts(
+  access: PeopleAccess = accessFor(),
+  initialState: unknown = null,
+): RenderResult & {
   router: ReturnType<typeof createMemoryRouter>;
 } {
   sessionStorage.setItem("community-hub.access-token", "test-token");
   sessionStorage.setItem("community-hub.community", SLUG);
   const router = createMemoryRouter(
     [{ path: "/communication/broadcasts", element: <BroadcastsPage /> }],
-    { initialEntries: ["/communication/broadcasts"] },
+    { initialEntries: [{ pathname: "/communication/broadcasts", state: initialState }] },
   );
   installCommunitiesList([SLUG, OTHER_SLUG]);
   const rendered = render(
