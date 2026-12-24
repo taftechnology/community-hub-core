@@ -111,6 +111,8 @@ export async function openHarness(prefix: string): Promise<Harness> {
     async close() {
       for (const orgId of orgs) {
         for (const table of [
+          "announcements",
+          "newsletter_sign_ups",
           "broadcast_recipients",
           "broadcasts",
           "email_unsubscribes",

@@ -6083,6 +6083,7 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         "volunteer_application",
         "mobile_app",
         "mobile_app_family",
+        "newsletter",
         "auto",
       ];
       expect(PERSON_SOURCES).toEqual(expectedKeys);

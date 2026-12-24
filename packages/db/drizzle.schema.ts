@@ -179,3 +179,5 @@ const communicationsRows = communicationsTables(appNamespace, {
 export const broadcasts = communicationsRows.broadcasts;
 export const broadcastRecipients = communicationsRows.broadcastRecipients;
 export const emailUnsubscribes = communicationsRows.emailUnsubscribes;
+export const announcements = communicationsRows.announcements;
+export const newsletterSignUps = communicationsRows.newsletterSignUps;

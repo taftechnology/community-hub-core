@@ -7,7 +7,19 @@ import { pgSchema } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
 import communicationsModule from "../module.manifest.js";
-import { BROADCAST_STATUSES, RECIPIENT_STATUSES, communicationsTables } from "./schema.js";
+import {
+  ANNOUNCEMENT_AUDIENCES,
+  ANNOUNCEMENT_CHANNELS,
+  ANNOUNCEMENT_ITEM_TYPES,
+  ANNOUNCEMENT_OUTCOMES,
+  BROADCAST_AUDIENCES,
+  BROADCAST_KINDS,
+  BROADCAST_STATUSES,
+  MAX_AUDIENCE_CONTACTS,
+  MAX_AUDIENCE_GROUPS,
+  RECIPIENT_STATUSES,
+  communicationsTables,
+} from "./schema.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const tables = communicationsTables(pgSchema("app"), { encryptedColumn, blindIndexColumn });
@@ -45,17 +57,54 @@ const INTERNAL = [
   "email_unsubscribes.person_id",
   "email_unsubscribes.created_at",
   "email_unsubscribes.source",
+  "email_unsubscribes.lifted_at",
+  "broadcasts.kind",
+  "broadcasts.item_type",
+  "broadcasts.item_id",
+  "broadcasts.audience",
+  "broadcasts.audience_ids",
+  "announcements.org_id",
+  "announcements.community_id",
+  "announcements.item_type",
+  "announcements.item_id",
+  "announcements.channel",
+  "announcements.enabled",
+  "announcements.audience",
+  "announcements.audience_ids",
+  "announcements.outcome",
+  "announcements.broadcast_id",
+  "announcements.set_by",
+  "announcements.updated_at",
+  "newsletter_sign_ups.org_id",
+  "newsletter_sign_ups.community_id",
+  "newsletter_sign_ups.id",
+  "newsletter_sign_ups.token_hash",
+  "newsletter_sign_ups.person_id",
+  "newsletter_sign_ups.wording_version",
+  "newsletter_sign_ups.created_at",
+  "newsletter_sign_ups.confirmed_at",
+  "newsletter_sign_ups.ended_at",
 ];
 const CLASSES: Record<string, string> = {
   ...Object.fromEntries(INTERNAL.map((column) => [column, "internal"])),
   "broadcasts.subject": "confidential",
   "broadcasts.body": "confidential",
   "email_unsubscribes.email_bidx": "confidential-blind",
+  "newsletter_sign_ups.email": "confidential",
+  "newsletter_sign_ups.given_name": "confidential",
+  "newsletter_sign_ups.family_name": "confidential",
+  "newsletter_sign_ups.email_bidx": "confidential-blind",
 };
 
 describe("communications schema", () => {
-  it("has org_id and community_id on all three tables", () => {
-    expect(Object.keys(tables)).toEqual(["broadcasts", "broadcastRecipients", "emailUnsubscribes"]);
+  it("has org_id and community_id on all five tables", () => {
+    expect(Object.keys(tables)).toEqual([
+      "broadcasts",
+      "broadcastRecipients",
+      "emailUnsubscribes",
+      "announcements",
+      "newsletterSignUps",
+    ]);
     for (const table of Object.values(tables)) {
       const columns = Object.values(getTableColumns(table)).map((c) => c.name);
       expect(columns).toContain("org_id");
@@ -68,6 +117,8 @@ describe("communications schema", () => {
       ["broadcasts", tables.broadcasts],
       ["broadcast_recipients", tables.broadcastRecipients],
       ["email_unsubscribes", tables.emailUnsubscribes],
+      ["announcements", tables.announcements],
+      ["newsletter_sign_ups", tables.newsletterSignUps],
     ].flatMap(([name, table]) =>
       Object.values(getTableColumns(table as typeof tables.broadcasts)).map(
         (c) => `${name as string}.${c.name}`,
@@ -77,10 +128,17 @@ describe("communications schema", () => {
     expect(communicationsModule.dataClasses).toEqual(CLASSES);
   });
 
-  it("seals the subject and message under their own labels and holds no readable address", () => {
+  it("seals every text and address under its own label and holds no readable address", () => {
     expect(labelOf(tables.broadcasts.subject)).toBe("communications.broadcasts.subject");
     expect(labelOf(tables.broadcasts.body)).toBe("communications.broadcasts.body");
-    for (const table of Object.values(tables)) {
+    const { email, givenName, familyName } = tables.newsletterSignUps;
+    expect([email, givenName, familyName].map((column) => labelOf(column))).toEqual([
+      "communications.newsletter_sign_ups.email",
+      "communications.newsletter_sign_ups.given_name",
+      "communications.newsletter_sign_ups.family_name",
+    ]);
+    const readable = Object.values(tables).filter((table) => table !== tables.newsletterSignUps);
+    for (const table of readable) {
       expect(Object.values(getTableColumns(table)).map((c) => c.name)).not.toContain("email");
     }
   });
@@ -106,6 +164,16 @@ describe("communications schema", () => {
     ]);
   });
 
+  it("has the audiences, item types and limits of the spec", () => {
+    expect(BROADCAST_KINDS).toEqual(["message", "announcement"]);
+    expect(ANNOUNCEMENT_ITEM_TYPES).toEqual(["bulletin", "notice", "event"]);
+    expect(ANNOUNCEMENT_CHANNELS).toEqual(["email"]);
+    expect(ANNOUNCEMENT_AUDIENCES).toEqual(["everyone", "contacts", "all_groups", "groups"]);
+    expect(BROADCAST_AUDIENCES).toEqual([...ANNOUNCEMENT_AUDIENCES, "event_rsvps"]);
+    expect(ANNOUNCEMENT_OUTCOMES).toEqual(["queued", "skipped"]);
+    expect([MAX_AUDIENCE_CONTACTS, MAX_AUDIENCE_GROUPS]).toEqual([500, 100]);
+  });
+
   it("has no db value import in the schema source", () => {
     const source = readFileSync(path.join(HERE, "schema.ts"), "utf8");
     expect(source).not.toMatch(/import\s+(?!type)[^;]*from\s+["']@community-hub\/db/);
@@ -120,6 +188,21 @@ describe("broadcasts migration 0062 text", () => {
 
   it("enables and forces row level security on all three tables, with a community policy each", () => {
     for (const table of ["broadcasts", "broadcast_recipients", "email_unsubscribes"]) {
+      expect(sql).toContain(`ALTER TABLE "app"."${table}" ENABLE ROW LEVEL SECURITY`);
+      expect(sql).toContain(`ALTER TABLE "app"."${table}" FORCE ROW LEVEL SECURITY`);
+      expect(sql).toContain(`CREATE POLICY "community_isolation" ON "app"."${table}"`);
+    }
+  });
+});
+
+describe("announcement email migration 0063 text", () => {
+  const sql = readFileSync(
+    path.resolve(HERE, "../../../../packages/db/drizzle/0063_announcement_email.sql"),
+    "utf8",
+  );
+
+  it("enables and forces row level security on both new tables, with a community policy each", () => {
+    for (const table of ["announcements", "newsletter_sign_ups"]) {
       expect(sql).toContain(`ALTER TABLE "app"."${table}" ENABLE ROW LEVEL SECURITY`);
       expect(sql).toContain(`ALTER TABLE "app"."${table}" FORCE ROW LEVEL SECURITY`);
       expect(sql).toContain(`CREATE POLICY "community_isolation" ON "app"."${table}"`);

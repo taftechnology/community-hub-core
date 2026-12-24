@@ -3,6 +3,7 @@
 import type { blindIndexColumn, encryptedColumn } from "@community-hub/db";
 import { sql, type SQL } from "drizzle-orm";
 import {
+  boolean,
   check,
   customType,
   foreignKey,
@@ -28,6 +29,18 @@ export const RECIPIENT_STATUSES = [
   "skipped",
 ] as const;
 
+export const BROADCAST_KINDS = ["message", "announcement"] as const;
+export const ANNOUNCEMENT_ITEM_TYPES = ["bulletin", "notice", "event"] as const;
+// "push" joins with A3c.
+export const ANNOUNCEMENT_CHANNELS = ["email"] as const;
+export const ANNOUNCEMENT_AUDIENCES = ["everyone", "contacts", "all_groups", "groups"] as const;
+// A message goes to everyone or to the people who RSVP'd to one event, whose id is then the only
+// entry of audience_ids.
+export const BROADCAST_AUDIENCES = [...ANNOUNCEMENT_AUDIENCES, "event_rsvps"] as const;
+export const ANNOUNCEMENT_OUTCOMES = ["queued", "skipped"] as const;
+export const MAX_AUDIENCE_CONTACTS = 500;
+export const MAX_AUDIENCE_GROUPS = 100;
+
 export interface CommunicationsSchemaRefs {
   readonly encryptedColumn: typeof encryptedColumn;
   readonly blindIndexColumn: typeof blindIndexColumn;
@@ -45,6 +58,17 @@ const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
 
 const tz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 const tally = (name: string) => integer(name).notNull().default(0);
+const audienceIdList = () =>
+  uuid("audience_ids")
+    .array()
+    .notNull()
+    .default(sql`'{}'::uuid[]`);
+
+// The ids an audience names: the chosen contacts or groups, or the one event. The limits are
+// MAX_AUDIENCE_CONTACTS and MAX_AUDIENCE_GROUPS, written out because a check takes no parameter.
+function audienceIdsShape(audience: PgColumn, ids: PgColumn): SQL {
+  return sql`array_position(${ids}, null) is null and case ${audience} when 'contacts' then cardinality(${ids}) between 1 and 500 when 'groups' then cardinality(${ids}) between 1 and 100 when 'event_rsvps' then cardinality(${ids}) = 1 else cardinality(${ids}) = 0 end`;
+}
 
 export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRefs) {
   const broadcasts = app
@@ -60,7 +84,8 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
         status: text("status").notNull(),
         stopReason: text("stop_reason"),
         // Sealed under the community key by the repository. Never filtered, sorted or
-        // aggregated. Null only once the message is deleted (deleted_at is then set).
+        // aggregated. Null once a message is deleted (deleted_at is then set), and always for an
+        // announcement, whose text is read from its item.
         subject: refs.encryptedColumn("subject", { label: "communications.broadcasts.subject" }),
         body: refs.encryptedColumn("body", { label: "communications.broadcasts.body" }),
         scheduledAt: tz("scheduled_at").notNull(),
@@ -75,6 +100,11 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
         failedCount: tally("failed_count"),
         unsureCount: tally("unsure_count"),
         notSentCount: tally("not_sent_count"),
+        kind: text("kind").notNull().default("message"),
+        itemType: text("item_type"),
+        itemId: uuid("item_id"),
+        audience: text("audience").notNull().default("everyone"),
+        audienceIds: audienceIdList(),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -84,8 +114,19 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
         check("broadcasts_status", sql`${t.status} in ('scheduled', 'sending', 'sent', 'stopped')`),
         check(
           "broadcasts_text_deleted",
-          sql`(${sql.identifier("subject")} is null) = (${t.deletedAt} is not null) and (${sql.identifier("body")} is null) = (${t.deletedAt} is not null)`,
+          sql`case when ${t.kind} = 'announcement' then ${sql.identifier("subject")} is null and ${sql.identifier("body")} is null else (${sql.identifier("subject")} is null) = (${t.deletedAt} is not null) and (${sql.identifier("body")} is null) = (${t.deletedAt} is not null) end`,
         ),
+        check("broadcasts_kind", sql`${t.kind} in ('message', 'announcement')`),
+        check("broadcasts_item_type", sql`${t.itemType} in ('bulletin', 'notice', 'event')`),
+        check(
+          "broadcasts_item",
+          sql`(${t.kind} = 'announcement') = (${t.itemType} is not null) and (${t.itemType} is null) = (${t.itemId} is null)`,
+        ),
+        check(
+          "broadcasts_audience",
+          sql`${t.audience} in ('everyone', 'contacts', 'all_groups', 'groups', 'event_rsvps') and (${t.kind} = 'message' or ${t.audience} <> 'event_rsvps')`,
+        ),
+        check("broadcasts_audience_ids", audienceIdsShape(t.audience, t.audienceIds)),
         // The due predicate of app.claim_due_broadcasts.
         index("broadcasts_due_idx")
           .on(t.nextAttemptAt, t.id)
@@ -135,7 +176,8 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
     )
     .enableRLS();
 
-  // The permanent block list. A block outlives its contact.
+  // The permanent block list. A block outlives its contact. Only a confirmed newsletter sign-up
+  // lifts one.
   const emailUnsubscribes = app
     .table(
       "email_unsubscribes",
@@ -148,6 +190,8 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
         personId: uuid("person_id").notNull(),
         createdAt: tz("created_at").notNull(),
         source: text("source").notNull(),
+        // A lifted block does not count. Unsubscribing again clears it.
+        liftedAt: tz("lifted_at"),
       },
       (t) => [
         unique("email_unsubscribes_unique")
@@ -162,5 +206,109 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
     )
     .enableRLS();
 
-  return { broadcasts, broadcastRecipients, emailUnsubscribes };
+  // One row an item a channel: the switch on a bulletin, notice or event, and what came of it.
+  // No foreign key to the item, which belongs to engagement.
+  const announcements = app
+    .table(
+      "announcements",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        itemType: text("item_type").notNull(),
+        itemId: uuid("item_id").notNull(),
+        channel: text("channel").notNull(),
+        enabled: boolean("enabled").notNull(),
+        audience: text("audience").notNull(),
+        audienceIds: audienceIdList(),
+        // Null until the item first goes live. It never changes back.
+        outcome: text("outcome"),
+        broadcastId: uuid("broadcast_id"),
+        setBy: uuid("set_by").notNull(),
+        updatedAt: tz("updated_at").notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.itemType, t.itemId, t.channel] }),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.broadcastId],
+          foreignColumns: [broadcasts.orgId, broadcasts.communityId, broadcasts.id],
+          name: "announcements_broadcast_fk",
+        }).onDelete("restrict"),
+        check("announcements_item_type", sql`${t.itemType} in ('bulletin', 'notice', 'event')`),
+        check("announcements_channel", sql`${t.channel} in ('email')`),
+        check(
+          "announcements_audience",
+          sql`${t.audience} in ('everyone', 'contacts', 'all_groups', 'groups')`,
+        ),
+        check("announcements_audience_ids", audienceIdsShape(t.audience, t.audienceIds)),
+        check("announcements_outcome", sql`${t.outcome} in ('queued', 'skipped')`),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
+  // One row a sign-up. Until it is confirmed it holds the sealed name and address; once
+  // confirmed it names the contact instead and is the consent record. No foreign key to the
+  // person: the two deletion functions remove a deleted contact's rows.
+  const newsletterSignUps = app
+    .table(
+      "newsletter_sign_ups",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        email: refs.encryptedColumn("email", {
+          label: "communications.newsletter_sign_ups.email",
+        }),
+        givenName: refs.encryptedColumn("given_name", {
+          label: "communications.newsletter_sign_ups.given_name",
+        }),
+        familyName: refs.encryptedColumn("family_name", {
+          label: "communications.newsletter_sign_ups.family_name",
+        }),
+        // Required: a check says so, because the lint rule refuses a call on a blind index column.
+        emailBidx: refs.blindIndexColumn("email_bidx", { purpose: "people.email" }),
+        // SHA-256 of the confirmation token.
+        tokenHash: bytea("token_hash").notNull(),
+        personId: uuid("person_id"),
+        wordingVersion: integer("wording_version").notNull(),
+        createdAt: tz("created_at").notNull(),
+        confirmedAt: tz("confirmed_at"),
+        endedAt: tz("ended_at"),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        unique("newsletter_sign_ups_token_hash_unique").on(t.tokenHash),
+        check(
+          "newsletter_sign_ups_state",
+          sql`case when ${t.confirmedAt} is null then ${sql.identifier("email")} is not null and ${sql.identifier("given_name")} is not null and ${sql.identifier("family_name")} is not null and ${t.personId} is null and ${t.endedAt} is null else ${sql.identifier("email")} is null and ${sql.identifier("given_name")} is null and ${sql.identifier("family_name")} is null and ${t.personId} is not null end`,
+        ),
+        check("newsletter_sign_ups_email_bidx", sql`${sql.identifier("email_bidx")} is not null`),
+        // The limits by address and by community.
+        index("newsletter_sign_ups_address_idx").on(
+          t.orgId,
+          t.communityId,
+          t.emailBidx,
+          t.createdAt,
+        ),
+        index("newsletter_sign_ups_created_idx").on(t.orgId, t.communityId, t.createdAt),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
+  return {
+    broadcasts,
+    broadcastRecipients,
+    emailUnsubscribes,
+    announcements,
+    newsletterSignUps,
+  };
 }

@@ -8,8 +8,9 @@ export interface AudienceScope {
 // Who a broadcast goes to, defined once: the count uses it, and so does the sender when it writes
 // the recipient rows. One row for each contact of the community who is an adult, active, not
 // deleted and has an address; "blocked" when the contact or the address has unsubscribed. Clear
-// columns and the blind index only, so nothing is decrypted. A block with no address index never
-// matches by address. Use it as a subquery: select ... from (${audienceQuery(tx, scope)}) a.
+// columns and the blind index only, so nothing is decrypted. A lifted block does not count. A
+// block with no address index never matches by address.
+// Use it as a subquery: select ... from (${audienceQuery(tx, scope)}) a.
 export function audienceQuery(tx: AppTransaction, scope: AudienceScope) {
   return tx<{ person_id: string; blocked: boolean }[]>`
     select
@@ -18,6 +19,7 @@ export function audienceQuery(tx: AppTransaction, scope: AudienceScope) {
         select 1 from app.email_unsubscribes u
         where u.org_id = p.org_id
           and u.community_id = p.community_id
+          and u.lifted_at is null
           and (u.person_id = p.id or u.email_bidx = p.email_bidx)
       ) as blocked
     from app.persons p

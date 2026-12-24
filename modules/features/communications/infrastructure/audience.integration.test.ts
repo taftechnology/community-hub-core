@@ -2,7 +2,8 @@ import { newId, type AppTransaction } from "@community-hub/db";
 import { createHousehold, createPerson, hidePerson, setPersonStatus } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { audienceQuery, countAudience } from "../public/index.js";
+import { audienceQuery, blockRecipient, countAudience } from "../public/index.js";
+import { hashUnsubscribeToken } from "./sender.js";
 import { KEY_ARN, openHarness, type Harness, type Scope } from "../test/fixtures/harness.js";
 
 // Who a broadcast goes to. Fixture people are synthetic.
@@ -134,5 +135,103 @@ describe("the audience", () => {
     const person = await h.inScope(scope, (tx) => adult(tx, "shared@mail.example.test"));
     await block(sibling, person, person);
     expect(await count(scope)).toEqual({ recipients: 1, unsubscribed: 0 });
+  });
+});
+
+describe("a lifted unsubscribe", () => {
+  // A sent recipient row for the contact, so blockRecipient has a link to act on.
+  async function link(scope: Scope, personId: string) {
+    const broadcastId = newId();
+    const token = newId();
+    await h.directSql`
+      insert into app.broadcasts
+        (org_id, community_id, id, client_key, created_by, status, subject, body, scheduled_at,
+         next_attempt_at)
+      values (${scope.orgId}::uuid, ${scope.communityId}::uuid, ${broadcastId}::uuid,
+        ${newId()}::uuid, ${actorUserId}::uuid, 'sent', ${Buffer.alloc(32)}, ${Buffer.alloc(32)},
+        now(), now())
+    `;
+    await h.directSql`
+      insert into app.broadcast_recipients
+        (org_id, community_id, broadcast_id, person_id, status, attempted_at, token_hash)
+      values (${scope.orgId}::uuid, ${scope.communityId}::uuid, ${broadcastId}::uuid,
+        ${personId}::uuid, 'sent', now(), ${hashUnsubscribeToken(token)})
+    `;
+    return { broadcastId, token };
+  }
+
+  const unsubscribe = (scope: Scope, input: { broadcastId: string; token: string }) =>
+    h.inScope(scope, (tx) => blockRecipient(tx, scope, { ...input, now: new Date() }));
+
+  // What a confirmed newsletter sign-up will do.
+  const lift = (scope: Scope) =>
+    h.directSql`
+      update app.email_unsubscribes set lifted_at = now()
+      where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+    `;
+
+  async function signUp(scope: Scope, personId: string, bidxOf: string, confirmed: boolean) {
+    const id = newId();
+    const sealed = confirmed ? null : Buffer.alloc(32);
+    await h.directSql`
+      insert into app.newsletter_sign_ups
+        (org_id, community_id, id, email, given_name, family_name, email_bidx, token_hash,
+         person_id, wording_version, created_at, confirmed_at)
+      values (${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid, ${sealed}, ${sealed},
+        ${sealed}, (select email_bidx from app.persons where id = ${bidxOf}::uuid),
+        ${hashUnsubscribeToken(id)}, ${confirmed ? personId : null}::uuid, 1, now(),
+        case when ${confirmed}::boolean then now() end)
+    `;
+    return id;
+  }
+
+  const ended = async (id: string) => {
+    const rows = await h.directSql<{ ended_at: Date | null }[]>`
+      select ended_at from app.newsletter_sign_ups where id = ${id}::uuid
+    `;
+    return rows[0]?.ended_at ?? null;
+  };
+
+  it("does not count, and unsubscribing again blocks again", async () => {
+    const scope = await h.newScope();
+    const person = await h.inScope(scope, (tx) => adult(tx, "again@mail.example.test"));
+    const sent = await link(scope, person);
+
+    expect(await unsubscribe(scope, sent)).toBe(true);
+    expect(await count(scope)).toEqual({ recipients: 0, unsubscribed: 1 });
+    await lift(scope);
+    expect(await count(scope)).toEqual({ recipients: 1, unsubscribed: 0 });
+
+    expect(await unsubscribe(scope, sent)).toBe(true);
+    expect(await reachable(scope)).toEqual([]);
+    expect(await count(scope)).toEqual({ recipients: 0, unsubscribed: 1 });
+  });
+
+  it("ends the confirmed newsletter of that contact and that address, once", async () => {
+    const scope = await h.newScope();
+    const sibling = await h.newCommunityIn(scope.orgId);
+    const people = await h.inScope(scope, async (tx) => ({
+      clicks: await adult(tx, "clicks@mail.example.test"),
+      other: await adult(tx, "other@mail.example.test"),
+    }));
+    const byPerson = await signUp(scope, people.clicks, people.other, true);
+    const byAddress = await signUp(scope, people.other, people.clicks, true);
+    const someoneElse = await signUp(scope, people.other, people.other, true);
+    const unconfirmed = await signUp(scope, people.clicks, people.clicks, false);
+    const elsewhere = await signUp(sibling, people.clicks, people.clicks, true);
+    const sent = await link(scope, people.clicks);
+
+    await unsubscribe(scope, sent);
+
+    const first = await ended(byPerson);
+    expect(first).not.toBeNull();
+    expect(await ended(byAddress)).not.toBeNull();
+    for (const untouched of [someoneElse, unconfirmed, elsewhere]) {
+      expect(await ended(untouched)).toBeNull();
+    }
+
+    // The first end time stands, because the 1-year retention counts from it.
+    await unsubscribe(scope, sent);
+    expect(await ended(byPerson)).toEqual(first);
   });
 });
