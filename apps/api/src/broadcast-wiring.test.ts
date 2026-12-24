@@ -11,6 +11,7 @@ const made = vi.hoisted(() => ({
   sender: vi.fn<(options: unknown) => object>(() => ({})),
   timer: vi.fn<(options: unknown) => object>(() => ({})),
   server: vi.fn<(options: unknown) => object>(() => ({})),
+  publisher: vi.fn<(options: unknown) => object>(() => ({})),
 }));
 
 vi.mock("./mail/ses-bulk-mail.js", () => ({ createSesBulkMail: made.mail }));
@@ -18,6 +19,7 @@ vi.mock("./broadcast-sender.js", () => ({
   createApiBroadcastSender: made.sender,
   startBroadcastTimer: made.timer,
 }));
+vi.mock("./bulletin-timer.js", () => ({ startBulletinTimer: made.publisher }));
 vi.mock("./server.js", async () => ({
   ...(await vi.importActual<typeof import("./server.js")>("./server.js")),
   startServer: made.server,
@@ -85,6 +87,21 @@ describe("the switch off", () => {
     expect(made.mail).not.toHaveBeenCalled();
     expect(made.sender).not.toHaveBeenCalled();
     expect(made.timer).not.toHaveBeenCalled();
+  });
+
+  it("still publishes scheduled bulletins on time, where files are set up", () => {
+    const files = {
+      FILES_BUCKET: "synthetic-private-files",
+      PUBLIC_FILES_BUCKET: "synthetic-public-files",
+      PUBLIC_FILES_BASE_URL: "https://files.example.test",
+      PUBLIC_FILES_DISTRIBUTION_ID: "E2SYNTHETIC123",
+    };
+    expect(run(source(files), pem, [])).toBe(0);
+    expect(made.publisher).not.toHaveBeenCalled();
+    background()?.();
+    expect(made.publisher).toHaveBeenCalledTimes(1);
+    expect(made.timer).not.toHaveBeenCalled();
+    expect(made.mail).not.toHaveBeenCalled();
   });
 });
 

@@ -30,6 +30,8 @@ export interface ItemChange extends ItemState {
   id: string;
   // The staff member's user id; null for the timer, which can't change the setting.
   actorUserId: string | null;
+  // "support" for an operator's session, as the audit rows record it. Ignored for the timer.
+  actorKind?: "user" | "support";
   setting?: AnnouncementSettingInput;
   now: Date;
 }
@@ -64,13 +66,13 @@ type Action = "enabled" | "audience_changed" | "queued" | "stopped";
 async function audit(
   tx: AppTransaction,
   scope: AudienceScope,
-  actorUserId: string | null,
+  { actorUserId, actorKind = "user" }: Pick<ItemChange, "actorUserId" | "actorKind">,
   action: Action,
   ids: readonly string[],
 ): Promise<void> {
   const name = `communications.announcement.${action}`;
   await appendAuditEvent(tx, {
-    actorKind: actorUserId === null ? "system" : "user",
+    actorKind: actorUserId === null ? "system" : actorKind,
     actorId: actorUserId,
     action: name,
     purpose: name,
@@ -168,7 +170,7 @@ async function withdraw(
     returning id
   `;
   if (stopped.length > 0) {
-    await audit(tx, scope, change.actorUserId, "stopped", [change.id, broadcastId]);
+    await audit(tx, scope, change, "stopped", [change.id, broadcastId]);
   }
 }
 
@@ -189,7 +191,7 @@ async function queue(
       ${setting.setBy}::uuid, 'scheduled', ${at}, ${at}, 'announcement', ${change.type},
       ${change.id}::uuid, ${setting.audience.audience}, ${[...setting.audience.ids]}::uuid[])
   `;
-  await audit(tx, scope, change.actorUserId, "queued", [change.id, id]);
+  await audit(tx, scope, change, "queued", [change.id, id]);
   return id;
 }
 
@@ -239,10 +241,10 @@ export async function itemChanged(
     if (settingChanged) {
       setting = { enabled: email, audience: chosen, setBy: change.actorUserId };
       if (switchedOn) {
-        await audit(tx, scope, change.actorUserId, "enabled", [change.id]);
+        await audit(tx, scope, change, "enabled", [change.id]);
       }
       if (audienceChanged) {
-        await audit(tx, scope, change.actorUserId, "audience_changed", [change.id]);
+        await audit(tx, scope, change, "audience_changed", [change.id]);
       }
     }
   }

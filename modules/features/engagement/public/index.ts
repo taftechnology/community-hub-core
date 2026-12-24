@@ -292,3 +292,19 @@ export {
   type UpdateEventInput,
 } from "../infrastructure/events.js";
 export { recordEventUsage } from "../infrastructure/events-usage.js";
+export {
+  type AnnouncedItemType,
+  type CommunityZoneReader,
+  type ItemAnnouncer,
+  type ItemLiveChange,
+  type ItemWriter,
+} from "../infrastructure/item-announcer.js";
+export {
+  eventExists,
+  eventRsvpPersonIds,
+  readItemForEmail,
+  type ItemEmailScope,
+  type ItemForEmail,
+  type ReadItemForEmailInput,
+} from "../infrastructure/item-email.js";
+export { ANNOUNCEMENT_DEFAULT_ZONE, noticeLiveAt } from "../domain/announcement-times.js";

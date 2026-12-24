@@ -255,6 +255,8 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
           return finish(request, empty(404));
         case "file_invalid":
           return finish(request, failure(422, "file_invalid"));
+        case "conflict":
+          return finish(request, failure(409, "conflict"));
         case "file_in_use":
           return finish(request, failure(409, "file_in_use"));
         case "public_copy_failed":
@@ -501,7 +503,7 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       async ({ body, userId, scope, sql, ports, audit }) => {
         const changed = await ports.bulletins.setStatus(
           scope,
-          { id: body.id, status: body.status, timeZone: body.timeZone },
+          { id: body.id, status: body.status, timeZone: body.timeZone, actorUserId: userId },
           { onCommitting: (tx, row) => audit(tx, STATUS_CHANGED, [row.id], false) },
         );
         const author = await authorOf(sql, scope, userId, changed.authorUserId);
@@ -526,10 +528,13 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     );
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, bulletinsDeleteBody, async ({ body, scope, ports, audit }) => {
-      const deleted = await ports.bulletins.deleteMany(scope, body.ids, {
-        onCommitting: (tx, ids) => audit(tx, DELETED, ids, false),
-      });
+    handle(request, context, bulletinsDeleteBody, async ({ body, userId, scope, ports, audit }) => {
+      const deleted = await ports.bulletins.deleteMany(
+        scope,
+        body.ids,
+        { onCommitting: (tx, ids) => audit(tx, DELETED, ids, false) },
+        { actorUserId: userId },
+      );
       const response: BulletinsDeleteResponse = { deleted };
       return Response.json(response);
     });

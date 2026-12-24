@@ -629,6 +629,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             ...writeInput(body),
             id: body.id,
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
+            actorUserId: userId,
           },
           { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
         );
@@ -650,6 +651,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             id: body.id,
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
             timeZone: body.timeZone,
+            actorUserId: userId,
           },
           { onCommitting: (tx, row) => audit(tx, UNPUBLISHED, [row.id], false) },
         );
@@ -677,15 +679,21 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     );
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventsDeleteBody, false, async ({ body, scope, ports, audit }) => {
-      const deleted = await ports.events.delete(
-        scope,
-        { id: body.id },
-        { onCommitting: (tx, deletedId) => audit(tx, DELETED, [deletedId], false) },
-      );
-      const answer: EventsDeleteResponse = deleted;
-      return Response.json(answer);
-    });
+    handle(
+      request,
+      context,
+      eventsDeleteBody,
+      false,
+      async ({ body, userId, scope, ports, audit }) => {
+        const deleted = await ports.events.delete(
+          scope,
+          { id: body.id, actorUserId: userId },
+          { onCommitting: (tx, deletedId) => audit(tx, DELETED, [deletedId], false) },
+        );
+        const answer: EventsDeleteResponse = deleted;
+        return Response.json(answer);
+      },
+    );
 
   const rsvpsList = (request: Request, context: RouteContext): Promise<Response> =>
     handle(

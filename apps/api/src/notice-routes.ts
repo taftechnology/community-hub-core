@@ -608,10 +608,13 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesDeleteBody,
       "manage",
       false,
-      async ({ body, scope, ports, audit }) => {
-        const deleted = await ports.notices.deleteMany(scope, body.ids, {
-          onCommitting: (tx, ids) => audit(tx, DELETED, ids, false),
-        });
+      async ({ body, userId, scope, ports, audit }) => {
+        const deleted = await ports.notices.deleteMany(
+          scope,
+          body.ids,
+          { onCommitting: (tx, ids) => audit(tx, DELETED, ids, false) },
+          { actorUserId: userId },
+        );
         const answer: NoticesDeleteResponse = { deleted };
         return Response.json(answer);
       },

@@ -82,6 +82,8 @@ import {
 import { createSesNewsletterMail } from "./mail/ses-newsletter-mail.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
+import { startBulletinTimer, type BulletinTimer } from "./bulletin-timer.js";
+import { createItemAnnouncer, savedZoneIn } from "./item-announcer.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
 import {
@@ -244,12 +246,12 @@ export function run(source: NodeJS.ProcessEnv, pem: string, routes: readonly Gat
     });
     const service = productionService(read.env, pem, deferred);
     // Only here, in the web service: the one-off commands never start the sender.
-    const { startTimer } = service.bound.broadcasts;
+    const background = backgroundOf(service.bound);
     current = startServer({
       env: read.env,
       routes: [...routes, ...service.routes],
       deferred,
-      ...(startTimer === undefined ? {} : { background: startTimer }),
+      ...(background === undefined ? {} : { background }),
     });
   } catch (error) {
     if (error instanceof RoutesRejected) {
@@ -263,6 +265,24 @@ export function run(source: NodeJS.ProcessEnv, pem: string, routes: readonly Gat
     throw error;
   }
   return 0;
+}
+
+/** The timers the server starts once it listens, and stops together. */
+function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) | undefined {
+  const starts = [bound.broadcasts.startTimer, bound.bulletinTimer].filter(
+    (start): start is () => BroadcastTimer => start !== undefined,
+  );
+  if (starts.length === 0) {
+    return undefined;
+  }
+  return () => {
+    const timers = starts.map((start) => start());
+    return {
+      stop: async () => {
+        await Promise.all(timers.map((timer) => timer.stop()));
+      },
+    };
+  };
 }
 
 const healthRoute: GateRoute = {
@@ -353,6 +373,8 @@ export type BroadcastService = {
 
 export type BoundServices = {
   broadcasts: BroadcastService;
+  /** Publishes scheduled bulletins on time. Absent where no bucket is set up. */
+  bulletinTimer: (() => BulletinTimer) | undefined;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -704,6 +726,8 @@ export function bindServices(
               sql: typed,
               files: filesService,
               publicBaseUrl: filesEnv.publicBaseUrl,
+              announcer: createItemAnnouncer(),
+              now: shared.now,
               logger: {
                 log: (event) => {
                   logger.info(event.event, {
@@ -910,8 +934,23 @@ export function bindServices(
   // The daily brake (mail/ses-send-quota.ts) is wired here. Until it is, sign-ups wait.
   const newsletterBrake: NewsletterBrake = { holds: async () => true, sent: () => {} };
 
+  const bulletinTimer =
+    bulletinPorts === undefined
+      ? undefined
+      : () =>
+          startBulletinTimer({
+            checkout: shared.checkout,
+            now: shared.now,
+            promoteDue: (sql, scope) =>
+              bulletinPorts(sql as Parameters<typeof bulletinPorts>[0]).bulletins.promoteDue(scope),
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          });
+
   return {
     broadcasts,
+    bulletinTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,
@@ -1149,6 +1188,8 @@ export function bindServices(
         notices: createNoticesRepository({
           sql: sql as unknown as Parameters<typeof createNoticesRepository>[0]["sql"],
           now: shared.now,
+          announcer: createItemAnnouncer(),
+          communityZone: savedZoneIn,
           logger: {
             log: (event) => {
               // The notice id, an outcome and an error class only: never a title, text, link or reason.
@@ -1204,6 +1245,8 @@ export function bindServices(
             keyArn: shared.keyArn,
           }),
           now: shared.now,
+          announcer: createItemAnnouncer(),
+          communityZone: savedZoneIn,
           logger: {
             log: (event) => {
               // Outcome and error class only: never log a title, name, email, phone or link.
