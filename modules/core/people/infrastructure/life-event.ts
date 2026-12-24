@@ -8,7 +8,7 @@ import { type ChildView, isChildView } from "../domain/child-view.js";
 import { PeopleError } from "../domain/error.js";
 import { validateLifeEventInput, type LifeEventType } from "../domain/life-event.js";
 import { recordPersonActivity } from "./activity.js";
-import { derivePersonFieldKeys } from "./person-keys.js";
+import { derivePersonFieldKeys, householdFieldKeys, type PersonFieldKeys } from "./person-keys.js";
 
 const LIFE_EVENT_LISTED = "people.life_event.listed";
 const LIFE_EVENT_CREATED = "people.life_event.created";
@@ -47,8 +47,10 @@ export type LifeEventListing = {
   items: (LifeEventItem | MinorLifeEventItem)[];
 };
 
-export type CreateLifeEventInput = {
-  personId: string;
+// An event is a person's or a whole family's: exactly one of the two ids.
+export type CreateLifeEventInput = (
+  { personId: string; householdId?: undefined } | { householdId: string; personId?: undefined }
+) & {
   title: string;
   type: string;
   date: string;
@@ -320,23 +322,15 @@ export async function listLifeEvents(
   return { items };
 }
 
-export async function createLifeEvent(
-  tx: AppTransaction,
-  kms: KmsPort,
-  keyArn: string,
-  input: CreateLifeEventInput,
-): Promise<CreateLifeEventResult> {
-  const validated = validateLifeEventInput(
-    {
-      title: input.title,
-      type: input.type,
-      date: input.date,
-      place: input.place,
-      notes: input.notes,
-    },
-    input.now,
-  );
+// What a new event is about, locked until the transaction ends so the cap cannot be passed by two
+// creates at once, with the keys that seal it.
+type LockedSubject = {
+  personId: string | null;
+  familyId: string | null;
+  keys: (kms: KmsPort, keyArn: string) => Promise<PersonFieldKeys>;
+};
 
+async function lockPersonSubject(tx: AppTransaction, personId: string): Promise<LockedSubject> {
   const persons = await tx<
     {
       id: string;
@@ -346,7 +340,7 @@ export async function createLifeEvent(
   >`
     select id::text as id, is_minor, household_id::text as household_id
     from app.persons
-    where id = ${input.personId}::uuid
+    where id = ${personId}::uuid
       and org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
       and deleted_at is null
@@ -368,11 +362,80 @@ export async function createLifeEvent(
     throw new PeopleError("too_many");
   }
 
+  return {
+    personId: person.id,
+    familyId: null,
+    keys: (kms, keyArn) =>
+      derivePersonFieldKeys(tx, kms, keyArn, {
+        isMinor: person.is_minor,
+        householdId: person.household_id,
+      }),
+  };
+}
+
+// The family is looked up in the caller's community, never trusted from input. Its own events are
+// sealed under its household key, whoever the members are.
+async function lockFamilySubject(tx: AppTransaction, householdId: string): Promise<LockedSubject> {
+  const households = await tx<{ id: string }[]>`
+    select id::text as id
+    from app.households
+    where id = ${householdId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
+    for update
+  `;
+  const household = households[0];
+  if (household === undefined) {
+    throw new PeopleError("life_event_not_found");
+  }
+
+  const countRows = await tx<{ count: string }[]>`
+    select count(*)::text as count
+    from app.life_events
+    where household_id = ${household.id}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
+  `;
+  if (Number(countRows[0]?.count ?? 0) >= 50) {
+    throw new PeopleError("too_many");
+  }
+
+  return {
+    personId: null,
+    familyId: household.id,
+    keys: (kms, keyArn) => householdFieldKeys(tx, kms, keyArn, household.id),
+  };
+}
+
+export async function createLifeEvent(
+  tx: AppTransaction,
+  kms: KmsPort,
+  keyArn: string,
+  input: CreateLifeEventInput,
+): Promise<CreateLifeEventResult> {
+  const validated = validateLifeEventInput(
+    {
+      title: input.title,
+      type: input.type,
+      date: input.date,
+      place: input.place,
+      notes: input.notes,
+    },
+    input.now,
+  );
+
+  if ((input.personId === undefined) === (input.householdId === undefined)) {
+    throw new PeopleError("invalid_input");
+  }
+  const subject =
+    input.householdId === undefined
+      ? await lockPersonSubject(tx, input.personId)
+      : await lockFamilySubject(tx, input.householdId);
+
   const communityId = await setting(tx, "app.community_id");
-  const keys = await derivePersonFieldKeys(tx, kms, keyArn, {
-    isMinor: person.is_minor,
-    householdId: person.household_id,
-  });
+  const keys = await subject.keys(kms, keyArn);
 
   const eventId = newId();
   const title = await seal(
@@ -422,6 +485,7 @@ export async function createLifeEvent(
       org_id,
       community_id,
       person_id,
+      household_id,
       version,
       title,
       event_type,
@@ -432,7 +496,8 @@ export async function createLifeEvent(
       ${eventId}::uuid,
       current_setting('app.org_id')::uuid,
       current_setting('app.community_id')::uuid,
-      ${person.id}::uuid,
+      ${subject.personId}::uuid,
+      ${subject.familyId}::uuid,
       1,
       ${title},
       ${eventType},
@@ -444,14 +509,16 @@ export async function createLifeEvent(
 
   await recordSuccess(tx, "people.households", input.now);
 
-  // An adult's event only: nothing is written for a child's.
-  await recordPersonActivity(tx, {
-    personId: person.id,
-    kind: "life_event_added",
-    actorUserId: input.actorUserId,
-    now: input.now,
-    detail: { lifeEventId: eventId },
-  });
+  // An adult's event only: nothing is written for a child's, and a family event has no person.
+  if (subject.personId !== null) {
+    await recordPersonActivity(tx, {
+      personId: subject.personId,
+      kind: "life_event_added",
+      actorUserId: input.actorUserId,
+      now: input.now,
+      detail: { lifeEventId: eventId },
+    });
+  }
 
   const recorded = actor(input.actorUserId);
   await appendAuditEvent(tx, {
@@ -463,6 +530,75 @@ export async function createLifeEvent(
   });
 
   return { eventId, version: 1 };
+}
+
+// An event an update may change, with what its key is derived from. A person's event names the
+// person's family (null when they have none); a family event names its own family.
+type EditableEvent = { version: number } & (
+  | { personId: string; isMinor: boolean; householdId: string | null }
+  | { personId: null; householdId: string }
+);
+
+async function findPersonEvent(
+  tx: AppTransaction,
+  eventId: string,
+): Promise<EditableEvent | undefined> {
+  const rows = await tx<
+    {
+      person_id: string;
+      version: number;
+      is_minor: boolean;
+      household_id: string | null;
+    }[]
+  >`
+    select
+      e.person_id::text as person_id,
+      e.version,
+      p.is_minor,
+      p.household_id::text as household_id
+    from app.life_events e
+    inner join app.persons p on p.id = e.person_id
+    where e.id = ${eventId}::uuid
+      and e.org_id = current_setting('app.org_id')::uuid
+      and e.community_id = current_setting('app.community_id')::uuid
+      and e.deleted_at is null
+      and p.org_id = current_setting('app.org_id')::uuid
+      and p.community_id = current_setting('app.community_id')::uuid
+      and p.deleted_at is null
+    for share of p
+  `;
+  const row = rows[0];
+  return row === undefined
+    ? undefined
+    : {
+        version: row.version,
+        personId: row.person_id,
+        isMinor: row.is_minor,
+        householdId: row.household_id,
+      };
+}
+
+async function findFamilyEvent(
+  tx: AppTransaction,
+  eventId: string,
+): Promise<EditableEvent | undefined> {
+  const rows = await tx<{ version: number; household_id: string }[]>`
+    select e.version, h.id::text as household_id
+    from app.life_events e
+    inner join app.households h on h.id = e.household_id
+    where e.id = ${eventId}::uuid
+      and e.org_id = current_setting('app.org_id')::uuid
+      and e.community_id = current_setting('app.community_id')::uuid
+      and e.deleted_at is null
+      and h.org_id = current_setting('app.org_id')::uuid
+      and h.community_id = current_setting('app.community_id')::uuid
+      and h.deleted_at is null
+    for share of h
+  `;
+  const row = rows[0];
+  return row === undefined
+    ? undefined
+    : { version: row.version, personId: null, householdId: row.household_id };
 }
 
 export async function updateLifeEvent(
@@ -482,32 +618,8 @@ export async function updateLifeEvent(
     input.now,
   );
 
-  const rows = await tx<
-    {
-      id: string;
-      person_id: string;
-      version: number;
-      is_minor: boolean;
-      household_id: string | null;
-    }[]
-  >`
-    select
-      e.id::text as id,
-      e.person_id::text as person_id,
-      e.version,
-      p.is_minor,
-      p.household_id::text as household_id
-    from app.life_events e
-    inner join app.persons p on p.id = e.person_id
-    where e.id = ${input.eventId}::uuid
-      and e.org_id = current_setting('app.org_id')::uuid
-      and e.community_id = current_setting('app.community_id')::uuid
-      and p.org_id = current_setting('app.org_id')::uuid
-      and p.community_id = current_setting('app.community_id')::uuid
-      and p.deleted_at is null
-    for share of p
-  `;
-  const existing = rows[0];
+  const existing =
+    (await findPersonEvent(tx, input.eventId)) ?? (await findFamilyEvent(tx, input.eventId));
   if (existing === undefined) {
     throw new PeopleError("life_event_not_found");
   }
@@ -516,10 +628,13 @@ export async function updateLifeEvent(
   }
 
   const communityId = await setting(tx, "app.community_id");
-  const keys = await derivePersonFieldKeys(tx, kms, keyArn, {
-    isMinor: existing.is_minor,
-    householdId: existing.household_id,
-  });
+  const keys =
+    existing.personId === null
+      ? await householdFieldKeys(tx, kms, keyArn, existing.householdId)
+      : await derivePersonFieldKeys(tx, kms, keyArn, {
+          isMinor: existing.isMinor,
+          householdId: existing.householdId,
+        });
 
   const title = await seal(
     keys.enc,
@@ -582,13 +697,15 @@ export async function updateLifeEvent(
     throw new PeopleError("conflict");
   }
 
-  await recordPersonActivity(tx, {
-    personId: existing.person_id,
-    kind: "life_event_updated",
-    actorUserId: input.actorUserId,
-    now: input.now,
-    detail: { lifeEventId: input.eventId },
-  });
+  if (existing.personId !== null) {
+    await recordPersonActivity(tx, {
+      personId: existing.personId,
+      kind: "life_event_updated",
+      actorUserId: input.actorUserId,
+      now: input.now,
+      detail: { lifeEventId: input.eventId },
+    });
+  }
 
   const recorded = actor(input.actorUserId);
   await appendAuditEvent(tx, {

@@ -280,15 +280,18 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
     try {
       return await deps.checkout("app", (sql) =>
         withAppTransaction(sql, scope, async (tx) => {
-          const refused = await refuseWrite(tx, request, actor.userId, scope, () =>
-            personIsMinor(tx, body.personId),
+          // A family's own event is nobody's child record: it takes the adult's permissions.
+          const subject =
+            "householdId" in body ? { householdId: body.householdId } : { personId: body.personId };
+          const refused = await refuseWrite(tx, request, actor.userId, scope, async () =>
+            "householdId" in body ? false : personIsMinor(tx, body.personId),
           );
           if (refused !== null) {
             return refused;
           }
 
           const result = await createLifeEvent(tx, deps.kms, deps.keyArn, {
-            personId: body.personId,
+            ...subject,
             title: body.title,
             type: body.type,
             date: body.date,

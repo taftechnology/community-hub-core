@@ -103,6 +103,7 @@ async function cleanScope(
   await directSql`delete from app.usage_facts_daily where org_id = ${scope.orgId}::uuid`.catch(
     () => {},
   );
+  await directSql`delete from app.life_events where org_id = ${scope.orgId}::uuid`.catch(() => {});
   await directSql`delete from app.persons where org_id = ${scope.orgId}::uuid`.catch(() => {});
   await directSql`delete from app.household_keys where org_id = ${scope.orgId}::uuid`.catch(
     () => {},

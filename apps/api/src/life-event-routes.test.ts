@@ -657,6 +657,35 @@ describe("life event routes unit tests", () => {
       );
     });
 
+    it("create passes a family's id to the service behind the adult's permissions", async () => {
+      const body = {
+        communitySlug: SLUG,
+        householdId: PERSON_ID,
+        title: "House blessing",
+        type: "other",
+        date: "2020-01-01",
+      };
+      access.holdsPermission.mockImplementation(async (_tx, _userId, perm) => {
+        return perm === "people.manage";
+      });
+      expect((await call("/v1/people/life-events/create", body)).status).toBe(403);
+      expect(people.createLifeEvent).not.toHaveBeenCalled();
+
+      access.holdsPermission.mockResolvedValue(true);
+      people.createLifeEvent.mockResolvedValueOnce({ eventId: EVENT_ID, version: 1 });
+      const res = await call("/v1/people/life-events/create", body);
+
+      expect(res.status).toBe(201);
+      expect(people.personIsMinor).not.toHaveBeenCalled();
+      expect(people.createLifeEvent).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        KEY_ARN,
+        expect.objectContaining({ householdId: PERSON_ID, title: "House blessing" }),
+      );
+      expect(people.createLifeEvent.mock.calls[0]?.[3]).not.toHaveProperty("personId");
+    });
+
     it("update returns 200 with new version for caller with manage and restricted.read", async () => {
       people.updateLifeEvent.mockResolvedValueOnce({
         version: 2,

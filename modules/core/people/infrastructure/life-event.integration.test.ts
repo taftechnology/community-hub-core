@@ -2238,3 +2238,398 @@ async function createTitlePerson(
   });
   return person.personId;
 }
+
+describe("family events", () => {
+  const FAMILY_FIELDS = {
+    title: "House blessing",
+    type: "other",
+    date: "2020-02-02",
+    place: "12 Marchetti Street",
+    notes: "Blessed after the move",
+    actorUserId: null,
+    now: NOW,
+  };
+  const SEALED = [
+    ["title", "people.life_event_title"],
+    ["event_type", "people.life_event_type"],
+    ["event_date", "people.life_event_date"],
+    ["place", "people.life_event_place"],
+    ["notes", "people.life_event_notes"],
+  ] as const;
+
+  it("a family event is sealed under the household key on create and update, not the community key", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const created = await world.run(world.home, (tx) =>
+        createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId }),
+      );
+      expect(created.version).toBe(1);
+
+      const expectSealed = (values: string[]) =>
+        world.run(world.home, async (tx) => {
+          const [row] = await tx<
+            (Record<(typeof SEALED)[number][0], Uint8Array> & {
+              person_id: string | null;
+              household_id: string;
+            })[]
+          >`
+            select title, event_type, event_date, place, notes,
+                   person_id::text as person_id, household_id::text as household_id
+            from app.life_events where id = ${created.eventId}::uuid
+          `;
+          expect(row?.person_id).toBeNull();
+          expect(row?.household_id).toBe(householdId);
+          const commKeys = await communityFieldKeys(tx, world.kms, KEY_ARN);
+          const hhKeys = await householdFieldKeys(tx, world.kms, KEY_ARN, householdId);
+          for (const [index, [column, label]] of SEALED.entries()) {
+            const aad = {
+              tag: "chub/field/v1" as const,
+              label,
+              rowId: uuidToBytes(created.eventId),
+              communityId: uuidToBytes(world.home.communityId),
+            };
+            const bytes = asCiphertext(row![column]);
+            await expect(decrypt(bytes, async () => commKeys.enc, aad)).rejects.toThrow();
+            const plain = await decrypt(bytes, async () => hhKeys.enc, aad);
+            expect(new TextDecoder().decode(plain)).toBe(values[index]);
+          }
+        });
+
+      await expectSealed([
+        "House blessing",
+        "other",
+        "2020-02-02",
+        "12 Marchetti Street",
+        "Blessed after the move",
+      ]);
+
+      const updated = await world.run(world.home, (tx) =>
+        updateLifeEvent(tx, world.kms, KEY_ARN, {
+          eventId: created.eventId,
+          version: 1,
+          title: "Wedding anniversary",
+          type: "anniversary",
+          date: "2021-03-03",
+          place: "The parish hall",
+          notes: "Silver",
+          actorUserId: null,
+          now: NOW,
+        }),
+      );
+      expect(updated.version).toBe(2);
+      await expectSealed([
+        "Wedding anniversary",
+        "anniversary",
+        "2021-03-03",
+        "The parish hall",
+        "Silver",
+      ]);
+
+      await expect(
+        world.run(world.home, (tx) =>
+          updateLifeEvent(tx, world.kms, KEY_ARN, {
+            ...FAMILY_FIELDS,
+            eventId: created.eventId,
+            version: 1,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "conflict" });
+    });
+  });
+
+  it("refuses a create that names both a person and a family, or neither", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const personId = await world.run(world.home, (tx) =>
+        createTitlePerson(tx, world.kms, householdId, "1990-05-15"),
+      );
+      for (const subject of [{ personId, householdId }, {}]) {
+        await expect(
+          world.run(world.home, (tx) =>
+            createLifeEvent(tx, world.kms, KEY_ARN, {
+              ...FAMILY_FIELDS,
+              ...subject,
+            } as unknown as Parameters<typeof createLifeEvent>[3]),
+          ),
+        ).rejects.toMatchObject({ code: "invalid_input" });
+      }
+      expect(await world.eventCount()).toBe(0);
+    });
+  });
+
+  it("a family of another community or organisation answers missing on create, and no row is written", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      for (const scope of [world.sibling, world.otherOrg]) {
+        // The caller's community has its own keys, as a real one would.
+        await world.household(scope);
+        const outcome = await world
+          .run(scope, (tx) =>
+            createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId }),
+          )
+          .then(
+            () => "created",
+            (error: unknown) => error,
+          );
+        expect.soft(outcome).toEqual(new PeopleError("life_event_not_found"));
+        expect.soft(await world.eventCount()).toBe(0);
+      }
+    });
+  });
+
+  it("a family event of another community or organisation answers missing on update", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const created = await world.run(world.home, (tx) =>
+        createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId }),
+      );
+      for (const scope of [world.sibling, world.otherOrg]) {
+        await world.household(scope);
+        await expect(
+          world.run(scope, (tx) =>
+            updateLifeEvent(tx, world.kms, KEY_ARN, {
+              ...FAMILY_FIELDS,
+              eventId: created.eventId,
+              version: 1,
+            }),
+          ),
+        ).rejects.toMatchObject({ code: "life_event_not_found" });
+      }
+    });
+  });
+
+  it("a hidden family answers missing on create and update", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const created = await world.run(world.home, (tx) =>
+        createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId }),
+      );
+      await world.run(world.home, async (tx) => {
+        await tx`
+          update app.households set deleted_at = now(), deleted_by = ${newId()}::uuid
+          where id = ${householdId}::uuid
+        `;
+      });
+      await expect(
+        world.run(world.home, (tx) =>
+          createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId }),
+        ),
+      ).rejects.toMatchObject({ code: "life_event_not_found" });
+      await expect(
+        world.run(world.home, (tx) =>
+          updateLifeEvent(tx, world.kms, KEY_ARN, {
+            ...FAMILY_FIELDS,
+            eventId: created.eventId,
+            version: 1,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "life_event_not_found" });
+      expect(await world.eventCount()).toBe(1);
+    });
+  });
+
+  it("a hidden family event answers missing on update", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const created = await world.run(world.home, (tx) =>
+        createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId }),
+      );
+      await world.run(world.home, (tx) => hideEvent(tx, created.eventId));
+      await expect(
+        world.run(world.home, (tx) =>
+          updateLifeEvent(tx, world.kms, KEY_ARN, {
+            ...FAMILY_FIELDS,
+            eventId: created.eventId,
+            version: 1,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "life_event_not_found" });
+    });
+  });
+
+  it("a family has its own cap of 50 visible family events; hidden ones are not counted", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      await world.run(world.home, async (tx) => {
+        // A member's own event does not count toward the family's cap.
+        const personId = await createTitlePerson(tx, world.kms, householdId, "1990-05-15");
+        await createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, personId });
+      });
+      const create = () =>
+        world.run(world.home, (tx) =>
+          createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId }),
+        );
+      const first = await create();
+      await world.run(world.home, async (tx) => {
+        for (let i = 1; i < 50; i += 1) {
+          await createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId });
+        }
+      });
+      await expect(create()).rejects.toMatchObject({ code: "too_many" });
+
+      await world.run(world.home, (tx) => hideEvent(tx, first.eventId));
+      await expect(create()).resolves.toMatchObject({ version: 1 });
+      await expect(create()).rejects.toMatchObject({ code: "too_many" });
+    });
+  });
+
+  it("serialises concurrent family creates on the household row", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      await world.run(world.home, async (tx) => {
+        for (let i = 0; i < 49; i += 1) {
+          await createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId });
+        }
+      });
+      const create = (tx: TitleTx) =>
+        createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId });
+
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let firstStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        firstStarted = resolve;
+      });
+      const first = world.run(world.home, async (tx) => {
+        await create(tx);
+        firstStarted();
+        await hold;
+      });
+      await started;
+      const second = world.run(world.home, create);
+      const settled = second.then(
+        () => "created",
+        (error: unknown) => error,
+      );
+      // The second create waits for the first: it has not answered while the row is locked.
+      const early = await Promise.race([
+        settled,
+        new Promise((resolve) => setTimeout(() => resolve("waiting"), 500)),
+      ]);
+      release();
+      await first;
+      expect(early).toBe("waiting");
+      expect(await settled).toEqual(new PeopleError("too_many"));
+      expect(await world.eventCount()).toBe(50);
+    });
+  });
+
+  it("a family event records a usage fact and an ids-only audit row, and no activity entry", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const usage = async () => {
+        const rows = await world.direct<{ n: number }[]>`
+          select coalesce(sum(success_count), 0)::int as n from app.usage_facts_daily
+          where org_id = ${world.home.orgId}::uuid and feature_key = 'people.households'
+        `;
+        return rows[0]!.n;
+      };
+      const before = await usage();
+      const created = await world.run(world.home, (tx) =>
+        createLifeEvent(tx, world.kms, KEY_ARN, { ...FAMILY_FIELDS, householdId }),
+      );
+      expect(await usage()).toBe(before + 1);
+      await world.run(world.home, (tx) =>
+        updateLifeEvent(tx, world.kms, KEY_ARN, {
+          ...FAMILY_FIELDS,
+          eventId: created.eventId,
+          version: 1,
+        }),
+      );
+
+      const audits = await world.direct<{ action: string; target_ids: string[] }[]>`
+        select action, target_ids::text[] as target_ids from app.audit_events
+        where org_id = ${world.home.orgId}::uuid and action like 'people.life_event.%'
+        order by seq
+      `;
+      expect(audits.map((row) => [row.action, row.target_ids])).toEqual([
+        ["people.life_event.created", [created.eventId]],
+        ["people.life_event.updated", [created.eventId]],
+      ]);
+      const activity = await world.direct<{ n: number }[]>`
+        select count(*)::int as n from app.person_activity
+        where org_id = ${world.home.orgId}::uuid
+      `;
+      expect(activity[0]!.n).toBe(0);
+    });
+  });
+});
+
+type FamilyScope = { orgId: string; communityId: string };
+
+type FamilyWorld = {
+  kms: KmsPort;
+  home: FamilyScope;
+  // Another community of the same organisation, and another organisation.
+  sibling: FamilyScope;
+  otherOrg: FamilyScope;
+  direct: ReturnType<typeof createPlaintextDirectSql>;
+  run: <T>(scope: FamilyScope, work: (tx: TitleTx) => Promise<T>) => Promise<T>;
+  household: (scope: FamilyScope) => Promise<string>;
+  eventCount: () => Promise<number>;
+};
+
+async function withFamilyWorld(run: (world: FamilyWorld) => Promise<void>): Promise<void> {
+  const runtime = loadRuntime();
+  const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+  const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+  const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+  const kms = createLocalKmsPort();
+  const home = { orgId: newId(), communityId: newId() };
+  const sibling = { orgId: home.orgId, communityId: newId() };
+  const otherOrg = { orgId: newId(), communityId: newId() };
+  const inScope = <T>(scope: FamilyScope, work: (tx: TitleTx) => Promise<T>): Promise<T> =>
+    withRequest({ requestId: REQUEST_ID }, () => withAppTransaction(app, scope, work));
+  try {
+    await platform.begin(async (tx) => {
+      for (const orgId of [home.orgId, otherOrg.orgId]) {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${orgId}, ${`family-event-${orgId.slice(-12)}`}, 'au', 'implicit')
+        `;
+      }
+      for (const scope of [home, sibling, otherOrg]) {
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values (${scope.communityId}, ${scope.orgId},
+                  ${`family-event-${scope.communityId.slice(-12)}`}, 'au')
+        `;
+      }
+    });
+    await run({
+      kms,
+      home,
+      sibling,
+      otherOrg,
+      direct,
+      run: inScope,
+      household: async (scope) => {
+        const created = await inScope(scope, (tx) =>
+          createHousehold(tx, kms, KEY_ARN, { now: NOW, label: null, actorUserId: null }),
+        );
+        return created.householdId;
+      },
+      // Every event of the two organisations, whatever community or subject it has.
+      eventCount: async () => {
+        const rows = await direct<{ n: number }[]>`
+          select count(*)::int as n from app.life_events
+          where org_id in (${home.orgId}::uuid, ${otherOrg.orgId}::uuid)
+        `;
+        return rows[0]!.n;
+      },
+    });
+  } finally {
+    await direct.end({ timeout: 1 });
+    await platform.end({ timeout: 1 });
+    await app.end({ timeout: 1 });
+  }
+}
+
+async function hideEvent(tx: TitleTx, eventId: string): Promise<void> {
+  await tx`
+    update app.life_events set deleted_at = now(), deleted_by = ${newId()}::uuid
+    where id = ${eventId}::uuid
+  `;
+}

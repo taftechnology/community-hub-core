@@ -75,6 +75,24 @@ describe("life-events contract schemas (pins 12, 15)", () => {
     ).toBe(true);
   });
 
+  it("takes exactly one of personId or householdId on create", () => {
+    const rest = {
+      communitySlug: "parish-au",
+      title: "House blessing",
+      type: "other",
+      date: "2020-01-01",
+    };
+    expect(createLifeEventBody.safeParse({ ...rest, householdId: VALID_UUID }).success).toBe(true);
+    expect(createLifeEventBody.safeParse(rest).success).toBe(false);
+    expect(
+      createLifeEventBody.safeParse({ ...rest, personId: VALID_UUID, householdId: OTHER_UUID })
+        .success,
+    ).toBe(false);
+    for (const householdId of ["not-a-uuid", null, ""]) {
+      expect(createLifeEventBody.safeParse({ ...rest, householdId }).success).toBe(false);
+    }
+  });
+
   it("Pin 12: validates event types across all allowed values and rejects unknown types", () => {
     expect(LIFE_EVENT_TYPES).toEqual([
       "baptism",

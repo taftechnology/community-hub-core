@@ -70,17 +70,21 @@ export const listLifeEventsBody = z
   })
   .strict();
 
-export const createLifeEventBody = z
-  .object({
-    communitySlug: slug,
-    personId: uuid,
-    title: lifeEventTitleSchema,
-    type: lifeEventTypeSchema,
-    date: lifeEventDateSchema,
-    place: z.string().max(200).nullable().optional(),
-    notes: z.string().max(2000).nullable().optional(),
-  })
-  .strict();
+const createLifeEventFields = {
+  communitySlug: slug,
+  title: lifeEventTitleSchema,
+  type: lifeEventTypeSchema,
+  date: lifeEventDateSchema,
+  place: z.string().max(200).nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+};
+
+// An event is a person's or a family's: exactly one of the two ids. Each shape is strict, so a
+// body that names both, or neither, matches neither.
+export const createLifeEventBody = z.union([
+  z.object({ ...createLifeEventFields, personId: uuid }).strict(),
+  z.object({ ...createLifeEventFields, householdId: uuid }).strict(),
+]);
 
 export const updateLifeEventBody = z
   .object({
