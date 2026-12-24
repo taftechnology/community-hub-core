@@ -6,6 +6,8 @@ import {
   broadcastsCreateBody,
   broadcastsDeleteBody,
   broadcastsListBody,
+  broadcastsMonthCountBody,
+  broadcastsMonthCountResponse,
   broadcastsReadBody,
 } from "./broadcasts.js";
 
@@ -64,6 +66,7 @@ describe("broadcast bodies", () => {
 
   it("have no place for a recipient in an answer", () => {
     expect(Object.keys(broadcastDetail.shape).sort()).toEqual([
+      "audience",
       "body",
       "counts",
       "finishedAt",
@@ -76,5 +79,39 @@ describe("broadcast bodies", () => {
       "stopReason",
       "subject",
     ]);
+  });
+
+  it("take an event for its RSVP list on create and count, and none as before", () => {
+    for (const [schema, body] of [
+      [broadcastsCreateBody, create],
+      [broadcastsAudienceCountBody, { communitySlug: slug }],
+    ] as const) {
+      expect(schema.parse(body)).toEqual(body);
+      expect(schema.parse({ ...body, eventId: id })).toEqual({ ...body, eventId: id });
+      expect(schema.safeParse({ ...body, eventId: "1" }).success).toBe(false);
+      expect(schema.safeParse({ ...body, eventId: null }).success).toBe(false);
+    }
+  });
+
+  it("say who a message was for", () => {
+    const audience = broadcastDetail.shape.audience;
+    for (const value of [
+      { audience: "everyone" },
+      { audience: "event_rsvps", eventTitle: "Synthetic event" },
+      { audience: "event_rsvps", eventTitle: null },
+    ]) {
+      expect(audience.safeParse(value).success).toBe(true);
+    }
+    expect(audience.safeParse({ audience: "event_rsvps" }).success).toBe(false);
+    expect(audience.safeParse({ audience: "contacts" }).success).toBe(false);
+  });
+
+  it("count the month's messages", () => {
+    expect(broadcastsMonthCountBody.safeParse({ communitySlug: slug }).success).toBe(true);
+    expect(broadcastsMonthCountBody.safeParse({ communitySlug: slug, month: 1 }).success).toBe(
+      false,
+    );
+    expect(broadcastsMonthCountResponse.safeParse({ count: 3 }).success).toBe(true);
+    expect(broadcastsMonthCountResponse.safeParse({ count: -1 }).success).toBe(false);
   });
 });
