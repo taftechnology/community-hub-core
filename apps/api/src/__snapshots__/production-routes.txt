@@ -92,6 +92,8 @@ POST /v1/households/members/minor/restore tenant write
 POST /v1/people/life-events/list tenant read
 POST /v1/people/life-events/create tenant write
 POST /v1/people/life-events/update tenant write
+POST /v1/people/life-events/delete tenant write
+POST /v1/people/life-events/restore tenant write
 POST /v1/people/minors/view tenant read
 POST /v1/people/minors/life-events/view tenant read
 POST /v1/engagement/service-times/get tenant read

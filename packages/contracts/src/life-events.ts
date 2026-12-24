@@ -63,10 +63,14 @@ export const lifeEventDateSchema = z
 
 const lifeEventTitleSchema = z.string().trim().min(1).max(200);
 
+// deleted asks for the hidden events that can still be restored, in place of the visible ones.
+const deletedFlag = z.literal(true).optional();
+
 export const listLifeEventsBody = z
   .object({
     communitySlug: slug,
     personId: uuid,
+    deleted: deletedFlag,
   })
   .strict();
 
@@ -74,8 +78,23 @@ export const listFamilyLifeEventsBody = z
   .object({
     communitySlug: slug,
     householdId: uuid,
+    deleted: deletedFlag,
   })
   .strict();
+
+// What the list route takes: a person or a family, never both.
+export const listLifeEventsRouteBody = z.union([listLifeEventsBody, listFamilyLifeEventsBody]);
+
+const lifeEventVersionBody = z
+  .object({
+    communitySlug: slug,
+    eventId: uuid,
+    version: z.number().int().positive(),
+  })
+  .strict();
+
+export const deleteLifeEventBody = lifeEventVersionBody;
+export const restoreLifeEventBody = lifeEventVersionBody;
 
 const createLifeEventFields = {
   communitySlug: slug,
@@ -108,8 +127,11 @@ export const updateLifeEventBody = z
 
 export type ListLifeEventsBody = z.infer<typeof listLifeEventsBody>;
 export type ListFamilyLifeEventsBody = z.infer<typeof listFamilyLifeEventsBody>;
+export type ListLifeEventsRouteBody = z.infer<typeof listLifeEventsRouteBody>;
 export type CreateLifeEventBody = z.infer<typeof createLifeEventBody>;
 export type UpdateLifeEventBody = z.infer<typeof updateLifeEventBody>;
+export type DeleteLifeEventBody = z.infer<typeof deleteLifeEventBody>;
+export type RestoreLifeEventBody = z.infer<typeof restoreLifeEventBody>;
 
 export const lifeEventItemSchema = z
   .object({

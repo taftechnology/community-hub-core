@@ -43,6 +43,7 @@ import {
   createLifeEvent,
   createPerson,
   hideHousehold,
+  hideLifeEvent,
   hideMinor,
   hidePerson,
   linkGuardian,
@@ -622,6 +623,19 @@ describe("billing guard against a real database", () => {
         const rows = await tx<{ n: number }[]>`
           select count(*)::int as n
           from app.life_events
+        `;
+        return rows[0]!.n;
+      },
+    );
+  }
+
+  async function countHiddenLifeEvents(setup: OrgSetup): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select count(*)::int as n from app.life_events where deleted_at is not null
         `;
         return rows[0]!.n;
       },
@@ -1962,6 +1976,89 @@ describe("billing guard against a real database", () => {
               notes: "Updated note",
             },
             count: () => lifeEventVersion(setup, eventId),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/people/life-events/delete",
+      {
+        path: "/v1/people/life-events/delete",
+        prepare: async (setup) => {
+          let eventId!: string;
+          let version!: number;
+          await withRequest({ requestId: REQUEST_ID }, () =>
+            withAppTransaction(
+              app,
+              { orgId: setup.orgId, communityId: setup.communityId },
+              async (tx) => {
+                const household = await createHousehold(tx, kms, KEY_ARN, {
+                  now: setup.now,
+                  label: "Test Household",
+                  actorUserId: setup.ownerUserId,
+                });
+                const created = await createLifeEvent(tx, kms, KEY_ARN, {
+                  title: "Parish record",
+                  now: setup.now,
+                  householdId: household.householdId,
+                  type: "other",
+                  date: "2020-05-01",
+                  actorUserId: setup.ownerUserId,
+                });
+                eventId = created.eventId;
+                version = created.version;
+              },
+            ),
+          );
+          return {
+            body: { communitySlug: setup.slug, eventId, version },
+            count: () => countHiddenLifeEvents(setup),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/people/life-events/restore",
+      {
+        path: "/v1/people/life-events/restore",
+        prepare: async (setup) => {
+          let eventId!: string;
+          let version!: number;
+          await withRequest({ requestId: REQUEST_ID }, () =>
+            withAppTransaction(
+              app,
+              { orgId: setup.orgId, communityId: setup.communityId },
+              async (tx) => {
+                const household = await createHousehold(tx, kms, KEY_ARN, {
+                  now: setup.now,
+                  label: "Test Household",
+                  actorUserId: setup.ownerUserId,
+                });
+                const created = await createLifeEvent(tx, kms, KEY_ARN, {
+                  title: "Parish record",
+                  now: setup.now,
+                  householdId: household.householdId,
+                  type: "other",
+                  date: "2020-05-01",
+                  actorUserId: setup.ownerUserId,
+                });
+                eventId = created.eventId;
+                version = created.version;
+                await hideLifeEvent(tx, {
+                  eventId,
+                  version,
+                  actorUserId: setup.ownerUserId,
+                  childView: "admin",
+                  now: setup.now,
+                }).then((row) => {
+                  version = row.version;
+                });
+              },
+            ),
+          );
+          return {
+            body: { communitySlug: setup.slug, eventId, version },
+            count: () => countHiddenLifeEvents(setup),
           };
         },
       },

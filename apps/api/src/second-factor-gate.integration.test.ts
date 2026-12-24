@@ -633,6 +633,14 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     },
   ],
   [
+    "POST /v1/people/life-events/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, eventId: ZERO_UUID, version: 1 } },
+  ],
+  [
+    "POST /v1/people/life-events/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, eventId: ZERO_UUID, version: 1 } },
+  ],
+  [
     "POST /v1/people/minors/view",
     {
       hostname: API_HOSTNAME,

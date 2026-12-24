@@ -3,11 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   createLifeEventBody,
   createLifeEventResponse,
+  deleteLifeEventBody,
   LIFE_EVENT_TYPES,
   listFamilyLifeEventsBody,
   listFamilyLifeEventsResponse,
   listLifeEventsBody,
   listLifeEventsResponse,
+  listLifeEventsRouteBody,
+  restoreLifeEventBody,
   updateLifeEventBody,
   updateLifeEventResponse,
 } from "./life-events.js";
@@ -541,6 +544,50 @@ describe("the family list", () => {
       { items: Array.from({ length: 201 }, () => item), truncated: true },
     ]) {
       expect(listFamilyLifeEventsResponse.safeParse(bad).success).toBe(false);
+    }
+  });
+});
+
+describe("life event list, delete and restore route bodies", () => {
+  const base = { communitySlug: "parish-au" };
+
+  it("the list takes a person or a family, each with or without deleted true", () => {
+    for (const subject of [{ personId: VALID_UUID }, { householdId: VALID_UUID }]) {
+      for (const flag of [{}, { deleted: true }]) {
+        expect(listLifeEventsRouteBody.safeParse({ ...base, ...subject, ...flag }).success).toBe(
+          true,
+        );
+      }
+    }
+  });
+
+  it("the list refuses both ids, neither, a malformed id and any other deleted value", () => {
+    for (const bad of [
+      { ...base },
+      { ...base, deleted: true },
+      { ...base, personId: VALID_UUID, householdId: OTHER_UUID },
+      { ...base, personId: "not-a-uuid", deleted: true },
+      { ...base, householdId: "not-a-uuid", deleted: true },
+      { ...base, personId: VALID_UUID, deleted: false },
+      { ...base, householdId: VALID_UUID, deleted: "true" },
+    ]) {
+      expect(listLifeEventsRouteBody.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("delete and restore take a community, an event and a version, and nothing else", () => {
+    const body = { ...base, eventId: VALID_UUID, version: 1 };
+    for (const schema of [deleteLifeEventBody, restoreLifeEventBody]) {
+      expect(schema.safeParse(body).success).toBe(true);
+      for (const bad of [
+        { ...base, eventId: VALID_UUID },
+        { ...base, version: 1 },
+        { ...body, version: 0 },
+        { ...body, eventId: "not-a-uuid" },
+        { ...body, personId: OTHER_UUID },
+      ]) {
+        expect(schema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+      }
     }
   });
 });

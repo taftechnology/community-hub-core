@@ -1162,4 +1162,315 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
     expect(foundOther?.type).toBe("other");
     expect(foundOther?.title).toBe("A milestone");
   });
+
+  describe("family events, delete, restore and the deleted list", () => {
+    const A1 = () => ({ orgId: orgIdA, communityId: communityIdA1 });
+    let communityAdminOnly: string;
+    let orgAdmin: string;
+    let deleteOnly: string;
+    let manageAndRestricted: string;
+    let actorUserId: string;
+
+    async function communityAdminUserId(): Promise<string> {
+      const [admin] = await directSql<{ user_id: string }[]>`
+        select user_id::text as user_id
+        from app.community_role_grants
+        where community_id = ${communityIdA1}::uuid and role_key = 'community_admin'
+        limit 1
+      `;
+      if (admin === undefined) {
+        throw new Error("community admin is missing");
+      }
+      return admin.user_id;
+    }
+
+    beforeAll(async () => {
+      actorUserId = await communityAdminUserId();
+      orgAdmin = await signInOrgAdmin();
+
+      const admin = await signIn(`community-admin-${newId().slice(-8)}@users.example.test`);
+      const deleter = await signIn(`delete-only-${newId().slice(-8)}@users.example.test`);
+      const writer = await signIn(`no-delete-${newId().slice(-8)}@users.example.test`);
+      manageAndRestricted = writer.accessToken;
+      communityAdminOnly = admin.accessToken;
+      deleteOnly = deleter.accessToken;
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, A1(), async (tx) => {
+          await addMember(tx, admin.userId);
+          await grantRole(tx, {
+            now,
+            userId: admin.userId,
+            roleKey: "community_admin",
+            customRoleId: null,
+            actorUserId,
+          });
+          const role = await createCustomRole(tx, {
+            now,
+            key: `delete_only_${newId().slice(-8)}`,
+            name: `Delete Only ${newId().slice(-8)}`,
+            description: "People delete only",
+            permissions: ["people.delete"],
+            actorUserId,
+          });
+          await addMember(tx, deleter.userId);
+          await grantRole(tx, {
+            now,
+            userId: deleter.userId,
+            roleKey: null,
+            customRoleId: role.customRoleId,
+            actorUserId,
+          });
+          // Everything that writes a life event, without people.delete.
+          const noDelete = await createCustomRole(tx, {
+            now,
+            key: `no_delete_${newId().slice(-8)}`,
+            name: `No Delete ${newId().slice(-8)}`,
+            description: "People manage and restricted read",
+            permissions: ["people.manage", "people.restricted.read"],
+            actorUserId,
+          });
+          await addMember(tx, writer.userId);
+          await grantRole(tx, {
+            now,
+            userId: writer.userId,
+            roleKey: null,
+            customRoleId: noDelete.customRoleId,
+            actorUserId,
+          });
+        }),
+      );
+    });
+
+    // A family of one adult and one child, of their own for each test.
+    async function family(): Promise<{ householdId: string; adultId: string; childId: string }> {
+      return withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, A1(), async (tx) => {
+          const { householdId } = await createHousehold(tx, kms, KEY_ARN, {
+            now,
+            label: "Route Household",
+            actorUserId,
+          });
+          const person = (declaredAdult: boolean, givenName: string) =>
+            createPerson(tx, kms, KEY_ARN, {
+              now,
+              declaredAdult,
+              householdId,
+              dateOfBirth: declaredAdult ? null : "2018-05-20",
+              givenName,
+              familyName: "Route",
+              email: null,
+              phone: null,
+              actorUserId,
+            });
+          const adult = await person(true, "Grown");
+          const child = await person(false, "Small");
+          return { householdId, adultId: adult.personId, childId: child.personId };
+        }),
+      );
+    }
+
+    async function eventOf(
+      subject: { personId: string } | { householdId: string },
+    ): Promise<string> {
+      const res = await postRoute(
+        "/v1/people/life-events/create",
+        { communitySlug: slugA1, ...subject, title: "Record", type: "other", date: "2020-02-02" },
+        allPermissionsToken,
+      );
+      expect(res.status).toBe(201);
+      return ((await res.json()) as { eventId: string }).eventId;
+    }
+
+    const change = (
+      action: "delete" | "restore",
+      eventId: string,
+      version: number,
+      token: string,
+      communitySlug: string = slugA1,
+    ) => postRoute(`/v1/people/life-events/${action}`, { communitySlug, eventId, version }, token);
+
+    const list = (body: Record<string, unknown>, token: string) =>
+      postRoute("/v1/people/life-events/list", { communitySlug: slugA1, ...body }, token);
+
+    async function ids(body: Record<string, unknown>, token: string): Promise<string[]> {
+      const res = await list(body, token);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      const answer = (await res.json()) as { items: { eventId: string }[] };
+      return answer.items.map((item) => item.eventId).sort();
+    }
+
+    async function stored(eventId: string) {
+      const [row] = await directSql<{ version: number; hidden: boolean }[]>`
+        select version, deleted_at is not null as hidden
+        from app.life_events where id = ${eventId}::uuid
+      `;
+      return row;
+    }
+
+    async function expectEmpty(res: Response, status: number): Promise<void> {
+      expect(res.status).toBe(status);
+      expect(await res.text()).toBe("");
+    }
+
+    it("an adult's and a family's event are deleted, listed as deleted and restored by the pair alone", async () => {
+      const { householdId, adultId } = await family();
+      const personal = await eventOf({ personId: adultId });
+      const shared = await eventOf({ householdId });
+      const both = [personal, shared].sort();
+      expect(await ids({ householdId }, orgAdmin)).toEqual(both);
+
+      for (const eventId of both) {
+        // Each lacks one half of the pair, or both.
+        for (const token of [
+          manageAndRestricted,
+          restrictedOnlyToken,
+          deleteOnly,
+          manageOnlyToken,
+          noRoleToken,
+        ]) {
+          await expectEmpty(await change("delete", eventId, 1, token), 403);
+        }
+        expect(await stored(eventId)).toEqual({ version: 1, hidden: false });
+        await expectEmpty(await change("delete", eventId, 1, orgAdmin), 204);
+      }
+
+      expect(await ids({ householdId }, orgAdmin)).toEqual([]);
+      expect(await ids({ householdId, deleted: true }, orgAdmin)).toEqual(both);
+      expect(await ids({ personId: adultId, deleted: true }, orgAdmin)).toEqual([personal]);
+      for (const token of [restrictedOnlyToken, deleteOnly]) {
+        await expectEmpty(await list({ householdId, deleted: true }, token), 403);
+        await expectEmpty(await list({ personId: adultId, deleted: true }, token), 403);
+        await expectEmpty(await change("restore", personal, 2, token), 403);
+      }
+
+      // A version that has moved on.
+      await expectEmpty(await change("restore", personal, 1, orgAdmin), 409);
+      for (const eventId of both) {
+        await expectEmpty(await change("restore", eventId, 2, orgAdmin), 204);
+        await expectEmpty(await change("delete", eventId, 1, orgAdmin), 409);
+      }
+      expect(await ids({ householdId }, orgAdmin)).toEqual(both);
+    });
+
+    it("a child's event is a Community Admin's: anyone else gets 404 before any 409", async () => {
+      const { householdId, childId } = await family();
+      const eventId = await eventOf({ personId: childId });
+      const missing = await answerOf(await change("delete", newId(), 1, orgAdmin));
+      expect(missing.status).toBe(404);
+      expect(missing.body).toBe("");
+
+      for (const version of [1, 999]) {
+        expect(await answerOf(await change("delete", eventId, version, orgAdmin))).toEqual(missing);
+      }
+      await expectEmpty(await change("delete", eventId, 1, restrictedOnlyToken), 403);
+      expect(await stored(eventId)).toEqual({ version: 1, hidden: false });
+
+      await expectEmpty(await change("delete", eventId, 999, communityAdminOnly), 409);
+      await expectEmpty(await change("delete", eventId, 1, communityAdminOnly), 204);
+
+      for (const version of [2, 999]) {
+        expect(await answerOf(await change("restore", eventId, version, orgAdmin))).toEqual(
+          missing,
+        );
+      }
+      await expectEmpty(await list({ personId: childId, deleted: true }, orgAdmin), 404);
+      expect(await ids({ householdId, deleted: true }, communityAdminOnly)).toEqual([]);
+
+      const deleted = await list({ personId: childId, deleted: true }, communityAdminOnly);
+      expect(deleted.status).toBe(200);
+      expect(deleted.headers.get("cache-control")).toBe("no-store");
+      const body = (await deleted.json()) as { items: Record<string, unknown>[] };
+      expect(body.items.map((item) => Object.keys(item).sort())).toEqual([
+        ["deletedAt", "eventId", "version"],
+      ]);
+
+      await expectEmpty(await change("restore", eventId, 2, communityAdminOnly), 204);
+      expect(await stored(eventId)).toEqual({ version: 3, hidden: false });
+    });
+
+    it("restoring a hidden person's event answers 409 subject_hidden, a hidden child's only to an admin", async () => {
+      const { adultId, childId } = await family();
+      const adults = await eventOf({ personId: adultId });
+      const childs = await eventOf({ personId: childId });
+      for (const eventId of [adults, childs]) {
+        await expectEmpty(await change("delete", eventId, 1, allPermissionsToken), 204);
+      }
+      await directSql`
+        update app.persons set deleted_at = now(), deleted_by = ${actorUserId}::uuid
+        where id in (${adultId}::uuid, ${childId}::uuid)
+      `;
+
+      for (const [eventId, token] of [
+        [adults, orgAdmin],
+        [childs, communityAdminOnly],
+      ] as const) {
+        const res = await change("restore", eventId, 2, token);
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ code: "subject_hidden" });
+      }
+      await expectEmpty(await change("restore", childs, 2, orgAdmin), 404);
+      for (const eventId of [adults, childs]) {
+        await expectEmpty(await change("restore", eventId, 2, restrictedOnlyToken), 403);
+        expect(await stored(eventId)).toEqual({ version: 2, hidden: true });
+      }
+    });
+
+    it("another community or organisation gets 404 for the event and the family", async () => {
+      const { householdId } = await family();
+      const live = await eventOf({ householdId });
+      const hidden = await eventOf({ householdId });
+      await expectEmpty(await change("delete", hidden, 1, allPermissionsToken), 204);
+
+      for (const [slug, token] of [
+        [slugA2, allPermissionsToken],
+        [slugB1, ownerB1Token],
+      ] as const) {
+        await expectEmpty(await change("delete", live, 1, token, slug), 404);
+        await expectEmpty(await change("restore", hidden, 2, token, slug), 404);
+        for (const flag of [{}, { deleted: true }]) {
+          await expectEmpty(
+            await postRoute(
+              "/v1/people/life-events/list",
+              { communitySlug: slug, householdId, ...flag },
+              token,
+            ),
+            404,
+          );
+        }
+      }
+      expect(await stored(live)).toEqual({ version: 1, hidden: false });
+      expect(await stored(hidden)).toEqual({ version: 2, hidden: true });
+    });
+
+    it("entitlement off refuses delete, restore, the family list and the deleted list", async () => {
+      for (const action of ["delete", "restore"] as const) {
+        await expectEmpty(await change(action, newId(), 1, tokenC, slugC), 403);
+      }
+      for (const body of [{ householdId: newId() }, { personId: newId(), deleted: true }]) {
+        await expectEmpty(
+          await postRoute("/v1/people/life-events/list", { communitySlug: slugC, ...body }, tokenC),
+          403,
+        );
+      }
+    });
+
+    it("both subjects, neither, or a malformed id answer 400 with an empty body", async () => {
+      const { householdId, adultId } = await family();
+      for (const subject of [{}, { householdId, personId: adultId }]) {
+        await expectEmpty(
+          await postRoute(
+            "/v1/people/life-events/create",
+            { communitySlug: slugA1, ...subject, title: "R", type: "other", date: "2020-02-02" },
+            allPermissionsToken,
+          ),
+          400,
+        );
+        await expectEmpty(await list(subject, allPermissionsToken), 400);
+      }
+      for (const subject of [{ personId: "not-a-uuid" }, { householdId: "not-a-uuid" }]) {
+        await expectEmpty(await list({ ...subject, deleted: true }, allPermissionsToken), 400);
+      }
+    });
+  });
 });

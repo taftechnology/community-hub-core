@@ -2,7 +2,9 @@ import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { holdsPermission, isCommunityAdmin } from "@community-hub/access";
 import {
   createLifeEventBody,
-  listLifeEventsBody,
+  deleteLifeEventBody,
+  listLifeEventsRouteBody,
+  restoreLifeEventBody,
   updateLifeEventBody,
 } from "@community-hub/contracts/life-events";
 import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
@@ -10,10 +12,14 @@ import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import {
   createLifeEvent,
+  hideLifeEvent,
   lifeEventPersonIsMinor,
+  listDeletedLifeEvents,
+  listFamilyLifeEvents,
   listLifeEvents,
   PeopleError,
   personIsMinor,
+  restoreLifeEvent,
   updateLifeEvent,
 } from "@community-hub/people";
 import { findCommunityBySlug } from "@community-hub/tenancy";
@@ -25,10 +31,12 @@ import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { empty, statusForPeople } from "./people-routes.js";
 
+type ChildView = Parameters<typeof hideLifeEvent>[1]["childView"];
 type LifeEventSql = Parameters<typeof readSession>[0];
 
 const DENIED = "people.permission.denied";
 const MANAGE = "people.manage";
+const DELETE = "people.delete";
 const RESTRICTED = "people.restricted.read";
 const HOUSEHOLDS_ENTITLEMENT: EntitlementKey = "people.households";
 
@@ -189,6 +197,23 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
     return { ok: true, body, actor, scope };
   }
 
+  // The empty 403 of a missing permission, with its audit row.
+  async function deny(
+    tx: AppTransaction,
+    request: Request,
+    userId: string,
+    scope: Scope,
+  ): Promise<Response> {
+    await appendAuditEvent(tx, {
+      actorKind: "user",
+      actorId: userId,
+      action: DENIED,
+      purpose: DENIED,
+      targetIds: [scope.orgId, scope.communityId],
+    });
+    return finish(request, empty(403));
+  }
+
   // Who may write a life event. A child's is a Community Admin's, on that role alone; anyone else
   // gets the empty 404 of a record that does not exist, before anything is written (spec Scope 6).
   // An adult's keeps the permission gate. The gate also comes first for a child, so a caller
@@ -210,20 +235,39 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
       holdsPermission(tx, userId, RESTRICTED),
     ]);
     if (!canManage || !canRestricted) {
-      await appendAuditEvent(tx, {
-        actorKind: "user",
-        actorId: userId,
-        action: DENIED,
-        purpose: DENIED,
-        targetIds: [scope.orgId, scope.communityId],
-      });
-      return finish(request, empty(403));
+      return deny(tx, request, userId, scope);
     }
     return isChild ? finish(request, empty(404)) : null;
   }
 
+  // Who may delete, restore or list the deleted events. A child's are a Community Admin's, on that
+  // role alone, and so is a subject that cannot be resolved (missing or hidden): the admin has to
+  // reach the service to hear subject_hidden about a hidden child's event. Anyone else needs the
+  // adult's pair and is never looked up first, so they get one 403 whatever the id names. The
+  // service then answers a child's event to them as a missing one, by childView.
+  async function removalView(
+    tx: AppTransaction,
+    request: Request,
+    userId: string,
+    scope: Scope,
+    readIsMinor: () => Promise<boolean | null>,
+  ): Promise<ChildView | Response> {
+    const isAdmin = await isCommunityAdmin(tx, userId);
+    if (isAdmin && (await readIsMinor()) !== false) {
+      return "admin";
+    }
+    const [canDelete, canRestricted] = await Promise.all([
+      holdsPermission(tx, userId, DELETE),
+      holdsPermission(tx, userId, RESTRICTED),
+    ]);
+    if (!canDelete || !canRestricted) {
+      return deny(tx, request, userId, scope);
+    }
+    return isAdmin ? "admin" : "presence";
+  }
+
   async function list(request: Request, context: RouteContext): Promise<Response> {
-    const prep = await prepare(request, context, listLifeEventsBody);
+    const prep = await prepare(request, context, listLifeEventsRouteBody);
     if (!prep.ok) {
       return prep.response;
     }
@@ -232,21 +276,39 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
     try {
       return await deps.checkout("app", (sql) =>
         withAppTransaction(sql, scope, async (tx) => {
-          const allowed = await holdsPermission(tx, actor.userId, RESTRICTED);
-          if (!allowed) {
-            await appendAuditEvent(tx, {
-              actorKind: "user",
-              actorId: actor.userId,
-              action: DENIED,
-              purpose: DENIED,
-              targetIds: [scope.orgId, scope.communityId],
+          if (body.deleted === true) {
+            const childView = await removalView(tx, request, actor.userId, scope, async () =>
+              "householdId" in body ? false : personIsMinor(tx, body.personId),
+            );
+            if (childView instanceof Response) {
+              return childView;
+            }
+            const result = await listDeletedLifeEvents(tx, deps.kms, deps.keyArn, {
+              ...("householdId" in body
+                ? { householdId: body.householdId }
+                : { personId: body.personId }),
+              actorUserId: actor.userId,
+              childView,
             });
-            return finish(request, empty(403));
+            return finish(request, Response.json(result));
+          }
+
+          if (!(await holdsPermission(tx, actor.userId, RESTRICTED))) {
+            return deny(tx, request, actor.userId, scope);
           }
 
           // A child's life events are for a Community Admin only (ADR 0017). Anyone else gets the
           // same empty 404 as for a person that does not exist, before anything is read.
           const isAdmin = await isCommunityAdmin(tx, actor.userId);
+          const childView = isAdmin ? "admin" : "presence";
+          if ("householdId" in body) {
+            const family = await listFamilyLifeEvents(tx, deps.kms, deps.keyArn, {
+              householdId: body.householdId,
+              actorUserId: actor.userId,
+              childView,
+            });
+            return finish(request, Response.json(family));
+          }
           if ((await personIsMinor(tx, body.personId)) === true && !isAdmin) {
             return finish(request, empty(404));
           }
@@ -254,7 +316,7 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
           const result = await listLifeEvents(tx, deps.kms, deps.keyArn, {
             personId: body.personId,
             actorUserId: actor.userId,
-            childView: isAdmin ? "admin" : "presence",
+            childView,
           });
           return finish(request, Response.json(result));
         }),
@@ -268,6 +330,13 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
       }
       return finish(request, empty(500));
     }
+  }
+
+  // A list answer is never stored by a browser or a proxy.
+  async function listNoStore(request: Request, context: RouteContext): Promise<Response> {
+    const response = await list(request, context);
+    response.headers.set("cache-control", "no-store");
+    return response;
   }
 
   async function create(request: Request, context: RouteContext): Promise<Response> {
@@ -356,13 +425,56 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
     }
   }
 
+  // Delete and restore differ in the service alone. Both answer 204 with nothing in it.
+  async function change(
+    request: Request,
+    context: RouteContext,
+    schema: typeof deleteLifeEventBody,
+    service: typeof hideLifeEvent,
+  ): Promise<Response> {
+    const prep = await prepare(request, context, schema);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    try {
+      return await deps.checkout("app", (sql) =>
+        withAppTransaction(sql, scope, async (tx) => {
+          const childView = await removalView(tx, request, actor.userId, scope, () =>
+            lifeEventPersonIsMinor(tx, body.eventId),
+          );
+          if (childView instanceof Response) {
+            return childView;
+          }
+          await service(tx, {
+            eventId: body.eventId,
+            version: body.version,
+            actorUserId: actor.userId,
+            childView,
+            now: deps.now(),
+          });
+          return finish(request, empty(204));
+        }),
+      );
+    } catch (error) {
+      if (error instanceof PeopleError) {
+        const mapped = statusForPeople(error);
+        if (mapped !== undefined) {
+          return finish(request, mapped);
+        }
+      }
+      return finish(request, empty(500));
+    }
+  }
+
   return [
     {
       method: "POST",
       pattern: "/v1/people/life-events/list",
       surface: "tenant",
       billing: "read",
-      handle: (request, context) => list(request, context),
+      handle: (request, context) => listNoStore(request, context),
     },
     {
       method: "POST",
@@ -377,6 +489,21 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
       surface: "tenant",
       billing: "write",
       handle: (request, context) => update(request, context),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/people/life-events/delete",
+      surface: "tenant",
+      billing: "write",
+      handle: (request, context) => change(request, context, deleteLifeEventBody, hideLifeEvent),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/people/life-events/restore",
+      surface: "tenant",
+      billing: "write",
+      handle: (request, context) =>
+        change(request, context, restoreLifeEventBody, restoreLifeEvent),
     },
   ];
 }

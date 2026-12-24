@@ -54,7 +54,9 @@ import {
 import { personGroupsBody } from "@community-hub/contracts/groups";
 import {
   createLifeEventBody,
-  listLifeEventsBody,
+  deleteLifeEventBody,
+  listLifeEventsRouteBody,
+  restoreLifeEventBody,
   updateLifeEventBody,
 } from "@community-hub/contracts/life-events";
 import {
@@ -951,15 +953,22 @@ const ROUTES: Record<string, RouteSpec> = {
   // --- life-event-routes.ts
   "POST /v1/people/life-events/list": {
     file: LIFE_EVENT_FILE,
-    schema: listLifeEventsBody,
+    schema: listLifeEventsRouteBody,
     nonAdmin: ({ target }) => [
       call("a child", { personId: target.childIds[0] }),
       call("the other child", { personId: target.childIds[1] }),
       call("an adult", { personId: target.adultId }),
+      call("the family", { householdId: target.householdId }),
+      call("a child, deleted", { personId: target.childIds[0], deleted: true }),
+      call("an adult, deleted", { personId: target.adultId, deleted: true }),
+      call("the family, deleted", { householdId: target.householdId, deleted: true }),
     ],
     admin: ({ target }) => [
       call("a child", { personId: target.childIds[0] }),
       call("an adult", { personId: target.adultId }),
+      call("the family", { householdId: target.householdId }),
+      call("a child, deleted", { personId: target.childIds[0], deleted: true }),
+      call("the family, deleted", { householdId: target.householdId, deleted: true }),
     ],
   },
   "POST /v1/people/life-events/create": {
@@ -986,6 +995,20 @@ const ROUTES: Record<string, RouteSpec> = {
         type: "baptism",
         date: "2020-01-01",
       }),
+    ],
+  },
+  "POST /v1/people/life-events/delete": {
+    file: LIFE_EVENT_FILE,
+    schema: deleteLifeEventBody,
+    nonAdmin: ({ target }) => [
+      call("a child's event", { eventId: target.eventIds[0], version: NO_VERSION }),
+    ],
+  },
+  "POST /v1/people/life-events/restore": {
+    file: LIFE_EVENT_FILE,
+    schema: restoreLifeEventBody,
+    nonAdmin: ({ target }) => [
+      call("a child's event", { eventId: target.eventIds[0], version: NO_VERSION }),
     ],
   },
 
