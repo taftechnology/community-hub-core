@@ -41,6 +41,9 @@ describe("Send message on the RSVP report", () => {
   it("opens Broadcast Messages with the event, keeping it out of the address", async () => {
     const { router } = await open(true);
     await noViolations();
+    const classes = screen.getByRole("link", { name: "Send message" }).className.split(" ");
+    expect(classes).toContain("border-control-border");
+    expect(classes).not.toContain("border-transparent");
     fireEvent.click(screen.getByRole("link", { name: "Send message" }));
     await settle();
     expect(router.state.location.pathname).toBe("/communication/broadcasts");

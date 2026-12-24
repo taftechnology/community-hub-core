@@ -115,6 +115,16 @@ describe("the email section", () => {
     await noViolations();
   });
 
+  it("says that no one can be emailed, rather than counting to 0", async () => {
+    await open(stateOf(), { handlers: { [COUNT]: counted(0, 3) } });
+    await turnOn();
+    expect(
+      screen.getByText(
+        "No one in this audience can be emailed. 3 people are left out because they unsubscribed.",
+      ),
+    ).toBeTruthy();
+  });
+
   it.each([
     [
       "waiting",
@@ -335,6 +345,20 @@ describe("asking before an email goes", () => {
     publish();
     await click("Save");
     expect(screen.getByRole("dialog", { name: "Nobody will be emailed" })).toBeTruthy();
+    await click("Publish anyway");
+    expect(saved(api).emailConfirmed).toBe(true);
+  });
+
+  it("doesn't offer to email anyone while sending is off", async () => {
+    const { api } = await open(stateOf(), { handlers: { [COUNT]: counted(214, 3, false) } });
+    await turnOn();
+    publish();
+    await click("Save");
+    const dialog = screen.getByRole("dialog", { name: "Nothing will be emailed" });
+    expect(dialog.textContent).toContain(
+      "Sending is switched off at the moment, so nothing will be emailed.",
+    );
+    await noViolations();
     await click("Publish anyway");
     expect(saved(api).emailConfirmed).toBe(true);
   });

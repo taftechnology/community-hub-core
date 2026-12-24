@@ -2,6 +2,7 @@ import {
   Alert,
   Button,
   buttonVariants,
+  cn,
   ConfirmDialog,
   DataTable,
   type DataTableColumn,
@@ -372,7 +373,8 @@ export function RsvpReport({ communitySlug, event, onBack }: RsvpReportProps) {
           <Link
             to="/communication/broadcasts"
             state={{ rsvpEvent: { id: event.id, title: shown.title } }}
-            className={buttonVariants({ variant: "outline" })}
+            // Merged as Button does it, or the base transparent border wins.
+            className={cn(buttonVariants({ variant: "outline" }))}
           >
             Send message
           </Link>

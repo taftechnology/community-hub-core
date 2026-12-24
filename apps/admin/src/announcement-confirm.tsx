@@ -34,6 +34,8 @@ export async function countAnnouncement(
     : { error: null };
 }
 
+export const NO_ONE = "No one in this audience can be emailed.";
+
 export function leftOut(unsubscribed: number): string {
   if (unsubscribed === 0) {
     return "";
@@ -159,7 +161,9 @@ export function useEmailConfirm(): {
     return { kind: "sent", outcome };
   }
 
-  const nobody = asked?.answer.recipients === 0;
+  const sendingOff = asked?.answer.sendingEnabled === false;
+  // Nobody gets an email, whether no one can or sending is off.
+  const none = sendingOff || asked?.answer.recipients === 0;
   const dialog =
     asked === null ? null : (
       <ConfirmDialog
@@ -169,15 +173,21 @@ export function useEmailConfirm(): {
             answer(false);
           }
         }}
-        title={nobody ? "Nobody will be emailed" : `Email ${people(asked.answer.recipients)}?`}
+        title={
+          sendingOff
+            ? "Nothing will be emailed"
+            : none
+              ? "Nobody will be emailed"
+              : `Email ${people(asked.answer.recipients)}?`
+        }
         description={
-          !asked.answer.sendingEnabled
+          sendingOff
             ? SENDING_OFF
-            : nobody
-              ? `No one in this audience can be emailed.${leftOut(asked.answer.unsubscribed)}`
+            : none
+              ? `${NO_ONE}${leftOut(asked.answer.unsubscribed)}`
               : `They are emailed once, when this is first published.${leftOut(asked.answer.unsubscribed)}`
         }
-        confirmLabel={nobody ? "Publish anyway" : `Email ${people(asked.answer.recipients)}`}
+        confirmLabel={none ? "Publish anyway" : `Email ${people(asked.answer.recipients)}`}
         cancelLabel="Cancel"
         onConfirm={() => {
           answer(true);

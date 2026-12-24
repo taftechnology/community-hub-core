@@ -12,7 +12,7 @@ import type {
 } from "@community-hub/contracts/announcements";
 import { type ReactNode, useEffect, useId, useState } from "react";
 
-import { countAnnouncement, leftOut, SENDING_OFF } from "./announcement-confirm";
+import { countAnnouncement, leftOut, NO_ONE, SENDING_OFF } from "./announcement-confirm";
 import { ContactPicker, GroupPicker } from "./announcement-pickers";
 import { formatMoment, people } from "./broadcasts-api";
 import { usePeopleAccess } from "./people-access";
@@ -207,6 +207,9 @@ export function useAnnouncement({
     }
     if (count === null) {
       return TEXT.counting;
+    }
+    if (count.recipients === 0) {
+      return `${NO_ONE}${leftOut(count.unsubscribed)}`;
     }
     return `${people(count.recipients)} will be emailed once, when this is first published.${leftOut(count.unsubscribed)}`;
   }

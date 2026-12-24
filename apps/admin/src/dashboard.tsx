@@ -104,7 +104,7 @@ function StatSlot({
 }: {
   label: string;
   value: number | string;
-  hint?: string;
+  hint?: ReactNode;
   loading: boolean;
 }) {
   return (
@@ -187,15 +187,19 @@ function MessagesCard({
     return <FailedCard label={label} onRetry={retry} />;
   }
   return (
-    <div className="grid content-start gap-1">
-      <StatSlot label={label} value={outcome?.data.count ?? 0} loading={outcome === undefined} />
-      <Link
-        to="/communication/broadcasts"
-        className={`justify-self-start text-sm font-medium text-primary-ink underline-offset-4 hover:underline ${FOCUS_RING}`}
-      >
-        Open Broadcast Messages
-      </Link>
-    </div>
+    <StatSlot
+      label={label}
+      value={outcome?.data.count ?? 0}
+      loading={outcome === undefined}
+      hint={
+        <Link
+          to="/communication/broadcasts"
+          className={`font-medium text-primary-ink underline-offset-4 hover:underline ${FOCUS_RING}`}
+        >
+          Open Broadcast Messages
+        </Link>
+      }
+    />
   );
 }
 
