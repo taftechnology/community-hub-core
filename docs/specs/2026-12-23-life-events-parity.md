@@ -68,7 +68,7 @@ Add life event on the tab has "Who is it about": the family (default) or one adu
 
 **Hidden subjects.** A hidden person's events are left out of every list and count, and return when the person is restored. A hidden family's tab answers 404 as Family Details does today.
 
-**Count column.** "Life Events" after Members on the Family Records list, shown as "N events" ("1 event", "0 events"). Not sortable or filterable; it is a plain count of ids, no field is opened. Absent from the response, and the column absent, for a caller without `people.restricted.read`.
+**Count column.** "Life Events" after Adults (the list's members column; amendment A4) on the Family Records list, shown as "N events" ("1 event", "0 events"). Not sortable or filterable; it is a plain count of ids, no field is opened. Absent from the response, and the column absent, for a caller without `people.restricted.read`.
 
 **States.** No events: "No life events recorded" with an Add life event button. A caller without the permissions a route needs gets the shared 403 for any id, before any lookup. For a caller who holds them: a missing event, another community or organisation, or a child's event for a non-admin answers 404, empty body (amendment A3). Stale version: 409. Hidden event on update: 404. All error bodies are empty or a code; never names, ids, SQL, hostnames or a stack.
 
