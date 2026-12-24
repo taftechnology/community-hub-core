@@ -1053,7 +1053,7 @@ export function EventForm({
 
         <div role="group" aria-label="Event Summary">
           <Panel title="Event Summary">
-            <DescriptionList items={summary} />
+            <DescriptionList items={summary} stackOnLarge />
           </Panel>
         </div>
       </div>
