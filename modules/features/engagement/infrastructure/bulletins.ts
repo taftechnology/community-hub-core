@@ -974,7 +974,11 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     return promoted;
   }
 
-  /** The `engagement.bulletins` collection. Due scheduled bulletins are promoted first. */
+  /**
+   * The `engagement.bulletins` collection. Due scheduled bulletins are promoted first, and nothing
+   * here asks whether the community can write: a caller must make sure it can, because a suspended
+   * or read-only community's due bulletins wait.
+   */
   async function readPublic(scope: BulletinScope): Promise<PublicBulletin[]> {
     assertScope(scope);
     await promoteDue(scope);

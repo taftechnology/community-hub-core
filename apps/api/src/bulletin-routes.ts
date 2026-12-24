@@ -30,7 +30,7 @@ import { getRequestContext } from "@community-hub/kernel";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
-import { guardWrite } from "./billing-guard.js";
+import { canWrite, guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
@@ -365,7 +365,17 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     const steps: [HousekeepingStep, () => Promise<unknown>][] = [
       ["drain", () => ports.files.drainRemovals(scope)],
       ["sweep", () => ports.files.sweepStale(scope)],
-      ["promote", () => ports.bulletins.promoteDue(scope)],
+      [
+        "promote",
+        // Due bulletins of a suspended or read-only community wait, so their email isn't lost.
+        // Nesting this checkout can't deadlock: a checkout hands over the pool and holds no
+        // connection, and no transaction is open here.
+        async () => {
+          if (await canWrite({ checkout: deps.checkout, now: deps.now }, scope)) {
+            await ports.bulletins.promoteDue(scope);
+          }
+        },
+      ],
     ];
     for (const [step, run] of steps) {
       try {

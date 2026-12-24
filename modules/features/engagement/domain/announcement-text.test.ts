@@ -23,6 +23,19 @@ describe("htmlToText", () => {
     expect(htmlToText(`<p><a href="javascript:alert(1)">click</a></p>`)).toBe("click");
   });
 
+  it("keeps the address of a link that runs over more than one line", () => {
+    const link = (inside: string) => `<a href="https://example.test/x?a=1&amp;b=2">${inside}</a>`;
+    const address = "(https://example.test/x?a=1&b=2)";
+    expect(htmlToText(`<p>${link("one<br>two")}</p>`)).toBe(`one\ntwo ${address}`);
+    expect(htmlToText(link("<p>one</p>"))).toBe(`one ${address}`);
+    expect(htmlToText(`${link("<p>one</p><p>two</p>")}<p>after</p>`)).toBe(
+      `one\n\ntwo ${address}\n\nafter`,
+    );
+    expect(htmlToText(`<p>${link("https://example.test/x?a=1&amp;b=2<br>")}</p>`)).toBe(
+      "https://example.test/x?a=1&b=2",
+    );
+  });
+
   it("decodes entities once, and drops scripts, styles, comments and other tags", () => {
     expect(
       htmlToText(

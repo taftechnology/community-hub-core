@@ -1,4 +1,4 @@
-import { assertCommunityWritable, type CommunityScope, writeRefusal } from "./billing-guard.js";
+import { canWrite, type CommunityScope } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
 
 // Publishes scheduled bulletins on time, so their email goes without anyone opening the list
@@ -30,22 +30,6 @@ function errorClassOf(error: unknown): string {
   return error instanceof Error ? error.constructor.name : typeof error;
 }
 
-// A suspended or read-only community waits until it can write again, so its email isn't lost.
-async function canWrite(
-  options: Pick<BulletinTimerOptions, "checkout" | "now">,
-  scope: CommunityScope,
-): Promise<boolean> {
-  try {
-    await assertCommunityWritable(options, scope);
-    return true;
-  } catch (error) {
-    if (writeRefusal(error) !== null) {
-      return false;
-    }
-    throw error;
-  }
-}
-
 /** One pass over the communities with a due bulletin. One failing does not stop the others. */
 export async function publishDueBulletins(
   options: BulletinTimerOptions,
@@ -64,6 +48,7 @@ export async function publishDueBulletins(
     }
     const scope = { orgId: row.org_id, communityId: row.community_id };
     try {
+      // A suspended or read-only community waits, so its email isn't lost.
       if (await canWrite(options, scope)) {
         await options.checkout("app", (sql) => options.promoteDue(sql, scope));
       }

@@ -41,12 +41,16 @@ export function htmlToText(html: string): string {
   let line = "";
   let bullet = false;
   let inItem = false;
-  let link: { address: string; from: number } | null = null;
+  // The open link: its text on earlier lines, and where it starts on this one.
+  let link: { address: string; before: string; from: number } | null = null;
 
   const end = (blank: boolean): void => {
+    if (link !== null) {
+      link.before += `${line.slice(link.from)} `;
+      link.from = 0;
+    }
     const text = decodeEntities(line).replace(/\s+/g, " ").trim();
     line = "";
-    link = null;
     if (text !== "") {
       lines.push(bullet ? `- ${text}` : text);
       bullet = false;
@@ -107,10 +111,17 @@ export function htmlToText(html: string): string {
       end(!inItem);
     } else if (tag === "a" && !closing) {
       const address = linkAddress(html.slice(open, close + 1));
-      link = address === null ? null : { address, from: line.length };
+      link = address === null ? null : { address, before: "", from: line.length };
     } else if (tag === "a" && link !== null) {
-      if (decodeEntities(line.slice(link.from)).trim() !== link.address) {
-        line += ` (${link.address.replace(/&/g, "&amp;")})`;
+      if (decodeEntities(link.before + line.slice(link.from)).trim() !== link.address) {
+        // No two blank lines follow each other.
+        const last = lines[lines.length - 1] === "" ? lines.length - 2 : lines.length - 1;
+        if (line.trim() === "" && link.before.trim() !== "" && last >= 0) {
+          // The link's text ended its line before the link closed.
+          lines[last] += ` (${link.address})`;
+        } else {
+          line += ` (${link.address.replace(/&/g, "&amp;")})`;
+        }
       }
       link = null;
     }

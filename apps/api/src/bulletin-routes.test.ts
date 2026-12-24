@@ -550,12 +550,32 @@ describe("bulletin routes", () => {
       },
     );
 
-    it("runs the housekeeping when billing is read-only, because list is a read", async () => {
-      billing.assertWritable.mockRejectedValue(new BillingReadOnly("read_only"));
+    it.each([
+      [
+        "read-only",
+        () => billing.assertWritable.mockRejectedValue(new BillingReadOnly("read_only")),
+      ],
+      ["suspended", () => tenancy.isCommunitySuspended.mockResolvedValueOnce(true)],
+    ])("leaves due bulletins waiting in a %s community, and logs nothing", async (_name, stop) => {
+      stop();
       const response = await call("list");
       expect(response.status).toBe(200);
-      expect(order).toEqual(["drain", "sweep", "promote"]);
-      expect(billing.assertWritable).not.toHaveBeenCalled();
+      expect(order).toEqual(["drain", "sweep"]);
+      expect(bulletins.list).toHaveBeenCalledTimes(1);
+      expect(bulletins.promoteDue).not.toHaveBeenCalled();
+      expect(housekeepingLog).not.toHaveBeenCalled();
+    });
+
+    it("still answers when it can't tell whether the community can write", async () => {
+      const failure = new Error(`private ${SECRET_TITLE}`);
+      failure.name = "StoreTimeout";
+      billing.assertWritable.mockRejectedValue(failure);
+      const response = await call("list");
+      expect(response.status).toBe(200);
+      expect(bulletins.promoteDue).not.toHaveBeenCalled();
+      expect(housekeepingLog.mock.calls).toEqual([
+        [{ step: "promote", errorClass: "StoreTimeout" }],
+      ]);
     });
   });
 
