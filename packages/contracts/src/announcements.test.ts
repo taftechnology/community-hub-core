@@ -223,6 +223,27 @@ describe("refusals and counts", () => {
     ).toBe(false);
   });
 
+  it("counts an item's stored audience, and never both at once", () => {
+    for (const itemType of ["bulletin", "notice", "event"]) {
+      const body = { communitySlug, itemType, itemId: id };
+      expect(announcementsAudienceCountBody.parse(body)).toEqual(body);
+    }
+    const item = { communitySlug, itemType: "notice", itemId: id };
+    for (const body of [
+      { communitySlug, itemType: "notice" },
+      { communitySlug, itemId: id },
+      { ...item, itemType: "article" },
+      { ...item, itemId: "1" },
+      { ...item, audience: "everyone" },
+      { ...item, ids: [] },
+      { communitySlug, audience: "contacts", ids: [id], itemId: id },
+    ]) {
+      expect(announcementsAudienceCountBody.safeParse(body).success, JSON.stringify(body)).toBe(
+        false,
+      );
+    }
+  });
+
   it("counts an audience of the four choices", () => {
     for (const body of [
       { communitySlug, audience: "everyone" },
@@ -231,9 +252,11 @@ describe("refusals and counts", () => {
     ]) {
       expect(announcementsAudienceCountBody.safeParse(body).success).toBe(true);
     }
-    expect(
-      announcementsAudienceCountBody.parse({ communitySlug, audience: "everyone" }).ids,
-    ).toEqual([]);
+    expect(announcementsAudienceCountBody.parse({ communitySlug, audience: "everyone" })).toEqual({
+      communitySlug,
+      audience: "everyone",
+      ids: [],
+    });
     for (const body of [
       { communitySlug },
       { communitySlug, audience: "groups" },

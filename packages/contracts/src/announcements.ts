@@ -9,6 +9,9 @@ const count = z.number().int().min(0);
 export const ANNOUNCEMENT_AUDIENCES = ["everyone", "contacts", "all_groups", "groups"] as const;
 export type AnnouncementAudience = (typeof ANNOUNCEMENT_AUDIENCES)[number];
 
+export const ANNOUNCEMENT_ITEM_TYPES = ["bulletin", "notice", "event"] as const;
+export type AnnouncementItemType = (typeof ANNOUNCEMENT_ITEM_TYPES)[number];
+
 export const ANNOUNCEMENT_MAX_CONTACTS = 500;
 export const ANNOUNCEMENT_MAX_GROUPS = 100;
 
@@ -182,7 +185,7 @@ export type AnnouncementAudienceUnknownBody = z.infer<typeof announcementAudienc
 
 // ---- POST /v1/announcements/audience-count -----------------------------------------------------
 
-export const announcementsAudienceCountBody = z
+const chosenAudienceCountBody = z
   .object({
     communitySlug: z.string().min(1),
     audience: z.enum(ANNOUNCEMENT_AUDIENCES),
@@ -191,6 +194,23 @@ export const announcementsAudienceCountBody = z
   .strict()
   .superRefine(idsFitAudience)
   .transform((body) => ({ ...body, ids: body.ids ?? [] }));
+
+const itemAudienceCountBody = z
+  .object({
+    communitySlug: z.string().min(1),
+    itemType: z.enum(ANNOUNCEMENT_ITEM_TYPES),
+    itemId: uuid,
+  })
+  .strict();
+
+/**
+ * Either an audience being chosen, or an item's stored one, which the caller may not be able to
+ * see: the answer is counts only. An item with no setting counts everyone.
+ */
+export const announcementsAudienceCountBody = z.union([
+  chosenAudienceCountBody,
+  itemAudienceCountBody,
+]);
 export type AnnouncementsAudienceCountBody = z.input<typeof announcementsAudienceCountBody>;
 
 export const announcementsAudienceCountResponse = z
