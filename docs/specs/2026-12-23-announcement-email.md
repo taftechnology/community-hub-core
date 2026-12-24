@@ -108,7 +108,7 @@ The text is read when sending starts and again at each pass, so a correction mad
 
 1. The contact is found by email, or created with source "Newsletter", by the rules public forms already use. An existing contact isn't changed.
 2. The confirmation is recorded with its time and the version of the words the person agreed to.
-3. An earlier unsubscribe for that contact or address is lifted. Only someone who can read that mailbox can do this.
+3. An earlier unsubscribe for that contact or address is lifted. Only someone who can read that mailbox can do this. Another contact who unsubscribed from that address stays unsubscribed.
 
 Confirming works in a suspended or read-only community too, because the person has already asked. It needs `people.directory`, because it may create a contact. Using the link again says it's already confirmed and changes nothing, even if the person has unsubscribed since.
 
