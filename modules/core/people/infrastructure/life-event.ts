@@ -398,7 +398,11 @@ export async function listFamilyLifeEvents(
     opened.push({ ...item, subject: row.person_id ?? "family" });
   }
 
-  opened.sort((a, b) => b.date.localeCompare(a.date) || b.eventId.localeCompare(a.eventId));
+  // Equal dates: the newest id first, compared by code unit (ids are UUIDv7).
+  opened.sort(
+    (a, b) =>
+      b.date.localeCompare(a.date) || (a.eventId < b.eventId ? 1 : a.eventId > b.eventId ? -1 : 0),
+  );
   const items = opened.slice(0, FAMILY_LIST_LIMIT);
 
   const recorded = actor(input.actorUserId);

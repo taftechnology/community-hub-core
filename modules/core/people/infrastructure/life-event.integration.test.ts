@@ -2912,7 +2912,7 @@ describe("family list", () => {
     });
   });
 
-  it("writes one audit row holding ids only, the family's id when the list is empty", async () => {
+  it("writes one audit row per list, ids only, the family's id when the list is empty", async () => {
     await withFamilyWorld(async (world) => {
       const householdId = await world.household(world.home);
       await list(world, householdId);
