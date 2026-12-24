@@ -168,7 +168,8 @@ async function rows(scope: Scope) {
   const [found] = await direct<{ events: number; announcements: number; emails: number }[]>`
     select
       (select count(*)::int from app.events where org_id = ${scope.orgId}::uuid) as events,
-      (select count(*)::int from app.announcements where org_id = ${scope.orgId}::uuid)
+      (select count(*)::int from app.announcements where org_id = ${scope.orgId}::uuid
+        and channel = 'email')
         as announcements,
       (select count(*)::int from app.broadcasts where org_id = ${scope.orgId}::uuid) as emails
   `;

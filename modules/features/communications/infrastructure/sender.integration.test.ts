@@ -970,6 +970,7 @@ async function announce(
       over: false,
       actorUserId,
       setting: options.setting ?? { email: true },
+      pushEnabled: false,
       now: now(),
     }),
   );

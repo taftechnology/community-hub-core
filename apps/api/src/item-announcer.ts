@@ -48,6 +48,8 @@ export function createItemAnnouncer(): ItemAnnouncer {
         actorUserId: change.actorUserId,
         actorKind,
         ...(setting === undefined ? {} : { setting }),
+        // Nothing sends a notification yet, so an item going live settles push as never sent.
+        pushEnabled: false,
         now: change.now,
       });
       // Publishing on time asks nobody: it was asked when the bulletin was scheduled.

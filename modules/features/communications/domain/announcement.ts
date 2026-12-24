@@ -1,5 +1,6 @@
 // Announcements and audiences: the words for them, and what a change to an item does to its email
-// (spec docs/specs/2026-12-23-announcement-email.md, "When it goes"). No database here.
+// or its push notification (spec docs/specs/2026-12-23-announcement-email.md, "When it goes"; push
+// follows the same rules, docs/specs/2026-12-24-push-and-inbox.md). No database here.
 import {
   ANNOUNCEMENT_AUDIENCES,
   BROADCAST_AUDIENCES,
@@ -97,7 +98,7 @@ export interface ItemState {
   over: boolean;
 }
 
-// The item's queued or sent email, as stored.
+// The item's queued or sent message of one channel, as stored.
 export interface AnnouncementMessage {
   status: "scheduled" | "sending" | "sent" | "stopped";
   stopReason: string | null;
@@ -107,8 +108,8 @@ export interface AnnouncementMessage {
   createdBy: string;
 }
 
-// An email that was cancelled before anyone got it doesn't count as the item's email.
-function hasEmail(message: AnnouncementMessage | null): boolean {
+// A message that was cancelled before anyone got it doesn't count as the item's message.
+function hasSent(message: AnnouncementMessage | null): boolean {
   return message !== null && (message.started || message.stopReason !== "withdrawn");
 }
 
@@ -123,36 +124,36 @@ export function settledOutcome(
     return stored;
   }
   // Past waiting in the queue, unless it was withdrawn first: the sender only takes a due one.
-  const emailed =
+  const past =
     message !== null &&
     (message.started || (message.status !== "scheduled" && message.stopReason !== "withdrawn"));
-  if (!wasLive && !emailed) {
+  if (!wasLive && !past) {
     return null;
   }
-  return hasEmail(message) ? "queued" : "skipped";
+  return hasSent(message) ? "queued" : "skipped";
 }
 
 export type MessageStep =
   | { kind: "none" }
   | { kind: "queue"; at: Date }
-  // The waiting email is withdrawn and a new one queued: its audience or who set it changed.
+  // The waiting message is withdrawn and a new one queued: its audience or who set it changed.
   | { kind: "requeue"; at: Date }
   | { kind: "move"; at: Date }
   | { kind: "withdraw" };
 
 // "queues" and "moves" are what staff must be asked about, and what a support operator may not do.
-export type EmailEffect = "queues" | "moves" | "none";
+export type AnnouncementEffect = "queues" | "moves" | "none";
 
 export interface AnnouncementPlan {
   outcome: AnnouncementOutcome | null;
   step: MessageStep;
-  email: EmailEffect;
+  effect: AnnouncementEffect;
 }
 
 const NOTHING: MessageStep = { kind: "none" };
 const WITHDRAW: MessageStep = { kind: "withdraw" };
 
-function effectOf(step: MessageStep): EmailEffect {
+function effectOf(step: MessageStep): AnnouncementEffect {
   if (step.kind === "queue" || step.kind === "requeue") {
     return "queues";
   }
@@ -167,6 +168,8 @@ export function planAnnouncement(input: {
   setting: { enabled: boolean; audience: AudienceChoice; setBy: string };
   settingChanged: boolean;
   message: AnnouncementMessage | null;
+  // Whether the channel can send now. False settles an item going live as never sent.
+  canSend: boolean;
   now: Date;
 }): AnnouncementPlan {
   const { item, setting, message, now } = input;
@@ -191,10 +194,11 @@ export function planAnnouncement(input: {
         step = { kind: "move", at: liveAt! };
       }
     }
-    return { outcome: input.outcome, step, email: effectOf(step) };
+    return { outcome: input.outcome, step, effect: effectOf(step) };
   }
 
-  const wanted = setting.enabled && !item.over && !gone;
+  // An item whose time is still ahead keeps its queued message: the sender decides then.
+  const wanted = setting.enabled && !item.over && !gone && (input.canSend || !isLive);
   const waiting = message !== null && message.status === "scheduled" ? message : null;
   let step: MessageStep = NOTHING;
   if (wanted) {
@@ -217,15 +221,15 @@ export function planAnnouncement(input: {
     step = WITHDRAW;
   }
 
-  let email = effectOf(step);
-  // A scheduled bulletin has no row to compare, but scheduling it still decides when it's emailed.
+  let effect = effectOf(step);
+  // A scheduled bulletin has no row to compare, but scheduling it still decides when it's sent.
   if (item.type === "bulletin" && !isLive && liveAt !== null && setting.enabled && !item.over) {
     if (input.settingChanged || item.wasDueAt === null) {
-      email = "queues";
+      effect = "queues";
     } else if (item.wasDueAt.getTime() !== liveAt.getTime()) {
-      email = "moves";
+      effect = "moves";
     }
   }
   const outcome = isLive ? (wanted ? "queued" : "skipped") : null;
-  return { outcome, step, email };
+  return { outcome, step, effect };
 }

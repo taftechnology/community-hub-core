@@ -66,14 +66,33 @@ function change(item: Item, step: Step): ItemChange {
     over: step.over ?? false,
     ...(step.setting === undefined ? {} : { setting: step.setting }),
     actorUserId: step.actorUserId === undefined ? userId : step.actorUserId,
+    pushEnabled: true,
     now: at(step.time ?? 0),
   };
 }
 
+type Channel = "email" | "push";
+
+// The same step with its setting given to push, and email left off.
+const forPush = (step: Step): Step =>
+  step.setting === undefined
+    ? step
+    : {
+        ...step,
+        setting: {
+          email: false,
+          push: {
+            on: step.setting.email,
+            audience: step.setting.audience,
+            ids: step.setting.ids,
+          },
+        },
+      };
+
 const apply = (item: Item, step: Step) =>
   h.inScope(item.scope, (tx) => itemChanged(tx, item.scope, change(item, step)));
 
-async function emails(item: Item) {
+async function emails(item: Item, channel: Channel = "email") {
   const rows = await h.directSql<
     {
       status: string;
@@ -88,6 +107,7 @@ async function emails(item: Item) {
       created_by::text as created_by
     from app.broadcasts
     where org_id = ${item.scope.orgId}::uuid and item_id = ${item.id}::uuid
+      and channel = ${channel}
     order by id
   `;
   return rows.map((row) => {
@@ -97,12 +117,13 @@ async function emails(item: Item) {
   });
 }
 
-async function row(item: Item) {
+async function row(item: Item, channel: Channel = "email") {
   const [found] = await h.directSql<
     { enabled: boolean; audience: string; outcome: string | null; set_by: string }[]
   >`
     select enabled, audience, outcome, set_by::text as set_by from app.announcements
     where org_id = ${item.scope.orgId}::uuid and item_id = ${item.id}::uuid
+      and channel = ${channel}
   `;
   return found ?? null;
 }
@@ -354,22 +375,27 @@ const TABLE: [string, AnnouncementItemType, (Step | "start" | "finish")[], Expec
   ],
 ];
 
-describe("a change to an item", () => {
+describe.each<Channel>(["email", "push"])("a change to an item: %s", (channel) => {
   it.each(TABLE)("%s", async (_name, type, steps, expected) => {
     const item = await newItem(type);
-    const email: string[] = [];
+    const effects: string[] = [];
     for (const step of steps) {
       if (step === "start" || step === "finish") {
         await sender(item, step === "start" ? "sending" : "sent");
       } else {
-        email.push((await apply(item, step)).email);
+        const made = await apply(item, channel === "email" ? step : forPush(step));
+        effects.push(made[channel]);
       }
     }
-    expect({ email, messages: await emails(item), outcome: (await row(item))?.outcome }).toEqual(
-      expected,
-    );
+    expect({
+      email: effects,
+      messages: await emails(item, channel),
+      outcome: (await row(item, channel))?.outcome,
+    }).toEqual(expected);
   });
+});
 
+describe("a change to an item", () => {
   it("queues anew when the audience or who set the switch changes while it waits", async () => {
     const item = await newItem();
     const contact = newId();
@@ -495,6 +521,7 @@ describe("reading the setting", () => {
         scheduledAt: at(24),
         counts: { people: 0, sent: 0, failed: 0, unsure: 0, notSent: 0 },
       },
+      push: { on: false, audience: "everyone", outcome: null, message: null },
     };
     expect(await read()).toEqual(state);
     expect(await read(true)).toEqual({ ...state, ids });
