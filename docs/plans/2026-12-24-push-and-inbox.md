@@ -7,9 +7,9 @@ Branch: feat/2026-12-24-push-and-inbox
 
 One pull request, one migration wave (expand only). Each task is one commit with its tests first. Database tests run against real Postgres through the `app` role. Tasks 4, 5 and 7 touch different files and can run at the same time after Task 3. Task 6 follows Task 5.
 
-## Task 1: tables, functions and grants (migration 0064)
+## Task 1: tables, functions and grants (migration 0065, planned as 0064)
 
-- **Files:** `modules/features/communications/{db/schema.ts,module.manifest.ts}`, `packages/db/drizzle/0064_*`, `packages/db/test/`.
+- **Files:** `modules/features/communications/{db/schema.ts,module.manifest.ts}`, `packages/db/drizzle/0065_*`, `packages/db/test/`.
 - `app.push_devices`, `app.push_recipients`, `channel` on `app.broadcasts`, the wider check on `app.announcements`, the three functions, and the two deletion functions, as the spec's Data section. The manifest gains `communications.push`.
 - **Tests:** RLS and FORCE RLS on both tables; another community sees nothing; the app role's exact grants; each function refuses a scope; `claim_due_broadcasts` never returns a push and `claim_due_pushes` never an email; a staff message can't be a push; existing rows read as email; a self-deletion and a purge delete the person's phones and nobody else's; the purge at 1 year and at 30 days. The two deletion functions start from their text in migration 0063, and the claim function from 0062.
 - **Must not break:** rule 2, and the A3a and A3b tests, unchanged.

@@ -39,7 +39,7 @@ Out:
 - **The check.** A yes from someone who isn't signed in, for a phone that isn't saved yet, needs a Turnstile token. Without one the answer is 403 `check_required`, and the app opens the check page that guest RSVPs already use. Nobody is asked again on the same phone: Apple and Google sometimes give a phone a new token, and the app then sends the old one with it as `previous_token`, which moves the saved row. If the new one is already saved, the old row is deleted.
 - **No** deletes it. A first "no" saves nothing. A no needs no check and works even when the community is suspended or no longer in the app, so nobody is stuck with notifications on.
 - **Signed in:** the phone is linked to that person's contact, only while they're signed in. The next yes without a sign-in clears the link. A sign-in that has expired or belongs to another community counts as signed out.
-- **Limits:** 60 calls a minute for each address and community, because a whole parish may share the church's wifi. One person can have 10 phones in a community. A community takes 2,000 new phones a day. A person's eleventh phone gets 409. Past the daily limit a new phone gets 503, and phones already saved still work.
+- **Limits:** 60 calls a minute for each address and community, because a whole parish may share the church's wifi. One person can have 10 phones in a community. A community takes 2,000 new phones a day. A person's eleventh phone gets 409. One that's already saved is never refused: it stays, linked to nobody. Past the daily limit a new phone gets 503, and phones already saved still work.
 - A phone that hasn't opened the community for a year is deleted.
 
 Laravel's two older routes, `notification-choice` and `push-subscription`, stay unserved in core, as today.
@@ -48,7 +48,7 @@ Laravel's two older routes, `notification-choice` and `push-subscription`, stay 
 
 Bulletin, notice and event forms get a second section, **Notify people in the app**, below the email one, with its own switch and audience.
 
-- **On for a new item**, as in Laravel. Off on a duplicate, and off for a draft or scheduled item made before this chunk, because nobody was shown the switch.
+- **On for a new item**, as in Laravel, while notifications can be sent. While they can't, the switch is off and can't be turned on, so an item saved then never sends one later without anyone being asked. The service makes sure of it: a setting saved while notifications can't be sent is stored as off. Off on a duplicate, and off for a draft or scheduled item made before this chunk, because nobody was shown the switch.
 - **Audience:** Everyone who turned on notifications (the default), Specific contacts, All groups, or Specific groups, with the email section's limits and pickers.
 - **Who can use it** is the rule for email (ADR 0047): anyone who may publish the item can notify Everyone. Choosing contacts or groups also needs `people.view`. A support operator can't change the setting or cause a notification.
 - **The plan** needs `communications.push`. Without it the section shows the upgrade prompt.
@@ -75,7 +75,7 @@ Bulletin, notice and event forms get a second section, **Notify people in the ap
 
 The rules are those of announcement email, which already share one function: once, the first time the item goes live; a notice from 8:00 am on its publish date; off at that moment means never; unpublished means stopped; dropped 48 hours after it was due. Email and push are decided separately, so one can be off.
 
-If the service can't send when an item goes live, its push is settled as never sent. It isn't kept for later.
+If the service can't send when an item goes live, its push is settled as never sent. It isn't kept for later. While it can't send, nothing is queued and nobody is asked, also for an item with a later time.
 
 - **Everyone:** every phone that said yes for this community, signed in or not.
 - **Chosen contacts and groups:** phones linked to those people, if they're active adults. An email unsubscribe doesn't count here: the app has its own switch.
@@ -100,7 +100,7 @@ If the service can't send when an item goes live, its push is settled as never s
 
 ## Data
 
-Migration 0064, expand only. New tables have `org_id`, `community_id`, RLS and `FORCE ROW LEVEL SECURITY`.
+Migration 0065, expand only (planned as 0064, which life events parity took first). New tables have `org_id`, `community_id`, RLS and `FORCE ROW LEVEL SECURITY`.
 
 **`app.push_devices`:** one row a phone a community. A row is a yes; there is no row for a no.
 
@@ -131,11 +131,11 @@ Migration 0064, expand only. New tables have `org_id`, `community_id`, RLS and `
 
 - **One decision function, two channels.** `itemChanged` runs its rules for `email` and `push`, each with its own row, inside the item's transaction. Engagement doesn't change.
 - **Its own sender.** Push has its own loop beside the email sender, so a busy or paused email service can't hold a notification, or the other way round. The lease is ADR 0046's.
-- **One request a phone.** Neither service takes a list. A pass marks up to 100 waiting phones `sending`, commits, sends to all of them together over one connection to each service, with 10 seconds for each answer, and records the answers. The next pass follows at once.
+- **One request a phone.** Neither service takes a list. A pass marks up to 100 waiting phones `sending`, commits, sends to all of them together, over one connection to Apple and several to Google, with 10 seconds for each of Apple's answers and 15 for Google's, and records the answers. The next pass follows at once.
 - **At most once.** Neither service recognises a repeat. After a crash, phones left in `sending` become `unsure`, as for email, and so does a phone whose answer was lost. They're never sent to again. A connection that never opened, or a request the service says it didn't take, sent nothing, so those phones go back to waiting. So does a phone whose answer was "not now, try again" (429 or 5xx), which is what both services' documentation asks for. As a guard, every request carries the notification's id as Apple's `apns-collapse-id` and Android's `tag`, so the phone merges a repeat with the first.
 - **`sent`, `failed`, `skipped` and `unsure` are final.** The notification is finished when no phone is `pending` or `sending`. A phone that turned off or was deleted since the list was made becomes `skipped`.
 - **Every notification ends.** At 48 hours after it was due, or when the item is unpublished, every phone still `pending` becomes `skipped`, one still `sending` becomes `unsure`, and the notification is stopped. A suspended or read-only community, or one without the plan, stops it at once, as for email. Settings that are off only make it wait, up to the same 48 hours.
-- **One service down doesn't hold the other.** A waiting phone has its own `retry_at`. An answer about us rather than the phone puts off every waiting phone of that platform. When only phones that must wait are left, the notification's `next_attempt_at` is the earliest of them.
+- **One service down doesn't hold the other.** A waiting phone has its own `retry_at`. An answer about us rather than the phone puts off every waiting phone of that platform. A service that answers nothing at all to a batch puts off its other phones for 15 minutes, so a dead connection doesn't use them up. When only phones that must wait are left, the notification's `next_attempt_at` is the earliest of them.
 - **The limit of 4 in 15 minutes.** Before a notification starts, the sender takes a lock for the community and counts its pushes whose `started_at` is in the last 15 minutes. At 4 it doesn't start: `next_attempt_at` becomes 15 minutes after the oldest of them. `scheduled_at` doesn't move, so the 48 hours still count from when it was due.
 - **Answers.**
 
