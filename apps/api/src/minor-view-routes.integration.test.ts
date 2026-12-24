@@ -721,6 +721,43 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
     ]);
   });
 
+  it("every View of a hidden child's event answers missing, and the fresh check is kept", async () => {
+    const admin = await newAdmin();
+    const eventId = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeA1, async (tx) => {
+        const created = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
+          personId: family.childOneId,
+          type: "baptism",
+          date: "2020-01-01",
+          place: "A hidden chapel",
+          actorUserId: null,
+          now,
+        });
+        await tx`
+          update app.life_events set deleted_at = now(), deleted_by = ${admin.userId}::uuid
+          where id = ${created.eventId}::uuid
+        `;
+        return created.eventId;
+      }),
+    );
+
+    for (const field of ["type", "date", "place", "notes", "title"]) {
+      const hidden = await viewEvent(admin.accessToken, family.childOneId, eventId, field);
+      expect(hidden.status).toBe(404);
+      expect(await hidden.text()).toBe("");
+    }
+    expect(await freshAt(admin.userId)).not.toBeNull();
+    expect(
+      (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === admin.userId),
+    ).toEqual([]);
+
+    // The next View, of an event that is not hidden, still has the check to use.
+    const next = await viewEvent(admin.accessToken, family.childOneId, family.eventOneId, "place");
+    expect(next.status).toBe(200);
+    expect(await freshAt(admin.userId)).toBeNull();
+  });
+
   it("a missing field value is null", async () => {
     const admin = await newAdmin();
     const email = await viewPerson(admin.accessToken, family.childTwoId, "email");

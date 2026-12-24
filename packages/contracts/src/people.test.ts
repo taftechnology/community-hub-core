@@ -915,12 +915,13 @@ describe("contact delete contracts", () => {
     expect(deletedPeopleListResponse.safeParse({ items: [listed] }).success).toBe(false);
   });
 
-  it("the error body is a code from the four refusals and nothing else", () => {
+  it("the error body is a code from the five refusals and nothing else", () => {
     for (const code of [
       "linked_user",
       "pending_invitation",
       "sole_guardian",
       "duplicate_deleted",
+      "subject_hidden",
     ]) {
       expect(peopleErrorBody.safeParse({ code }).success).toBe(true);
     }

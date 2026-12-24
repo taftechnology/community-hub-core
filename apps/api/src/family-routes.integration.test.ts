@@ -24,6 +24,7 @@ import { withRequest } from "@community-hub/kernel";
 import {
   addMinor,
   createHousehold,
+  createLifeEvent,
   createPerson,
   EMERGENCY_CONTACT_RELATIONSHIPS as DOMAIN_RELATIONSHIPS,
   hideHousehold,
@@ -1879,6 +1880,68 @@ describe("family parity routes against a real database", () => {
     const finalPurged = await purgedEvents();
     expect(finalPurged).toHaveLength(1);
     expect(finalPurged[0]!.target_ids).toEqual([familyToPurge.householdId]);
+  });
+
+  it("the family sweep purges a due life event and audits its id only, in its own community", async () => {
+    const org = await createOrg("sweep-life");
+    const other = await createOrg("sweep-life-other");
+
+    async function familyEvent(target: Org, householdId: string, hours: number): Promise<string> {
+      const scope = { orgId: target.orgId, communityId: target.communityId };
+      const { eventId } = await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, scope, (tx) =>
+          createLifeEvent(tx, kms, KEY_ARN, {
+            householdId,
+            title: "House blessing",
+            type: "other",
+            date: "2020-02-02",
+            actorUserId: null,
+            now,
+          }),
+        ),
+      );
+      await withAppTransaction(migrator, scope, async (tx) => {
+        await tx.unsafe("ALTER TABLE app.life_events DISABLE TRIGGER USER");
+        await tx`
+          update app.life_events
+          set deleted_at = now() - (${hours} * interval '1 hour'),
+              deleted_by = ${target.owner.userId}::uuid
+          where id = ${eventId}::uuid
+        `;
+        await tx.unsafe("ALTER TABLE app.life_events ENABLE TRIGGER USER");
+      });
+      return eventId;
+    }
+    const eventIds = async (target: Org) => {
+      const rows = await migrator<{ id: string }[]>`
+        select id::text as id from app.life_events where org_id = ${target.orgId}::uuid order by id
+      `;
+      return rows.map((row) => row.id);
+    };
+    const purgeAudits = async (target: Org) =>
+      migrator<{ actor_kind: string; target_ids: string[] }[]>`
+        select actor_kind, target_ids::text[] as target_ids from app.audit_events
+        where org_id = ${target.orgId}::uuid and action = 'people.life_event.purged'
+      `;
+    const list = () =>
+      post("/v1/households/list", { communitySlug: org.slug }, org.owner.accessToken);
+
+    const family = await createFamily(org, "SweepLifeFamily");
+    const otherFamily = await createFamily(other, "SweepLifeOther");
+    const inside = await familyEvent(org, family.householdId, 719);
+    const otherDue = await familyEvent(other, otherFamily.householdId, 721);
+
+    // Nothing due: no audit row.
+    expect((await list()).status).toBe(200);
+    expect(await eventIds(org)).toEqual([inside]);
+    expect(await purgeAudits(org)).toEqual([]);
+
+    const due = await familyEvent(org, family.householdId, 721);
+    expect((await list()).status).toBe(200);
+    expect(await eventIds(org)).toEqual([inside]);
+    expect(await purgeAudits(org)).toEqual([{ actor_kind: "system", target_ids: [due] }]);
+    expect(await eventIds(other)).toEqual([otherDue]);
+    expect(await purgeAudits(other)).toEqual([]);
   });
 
   // Pin 69

@@ -171,6 +171,7 @@ export async function prepareMinorView(tx: AppTransaction, input: MinorViewInput
       and person_id = ${target.personId}::uuid
       and org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
   `;
   if (events[0] === undefined) {
     return refuseNotFound(tx, target);

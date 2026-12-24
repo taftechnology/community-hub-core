@@ -105,7 +105,7 @@ export type UpdateLifeEventResult = {
   version: number;
 };
 
-type StoredLifeEvent = {
+export type StoredLifeEvent = {
   id: string;
   version: number;
   title: Uint8Array | null;
@@ -138,7 +138,7 @@ function actor(actorUserId: string | null): {
   return { actorKind: "user", actorId: actorUserId };
 }
 
-async function setting(tx: AppTransaction, name: "app.community_id"): Promise<string> {
+export async function setting(tx: AppTransaction, name: "app.community_id"): Promise<string> {
   const rows = await tx<{ value: string }[]>`
     select current_setting(${name}) as value
   `;
@@ -188,7 +188,7 @@ async function openField(
   return new TextDecoder().decode(plain);
 }
 
-async function openItem(
+export async function openItem(
   row: StoredLifeEvent,
   enc: webcrypto.CryptoKey,
   communityId: string,
@@ -277,6 +277,7 @@ export async function listLifeEvents(
       where person_id = ${person.id}::uuid
         and org_id = current_setting('app.org_id')::uuid
         and community_id = current_setting('app.community_id')::uuid
+        and deleted_at is null
       order by id asc
     `;
     if (ids.length > 50) {
@@ -306,6 +307,7 @@ export async function listLifeEvents(
     where person_id = ${person.id}::uuid
       and org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
   `;
   if (rows.length > 50) {
     throw new PeopleError("too_many");
@@ -452,6 +454,7 @@ async function lockPersonSubject(tx: AppTransaction, personId: string): Promise<
     where person_id = ${person.id}::uuid
       and org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
   `;
   if (Number(countRows[0]?.count ?? 0) >= 50) {
     throw new PeopleError("too_many");
@@ -634,7 +637,7 @@ type EditableEvent = { version: number } & (
   | { personId: null; householdId: string }
 );
 
-async function findPersonEvent(
+export async function findPersonEvent(
   tx: AppTransaction,
   eventId: string,
 ): Promise<EditableEvent | undefined> {
@@ -673,7 +676,7 @@ async function findPersonEvent(
       };
 }
 
-async function findFamilyEvent(
+export async function findFamilyEvent(
   tx: AppTransaction,
   eventId: string,
 ): Promise<EditableEvent | undefined> {

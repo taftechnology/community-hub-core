@@ -269,6 +269,7 @@ export const PEOPLE_ERROR_CODES = [
   "pending_invitation",
   "sole_guardian",
   "duplicate_deleted",
+  "subject_hidden",
 ] as const;
 
 export type PeopleErrorCode = (typeof PEOPLE_ERROR_CODES)[number];

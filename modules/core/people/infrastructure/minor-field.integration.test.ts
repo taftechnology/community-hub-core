@@ -465,6 +465,35 @@ describe("openMinorField opens one field of one child", () => {
     });
   });
 
+  it("refuses a hidden life event of a child as not_found", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+
+    await inScope(scope, async (tx) => {
+      await tx`
+        update app.life_events set deleted_at = now(), deleted_by = ${newId()}::uuid
+        where id = ${family.eventOneId}::uuid
+      `;
+      for (const field of ["type", "date", "place", "notes", "title"] as const) {
+        await expect(
+          openMinorField(tx, kms, KEY_ARN, {
+            personId: family.childOneId,
+            lifeEventId: family.eventOneId,
+            field,
+          }),
+        ).rejects.toMatchObject({ code: "not_found" });
+      }
+      // The sibling's event still opens.
+      expect(
+        await openMinorField(tx, kms, KEY_ARN, {
+          personId: family.childTwoId,
+          lifeEventId: family.eventTwoId,
+          field: "type",
+        }),
+      ).toBe("first_communion");
+    });
+  });
+
   it("pin 40: a life event opens only for the child it belongs to", async () => {
     const scope = await newScope();
     const family = await seedFamily(scope);

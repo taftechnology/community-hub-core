@@ -252,6 +252,7 @@ async function openLifeEventField(
       and person_id = ${input.personId}::uuid
       and org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
   `;
   const event = events[0];
   if (event === undefined) {

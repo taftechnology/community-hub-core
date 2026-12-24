@@ -18,6 +18,7 @@ export type PeopleErrorCode =
   | "adult_cannot_move_with_links"
   | "minor_not_movable"
   | "life_event_not_found"
+  | "subject_hidden"
   | "invalid_life_event"
   | "too_many"
   | "linked_user"

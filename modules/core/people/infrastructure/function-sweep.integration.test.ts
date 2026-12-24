@@ -185,6 +185,10 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   listLifeEvents: ["checked", "a minor's events are ids only, for a Community Admin only"],
   updateLifeEvent: ["writer", "returns a version only"],
   listFamilyLifeEvents: ["checked", "the family's and its adults' events; never a minor's"],
+  hideLifeEvent: ["writer", "returns an id and a version; a child's only for a Community Admin"],
+  restoreLifeEvent: ["writer", "returns an id and a version; a child's only for a Community Admin"],
+  listDeletedLifeEvents: ["checked", "a minor's events are ids, versions and dates only"],
+  purgeDeletedLifeEvents: ["writer", "returns ids of purged life events"],
   openMinorField: [
     "field-opener",
     "the one reader of a child's field; see minor-field.integration",
@@ -754,6 +758,57 @@ add("listFamilyLifeEvents", true, "", (x) =>
     childView: x.view,
   }),
 );
+// The child's event is hidden first, inside the call's own rolled-back transaction, so the deleted
+// list and the restore have a hidden child's event to answer about. With another scope's ids the
+// hide is refused, and so is the call that follows.
+type EventCtx = Ctx & { eventId: string };
+
+async function hideFirst({ tx, actor, eventId }: EventCtx): Promise<void> {
+  await people
+    .hideLifeEvent(tx, { eventId, version: 1, actorUserId: actor, childView: "admin", now: NOW })
+    .catch((error: unknown) => {
+      if (!(error instanceof people.PeopleError)) {
+        throw error;
+      }
+    });
+}
+
+addForEachChild("hideLifeEvent", true, (x, child) =>
+  people.hideLifeEvent(x.tx, {
+    eventId: child.eventId,
+    version: 1,
+    actorUserId: x.actor,
+    childView: x.view,
+    now: NOW,
+  }),
+);
+addForEachChild("restoreLifeEvent", true, async (x, child) => {
+  await hideFirst({ ...x, eventId: child.eventId });
+  return people.restoreLifeEvent(x.tx, {
+    eventId: child.eventId,
+    version: 2,
+    actorUserId: x.actor,
+    childView: x.view,
+    now: NOW,
+  });
+});
+addForEachChild("listDeletedLifeEvents", true, async (x, child) => {
+  await hideFirst({ ...x, eventId: child.eventId });
+  return people.listDeletedLifeEvents(x.tx, x.kms, KEY_ARN, {
+    personId: child.id,
+    actorUserId: x.actor,
+    childView: x.view,
+  });
+});
+add("listDeletedLifeEvents", true, "family", async (x) => {
+  await hideFirst({ ...x, eventId: x.t.eventIds[0] as string });
+  return people.listDeletedLifeEvents(x.tx, x.kms, KEY_ARN, {
+    householdId: x.t.householdId,
+    actorUserId: x.actor,
+    childView: x.view,
+  });
+});
+add("purgeDeletedLifeEvents", false, "", (x) => people.purgeDeletedLifeEvents(x.tx, 10));
 add("readRosterNames", true, "", (x) =>
   people.readRosterNames(x.tx, x.kms, KEY_ARN, {
     personIds: [x.t.adultId, ...x.t.childIds],

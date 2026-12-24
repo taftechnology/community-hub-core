@@ -22,6 +22,7 @@ const KEY_ALLOW_LIST: Record<string, string> = {
   "modules/core/people/infrastructure/label-check.ts":
     "the family label check reads children's names",
   "modules/core/people/infrastructure/life-event.ts": "a child's and a family's own life events",
+  "modules/core/people/infrastructure/life-event-delete.ts": "a family's hidden life events",
   "modules/core/people/infrastructure/minor-field.ts": "the one View of a child's field",
   "modules/core/people/infrastructure/emergency-contacts.ts": "a family's emergency contacts",
   "modules/core/people/infrastructure/household-list.ts": "the family list's child labels",
