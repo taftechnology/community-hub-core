@@ -1844,7 +1844,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     const minorPersonId = sampleDetail.minors.children[0]?.personId;
     await waitFor(() => {
       const lifeEventCalls = postCalls.filter((p) => p.path === "/v1/people/life-events/list");
-      expect(lifeEventCalls).toHaveLength(2);
+      expect(lifeEventCalls).toHaveLength(3); // The family, and the child's current and hidden events.
       expect(
         lifeEventCalls.some(
           (c) =>

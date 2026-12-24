@@ -12,7 +12,7 @@ import {
   Skeleton,
   Textarea,
 } from "@community-hub/ui";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   createLifeEvent,
@@ -52,6 +52,7 @@ type Loaded = {
   deleted: boolean;
   events: LifeEvent[];
   childRows: ChildRow[];
+  childNumbers: Map<string, number>;
   truncated: boolean;
 };
 
@@ -125,6 +126,21 @@ function childRow(item: unknown): ChildRow[] {
   ];
 }
 
+// A child's event is named "Life event N". N is its place among all of the child's events, hidden
+// ones too, so it is the same in both lists. Ids are UUIDv7: their order is the order of creation.
+function numberChildEvents(rows: ChildRow[]): Map<string, number> {
+  const ids = [...new Set(rows.map((row) => row.eventId))].sort();
+  return new Map(ids.map((id, index) => [id, index + 1]));
+}
+
+async function listItems(response: Response): Promise<{ items: unknown[]; truncated: boolean }> {
+  const data = (await response.json()) as { items?: unknown; truncated?: unknown };
+  return {
+    items: Array.isArray(data.items) ? data.items : [],
+    truncated: data.truncated === true,
+  };
+}
+
 function none() {
   return <span className="text-muted-foreground">None</span>;
 }
@@ -154,6 +170,9 @@ export function LifeEventsPanel({
   const [formAbout, setFormAbout] = useState(FAMILY);
   const [formTitle, setFormTitle] = useState("");
   const [titleError, setTitleError] = useState(false);
+  const [dateError, setDateError] = useState(false);
+  // The field to move to once its error is on screen.
+  const [invalidField, setInvalidField] = useState<"title" | "date" | null>(null);
   const [formType, setFormType] = useState<LifeEventType>("baptism");
   const [formDate, setFormDate] = useState("");
   const [formPlace, setFormPlace] = useState("");
@@ -171,6 +190,14 @@ export function LifeEventsPanel({
   const [status, setStatus] = useState("");
   const [focusPending, setFocusPending] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const loadErrorRef = useRef<HTMLDivElement>(null);
+  const actionErrorRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
+  // The button that opened the form. The Add button leaves the page while the form is open.
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<HTMLElement | "add">("add");
+  const [returnFocus, setReturnFocus] = useState(false);
 
   const generation = useRef(0);
   // Changes with the community and the subject: an answer to an earlier write is then ignored.
@@ -184,7 +211,13 @@ export function LifeEventsPanel({
       return;
     }
     if (!subjectId) {
-      setLoaded({ deleted: deletedView, events: [], childRows: [], truncated: false });
+      setLoaded({
+        deleted: deletedView,
+        events: [],
+        childRows: [],
+        childNumbers: new Map(),
+        truncated: false,
+      });
       setLoading(false);
       return;
     }
@@ -195,29 +228,39 @@ export function LifeEventsPanel({
 
     const subject: LifeEventSubject =
       householdId !== undefined ? { householdId } : { personId: subjectId };
-    const response = await listLifeEvents(slug, subject, deletedView);
+    // A child's numbering needs both lists. The hidden one is read only by those who may see it.
+    const [response, other] = await Promise.all([
+      listLifeEvents(slug, subject, deletedView),
+      child && canDelete ? listLifeEvents(slug, subject, !deletedView) : null,
+    ]);
 
     if (generation.current !== currentGen) {
       return;
     }
 
-    if (response === "unavailable" || !response.ok) {
+    if (
+      response === "unavailable" ||
+      !response.ok ||
+      (other !== null && (other === "unavailable" || !other.ok))
+    ) {
       setError(true);
       setLoading(false);
       return;
     }
 
     try {
-      const data = (await response.json()) as { items?: unknown; truncated?: unknown };
+      const { items, truncated } = await listItems(response);
+      const otherItems = other === null ? [] : (await listItems(other)).items;
       if (generation.current !== currentGen) {
         return;
       }
-      const items: unknown[] = Array.isArray(data.items) ? data.items : [];
+      const childRows = child ? items.flatMap(childRow) : [];
       setLoaded({
         deleted: deletedView,
         events: child ? [] : (items as LifeEvent[]),
-        childRows: child ? items.flatMap(childRow) : [],
-        truncated: data.truncated === true,
+        childRows,
+        childNumbers: numberChildEvents([...childRows, ...otherItems.flatMap(childRow)]),
+        truncated,
       });
     } catch {
       if (generation.current !== currentGen) {
@@ -229,7 +272,7 @@ export function LifeEventsPanel({
         setLoading(false);
       }
     }
-  }, [slug, subjectId, householdId, child, deletedView]);
+  }, [slug, subjectId, householdId, child, canDelete, deletedView]);
 
   useEffect(() => {
     void loadEvents();
@@ -257,18 +300,37 @@ export function LifeEventsPanel({
     setDeleteTarget(null);
   }, [slug, subjectId]);
 
-  // After a delete or a restore the row is gone: focus goes to the heading once the list is back.
+  // After a change the control that was used is often gone. Once the list is back, focus goes to
+  // the message that says what happened or, where there is none, to the heading.
   useEffect(() => {
     if (focusPending && !loading) {
-      headingRef.current?.focus();
+      (loadErrorRef.current ?? actionErrorRef.current ?? headingRef.current)?.focus();
       setFocusPending(false);
     }
   }, [focusPending, loading]);
+
+  useEffect(() => {
+    if (invalidField !== null) {
+      (invalidField === "title" ? titleRef : dateRef).current?.focus();
+      setInvalidField(null);
+    }
+  }, [invalidField]);
+
+  // After Cancel, focus goes back to the button that opened the form.
+  useLayoutEffect(() => {
+    if (!returnFocus || formMode !== "none") {
+      return;
+    }
+    const opener = openerRef.current === "add" ? addButtonRef.current : openerRef.current;
+    (opener?.isConnected ? opener : headingRef.current)?.focus();
+    setReturnFocus(false);
+  }, [returnFocus, formMode]);
 
   function clearMessages() {
     setActionError(null);
     setIsConflict(false);
     setTitleError(false);
+    setDateError(false);
   }
 
   function closeForm() {
@@ -277,7 +339,13 @@ export function LifeEventsPanel({
     clearMessages();
   }
 
+  function cancelForm() {
+    closeForm();
+    setReturnFocus(true);
+  }
+
   function startAdd() {
+    openerRef.current = "add";
     setFormMode("add");
     setEditingEvent(null);
     setFormAbout(FAMILY);
@@ -290,7 +358,8 @@ export function LifeEventsPanel({
     clearMessages();
   }
 
-  function startEdit(event: LifeEvent) {
+  function startEdit(event: LifeEvent, opener: HTMLElement) {
+    openerRef.current = opener;
     setFormMode("edit");
     setEditingEvent(event);
     setFormAbout(event.subject ?? "");
@@ -311,8 +380,12 @@ export function LifeEventsPanel({
     // Counted in code points, as the service counts them, not in UTF-16 units.
     const title = formTitle.trim();
     const length = [...title].length;
-    if (length < 1 || length > 200) {
-      setTitleError(true);
+    // The form is noValidate, so that these messages show and not the browser's own.
+    const badTitle = length < 1 || length > 200;
+    if (badTitle || !formDate) {
+      setTitleError(badTitle);
+      setDateError(!formDate);
+      setInvalidField(badTitle ? "title" : "date");
       return;
     }
 
@@ -355,7 +428,8 @@ export function LifeEventsPanel({
       return;
     }
     if (response !== "unavailable" && response.status === 400) {
-      setActionError(DATE_ERROR);
+      setDateError(true);
+      setInvalidField("date");
       return;
     }
     if (response === "unavailable" || !response.ok) {
@@ -364,12 +438,20 @@ export function LifeEventsPanel({
     }
 
     closeForm();
+    await reload();
+  }
+
+  // For a control that is about to leave the page: focus moves to the heading at once, and to the
+  // load failure if the list cannot be read.
+  async function reload() {
+    headingRef.current?.focus();
+    setFocusPending(true);
     await loadEvents();
   }
 
   async function handleRefreshConflict() {
     closeForm();
-    await loadEvents();
+    await reload();
   }
 
   function finishChange(message: string) {
@@ -420,6 +502,8 @@ export function LifeEventsPanel({
       } else if (response !== "unavailable" && response.status === 404) {
         setDeleteTarget(null);
         setActionError("This life event is no longer there.");
+        // Not at once: the dialog is still closing.
+        setFocusPending(true);
         void loadEvents();
       } else {
         setDeleteError(true);
@@ -435,6 +519,7 @@ export function LifeEventsPanel({
       if (scope.current !== mine) return;
       if (response === "unavailable") {
         setActionError("Failed to restore life event");
+        setFocusPending(true);
         return;
       }
       if (response.status === 204) {
@@ -450,16 +535,19 @@ export function LifeEventsPanel({
             ? "Restore the person or family first, then restore this life event."
             : "This life event could not be restored. It has changed, or there are already 50 life events.",
         );
+        setFocusPending(true);
         // The next Restore needs the version the event has now.
         void loadEvents();
         return;
       }
       if (response.status === 404) {
         setActionError("This life event can no longer be restored.");
+        setFocusPending(true);
         void loadEvents();
         return;
       }
       setActionError("Failed to restore life event");
+      setFocusPending(true);
     });
   }
 
@@ -515,7 +603,7 @@ export function LifeEventsPanel({
     );
   }
 
-  const childNumber = (row: ChildRow) => childRows.indexOf(row) + 1;
+  const childNumber = (row: ChildRow) => shown?.childNumbers.get(row.eventId);
 
   const childColumns: DataTableColumn<ChildRow>[] = [
     {
@@ -630,7 +718,7 @@ export function LifeEventsPanel({
                       variant="outline"
                       size="sm"
                       aria-label={`Edit ${label}`}
-                      onClick={() => startEdit(event)}
+                      onClick={(click) => startEdit(event, click.currentTarget)}
                     >
                       Edit
                     </Button>
@@ -664,7 +752,7 @@ export function LifeEventsPanel({
         headingTabIndex={-1}
         actions={
           canWrite && formMode === "none" && !deletedView ? (
-            <Button type="button" variant="outline" onClick={startAdd}>
+            <Button ref={addButtonRef} type="button" variant="outline" onClick={startAdd}>
               Add life event
             </Button>
           ) : null
@@ -699,11 +787,13 @@ export function LifeEventsPanel({
         ) : null}
 
         {error ? (
-          <Alert variant="destructive" role="alert">
-            <span>Failed to load life events</span>
-            <Button type="button" onClick={() => void loadEvents()}>
-              Retry
-            </Button>
+          <Alert ref={loadErrorRef} tabIndex={-1} variant="destructive" role="alert">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>Failed to load life events</span>
+              <Button type="button" onClick={() => void reload()}>
+                Retry
+              </Button>
+            </div>
           </Alert>
         ) : null}
 
@@ -719,13 +809,17 @@ export function LifeEventsPanel({
         ) : null}
 
         {actionError ? (
-          <Alert variant="destructive" role="alert">
+          <Alert ref={actionErrorRef} tabIndex={-1} variant="destructive" role="alert">
             <span>{actionError}</span>
           </Alert>
         ) : null}
 
         {formMode !== "none" ? (
-          <form onSubmit={handleSubmit} className="grid gap-4 rounded-md border border-border p-3">
+          <form
+            noValidate
+            onSubmit={handleSubmit}
+            className="grid gap-4 rounded-md border border-border p-3"
+          >
             <FormHeading className="font-medium text-sm">
               {formMode === "add" ? "Add Life Event" : "Edit Life Event"}
             </FormHeading>
@@ -748,6 +842,7 @@ export function LifeEventsPanel({
 
             <Field label="Title" {...(titleError ? { error: TITLE_ERROR } : {})}>
               <Input
+                ref={titleRef}
                 id={`life-event-title-${subjectId}`}
                 type="text"
                 value={formTitle}
@@ -771,8 +866,9 @@ export function LifeEventsPanel({
               </Select>
             </Field>
 
-            <Field label="Date">
+            <Field label="Date" {...(dateError ? { error: DATE_ERROR } : {})}>
               <Input
+                ref={dateRef}
                 id={`life-event-date-${subjectId}`}
                 type="date"
                 value={formDate}
@@ -809,10 +905,10 @@ export function LifeEventsPanel({
             ) : null}
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting}>
+              <Button type="submit" disabled={submitting} focusableWhenDisabled>
                 {formMode === "add" ? "Save life event" : "Save changes"}
               </Button>
-              <Button type="button" variant="outline" onClick={closeForm}>
+              <Button type="button" variant="outline" onClick={cancelForm}>
                 Cancel
               </Button>
             </div>

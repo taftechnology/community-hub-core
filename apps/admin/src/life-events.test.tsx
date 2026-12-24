@@ -1561,4 +1561,239 @@ describe("LifeEventsPanel parity: title, delete, restore and the family mode", (
     expect(await screen.findByText("Life event restored")).toBeTruthy();
     expect(writes(calls, "restore")[0]?.body).toMatchObject({ version: 3 });
   });
+
+  const TITLE_MESSAGE = "Enter a title of 1 to 200 characters.";
+  const DATE_MESSAGE = "Check the date: it cannot be in the future or before 1900.";
+  const HIDDEN = { subject: "family", deletedAt: "2026-05-01T00:00:00.000Z" };
+
+  async function focused(element: () => Element) {
+    await vi.waitFor(() => expect(document.activeElement).toBe(element()));
+  }
+
+  const listHeading = (name = "Life events") => screen.getByRole("heading", { name });
+  const alertWith = (message: string) =>
+    screen.getByText(message).closest('[role="alert"]') as Element;
+
+  function expectLinkedError(field: HTMLElement, message: string) {
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    const ids = (field.getAttribute("aria-describedby") ?? "").split(" ");
+    expect(ids.map((id) => document.getElementById(id)?.textContent)).toContain(message);
+  }
+
+  for (const [panel, render_] of [
+    ["household", () => family()],
+    ["child", () => childPanel()],
+  ] as const) {
+    it(`shows the app's own title and date errors, not the browser's, in the ${panel} panel`, async () => {
+      const calls = install({});
+      render_();
+      fireEvent.click(await screen.findByRole("button", { name: "Add life event" }));
+      const save = screen.getByRole("button", { name: "Save life event" });
+      expect(save.closest("form")?.noValidate).toBe(true);
+      fireEvent.change(screen.getByLabelText("Date"), { target: { value: "" } });
+      fireEvent.click(save);
+
+      expectLinkedError(screen.getByLabelText("Title"), TITLE_MESSAGE);
+      expectLinkedError(screen.getByLabelText("Date"), DATE_MESSAGE);
+      await focused(() => screen.getByLabelText("Title"));
+      expect(writes(calls, "create")).toHaveLength(0);
+    });
+  }
+
+  it("shows the app's own title error when an edit is saved with a blank title", async () => {
+    const calls = install({ items: [event({ subject: "family", title: null })] });
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: /^Edit/ }));
+    const save = screen.getByRole("button", { name: "Save changes" });
+    expect(save.closest("form")?.noValidate).toBe(true);
+    fireEvent.click(save);
+
+    expectLinkedError(screen.getByLabelText("Title"), TITLE_MESSAGE);
+    expect(writes(calls, "update")).toHaveLength(0);
+  });
+
+  it("links the service's date refusal to the date field and focuses it", async () => {
+    install({ create: () => new Response(null, { status: 400 }) });
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: "Add life event" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Synthetic title" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save life event" }));
+
+    expect(await screen.findByText(DATE_MESSAGE)).toBeTruthy();
+    expectLinkedError(screen.getByLabelText("Date"), DATE_MESSAGE);
+    await focused(() => screen.getByLabelText("Date"));
+  });
+
+  it("keeps the Save button focusable while a save is on its way, and sends one save", async () => {
+    const calls = install({});
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: "Add life event" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Synthetic title" } });
+    const save = screen.getByRole("button", { name: "Save life event" });
+    fireEvent.click(save);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(save.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(save);
+
+    await focused(() => listHeading());
+    expect(writes(calls, "create")).toHaveLength(1);
+  });
+
+  it("returns focus to Add life event after Cancel", async () => {
+    install({});
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: "Add life event" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await focused(() => screen.getByRole("button", { name: "Add life event" }));
+  });
+
+  it("returns focus to the row's Edit button after Cancel", async () => {
+    install({ items: [event({ subject: "family" })] });
+    family();
+    const edit = await screen.findByRole("button", { name: /^Edit/ });
+    fireEvent.click(edit);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await focused(() => edit);
+  });
+
+  it("moves focus to the heading after Retry, and to the message when it fails again", async () => {
+    let attempts = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (info) => {
+      if (!String(info).includes("/v1/people/life-events/list")) {
+        return new Response(null, { status: 404 });
+      }
+      attempts += 1;
+      return attempts < 3 ? new Response(null, { status: 500 }) : json(200, { items: [] });
+    });
+    family();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(retry.parentElement?.className).toContain("gap-2");
+    fireEvent.click(retry);
+    await vi.waitFor(() => expect(attempts).toBe(2));
+    await focused(() => alertWith("Failed to load life events"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No life events recorded")).toBeTruthy();
+    await focused(() => listHeading());
+  });
+
+  for (const [label, response, message] of [
+    [
+      "subject_hidden",
+      () => json(409, { code: "subject_hidden" }),
+      "Restore the person or family first, then restore this life event.",
+    ],
+    [
+      "an empty 409",
+      () => new Response(null, { status: 409 }),
+      "This life event could not be restored. It has changed, or there are already 50 life events.",
+    ],
+    [
+      "404",
+      () => new Response(null, { status: 404 }),
+      "This life event can no longer be restored.",
+    ],
+    ["500", () => new Response(null, { status: 500 }), "Failed to restore life event"],
+  ] as const) {
+    it(`moves focus to the message when a restore answers ${label}`, async () => {
+      install({ deleted: [event(HIDDEN)], restore: response });
+      family();
+      await screen.findByText("No life events recorded");
+      fireEvent.change(screen.getByLabelText(/^Show life events/), {
+        target: { value: "deleted" },
+      });
+      fireEvent.click(await screen.findByRole("button", { name: /^Restore/ }));
+      expect(await screen.findByText(message)).toBeTruthy();
+      await focused(() => alertWith(message));
+    });
+  }
+
+  it("moves focus to the message when a delete answers 404", async () => {
+    const calls = install({
+      items: [event({ subject: "family" })],
+      remove: () => new Response(null, { status: 404 }),
+    });
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete life event" }));
+
+    await vi.waitFor(() => expect(writes(calls, "list")).toHaveLength(2));
+    await focused(() => alertWith("This life event is no longer there."));
+  });
+
+  it("keeps focus in the dialog when a delete fails", async () => {
+    install({
+      items: [event({ subject: "family" })],
+      remove: () => new Response(null, { status: 500 }),
+    });
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete/ }));
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: "Delete life event" });
+    confirm.focus();
+    fireEvent.click(confirm);
+
+    expect(await within(dialog).findByText("Failed to delete life event")).toBeTruthy();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("moves focus to the heading after an edit conflict is refreshed", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (info) => {
+      const url = String(info);
+      if (url.includes("/v1/people/life-events/list")) {
+        return json(200, { items: [event({ subject: "family" })] });
+      }
+      return new Response(null, { status: url.includes("/update") ? 409 : 404 });
+    });
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: /^Edit/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+    await focused(() => listHeading());
+  });
+
+  const childEvents = (ids: number[], over: Record<string, unknown> = {}) =>
+    ids.map((id) => ({
+      eventId: `00000000-0000-7000-8000-00000000000${id}`,
+      version: 1,
+      ...over,
+    }));
+
+  const rowNames = () =>
+    within(screen.getByRole("table"))
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+
+  it("keeps a child's event number when it moves to the Deleted filter", async () => {
+    // Newest first, as a list may answer: the number follows the id, not the position.
+    let items = childEvents([3, 2, 1]);
+    let deleted: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (info, init) => {
+      const url = String(info);
+      const body = init?.body ? (JSON.parse(init.body as string) as Record<string, unknown>) : {};
+      if (url.includes("/v1/people/life-events/list")) {
+        return json(200, { items: body.deleted === true ? deleted : items });
+      }
+      if (url.includes("/v1/people/life-events/delete")) {
+        deleted = childEvents([2], { deletedAt: "2026-05-01T00:00:00.000Z" });
+        items = childEvents([3, 1]);
+        return new Response(null, { status: 204 });
+      }
+      return new Response(null, { status: 404 });
+    });
+    childPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete life event 2 for Child 1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete life event 2" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete life event" }));
+    expect(await screen.findByText("Life event deleted")).toBeTruthy();
+    await vi.waitFor(() => expect(rowNames()).toEqual(["Life event 3", "Life event 1"]));
+
+    fireEvent.change(screen.getByLabelText(/^Show life events/), { target: { value: "deleted" } });
+    expect(
+      await screen.findByRole("button", { name: "Restore life event 2 for Child 1" }),
+    ).toBeTruthy();
+    expect(rowNames()).toEqual(["Life event 2"]);
+  });
 });
