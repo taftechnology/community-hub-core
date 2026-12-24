@@ -5287,6 +5287,10 @@ Once only, for `docs/specs/2026-12-23-public-route-settings.md`. The next unpark
 2. Put Cloudflare's test secret key in and check it, as in [`turnstile-setup.md`](turnstile-setup.md) step 4.
 3. Then the unpark apply below. The two secrets cost USD 0.80 a month together, also while staging is parked.
 
+### At the next unpark: broadcast email
+
+Once only, for `docs/specs/2026-12-23-broadcast-messages.md`. Any apply from this version, parked or not, adds the two mail alarms and changes no other mail resource: `enable_ses` keeps in staging what was there. Stop if the plan shows a mail identity, a DNS record or the proof inbox being destroyed or replaced. Broadcast sending is on in staging at one email a second. Staging's SES is in the sandbox, so it sends only to verified addresses, 200 a day, and anyone else counts as failed.
+
 ### Unpark apply
 
 The chunk's approved spec must say why staging is unparked, the extra cost and how long it stays up (AGENTS.md section 6). Commit `enable_database = true` and `desired_count = 1` in `infra/regions/au/env/staging.tfvars`. `service_image` stays only in the gitignored file, set to the digest from the pre-check. Run **Before each apply** against that commit. From `infra/regions/au`:
