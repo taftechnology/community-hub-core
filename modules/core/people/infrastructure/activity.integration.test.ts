@@ -82,6 +82,8 @@ const NEW_KINDS_WITH_DETAIL: { kind: string; detail: (id: string) => unknown }[]
   { kind: "household_left", detail: (id) => ({ householdId: id }) },
   { kind: "life_event_added", detail: (id) => ({ lifeEventId: id }) },
   { kind: "life_event_updated", detail: (id) => ({ lifeEventId: id }) },
+  { kind: "life_event_deleted", detail: (id) => ({ lifeEventId: id }) },
+  { kind: "life_event_restored", detail: (id) => ({ lifeEventId: id }) },
   { kind: "status_changed", detail: () => ({ status: "inactive" }) },
 ];
 
@@ -610,6 +612,7 @@ describe("recordPersonActivity", () => {
 
       // life events: one row for an adult's event, none for a child's.
       const adultEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+        title: "Parish record",
         personId: adult,
         type: "marriage",
         date: "2020-06-20",
@@ -622,6 +625,7 @@ describe("recordPersonActivity", () => {
         { kind: "life_event_added", detail: { lifeEventId: adultEvent.eventId } },
       ]);
       await updateLifeEvent(tx, kms, KEY_ARN, {
+        title: "Parish record",
         eventId: adultEvent.eventId,
         version: adultEvent.version,
         type: "marriage",
@@ -635,6 +639,7 @@ describe("recordPersonActivity", () => {
         { kind: "life_event_updated", detail: { lifeEventId: adultEvent.eventId } },
       ]);
       const childEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+        title: "Parish record",
         personId: child,
         type: "baptism",
         date: "2024-03-10",
@@ -644,6 +649,7 @@ describe("recordPersonActivity", () => {
         now: NOW,
       });
       await updateLifeEvent(tx, kms, KEY_ARN, {
+        title: "Parish record",
         eventId: childEvent.eventId,
         version: childEvent.version,
         type: "baptism",

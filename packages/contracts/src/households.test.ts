@@ -16,6 +16,7 @@ import {
   householdDeleteResponse,
   householdErrorBody,
   householdGuardianLink,
+  householdListItem,
   householdRestoreBody,
   householdRestoreResponse,
   householdStatusBody,
@@ -1272,5 +1273,24 @@ describe("child edit, move, delete and restore bodies", () => {
         },
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("householdListItem lifeEventCount", () => {
+  const item = {
+    householdId: VALID_UUID,
+    version: 1,
+    label: null,
+    adultCount: 0,
+    status: "active",
+  };
+
+  it("is optional, and a whole number of zero or more when sent", () => {
+    for (const value of [item, { ...item, lifeEventCount: 0 }, { ...item, lifeEventCount: 3 }]) {
+      expect(householdListItem.parse(value)).toEqual(value);
+    }
+    for (const lifeEventCount of [-1, 1.5, null, "2"]) {
+      expect(householdListItem.safeParse({ ...item, lifeEventCount }).success).toBe(false);
+    }
   });
 });

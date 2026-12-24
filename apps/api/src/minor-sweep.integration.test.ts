@@ -54,7 +54,9 @@ import {
 import { personGroupsBody } from "@community-hub/contracts/groups";
 import {
   createLifeEventBody,
-  listLifeEventsBody,
+  deleteLifeEventBody,
+  listLifeEventsRouteBody,
+  restoreLifeEventBody,
   updateLifeEventBody,
 } from "@community-hub/contracts/life-events";
 import {
@@ -404,6 +406,7 @@ function seededChildren(targets: readonly Target[]): SeededChild[] {
           ["date of birth", child.dateOfBirth],
           ["life-event place", child.place],
           ["life-event notes", child.notes],
+          ["life-event title", childEventTitle(index, child.familyName)],
           ["address", childContact(index, child.familyName).address],
           ["gender", `"gender":"${childContact(index, child.familyName).gender}"`],
         ],
@@ -430,6 +433,11 @@ function seededChildren(targets: readonly Target[]): SeededChild[] {
     });
   }
   return out;
+}
+
+// A title only a child's event has, so that the sweep sees a child's title in any answer.
+function childEventTitle(index: number, familyName: string): string {
+  return `${familyName} christening ${index}`;
 }
 
 // The gender and address a seeded child also has (spec D6). createPerson refuses both for a minor,
@@ -945,15 +953,22 @@ const ROUTES: Record<string, RouteSpec> = {
   // --- life-event-routes.ts
   "POST /v1/people/life-events/list": {
     file: LIFE_EVENT_FILE,
-    schema: listLifeEventsBody,
+    schema: listLifeEventsRouteBody,
     nonAdmin: ({ target }) => [
       call("a child", { personId: target.childIds[0] }),
       call("the other child", { personId: target.childIds[1] }),
       call("an adult", { personId: target.adultId }),
+      call("the family", { householdId: target.householdId }),
+      call("a child, deleted", { personId: target.childIds[0], deleted: true }),
+      call("an adult, deleted", { personId: target.adultId, deleted: true }),
+      call("the family, deleted", { householdId: target.householdId, deleted: true }),
     ],
     admin: ({ target }) => [
       call("a child", { personId: target.childIds[0] }),
       call("an adult", { personId: target.adultId }),
+      call("the family", { householdId: target.householdId }),
+      call("a child, deleted", { personId: target.childIds[0], deleted: true }),
+      call("the family, deleted", { householdId: target.householdId, deleted: true }),
     ],
   },
   "POST /v1/people/life-events/create": {
@@ -962,6 +977,7 @@ const ROUTES: Record<string, RouteSpec> = {
     nonAdmin: ({ target }) => [
       call("a child's event", {
         personId: target.childIds[0],
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
         place: "SweepPlace",
@@ -975,9 +991,24 @@ const ROUTES: Record<string, RouteSpec> = {
       call("a child's event", {
         eventId: target.eventIds[0],
         version: NO_VERSION,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       }),
+    ],
+  },
+  "POST /v1/people/life-events/delete": {
+    file: LIFE_EVENT_FILE,
+    schema: deleteLifeEventBody,
+    nonAdmin: ({ target }) => [
+      call("a child's event", { eventId: target.eventIds[0], version: NO_VERSION }),
+    ],
+  },
+  "POST /v1/people/life-events/restore": {
+    file: LIFE_EVENT_FILE,
+    schema: restoreLifeEventBody,
+    nonAdmin: ({ target }) => [
+      call("a child's event", { eventId: target.eventIds[0], version: NO_VERSION }),
     ],
   },
 
@@ -1190,6 +1221,11 @@ const ROUTES: Record<string, RouteSpec> = {
         lifeEventId: target.eventIds[0],
         field: "date",
       }),
+      call("a title", {
+        personId: target.childIds[0],
+        lifeEventId: target.eventIds[0],
+        field: "title",
+      }),
     ],
   },
 };
@@ -1340,6 +1376,7 @@ describe("the route sweep (pins 79, 80)", () => {
           });
           childIds.push(person.personId);
           const event = await createLifeEvent(tx, kms, KEY_ARN, {
+            title: childEventTitle(index, child.familyName),
             personId: person.personId,
             type: index === 0 ? "baptism" : "first_communion",
             date: index === 0 ? "2019-03-03" : "2026-05-10",
@@ -1363,6 +1400,7 @@ describe("the route sweep (pins 79, 80)", () => {
           linkIds.push(link.linkId);
         }
         const adultEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: adult.personId,
           type: "baptism",
           date: "1984-04-04",

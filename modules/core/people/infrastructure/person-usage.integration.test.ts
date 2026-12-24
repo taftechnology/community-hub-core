@@ -77,6 +77,7 @@ async function cleanScope(
 ): Promise<void> {
   await directSql`delete from app.usage_facts_daily where org_id = ${scope.orgId}::uuid`;
   await directSql`delete from app.person_activity where org_id = ${scope.orgId}::uuid`;
+  await directSql`delete from app.life_events where org_id = ${scope.orgId}::uuid`;
   await directSql`delete from app.persons where org_id = ${scope.orgId}::uuid`;
   await directSql`delete from app.guardian_links where org_id = ${scope.orgId}::uuid`;
   await directSql`delete from app.household_keys where org_id = ${scope.orgId}::uuid`;

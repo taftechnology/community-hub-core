@@ -26,6 +26,10 @@ const people = vi.hoisted(() => ({
   listLifeEvents: vi.fn(),
   createLifeEvent: vi.fn(),
   updateLifeEvent: vi.fn(),
+  listFamilyLifeEvents: vi.fn(),
+  listDeletedLifeEvents: vi.fn(),
+  hideLifeEvent: vi.fn(),
+  restoreLifeEvent: vi.fn(),
   personIsMinor: vi.fn(),
   lifeEventPersonIsMinor: vi.fn(),
 }));
@@ -75,6 +79,10 @@ vi.mock("@community-hub/people", async () => {
     listLifeEvents: people.listLifeEvents,
     createLifeEvent: people.createLifeEvent,
     updateLifeEvent: people.updateLifeEvent,
+    listFamilyLifeEvents: people.listFamilyLifeEvents,
+    listDeletedLifeEvents: people.listDeletedLifeEvents,
+    hideLifeEvent: people.hideLifeEvent,
+    restoreLifeEvent: people.restoreLifeEvent,
     personIsMinor: people.personIsMinor,
     lifeEventPersonIsMinor: people.lifeEventPersonIsMinor,
   };
@@ -286,6 +294,7 @@ describe("life event routes unit tests", () => {
       const createFuture = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2099-01-01",
       });
@@ -338,6 +347,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -364,6 +374,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -391,6 +402,7 @@ describe("life event routes unit tests", () => {
         communitySlug: SLUG,
         eventId: EVENT_ID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -416,6 +428,7 @@ describe("life event routes unit tests", () => {
         communitySlug: SLUG,
         eventId: EVENT_ID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -437,7 +450,13 @@ describe("life event routes unit tests", () => {
     const writes = [
       {
         path: "/v1/people/life-events/create",
-        body: { communitySlug: SLUG, personId: PERSON_ID, type: "baptism", date: "2020-01-01" },
+        body: {
+          communitySlug: SLUG,
+          personId: PERSON_ID,
+          title: "Parish record",
+          type: "baptism",
+          date: "2020-01-01",
+        },
         lookup: () => people.personIsMinor,
         write: () => people.createLifeEvent,
         id: PERSON_ID,
@@ -450,6 +469,7 @@ describe("life event routes unit tests", () => {
           communitySlug: SLUG,
           eventId: EVENT_ID,
           version: 1,
+          title: "Parish record",
           type: "baptism",
           date: "2020-01-01",
         },
@@ -509,6 +529,220 @@ describe("life event routes unit tests", () => {
     );
   });
 
+  describe("delete, restore and the deleted list: who may", () => {
+    const removals = [
+      { path: "/v1/people/life-events/delete", write: () => people.hideLifeEvent },
+      { path: "/v1/people/life-events/restore", write: () => people.restoreLifeEvent },
+    ];
+    const body = { communitySlug: SLUG, eventId: EVENT_ID, version: 1 };
+
+    function holds(...permissions: string[]): void {
+      access.holdsPermission.mockImplementation(async (_tx, _userId, perm) =>
+        permissions.includes(perm as string),
+      );
+    }
+
+    async function expectRefused(response: Response): Promise<void> {
+      expect(response.status).toBe(403);
+      expect(await response.text()).toBe("");
+      expect(db.appendAuditEvent).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: "people.permission.denied",
+          targetIds: [ORG, COMMUNITY],
+        }),
+      );
+    }
+
+    // What the subject lookup answers: a child's event, an adult's or a family's, and one whose
+    // subject cannot be resolved (missing, or hidden).
+    const subjects = [true, false, null];
+
+    it.each(removals)(
+      "$path: the adult pair answers 204 with an empty body and childView presence",
+      async ({ path, write }) => {
+        holds("people.delete", "people.restricted.read");
+        const res = await call(path, body);
+        expect(res.status).toBe(204);
+        expect(await res.text()).toBe("");
+        expect(write()).toHaveBeenCalledWith(expect.anything(), {
+          eventId: EVENT_ID,
+          version: 1,
+          actorUserId: USER,
+          childView: "presence",
+          now: FIXED_NOW,
+        });
+      },
+    );
+
+    it.each(removals)(
+      "$path: a non-admin without either half of the pair gets 403 whatever the event is",
+      async ({ path, write }) => {
+        for (const held of [
+          ["people.delete", "people.manage"],
+          ["people.restricted.read", "people.manage"],
+        ]) {
+          for (const isChild of subjects) {
+            vi.mocked(db.appendAuditEvent).mockClear();
+            holds(...held);
+            people.lifeEventPersonIsMinor.mockResolvedValue(isChild);
+            await expectRefused(await call(path, body));
+          }
+        }
+        expect(write()).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(removals)(
+      "$path: a Community Admin needs no permission for a child's event or an unresolved one",
+      async ({ path, write }) => {
+        access.isCommunityAdmin.mockResolvedValue(true);
+        holds();
+        for (const isChild of [true, null]) {
+          people.lifeEventPersonIsMinor.mockResolvedValue(isChild);
+          expect((await call(path, body)).status).toBe(204);
+          expect(write()).toHaveBeenLastCalledWith(
+            expect.anything(),
+            expect.objectContaining({ childView: "admin" }),
+          );
+        }
+        // The role adds nothing to an adult's or a family's event.
+        write().mockClear();
+        people.lifeEventPersonIsMinor.mockResolvedValue(false);
+        await expectRefused(await call(path, body));
+        expect(write()).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(removals)(
+      "$path: a hidden child's event answers an admin without the restricted read 409 subject_hidden",
+      async ({ path, write }) => {
+        access.isCommunityAdmin.mockResolvedValue(true);
+        holds("people.delete");
+        people.lifeEventPersonIsMinor.mockResolvedValue(null);
+        write().mockRejectedValueOnce(new PeopleError("subject_hidden"));
+        const res = await call(path, body);
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ code: "subject_hidden" });
+      },
+    );
+
+    it.each(removals)("$path: maps the service's refusals to a status", async ({ path, write }) => {
+      for (const [code, status] of [
+        ["life_event_not_found", 404],
+        ["conflict", 409],
+        ["too_many", 409],
+      ] as const) {
+        write().mockRejectedValueOnce(new PeopleError(code));
+        const res = await call(path, body);
+        expect(res.status, code).toBe(status);
+        expect(await res.text(), code).toBe("");
+      }
+      write().mockRejectedValueOnce(new Error("database failed"));
+      const failed = await call(path, body);
+      expect(failed.status).toBe(500);
+      expect(await failed.text()).toBe("");
+    });
+
+    it.each(removals)(
+      "$path: entitlement off gives the empty 403 and nothing is written",
+      async ({ path, write }) => {
+        access.isCommunityAdmin.mockResolvedValue(true);
+        entitlements.readSnapshot.mockResolvedValue(
+          createSnapshot({ planEntitlements: [], allocations: [] }),
+        );
+        const res = await call(path, body);
+        expect(res.status).toBe(403);
+        expect(await res.text()).toBe("");
+        expect(write()).not.toHaveBeenCalled();
+      },
+    );
+
+    const deletedPerson = { communitySlug: SLUG, personId: PERSON_ID, deleted: true };
+    const deletedFamily = { communitySlug: SLUG, householdId: PERSON_ID, deleted: true };
+    const list = "/v1/people/life-events/list";
+
+    it("deleted list: an adult or a family needs the pair, and the answer is not stored", async () => {
+      people.listDeletedLifeEvents.mockResolvedValue({ items: [], truncated: false });
+      for (const request of [deletedPerson, deletedFamily]) {
+        holds("people.delete", "people.restricted.read");
+        const res = await call(list, request);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(await res.json()).toEqual({ items: [], truncated: false });
+        for (const held of ["people.delete", "people.restricted.read"]) {
+          holds(held, "people.manage");
+          await expectRefused(await call(list, request));
+        }
+      }
+      expect(people.listDeletedLifeEvents).toHaveBeenCalledTimes(2);
+      expect(people.listDeletedLifeEvents).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        KEY_ARN,
+        { householdId: PERSON_ID, actorUserId: USER, childView: "presence" },
+      );
+      expect(people.listLifeEvents).not.toHaveBeenCalled();
+      expect(people.listFamilyLifeEvents).not.toHaveBeenCalled();
+    });
+
+    it("deleted list: a child's is a Community Admin's on the role alone, a family's is not", async () => {
+      people.listDeletedLifeEvents.mockResolvedValue({ items: [], truncated: false });
+      access.isCommunityAdmin.mockResolvedValue(true);
+      holds();
+      people.personIsMinor.mockResolvedValue(true);
+      expect((await call(list, deletedPerson)).status).toBe(200);
+      expect(people.listDeletedLifeEvents).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        KEY_ARN,
+        { personId: PERSON_ID, actorUserId: USER, childView: "admin" },
+      );
+      await expectRefused(await call(list, deletedFamily));
+      people.personIsMinor.mockResolvedValue(false);
+      await expectRefused(await call(list, deletedPerson));
+    });
+
+    it("deleted list: a non-admin's child answer is the service's 404", async () => {
+      people.personIsMinor.mockResolvedValue(true);
+      people.listDeletedLifeEvents.mockRejectedValueOnce(new PeopleError("life_event_not_found"));
+      const res = await call(list, deletedPerson);
+      expect(res.status).toBe(404);
+      expect(await res.text()).toBe("");
+      expect(people.listDeletedLifeEvents).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        KEY_ARN,
+        { personId: PERSON_ID, actorUserId: USER, childView: "presence" },
+      );
+    });
+
+    it("family list: needs the restricted read only, and the answer is not stored", async () => {
+      people.listFamilyLifeEvents.mockResolvedValue({ items: [], truncated: false });
+      const request = { communitySlug: SLUG, householdId: PERSON_ID };
+      holds("people.restricted.read");
+      const res = await call(list, request);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(people.listFamilyLifeEvents).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        KEY_ARN,
+        { householdId: PERSON_ID, actorUserId: USER, childView: "presence" },
+      );
+      expect(people.personIsMinor).not.toHaveBeenCalled();
+      holds("people.delete", "people.manage");
+      await expectRefused(await call(list, request));
+    });
+
+    it("person list: the answer is not stored", async () => {
+      people.listLifeEvents.mockResolvedValueOnce({ items: [] });
+      const res = await call(list, { communitySlug: SLUG, personId: PERSON_ID });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    });
+  });
+
   describe("happy path execution", () => {
     it("list returns 200 with items for authorized caller", async () => {
       const mockResult = {
@@ -516,6 +750,7 @@ describe("life event routes unit tests", () => {
           {
             eventId: EVENT_ID,
             version: 1,
+            title: "Parish record",
             type: "baptism",
             date: "2020-01-01",
             place: "Church",
@@ -547,7 +782,7 @@ describe("life event routes unit tests", () => {
     it("list of a child's events: a Community Admin gets the ids and the call carries childView admin", async () => {
       access.isCommunityAdmin.mockResolvedValue(true);
       people.personIsMinor.mockResolvedValue(true);
-      const mockResult = { items: [{ eventId: EVENT_ID }] };
+      const mockResult = { items: [{ eventId: EVENT_ID, version: 1 }] };
       people.listLifeEvents.mockResolvedValueOnce(mockResult);
 
       const res = await call("/v1/people/life-events/list", {
@@ -618,6 +853,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "marriage",
         date: "2024-05-15",
         place: "St Mary's",
@@ -632,6 +868,7 @@ describe("life event routes unit tests", () => {
         KEY_ARN,
         expect.objectContaining({
           personId: PERSON_ID,
+          title: "Parish record",
           type: "marriage",
           date: "2024-05-15",
           place: "St Mary's",
@@ -640,6 +877,35 @@ describe("life event routes unit tests", () => {
           now: FIXED_NOW,
         }),
       );
+    });
+
+    it("create passes a family's id to the service behind the adult's permissions", async () => {
+      const body = {
+        communitySlug: SLUG,
+        householdId: PERSON_ID,
+        title: "House blessing",
+        type: "other",
+        date: "2020-01-01",
+      };
+      access.holdsPermission.mockImplementation(async (_tx, _userId, perm) => {
+        return perm === "people.manage";
+      });
+      expect((await call("/v1/people/life-events/create", body)).status).toBe(403);
+      expect(people.createLifeEvent).not.toHaveBeenCalled();
+
+      access.holdsPermission.mockResolvedValue(true);
+      people.createLifeEvent.mockResolvedValueOnce({ eventId: EVENT_ID, version: 1 });
+      const res = await call("/v1/people/life-events/create", body);
+
+      expect(res.status).toBe(201);
+      expect(people.personIsMinor).not.toHaveBeenCalled();
+      expect(people.createLifeEvent).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        KEY_ARN,
+        expect.objectContaining({ householdId: PERSON_ID, title: "House blessing" }),
+      );
+      expect(people.createLifeEvent.mock.calls[0]?.[3]).not.toHaveProperty("personId");
     });
 
     it("update returns 200 with new version for caller with manage and restricted.read", async () => {
@@ -651,6 +917,7 @@ describe("life event routes unit tests", () => {
         communitySlug: SLUG,
         eventId: EVENT_ID,
         version: 1,
+        title: "Parish record",
         type: "marriage",
         date: "2024-05-15",
         place: "St Mary's Chapel",
@@ -666,6 +933,7 @@ describe("life event routes unit tests", () => {
         expect.objectContaining({
           eventId: EVENT_ID,
           version: 1,
+          title: "Parish record",
           type: "marriage",
           date: "2024-05-15",
           place: "St Mary's Chapel",
@@ -693,6 +961,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -716,6 +985,7 @@ describe("life event routes unit tests", () => {
         communitySlug: SLUG,
         eventId: EVENT_ID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -741,6 +1011,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -756,6 +1027,7 @@ describe("life event routes unit tests", () => {
         communitySlug: SLUG,
         eventId: EVENT_ID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
       });
@@ -771,6 +1043,7 @@ describe("life event routes unit tests", () => {
       const res = await call("/v1/people/life-events/create", {
         communitySlug: SLUG,
         personId: PERSON_ID,
+        title: "Parish record",
         type: "baptism",
         date: "2020-01-01",
         place: fixturePlace,

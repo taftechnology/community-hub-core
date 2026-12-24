@@ -44,6 +44,7 @@ const LIFE_EVENT_LABEL: Record<LifeEventColumn, string> = {
   event_date: "people.life_event_date",
   place: "people.life_event_place",
   notes: "people.life_event_notes",
+  title: "people.life_event_title",
 };
 
 export type MoveMinorInput = {

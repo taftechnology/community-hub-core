@@ -622,6 +622,7 @@ describe("hidden writes", () => {
       async (tx) =>
         (
           await createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId: contact,
             type: "marriage",
             date: "2019-02-03",
@@ -637,6 +638,7 @@ describe("hidden writes", () => {
 
     const { blocked, outcome } = await raceAgainstDelete(scope, contact, (tx) =>
       updateLifeEvent(tx, kms, KEY_ARN, {
+        title: "Parish record",
         eventId,
         version: 1,
         type: "marriage",
@@ -850,6 +852,7 @@ describe("hidden writes", () => {
     await expect(
       inScope(scope, (tx) =>
         createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: hidden,
           type: "baptism",
           date: "2020-06-20",
@@ -865,6 +868,7 @@ describe("hidden writes", () => {
     await expect(
       inScope(scope, (tx) =>
         createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: visible,
           type: "baptism",
           date: "2020-06-20",
@@ -889,6 +893,7 @@ describe("hidden writes", () => {
         ["hidden", hidden],
       ] as const) {
         const event = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId,
           type: "marriage",
           date: "2019-02-03",
@@ -908,6 +913,7 @@ describe("hidden writes", () => {
     await expect(
       inScope(scope, (tx) =>
         updateLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           eventId: hiddenEvent,
           version: 1,
           type: "marriage",
@@ -929,6 +935,7 @@ describe("hidden writes", () => {
     await expect(
       inScope(scope, (tx) =>
         updateLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           eventId: visibleEvent,
           version: 1,
           type: "marriage",

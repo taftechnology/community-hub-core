@@ -1,14 +1,16 @@
 import { withAppTransaction } from "@community-hub/db";
-import { purgeDeletedHouseholds } from "@community-hub/people";
+import { purgeDeletedHouseholds, purgeDeletedLifeEvents } from "@community-hub/people";
 
 import { type CommunityScope, guardWrite } from "./billing-guard.js";
 import { errorClassFor, type SweepDeps } from "./contact-sweep.js";
 import type { RouteContext } from "./gate.js";
 
-// One call purges at most this many households; the people function itself refuses more than 50.
+// One call purges at most this many households, and this many life events; the people functions
+// refuse more than 50.
 const SWEEP_LIMIT = 50;
 
-// Permanently deletes the community's families that have been hidden for 720 hours or more.
+// Permanently deletes the community's families and life events that have been hidden for 720 hours
+// or more.
 // Called by the household routes after a permitted 200 (household list, Deleted list, delete, restore),
 // once the route's own transaction has committed, and awaited before the response returns.
 // It never changes the route's answer: a read-only community, a failed billing check and a
@@ -35,14 +37,17 @@ export async function sweepDeletedHouseholds(
     return;
   }
 
-  try {
-    await deps.checkout("app", (sql) =>
-      withAppTransaction(sql, scope, (tx) => purgeDeletedHouseholds(tx, SWEEP_LIMIT)),
-    );
-  } catch (error) {
-    deps.log("family_sweep_failed", {
-      errorClass: errorClassFor(error),
-      path: context.pattern,
-    });
+  // Each purge in its own transaction, so one failing does not stop the other.
+  for (const purge of [purgeDeletedHouseholds, purgeDeletedLifeEvents]) {
+    try {
+      await deps.checkout("app", (sql) =>
+        withAppTransaction(sql, scope, (tx) => purge(tx, SWEEP_LIMIT)),
+      );
+    } catch (error) {
+      deps.log("family_sweep_failed", {
+        errorClass: errorClassFor(error),
+        path: context.pattern,
+      });
+    }
   }
 }

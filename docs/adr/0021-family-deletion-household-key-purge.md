@@ -19,6 +19,14 @@ Staff need to delete a family. Core cannot: the `app` role has no `DELETE` on `a
 6. **Emergency contacts are adult data.** The owner decided on 2026-11-24 that an emergency contact is by definition a designated adult responder, reached when guardians are unavailable. They are `restricted`, sealed under the household key, readable with `people.restricted.read` (each read audited), with a fixed relationship list that has no value for a child. The name is free text, so a child's name typed there would be misuse of an adult field. ADR 0017 governs a minor's details and does not apply to them.
 7. **One lock order.** Household, then person, in every path that places, moves or links a person, or hides, restores or purges a family.
 
+## Status note (2026-12-24): life events are hidden, then purged
+
+Recorded for `Life events: Laravel parity` (spec `docs/specs/2026-12-23-life-events-parity.md`, migration `0064`).
+
+- **A further definer purge.** `app.purge_deleted_life_events(p_limit)` erases events hidden for more than 720 hours. It has the same owner, search path, grants, scope checks and limit as its siblings. The family sweep calls it in its own transaction, so one purge failing does not stop the other. The `app` role still gets no `DELETE`.
+- **`deleted_at` triggers.** For adult, child and family events, triggers on `app.life_events` refuse an event inserted hidden, and let `deleted_at` change only from null to the database's `now()` with `deleted_by` set, or back to null with `deleted_by` null.
+- **Family events.** A family's own events are sealed under the household key. `app.purge_deleted_households` and `app.self_delete_member` delete them in the same transaction, after the household key and before the household row.
+
 ## Consequences
 
 - A purged family's label and emergency contacts are gone from the live database. Backups taken before the purge hold the ciphertext and the wrapped household key, so they stay readable to a holder of the backup and use of the envelope key until backup retention ends. Architecture §12.2 is corrected to say so.

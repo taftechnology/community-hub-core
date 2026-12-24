@@ -98,8 +98,7 @@ function noStore(response: Response): Response {
   return response;
 }
 
-// The four refusals added by contact delete answer 409 with a JSON `{ code }` body. Every other
-// answer stays status-only.
+// These refusals answer 409 with a JSON `{ code }` body. Every other answer stays status-only.
 function codedConflict(code: PeopleError["code"]): Response {
   return Response.json({ code }, { status: 409 });
 }
@@ -115,7 +114,8 @@ export function statusForPeople(error: PeopleError): Response | undefined {
     error.code === "pending_invitation" ||
     error.code === "sole_guardian" ||
     error.code === "duplicate_deleted" ||
-    error.code === "household_has_children"
+    error.code === "household_has_children" ||
+    error.code === "subject_hidden"
   ) {
     return codedConflict(error.code);
   }

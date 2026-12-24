@@ -320,6 +320,7 @@ describe("a guardian's children: the list", () => {
           now: NOW,
         });
         await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: byStaff,
           type: "baptism",
           date: "2019-03-03",

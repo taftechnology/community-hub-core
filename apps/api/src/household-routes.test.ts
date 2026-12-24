@@ -587,6 +587,7 @@ describe("household read routes (Task 9: list and read)", () => {
         KEY_ARN,
         expect.objectContaining({
           includeRestricted: false,
+          includeLifeEventCount: false,
           actorUserId: USER,
         }),
       );
@@ -620,6 +621,7 @@ describe("household read routes (Task 9: list and read)", () => {
         KEY_ARN,
         expect.objectContaining({
           includeRestricted: true,
+          includeLifeEventCount: true,
           actorUserId: USER,
         }),
       );

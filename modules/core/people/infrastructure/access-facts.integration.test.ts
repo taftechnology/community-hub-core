@@ -297,6 +297,7 @@ describe("access facts", () => {
         });
         const event = (personId: string) =>
           createLifeEvent(tx, kms, KEY_ARN, {
+            title: "Parish record",
             personId,
             type: "baptism",
             date: "2020-01-01",
@@ -358,6 +359,76 @@ describe("access facts", () => {
       });
     } finally {
       await direct.end({ timeout: 1 });
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("answers that a family event is not a child's, and nothing for a hidden or another community's family", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const organisationId = newId();
+    const otherOrganisationId = newId();
+    const communityId = newId();
+    const siblingId = newId();
+    const otherCommunityId = newId();
+    const kms = createLocalKmsPort();
+    const inScope = <T>(
+      scope: { orgId: string; communityId: string },
+      work: (tx: AppTransaction) => Promise<T>,
+    ) => withRequest({ requestId: REQUEST_ID }, () => withAppTransaction(app, scope, work));
+    const home = { orgId: organisationId, communityId };
+    try {
+      await platform.begin(async (tx) => {
+        for (const orgId of [organisationId, otherOrganisationId]) {
+          await tx`
+            insert into platform.organisations (id, slug, region, kind)
+            values (${orgId}, ${`facts-family-${orgId.slice(-12)}`}, 'au', 'implicit')
+          `;
+        }
+        for (const [id, orgId] of [
+          [communityId, organisationId],
+          [siblingId, organisationId],
+          [otherCommunityId, otherOrganisationId],
+        ] as const) {
+          await tx`
+            insert into platform.communities (id, organisation_id, slug, region)
+            values (${id}, ${orgId}, ${`facts-family-${id.slice(-12)}`}, 'au')
+          `;
+        }
+      });
+      const seeded = await inScope(home, async (tx) => {
+        const family = await createHousehold(tx, kms, KEY_ARN, {
+          now: NOW,
+          label: null,
+          actorUserId: null,
+        });
+        const event = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "House blessing",
+          householdId: family.householdId,
+          type: "other",
+          date: "2020-01-01",
+          actorUserId: null,
+          now: NOW,
+        });
+        return { householdId: family.householdId, eventId: event.eventId };
+      });
+      const read = (scope: { orgId: string; communityId: string }) =>
+        inScope(scope, (tx) => lifeEventPersonIsMinor(tx, seeded.eventId));
+
+      expect(await read(home)).toBe(false);
+      expect(await read({ orgId: organisationId, communityId: siblingId })).toBeNull();
+      expect(await read({ orgId: otherOrganisationId, communityId: otherCommunityId })).toBeNull();
+
+      await inScope(home, async (tx) => {
+        await tx`
+          update app.households set deleted_at = now(), deleted_by = ${newId()}::uuid
+          where id = ${seeded.householdId}::uuid
+        `;
+      });
+      expect(await read(home)).toBeNull();
+    } finally {
       await platform.end({ timeout: 1 });
       await app.end({ timeout: 1 });
     }

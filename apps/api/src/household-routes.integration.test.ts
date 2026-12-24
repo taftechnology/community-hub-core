@@ -19,6 +19,7 @@ import { withRequest } from "@community-hub/kernel";
 import {
   addMinor,
   createHousehold,
+  createLifeEvent,
   createPerson,
   linkGuardian,
   moveAdult,
@@ -2710,5 +2711,125 @@ describe("household routes real-database integration (finding 4)", () => {
     );
     expect(adult.status).toBe(422);
     expect(await adult.text()).toBe('{"code":"invalid_date"}');
+  });
+
+  describe("life event count on the family list", () => {
+    type Listed = { householdId: string; lifeEventCount?: number };
+
+    // A family with one event of its own and `adultEvents` events of its one adult.
+    async function familyWithEvents(
+      scope: { orgId: string; communityId: string },
+      adultEvents: number,
+    ): Promise<string> {
+      return withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, scope, async (tx) => {
+          const { householdId } = await createHousehold(tx, kms, KEY_ARN, {
+            now,
+            label: null,
+            actorUserId: null,
+          });
+          const { personId } = await createPerson(tx, kms, KEY_ARN, {
+            now,
+            declaredAdult: true,
+            householdId,
+            dateOfBirth: null,
+            givenName: "Counted",
+            familyName: "Adult",
+            email: null,
+            phone: null,
+            actorUserId: null,
+          });
+          const event = { title: "Parish record", type: "other", date: "2020-02-02" } as const;
+          await createLifeEvent(tx, kms, KEY_ARN, {
+            ...event,
+            householdId,
+            actorUserId: null,
+            now,
+          });
+          for (let i = 0; i < adultEvents; i += 1) {
+            await createLifeEvent(tx, kms, KEY_ARN, {
+              ...event,
+              personId,
+              actorUserId: null,
+              now,
+            });
+          }
+          return householdId;
+        }),
+      );
+    }
+
+    async function listed(communitySlug: string, token: string): Promise<Listed[]> {
+      const items: Listed[] = [];
+      let cursor: string | null = null;
+      do {
+        const res: Response = await post(
+          "/v1/households/list",
+          { communitySlug, ...(cursor === null ? {} : { cursor }) },
+          token,
+        );
+        expect(res.status).toBe(200);
+        const page = (await res.json()) as { items: Listed[]; nextCursor: string | null };
+        items.push(...page.items);
+        cursor = page.nextCursor;
+      } while (cursor !== null);
+      return items;
+    }
+
+    it("is absent for a caller with people.view and people.manage but not people.restricted.read", async () => {
+      const householdId = await familyWithEvents({ orgId: orgIdA, communityId: communityIdA1 }, 1);
+
+      for (const token of [manageOnlyToken, viewOnlyToken]) {
+        const items = await listed(slugA1, token);
+        expect(items.map((i) => i.householdId)).toContain(householdId);
+        for (const item of items) {
+          expect(item).not.toHaveProperty("lifeEventCount");
+        }
+      }
+
+      // The same list, for a holder of people.restricted.read.
+      for (const token of [orgAdminToken, ownerA1Token]) {
+        const items = await listed(slugA1, token);
+        expect(items.find((i) => i.householdId === householdId)!.lifeEventCount).toBe(2);
+      }
+    });
+
+    it("counts each community's and organisation's own families", async () => {
+      const own = [
+        {
+          slug: slugA1,
+          token: ownerA1Token,
+          scope: { orgId: orgIdA, communityId: communityIdA1 },
+          adultEvents: 2,
+        },
+        {
+          slug: slugA2,
+          token: ownerA2Token,
+          scope: { orgId: orgIdA, communityId: communityIdA2 },
+          adultEvents: 3,
+        },
+        {
+          slug: slugB1,
+          token: ownerB1Token,
+          scope: { orgId: orgIdB, communityId: communityIdB1 },
+          adultEvents: 4,
+        },
+      ];
+      const ids: string[] = [];
+      for (const { scope, adultEvents } of own) {
+        ids.push(await familyWithEvents(scope, adultEvents));
+      }
+
+      for (const [index, { slug, token, adultEvents }] of own.entries()) {
+        const items = await listed(slug, token);
+        const counted = items.filter((i) => ids.includes(i.householdId));
+        expect(counted).toEqual([
+          expect.objectContaining({
+            householdId: ids[index],
+            lifeEventCount: adultEvents + 1,
+          }),
+        ]);
+      }
+    });
   });
 });

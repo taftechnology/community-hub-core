@@ -70,6 +70,8 @@ const EVENT_ONE = {
   notes: "Quillonwick godparents",
 };
 
+const EVENT_TITLE = "Zephyr christening";
+
 // A phone is stored without the plus sign, so both forms are scanned for.
 const SEEDED_VALUES = [
   CHILD_ONE.givenName,
@@ -83,6 +85,7 @@ const SEEDED_VALUES = [
   CHILD_TWO.dateOfBirth,
   EVENT_ONE.place,
   EVENT_ONE.notes,
+  EVENT_TITLE,
 ];
 
 let platform: ReturnType<typeof createPlaintextPlatformSql>;
@@ -228,12 +231,14 @@ async function seedParish(scope: Scope, firstOfOrganisation = true): Promise<Par
       actorUserId: null,
     });
     const eventOne = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: EVENT_TITLE,
       personId: childOne.personId,
       ...EVENT_ONE,
       actorUserId: null,
       now: NOW,
     });
     const eventTwo = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: childTwo.personId,
       type: "first_communion",
       date: "2026-05-10",
@@ -241,6 +246,7 @@ async function seedParish(scope: Scope, firstOfOrganisation = true): Promise<Par
       now: NOW,
     });
     const adultEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: adult.personId,
       type: "baptism",
       date: "1984-04-04",
@@ -289,7 +295,7 @@ const VIEWED = "people.minor.field_viewed";
 const DENIED = "access.permission.denied";
 
 type PersonField = "name" | "dateOfBirth" | "email" | "phone" | "gender" | "address";
-type EventField = "type" | "date" | "place" | "notes";
+type EventField = "type" | "date" | "place" | "notes" | "title";
 
 // The View as the route runs it, minus the fresh-check consume between the two calls (identity's
 // job): prepare, then finish, in one transaction.
@@ -344,6 +350,50 @@ describe("the Community Admin's View of one child field", () => {
       expect(await view(tx, admin, parish.childTwoId, "phone")).toBeNull();
       expect(await viewEvent(tx, admin, parish.childTwoId, parish.eventTwoId, "place")).toBeNull();
       expect(await viewEvent(tx, admin, parish.childTwoId, parish.eventTwoId, "notes")).toBeNull();
+    });
+  });
+
+  it("pin 18: the title View answers a community_admin only, with null for an old event", async () => {
+    const parish = await seedParish((await newScopes()).a1);
+    await inScope(parish.scope, async (tx) => {
+      const admin = parish.owner;
+      // org_admin holds people.restricted.read, and is not a Community Admin.
+      const orgAdmin = newId();
+      await addMember(tx, orgAdmin);
+      await grantRole(tx, {
+        now: NOW,
+        userId: orgAdmin,
+        roleKey: "org_admin",
+        customRoleId: null,
+        actorUserId: admin,
+      });
+
+      expect(await viewEvent(tx, admin, parish.childOneId, parish.eventOneId, "title")).toBe(
+        EVENT_TITLE,
+      );
+      // An event saved before events had titles.
+      await tx`update app.life_events set title = null where id = ${parish.eventTwoId}::uuid`;
+      expect(await viewEvent(tx, admin, parish.childTwoId, parish.eventTwoId, "title")).toBeNull();
+
+      const input = {
+        actorUserId: orgAdmin,
+        personId: parish.childOneId,
+        lifeEventId: parish.eventOneId,
+        field: "title",
+      } as const;
+      await expect(prepareMinorView(tx, input)).rejects.toMatchObject({ code: "forbidden" });
+      await expect(finishMinorView(tx, kms, KEY_ARN, input)).rejects.toMatchObject({
+        code: "forbidden",
+      });
+
+      expect((await auditRows(tx, VIEWED)).map((row) => [row.purpose, row.actor_id])).toEqual([
+        ["people.minor_view.life_event_title", admin],
+        ["people.minor_view.life_event_title", admin],
+      ]);
+      expect((await auditRows(tx, DENIED)).map((row) => [row.purpose, row.actor_id])).toEqual([
+        ["people.minor_view.life_event_title", orgAdmin],
+        ["people.minor_view.life_event_title", orgAdmin],
+      ]);
     });
   });
 

@@ -848,6 +848,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
         { method: "POST", pattern: "/v1/people/life-events/list", billing: "read" },
         { method: "POST", pattern: "/v1/people/life-events/create", billing: "write" },
         { method: "POST", pattern: "/v1/people/life-events/update", billing: "write" },
+        { method: "POST", pattern: "/v1/people/life-events/delete", billing: "write" },
+        { method: "POST", pattern: "/v1/people/life-events/restore", billing: "write" },
       ];
 
       const expectedMinorViewRoutes = [
@@ -998,7 +1000,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(405);
+    expect(routes).toHaveLength(407);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1113,6 +1115,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/groups/members/role", "write"],
         ["POST /v1/people/life-events/create", "write"],
         ["POST /v1/people/life-events/update", "write"],
+        ["POST /v1/people/life-events/delete", "write"],
+        ["POST /v1/people/life-events/restore", "write"],
         ["POST /v1/households/create", "write"],
         ["POST /v1/households/rename", "write"],
         ["POST /v1/households/members/move-adult", "write"],

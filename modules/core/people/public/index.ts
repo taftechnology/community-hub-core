@@ -35,6 +35,12 @@ defineAuditAction("people.life_event.created");
 defineAuditPurpose("people.life_event.created");
 defineAuditAction("people.life_event.updated");
 defineAuditPurpose("people.life_event.updated");
+defineAuditAction("people.life_event.deleted");
+defineAuditPurpose("people.life_event.deleted");
+defineAuditAction("people.life_event.restored");
+defineAuditPurpose("people.life_event.restored");
+defineAuditAction("people.life_event.purged");
+defineAuditPurpose("people.life_event.purged");
 defineAuditAction("people.person.purged");
 defineAuditPurpose("people.person.purged");
 defineAuditAction("people.household.purged");
@@ -272,18 +278,36 @@ export {
 } from "../infrastructure/linked-contacts.js";
 export {
   createLifeEvent,
+  listFamilyLifeEvents,
   listLifeEvents,
   updateLifeEvent,
   type CreateLifeEventInput,
   type CreateLifeEventResult,
+  type FamilyLifeEventItem,
   type LifeEventItem,
   type LifeEventListing,
+  type ListFamilyLifeEventsInput,
+  type ListFamilyLifeEventsResult,
   type ListLifeEventsInput,
   type ListLifeEventsResult,
   type MinorLifeEventItem,
   type UpdateLifeEventInput,
   type UpdateLifeEventResult,
 } from "../infrastructure/life-event.js";
+export {
+  hideLifeEvent,
+  listDeletedLifeEvents,
+  restoreLifeEvent,
+  type DeletedLifeEventItem,
+  type DeletedMinorLifeEventItem,
+  type HideLifeEventInput,
+  type HideLifeEventResult,
+  type ListDeletedLifeEventsInput,
+  type ListDeletedLifeEventsResult,
+  type RestoreLifeEventInput,
+  type RestoreLifeEventResult,
+} from "../infrastructure/life-event-delete.js";
+export { purgeDeletedLifeEvents } from "../infrastructure/life-event-purge.js";
 export { purgeDeletedPersons } from "../infrastructure/purge.js";
 export { purgeDeletedHouseholds } from "../infrastructure/household-purge.js";
 export {

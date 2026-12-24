@@ -68,6 +68,7 @@ afterEach(async () => {
   try {
     await direct`delete from app.event_rsvps where org_id = ${scope.orgId}::uuid`;
     await direct`delete from app.events where org_id = ${scope.orgId}::uuid`;
+    await direct`delete from app.life_events where org_id = ${scope.orgId}::uuid`;
     await direct`delete from app.persons where org_id = ${scope.orgId}::uuid`;
     await direct`delete from app.households where org_id = ${scope.orgId}::uuid`;
     await cleanScope(direct, scope);

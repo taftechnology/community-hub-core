@@ -276,6 +276,7 @@ async function seedFamily(scope: Scope): Promise<Family> {
       actorUserId: null,
     });
     const event = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: child,
       type: "baptism",
       date: "2020-01-01",
@@ -643,6 +644,62 @@ describe("moveMinor moves one child to another family", () => {
       };
     });
     expect(plainAfter).toEqual(plainBefore);
+  });
+
+  it("a move re-seals the title of every event of the child, a hidden one included", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+    const hidden = await inScope(scope, (tx) =>
+      createLifeEvent(tx, kms, KEY_ARN, {
+        title: "Lantern Row blessing",
+        personId: family.child,
+        type: "other",
+        date: "2021-02-02",
+        actorUserId: null,
+        now: NOW,
+      }),
+    );
+    // Delete arrives later, so the event is hidden as the migrator with the triggers off.
+    await withAppTransaction(directSql, scope, async (tx) => {
+      await tx.unsafe("ALTER TABLE app.life_events DISABLE TRIGGER USER");
+      await tx`
+        update app.life_events
+        set deleted_at = now() - interval '1 hour', deleted_by = ${newId()}::uuid
+        where id = ${hidden.eventId}::uuid
+      `;
+      await tx.unsafe("ALTER TABLE app.life_events ENABLE TRIGGER USER");
+    });
+
+    const outcome = await attemptMove(scope, {
+      personId: family.child,
+      version: family.childVersion,
+      targetHouseholdId: family.h2,
+      guardianId: family.guardian2,
+    });
+    expect({ refused: outcome.error?.message ?? null }).toEqual({ refused: null });
+
+    const openTitle = async (eventId: string, householdId: string) => {
+      const [row] = await directSql<{ title: Uint8Array }[]>`
+        select title from app.life_events where id = ${eventId}::uuid
+      `;
+      return inScope(scope, async (tx) => {
+        const keys = await keysOf(tx, householdId);
+        return openField(
+          row?.title ?? null,
+          keys.enc,
+          eventId,
+          scope.communityId,
+          "people.life_event_title",
+        );
+      });
+    };
+    for (const [eventId, title] of [
+      [family.eventId, "Parish record"],
+      [hidden.eventId, "Lantern Row blessing"],
+    ] as const) {
+      expect(await openTitle(eventId, family.h2)).toBe(title);
+      await expect(openTitle(eventId, family.h1)).rejects.toThrow();
+    }
   });
 
   it("pin 23: a failure in the guardian insert rolls everything back, still under the old key", async () => {

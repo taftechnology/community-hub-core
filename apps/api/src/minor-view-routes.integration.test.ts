@@ -137,6 +137,8 @@ const EVENT_ONE = {
   notes: "Quillonwick godparents",
 };
 
+const EVENT_TITLE = "Zephyr christening";
+
 const SEEDED_VALUES = [
   CHILD_ONE.givenName,
   CHILD_ONE.familyName,
@@ -149,6 +151,7 @@ const SEEDED_VALUES = [
   CHILD_TWO.dateOfBirth,
   EVENT_ONE.place,
   EVENT_ONE.notes,
+  EVENT_TITLE,
 ];
 
 type Scope = { orgId: string; communityId: string };
@@ -479,12 +482,14 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
           actorUserId: null,
         });
         const eventOne = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: EVENT_TITLE,
           personId: childOne.personId,
           ...EVENT_ONE,
           actorUserId: null,
           now,
         });
         const eventTwo = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: childTwo.personId,
           type: "first_communion",
           date: "2026-05-10",
@@ -492,6 +497,7 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
           now,
         });
         const adultEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: adult.personId,
           type: "baptism",
           date: "1984-04-04",
@@ -664,6 +670,92 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
       ["people.minor_view.gender", [family.childOneId]],
       ["people.minor_view.address", [family.childOneId]],
     ]);
+  });
+
+  it("the title View answers a Community Admin, null for an old event, and refuses an org_admin", async () => {
+    const admin = await newAdmin();
+    // org_admin holds people.restricted.read, and is not a Community Admin.
+    const orgAdmin = await signIn("org-admin");
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeA1, async (tx) => {
+        await addMember(tx, orgAdmin.userId);
+        await grantRole(tx, {
+          now,
+          userId: orgAdmin.userId,
+          roleKey: "org_admin",
+          customRoleId: null,
+          actorUserId: ownerA1,
+        });
+      }),
+    );
+
+    const title = await viewEvent(admin.accessToken, family.childOneId, family.eventOneId, "title");
+    expect(title.status).toBe(200);
+    expect(title.headers.get("cache-control")).toBe("no-store");
+    expect(minorViewValueResponse.parse(await title.json())).toEqual({ value: EVENT_TITLE });
+
+    // An event saved before events had titles.
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeA1, async (tx) => {
+        await tx`update app.life_events set title = null where id = ${family.eventTwoId}::uuid`;
+      }),
+    );
+    await setFresh(admin.userId, now);
+    const none = await viewEvent(admin.accessToken, family.childTwoId, family.eventTwoId, "title");
+    expect(none.status).toBe(200);
+    expect(minorViewValueResponse.parse(await none.json())).toEqual({ value: null });
+
+    const refused = await viewEvent(
+      orgAdmin.accessToken,
+      family.childOneId,
+      family.eventOneId,
+      "title",
+    );
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toBe("");
+
+    const rows = (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === admin.userId);
+    expect(rows.map((row) => [row.purpose, row.target_ids])).toEqual([
+      ["people.minor_view.life_event_title", [family.childOneId, family.eventOneId]],
+      ["people.minor_view.life_event_title", [family.childTwoId, family.eventTwoId]],
+    ]);
+  });
+
+  it("every View of a hidden child's event answers missing, and the fresh check is kept", async () => {
+    const admin = await newAdmin();
+    const eventId = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeA1, async (tx) => {
+        const created = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
+          personId: family.childOneId,
+          type: "baptism",
+          date: "2020-01-01",
+          place: "A hidden chapel",
+          actorUserId: null,
+          now,
+        });
+        await tx`
+          update app.life_events set deleted_at = now(), deleted_by = ${admin.userId}::uuid
+          where id = ${created.eventId}::uuid
+        `;
+        return created.eventId;
+      }),
+    );
+
+    for (const field of ["type", "date", "place", "notes", "title"]) {
+      const hidden = await viewEvent(admin.accessToken, family.childOneId, eventId, field);
+      expect(hidden.status).toBe(404);
+      expect(await hidden.text()).toBe("");
+    }
+    expect(await freshAt(admin.userId)).not.toBeNull();
+    expect(
+      (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === admin.userId),
+    ).toEqual([]);
+
+    // The next View, of an event that is not hidden, still has the check to use.
+    const next = await viewEvent(admin.accessToken, family.childOneId, family.eventOneId, "place");
+    expect(next.status).toBe(200);
+    expect(await freshAt(admin.userId)).toBeNull();
   });
 
   it("a missing field value is null", async () => {
@@ -1211,6 +1303,7 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
           actorUserId: null,
         });
         const event = await createLifeEvent(tx, kms, KEY_ARN, {
+          title: "Parish record",
           personId: child.personId,
           type: "baptism",
           date: "2019-01-01",
