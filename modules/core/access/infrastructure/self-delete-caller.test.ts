@@ -12,14 +12,16 @@ const TARGET_SYMBOL = "self_delete_member";
 // Migration 0056 re-creates the function with the certificate-request step (ADR 0042 point 6), as
 // ADR 0040 said the deletion would be extended. Migration 0058 re-creates it again with the family
 // members the parishioner added in the app (ADR 0044 point 7). Migration 0062 adds the delete of
-// broadcast recipient rows, and 0063 the delete of newsletter sign-up rows.
-const MIGRATION_PATTERN = /^packages\/db\/drizzle\/(0052|0056|0058|0062|0063)_[^/]+\.sql$/;
+// broadcast recipient rows, 0063 the delete of newsletter sign-up rows, and 0064 the delete of
+// push phones.
+const MIGRATION_PATTERN = /^packages\/db\/drizzle\/(0052|0056|0058|0062|0063|0064)_[^/]+\.sql$/;
 const MIGRATION_TESTS = new Set([
   "packages/db/test/member-sign-in-migration.integration.test.ts",
   "packages/db/test/certifications-migration.integration.test.ts",
   "packages/db/test/mobile-family-members-migration.integration.test.ts",
   "packages/db/test/broadcasts-migration.integration.test.ts",
   "packages/db/test/announcement-email-migration.integration.test.ts",
+  "packages/db/test/push-migration.integration.test.ts",
 ]);
 const CALLER = "modules/core/access/infrastructure/self-delete.ts";
 

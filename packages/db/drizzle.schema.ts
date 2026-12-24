@@ -181,3 +181,5 @@ export const broadcastRecipients = communicationsRows.broadcastRecipients;
 export const emailUnsubscribes = communicationsRows.emailUnsubscribes;
 export const announcements = communicationsRows.announcements;
 export const newsletterSignUps = communicationsRows.newsletterSignUps;
+export const pushDevices = communicationsRows.pushDevices;
+export const pushRecipients = communicationsRows.pushRecipients;

@@ -31,8 +31,8 @@ export const RECIPIENT_STATUSES = [
 
 export const BROADCAST_KINDS = ["message", "announcement"] as const;
 export const ANNOUNCEMENT_ITEM_TYPES = ["bulletin", "notice", "event"] as const;
-// "push" joins with A3c.
-export const ANNOUNCEMENT_CHANNELS = ["email"] as const;
+export const ANNOUNCEMENT_CHANNELS = ["email", "push"] as const;
+export const PUSH_PLATFORMS = ["ios", "android"] as const;
 export const ANNOUNCEMENT_AUDIENCES = ["everyone", "contacts", "all_groups", "groups"] as const;
 // A message goes to everyone or to the people who RSVP'd to one event, whose id is then the only
 // entry of audience_ids.
@@ -105,6 +105,9 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
         itemId: uuid("item_id"),
         audience: text("audience").notNull().default("everyone"),
         audienceIds: audienceIdList(),
+        // A push is one notification a phone, and only an announcement can be one. Its counts
+        // count phones.
+        channel: text("channel").notNull().default("email"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -127,6 +130,10 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
           sql`${t.audience} in ('everyone', 'contacts', 'all_groups', 'groups', 'event_rsvps') and (${t.kind} = 'message' or ${t.audience} <> 'event_rsvps')`,
         ),
         check("broadcasts_audience_ids", audienceIdsShape(t.audience, t.audienceIds)),
+        check(
+          "broadcasts_channel",
+          sql`${t.channel} in ('email', 'push') and (${t.channel} = 'email' or ${t.kind} = 'announcement')`,
+        ),
         // The due predicate of app.claim_due_broadcasts.
         index("broadcasts_due_idx")
           .on(t.nextAttemptAt, t.id)
@@ -234,7 +241,7 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
           name: "announcements_broadcast_fk",
         }).onDelete("restrict"),
         check("announcements_item_type", sql`${t.itemType} in ('bulletin', 'notice', 'event')`),
-        check("announcements_channel", sql`${t.channel} in ('email')`),
+        check("announcements_channel", sql`${t.channel} in ('email', 'push')`),
         check(
           "announcements_audience",
           sql`${t.audience} in ('everyone', 'contacts', 'all_groups', 'groups')`,
@@ -304,11 +311,88 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
     )
     .enableRLS();
 
+  // One row a phone a community. A row is a yes; a no deletes it. No foreign key to the person:
+  // the two deletion functions remove a deleted contact's phones.
+  const pushDevices = app
+    .table(
+      "push_devices",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        appKey: text("app_key").notNull(),
+        platform: text("platform").notNull(),
+        // Apple's or Google's. Clear, because a phone is looked up by it and it is sent; useless
+        // without our keys. Never logged or shown to staff.
+        token: text("token").notNull(),
+        // Null when signed out.
+        personId: uuid("person_id"),
+        optedInAt: tz("opted_in_at").notNull(),
+        lastSeenAt: tz("last_seen_at").notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        unique("push_devices_token_unique").on(
+          t.orgId,
+          t.communityId,
+          t.appKey,
+          t.platform,
+          t.token,
+        ),
+        check("push_devices_platform", sql`${t.platform} in ('ios', 'android')`),
+        check("push_devices_token_len", sql`char_length(${t.token}) between 1 and 1024`),
+        index("push_devices_person_idx")
+          .on(t.orgId, t.communityId, t.personId)
+          .where(sql`${t.personId} is not null`),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
+  // One row a phone a notification. No foreign key to the phone: one may be deleted while its
+  // notification is being sent.
+  const pushRecipients = app
+    .table(
+      "push_recipients",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        broadcastId: uuid("broadcast_id").notNull(),
+        deviceId: uuid("device_id").notNull(),
+        status: text("status").notNull(),
+        retryAt: tz("retry_at"),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.broadcastId, t.deviceId] }),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.broadcastId],
+          foreignColumns: [broadcasts.orgId, broadcasts.communityId, broadcasts.id],
+          name: "push_recipients_broadcast_fk",
+        }).onDelete("restrict"),
+        check(
+          "push_recipients_status",
+          sql`${t.status} in ('pending', 'sending', 'sent', 'failed', 'unsure', 'skipped')`,
+        ),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
   return {
     broadcasts,
     broadcastRecipients,
     emailUnsubscribes,
     announcements,
     newsletterSignUps,
+    pushDevices,
+    pushRecipients,
   };
 }
