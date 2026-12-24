@@ -61,6 +61,7 @@ import { compatHomeRoutes } from "./compat/home-routes.js";
 import { compatCertificateRoutes } from "./compat/certificate-routes.js";
 import { compatFamilyRoutes } from "./compat/family-routes.js";
 import { compatMyChildrenRoutes } from "./compat/my-children-routes.js";
+import { compatNotificationRoutes } from "./compat/notification-routes.js";
 import { compatSecondStepRoutes } from "./compat/second-step-routes.js";
 import { compatRsvpRoutes } from "./compat/rsvp-routes.js";
 import type { CompatDeps } from "./compat/router.js";
@@ -152,6 +153,9 @@ import {
   startBroadcastTimer,
   type BroadcastTimer,
 } from "./broadcast-sender.js";
+import { createApiPushSender, startPushTimer } from "./push-sender.js";
+import { createPushSettings, readPushKeys, type PushSettings } from "./push/push-settings.js";
+import type { SenderTimer } from "./sender-timer.js";
 import { createSesBulkMail } from "./mail/ses-bulk-mail.js";
 import { createSesSendBrake } from "./mail/ses-send-quota.js";
 import { createFormRecipients } from "./forms-recipients.js";
@@ -267,7 +271,7 @@ export function run(source: NodeJS.ProcessEnv, pem: string, routes: readonly Gat
 
 /** The timers the server starts once it listens, and stops together. */
 function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) | undefined {
-  const starts = [bound.broadcasts.startTimer, bound.bulletinTimer].filter(
+  const starts = [bound.broadcasts.startTimer, bound.bulletinTimer, bound.pushTimer].filter(
     (start): start is () => BroadcastTimer => start !== undefined,
   );
   if (starts.length === 0) {
@@ -373,6 +377,8 @@ export type BoundServices = {
   broadcasts: BroadcastService;
   /** Publishes scheduled bulletins on time. Absent where no bucket is set up. */
   bulletinTimer: (() => BulletinTimer) | undefined;
+  /** The push sender's timer. */
+  pushTimer: (() => SenderTimer) | undefined;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -412,6 +418,7 @@ export type BoundServices = {
   member: MemberRouteDeps;
   /** The mobile compatibility router (ADR 0041). */
   compat: CompatDeps;
+  pushSettings: PushSettings;
   appGiving: AppGivingDeps;
   appDirectory: AppDirectoryRouteDeps;
   appLinks: AppLinkRouteDeps;
@@ -713,6 +720,14 @@ export function bindServices(
     buildFilesService === undefined
       ? undefined
       : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]);
+  // Push (ADR 0048). Keys that are missing or wrong leave it off, and never stop the service.
+  const pushKeysRead = readPushKeys(env.PUSH_KEYS);
+  if (pushKeysRead.state === "invalid") {
+    logger.info("push_keys_invalid", { outcome: "rejected" });
+  }
+  const pushKeys = pushKeysRead.state === "ok" ? pushKeysRead.keys : null;
+  const pushSettings = createPushSettings({ keys: pushKeys, checkout: shared.checkout });
+  const announcer = () => createItemAnnouncer({ pushReady: pushSettings.canSend });
   const bulletinPorts: BulletinRouteDeps["ports"] =
     buildFilesService === undefined || filesEnv === undefined
       ? undefined
@@ -725,7 +740,7 @@ export function bindServices(
               sql: typed,
               files: filesService,
               publicBaseUrl: filesEnv.publicBaseUrl,
-              announcer: createItemAnnouncer(),
+              announcer: announcer(),
               now: shared.now,
               logger: {
                 log: (event) => {
@@ -944,9 +959,36 @@ export function bindServices(
             },
           });
 
+  // It runs wherever another timer does, keys or not, so that what waits still ends.
+  const pushTimer =
+    env.PUSH_KEYS !== undefined ||
+    broadcasts.startTimer !== undefined ||
+    bulletinTimer !== undefined
+      ? () =>
+          startPushTimer({
+            sender: createApiPushSender({
+              checkout: shared.checkout,
+              keys: pushKeys,
+              settings: pushSettings,
+              now: shared.now,
+              events: { rsvpPersonIds: eventRsvpPersonIds, eventExists },
+              keyRefused: (platform) => {
+                logger.info("push_key_refused", {
+                  outcome: "failed",
+                  errorCode: platform.toUpperCase(),
+                });
+              },
+            }),
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          })
+      : undefined;
+
   return {
     broadcasts,
     bulletinTimer,
+    pushTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,
@@ -1124,6 +1166,7 @@ export function bindServices(
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
       sendingEnabled: broadcasts.enabled,
+      pushSendingEnabled: pushSettings.canSend,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1178,6 +1221,7 @@ export function bindServices(
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
       sendingEnabled: broadcasts.enabled,
+      pushSendingEnabled: pushSettings.canSend,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1186,7 +1230,7 @@ export function bindServices(
         notices: createNoticesRepository({
           sql: sql as unknown as Parameters<typeof createNoticesRepository>[0]["sql"],
           now: shared.now,
-          announcer: createItemAnnouncer(),
+          announcer: announcer(),
           communityZone: savedZoneIn,
           logger: {
             log: (event) => {
@@ -1225,6 +1269,7 @@ export function bindServices(
       apiHostname: env.API_HOSTNAME,
       // The same switch the sender's timer reads.
       enabled: broadcasts.enabled,
+      pushSendingEnabled: pushSettings.canSend,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1245,6 +1290,7 @@ export function bindServices(
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
       sendingEnabled: broadcasts.enabled,
+      pushSendingEnabled: pushSettings.canSend,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1259,7 +1305,7 @@ export function bindServices(
             keyArn: shared.keyArn,
           }),
           now: shared.now,
-          announcer: createItemAnnouncer(),
+          announcer: announcer(),
           communityZone: savedZoneIn,
           logger: {
             log: (event) => {
@@ -1537,6 +1583,7 @@ export function bindServices(
             },
     },
     appGiving: { home: mobileHomePublic, siteKey: env.TURNSTILE_SITE_KEY },
+    pushSettings,
     compat: {
       checkout: shared.checkout,
       communityHostZone: env.COMMUNITY_HOST_ZONE,
@@ -1785,7 +1832,11 @@ export function buildRoutes(
     ...mobileHomePublicRoutes(bound.mobileHomePublic),
     ...memberRoutes(bound.member),
     ...compatAuthRoutes(bound.compat, memberHandlers(bound.member)),
-    ...compatHomeRoutes(bound.compat, bound.mobileHomePublic),
+    ...compatHomeRoutes(bound.compat, bound.mobileHomePublic, {
+      apps: bound.pushSettings.apps,
+      checkout: bound.mobileHomePublic.checkout,
+      now: bound.mobileHomePublic.now,
+    }),
     ...compatContentRoutes(bound.compat, bound.mobileHomePublic),
     ...compatFormRoutes(bound.compat, bound.mobileHomePublic, bound.formsPublic),
     ...compatRsvpRoutes(bound.compat, memberHandlers(bound.member)),
@@ -1794,6 +1845,11 @@ export function buildRoutes(
     ...compatSecondStepRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatMyChildrenRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatGuestRsvpRoutes(bound.compat, bound.guestRsvp),
+    ...compatNotificationRoutes(bound.compat, {
+      home: bound.mobileHomePublic,
+      signedInPerson: memberHandlers(bound.member).signedInPerson,
+      verifyTurnstile: bound.guestRsvp.verifyTurnstile,
+    }),
     ...compatGivingRoutes(bound.compat, bound.appGiving, bound.givingCheckout),
     ...compatGivingHistoryRoutes(bound.compat, memberHandlers(bound.member)),
     ...eventsPublicRoutes(bound.eventsPublic),

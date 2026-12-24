@@ -60,6 +60,7 @@ resource "aws_kms_key" "secrets" {
               "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-giving-??????",
               "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-rate-limit-??????",
               "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-turnstile-??????",
+              "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-push-??????",
             ]
           }
         }
@@ -139,6 +140,15 @@ resource "aws_secretsmanager_secret" "rate_limit" {
 resource "aws_secretsmanager_secret" "turnstile" {
   region     = var.aws_region
   name       = "${var.name}-turnstile"
+  kms_key_id = aws_kms_key.secrets.arn
+  tags       = local.tags
+}
+
+# Apple's and Google's push signing keys, as JSON. It has no version here: the project owner puts
+# the value in.
+resource "aws_secretsmanager_secret" "push" {
+  region     = var.aws_region
+  name       = "${var.name}-push"
   kms_key_id = aws_kms_key.secrets.arn
   tags       = local.tags
 }

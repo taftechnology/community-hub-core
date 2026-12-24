@@ -34,7 +34,8 @@ import {
   STATUS_TONES,
   unpinNotice,
 } from "./notices-api";
-import { announcementRefusal, type Held, held, useEmailConfirm } from "./announcement-confirm";
+import { announcementRefusal, type Held, held, useSendConfirm } from "./announcement-confirm";
+import { usePeopleAccess } from "./people-access";
 import { isSupportSession } from "./support-session";
 
 // Engagement -> Notice Board: one notice, with its approval panel. The notice it shows came from
@@ -167,8 +168,9 @@ export function NoticeView({
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const { access } = usePeopleAccess();
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
-  const { sendAsking, dialog: emailDialog } = useEmailConfirm();
+  const { sendAsking, dialog: emailDialog } = useSendConfirm();
 
   const gens = useRef({ load: 0, write: 0 });
   const mounted = useRef(false);
@@ -256,10 +258,23 @@ export function NoticeView({
   function approve() {
     void mutate(
       async (isCurrent) => {
-        const email = notice.announcement;
+        const state = notice.announcement;
+        const staff = notice.isActive && !isSupportSession();
+        const emails = staff && state?.email === true && state.canChange;
+        const pushes =
+          staff && state?.push.on === true && state.push.canChange && state.push.sendingEnabled;
+        const item = { communitySlug, itemType: "notice", itemId: notice.id } as const;
         const sent = await sendAsking({
-          ask: email?.email === true && email.canChange && notice.isActive && !isSupportSession(),
-          count: { communitySlug, itemType: "notice", itemId: notice.id },
+          title: notice.title,
+          email: { ask: emails, possible: emails, count: item },
+          push: {
+            ask: pushes,
+            possible: pushes,
+            count:
+              access.entitlements["communications.push"] === true
+                ? { ...item, channel: "push" }
+                : null,
+          },
           send: (confirmed) =>
             approveNotice(communitySlug, notice.id, notice.updatedAt, isCurrent, confirmed),
         });

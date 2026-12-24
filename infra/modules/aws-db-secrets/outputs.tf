@@ -39,3 +39,8 @@ output "turnstile_secret_arn" {
   description = "ARN of the Turnstile secret."
   value       = aws_secretsmanager_secret.turnstile.arn
 }
+
+output "push_secret_arn" {
+  description = "ARN of the push keys secret."
+  value       = aws_secretsmanager_secret.push.arn
+}

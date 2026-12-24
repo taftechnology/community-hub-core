@@ -470,6 +470,14 @@ type MemberGivingHistoryResult =
   | { kind: "unauthenticated" | "blocked" | "not_available" | "rate_limited" | "unavailable" };
 
 export type MemberHandlers = {
+  /**
+   * The contact of a live member session of this community, or null when signed out. A failed
+   * read throws, so it is never taken for signed out.
+   */
+  signedInPerson(input: {
+    readonly scope: { readonly orgId: string; readonly communityId: string };
+    readonly accessToken: string | undefined;
+  }): Promise<string | null>;
   /** The gifts made with the account's own address, newest first, and the year totals. */
   givingHistory(input: SessionInput): Promise<MemberGivingHistoryResult>;
   /** Whether a passkey is set up, how long the step is open, and whether one may be set up. */
@@ -1102,6 +1110,15 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
     }
     return session.userId;
   }
+
+  const signedInPerson: MemberHandlers["signedInPerson"] = async (input) => {
+    const userId = await memberUserOf(input.scope.communityId, input.accessToken);
+    if (userId === null) {
+      return null;
+    }
+    const access = await inCommunity(input.scope, (tx) => memberAccess(tx, userId));
+    return access.kind === "ok" ? access.personId : null;
+  };
 
   /** The community, entitled to mobile listing and the events module; its time zone. */
   function rsvpTarget(communityId: string, mode: "read" | "write") {
@@ -1993,6 +2010,7 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
   };
 
   return {
+    signedInPerson,
     givingHistory,
     secondStepState,
     secondStepSetUpOptions,

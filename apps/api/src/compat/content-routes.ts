@@ -1,14 +1,17 @@
+import { listPushesToEveryone, pushTitle, type SentPush } from "@community-hub/communications";
 import { readCommunityFacts } from "@community-hub/community-info";
 import {
   listCurrentNoticesIn,
   listPublishedBulletinsIn,
   listPublishedEventsIn,
+  readPublicTitlesIn,
   readPublishedServiceTimesIn,
   type PublicBulletin,
   type PublicEvent,
   type PublicNotice,
 } from "@community-hub/engagement";
 
+import { planHolds } from "../community-plan.js";
 import type { GateRoute } from "../gate.js";
 import { servePublicRead, type MobileHomePublicDeps } from "../mobile-home-public-routes.js";
 import { readRefusal } from "./home-routes.js";
@@ -28,6 +31,12 @@ import {
 const CACHE = { "cache-control": "public, max-age=60" } as const;
 const FALLBACK_ZONE = "Australia/Sydney";
 const BULLETIN_LIMIT = 20;
+const INBOX_DAYS = 60;
+const INBOX_MAX = 30;
+// More than are shown, because items that are no longer public are left out.
+const INBOX_READ_MAX = 200;
+const INBOX_PLAN_KEYS = ["communications.push"];
+const INBOX_TYPE = { bulletin: "update", notice: "alert", event: "event" } as const;
 const BULLETIN_DESCRIPTION = "This week's readings, announcements, and parish news";
 
 const MONTHS = [
@@ -140,6 +149,19 @@ export function mapNotice(notice: PublicNotice) {
   };
 }
 
+/** Laravel's inbox entry. */
+function mapPush(push: SentPush, title: string) {
+  return {
+    id: push.id,
+    title: pushTitle(push.type),
+    message: title,
+    type: INBOX_TYPE[push.type],
+    item_type: push.type,
+    item_id: push.itemId,
+    sent_at: push.sentAt.toISOString().replace(/\.\d{3}Z$/, "+00:00"),
+  };
+}
+
 export function contentSpecs(deps: MobileHomePublicDeps): CompatSpec[] {
   const zoneOf = async (
     tx: Parameters<typeof readCommunityFacts>[0],
@@ -207,7 +229,45 @@ export function contentSpecs(deps: MobileHomePublicDeps): CompatSpec[] {
       : readRefusal(result);
   };
 
-  /** Articles and notifications have no source in core yet: the app shows its empty state. */
+  const notifications: CompatSpec["run"] = async ({ community, address }) => {
+    const result = await servePublicRead(deps, {
+      communityId: community.id,
+      address,
+      work: async (tx, scope) => {
+        const now = deps.now();
+        const pushes = await listPushesToEveryone(tx, scope, {
+          since: new Date(now.getTime() - INBOX_DAYS * 86_400_000),
+          limit: INBOX_READ_MAX,
+        });
+        const timeZone = await zoneOf(tx, scope);
+        // Only what the public lists show now.
+        const titles = new Map<string, string>();
+        for (const type of ["bulletin", "notice", "event"] as const) {
+          const ids = pushes.filter((push) => push.type === type).map((push) => push.itemId);
+          for (const [id, title] of await readPublicTitlesIn(tx, scope, {
+            type,
+            ids,
+            now,
+            timeZone,
+          })) {
+            titles.set(id, title);
+          }
+        }
+        const items = pushes.flatMap((push) => {
+          const title = titles.get(push.itemId);
+          return title === undefined ? [] : [mapPush(push, title)];
+        });
+        return { scope, items: items.slice(0, INBOX_MAX) };
+      },
+    });
+    if (result.kind !== "ok") {
+      return readRefusal(result);
+    }
+    const planned = await planHolds(deps, result.body.scope, INBOX_PLAN_KEYS);
+    return legacyJson(200, { success: true, data: planned ? result.body.items : [] }, CACHE);
+  };
+
+  /** Articles have no source in core yet: the app shows its empty state. */
   const empty: CompatSpec["run"] = async ({ community, address }) => {
     const result = await servePublicRead(deps, {
       communityId: community.id,
@@ -225,7 +285,7 @@ export function contentSpecs(deps: MobileHomePublicDeps): CompatSpec[] {
     { method: "GET", path: "/mobile-app/notices", run: notices },
     { method: "GET", path: "/mobile-app/mass-timings", run: massTimings },
     { method: "GET", path: "/mobile-app/articles", run: empty },
-    { method: "GET", path: "/mobile-app/notifications", run: empty },
+    { method: "GET", path: "/mobile-app/notifications", run: notifications },
   ];
 }
 

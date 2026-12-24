@@ -84,6 +84,22 @@ const INTERNAL = [
   "newsletter_sign_ups.created_at",
   "newsletter_sign_ups.confirmed_at",
   "newsletter_sign_ups.ended_at",
+  "broadcasts.channel",
+  "push_devices.org_id",
+  "push_devices.community_id",
+  "push_devices.id",
+  "push_devices.app_key",
+  "push_devices.platform",
+  "push_devices.token",
+  "push_devices.person_id",
+  "push_devices.opted_in_at",
+  "push_devices.last_seen_at",
+  "push_recipients.org_id",
+  "push_recipients.community_id",
+  "push_recipients.broadcast_id",
+  "push_recipients.device_id",
+  "push_recipients.status",
+  "push_recipients.retry_at",
 ];
 const CLASSES: Record<string, string> = {
   ...Object.fromEntries(INTERNAL.map((column) => [column, "internal"])),
@@ -97,13 +113,15 @@ const CLASSES: Record<string, string> = {
 };
 
 describe("communications schema", () => {
-  it("has org_id and community_id on all five tables", () => {
+  it("has org_id and community_id on all seven tables", () => {
     expect(Object.keys(tables)).toEqual([
       "broadcasts",
       "broadcastRecipients",
       "emailUnsubscribes",
       "announcements",
       "newsletterSignUps",
+      "pushDevices",
+      "pushRecipients",
     ]);
     for (const table of Object.values(tables)) {
       const columns = Object.values(getTableColumns(table)).map((c) => c.name);
@@ -119,6 +137,8 @@ describe("communications schema", () => {
       ["email_unsubscribes", tables.emailUnsubscribes],
       ["announcements", tables.announcements],
       ["newsletter_sign_ups", tables.newsletterSignUps],
+      ["push_devices", tables.pushDevices],
+      ["push_recipients", tables.pushRecipients],
     ].flatMap(([name, table]) =>
       Object.values(getTableColumns(table as typeof tables.broadcasts)).map(
         (c) => `${name as string}.${c.name}`,
@@ -146,7 +166,7 @@ describe("communications schema", () => {
   it("declares the permission and the feature, and no event or website key", () => {
     expect(communicationsModule.key).toBe("communications");
     expect(communicationsModule.permissions).toEqual(["broadcasts.send"]);
-    expect(communicationsModule.features).toEqual(["communications.email"]);
+    expect(communicationsModule.features).toEqual(["communications.email", "communications.push"]);
     expect(communicationsModule.publishes).toEqual([]);
     expect(communicationsModule.subscribes).toEqual([]);
     expect(communicationsModule.website).toBeUndefined();
@@ -167,7 +187,7 @@ describe("communications schema", () => {
   it("has the audiences, item types and limits of the spec", () => {
     expect(BROADCAST_KINDS).toEqual(["message", "announcement"]);
     expect(ANNOUNCEMENT_ITEM_TYPES).toEqual(["bulletin", "notice", "event"]);
-    expect(ANNOUNCEMENT_CHANNELS).toEqual(["email"]);
+    expect(ANNOUNCEMENT_CHANNELS).toEqual(["email", "push"]);
     expect(ANNOUNCEMENT_AUDIENCES).toEqual(["everyone", "contacts", "all_groups", "groups"]);
     expect(BROADCAST_AUDIENCES).toEqual([...ANNOUNCEMENT_AUDIENCES, "event_rsvps"]);
     expect(ANNOUNCEMENT_OUTCOMES).toEqual(["queued", "skipped"]);
@@ -203,6 +223,21 @@ describe("announcement email migration 0063 text", () => {
 
   it("enables and forces row level security on both new tables, with a community policy each", () => {
     for (const table of ["announcements", "newsletter_sign_ups"]) {
+      expect(sql).toContain(`ALTER TABLE "app"."${table}" ENABLE ROW LEVEL SECURITY`);
+      expect(sql).toContain(`ALTER TABLE "app"."${table}" FORCE ROW LEVEL SECURITY`);
+      expect(sql).toContain(`CREATE POLICY "community_isolation" ON "app"."${table}"`);
+    }
+  });
+});
+
+describe("push notifications migration 0065 text", () => {
+  const sql = readFileSync(
+    path.resolve(HERE, "../../../../packages/db/drizzle/0065_push_notifications.sql"),
+    "utf8",
+  );
+
+  it("enables and forces row level security on both new tables, with a community policy each", () => {
+    for (const table of ["push_devices", "push_recipients"]) {
       expect(sql).toContain(`ALTER TABLE "app"."${table}" ENABLE ROW LEVEL SECURITY`);
       expect(sql).toContain(`ALTER TABLE "app"."${table}" FORCE ROW LEVEL SECURITY`);
       expect(sql).toContain(`CREATE POLICY "community_isolation" ON "app"."${table}"`);

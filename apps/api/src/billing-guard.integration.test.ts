@@ -3188,6 +3188,7 @@ describe("billing guard against a real database", () => {
         now: () => now,
         apiHostname: API_HOSTNAME,
         sendingEnabled: () => true,
+        pushSendingEnabled: async () => false,
         log: () => undefined,
         guardLog: () => undefined,
         housekeepingLog: () => undefined,
@@ -3244,6 +3245,7 @@ describe("billing guard against a real database", () => {
         now: () => now,
         apiHostname: API_HOSTNAME,
         sendingEnabled: () => true,
+        pushSendingEnabled: async () => false,
         log: () => undefined,
         guardLog: () => undefined,
         ports: (sql) => ({
@@ -3257,6 +3259,7 @@ describe("billing guard against a real database", () => {
         now: () => now,
         apiHostname: API_HOSTNAME,
         sendingEnabled: () => true,
+        pushSendingEnabled: async () => false,
         log: () => undefined,
         guardLog: () => undefined,
         ports: (sql) => ({

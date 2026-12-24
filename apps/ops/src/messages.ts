@@ -1342,8 +1342,9 @@ export const APP_VERTICAL_INVALID_MESSAGE = "Use lower-case letters, digits or d
 export const APP_IOS_LABEL = "iOS bundle ID";
 export const APP_ANDROID_LABEL = "Android package name";
 export const APP_BUNDLE_INVALID_MESSAGE = "Use a dotted name such as org.example.app.";
-export const APP_PUSH_LABEL = "Push app ID";
-export const APP_PUSH_HINT = "Leave empty if the app has none yet.";
+export const APP_PUSH_LABEL = "Google (Firebase) project ID";
+export const APP_PUSH_HINT =
+  "For notifications. It must match the project in the service's keys. Clearing it stops notifications within a minute.";
 export const APP_MIN_VERSION_LABEL = "Oldest supported version";
 export const APP_MIN_VERSION_HINT = "Like 1.0.0";
 export const APP_MIN_VERSION_INVALID_MESSAGE = "Use three numbers with dots, such as 1.0.0.";

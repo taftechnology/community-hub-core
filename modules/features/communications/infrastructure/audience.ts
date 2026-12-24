@@ -74,6 +74,18 @@ export async function resolveAudience(
   return { newsletter: false, only: await members.groupMemberIds(tx, scope, { groupIds, ...one }) };
 }
 
+// The contacts anything may be sent to by choice: this community's, adult and not deleted, and
+// of these ids when a list is given. For a query with app.persons as p.
+function adultContacts(tx: AppTransaction, scope: AudienceScope, only: readonly string[] | null) {
+  return tx`
+    p.org_id = ${scope.orgId}::uuid
+    and p.community_id = ${scope.communityId}::uuid
+    and p.is_minor = false
+    and p.deleted_at is null
+    ${only === null ? tx`` : tx`and p.id = any(${[...only]}::uuid[])`}
+  `;
+}
+
 // Who an email to a list goes to, defined once: the count, the recipient list and the check of one
 // person before their email all use it. One row for each contact of the choice who is an adult,
 // not deleted, has an address and is active (or, for Everyone, confirmed the newsletter for the
@@ -97,10 +109,7 @@ export function audienceQuery(
           and (u.person_id = p.id or u.email_bidx = p.email_bidx)
       ) as blocked
     from app.persons p
-    where p.org_id = ${scope.orgId}::uuid
-      and p.community_id = ${scope.communityId}::uuid
-      and p.is_minor = false
-      and p.deleted_at is null
+    where ${adultContacts(tx, scope, resolved.only)}
       and p.email_bidx is not null
       and (
         p.status = 'active'
@@ -117,7 +126,6 @@ export function audienceQuery(
           )
         )
       )
-      ${resolved.only === null ? tx`` : tx`and p.id = any(${[...resolved.only]}::uuid[])`}
   `;
 }
 
@@ -145,4 +153,54 @@ export async function countAudience(
     recipients: rows[0]?.recipients ?? 0,
     unsubscribed: rows[0]?.unsubscribed ?? 0,
   };
+}
+
+export interface PushAudienceRow {
+  device_id: string;
+  app_key: string;
+  platform: "ios" | "android";
+  token: string;
+}
+
+// Which phones a notification goes to: the count, the recipient list and the check of a batch all
+// use it. For Everyone, every phone that said yes for this community, signed in or not. For chosen
+// people, the phones linked to those who are active adults; an email unsubscribe doesn't count.
+// Use it as a subquery: select ... from (${pushAudienceQuery(tx, scope, resolved)}) a.
+export function pushAudienceQuery(
+  tx: AppTransaction,
+  scope: AudienceScope,
+  resolved: ResolvedAudience,
+) {
+  // newsletter is set for Everyone alone.
+  const everyone = resolved.newsletter;
+  const linked = everyone
+    ? resolved.only === null
+      ? tx``
+      : tx`and d.person_id = any(${[...resolved.only]}::uuid[])`
+    : tx`and exists (
+        select 1 from app.persons p
+        where p.id = d.person_id
+          and p.status = 'active'
+          and ${adultContacts(tx, scope, resolved.only ?? [])}
+      )`;
+  return tx<PushAudienceRow[]>`
+    select d.id::text as device_id, d.app_key, d.platform, d.token
+    from app.push_devices d
+    where d.org_id = ${scope.orgId}::uuid
+      and d.community_id = ${scope.communityId}::uuid
+      ${linked}
+  `;
+}
+
+export async function countPushAudience(
+  tx: AppTransaction,
+  scope: AudienceScope,
+  choice: AudienceChoice = EVERYONE,
+  members?: AudienceMembers,
+): Promise<{ phones: number }> {
+  const resolved = await resolveAudience(tx, scope, choice, members);
+  const rows = await tx<{ phones: number }[]>`
+    select count(*)::int as phones from (${pushAudienceQuery(tx, scope, resolved)}) a
+  `;
+  return { phones: rows[0]?.phones ?? 0 };
 }

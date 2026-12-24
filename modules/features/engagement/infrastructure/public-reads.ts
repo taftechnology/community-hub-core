@@ -34,8 +34,10 @@ export interface PublicReadScope {
 export async function listPublishedEventsIn(
   tx: AppTransaction,
   scope: PublicReadScope,
-  context: { readonly now: Date; readonly timeZone: string },
+  context: { readonly now: Date; readonly timeZone: string; readonly ids?: readonly string[] },
 ): Promise<{ readonly items: PublicEvent[]; readonly today: string }> {
+  // Only these items when given, so a single item is judged by the list's own rule.
+  const only = context.ids === undefined ? null : [...context.ids];
   const today = todayInZone(context.now, context.timeZone);
   const rows = await tx<EventSourceRow[]>`
     select id, title, description, categories, tags,
@@ -55,6 +57,7 @@ export async function listPublishedEventsIn(
       and start_date is not null
       and end_date is not null
       and end_date >= ${today}::date
+      and (${only}::uuid[] is null or id = any(${only}::uuid[]))
     order by start_date asc, start_time asc nulls last, id asc
   `;
   return { items: toPublicEvents(rows, context.now, today), today };
@@ -64,8 +67,14 @@ export async function listPublishedEventsIn(
 export async function listPublishedBulletinsIn(
   tx: AppTransaction,
   scope: PublicReadScope,
-  context: { readonly publicBaseUrl: string; readonly limit: number },
+  context: {
+    readonly publicBaseUrl: string;
+    readonly limit: number;
+    readonly ids?: readonly string[];
+  },
 ): Promise<PublicBulletin[]> {
+  // Only these items when given, so a single item is judged by the list's own rule.
+  const only = context.ids === undefined ? null : [...context.ids];
   const rows = await tx<BulletinSourceRow[]>`
     select id, title, kind, body_html, status, publish_date::text as publish_date,
            published_at, public_object_key
@@ -73,6 +82,7 @@ export async function listPublishedBulletinsIn(
     where org_id = ${scope.orgId}::uuid
       and community_id = ${scope.communityId}::uuid
       and status = 'published'
+      and (${only}::uuid[] is null or id = any(${only}::uuid[]))
     order by publish_date desc, published_at desc
     limit ${context.limit}
   `;
@@ -83,8 +93,10 @@ export async function listPublishedBulletinsIn(
 export async function listCurrentNoticesIn(
   tx: AppTransaction,
   scope: PublicReadScope,
-  context: { readonly now: Date; readonly timeZone: string },
+  context: { readonly now: Date; readonly timeZone: string; readonly ids?: readonly string[] },
 ): Promise<PublicNotice[]> {
+  // Only these items when given, so a single item is judged by the list's own rule.
+  const only = context.ids === undefined ? null : [...context.ids];
   const today = todayInZone(context.now, context.timeZone);
   const rows = await tx<NoticeSourceRow[]>`
     select id, title, body_html, link, category, priority,
@@ -97,9 +109,48 @@ export async function listCurrentNoticesIn(
       and is_active
       and publish_date <= ${today}::date
       and (expiry_date is null or expiry_date >= ${today}::date)
+      and (${only}::uuid[] is null or id = any(${only}::uuid[]))
     order by pinned_at desc nulls last, publish_date desc, id
   `;
   return toPublicNotices(rows, today);
+}
+
+/**
+ * The titles, by id, of those of these items that the public lists show now. One missing is not
+ * public: unpublished, deleted, expired, over, or a PDF bulletin with no public copy.
+ */
+export async function readPublicTitlesIn(
+  tx: AppTransaction,
+  scope: PublicReadScope,
+  input: {
+    readonly type: "bulletin" | "notice" | "event";
+    readonly ids: readonly string[];
+    readonly now: Date;
+    readonly timeZone: string;
+  },
+): Promise<Map<string, string>> {
+  const { now, timeZone, ids } = input;
+  if (ids.length === 0) {
+    return new Map();
+  }
+  let items: readonly { readonly id: string; readonly title: string }[];
+  switch (input.type) {
+    case "bulletin":
+      // The base address only builds links, which are not read here.
+      items = await listPublishedBulletinsIn(tx, scope, {
+        publicBaseUrl: "",
+        limit: ids.length,
+        ids,
+      });
+      break;
+    case "notice":
+      items = await listCurrentNoticesIn(tx, scope, { now, timeZone, ids });
+      break;
+    case "event":
+      items = (await listPublishedEventsIn(tx, scope, { now, timeZone, ids })).items;
+      break;
+  }
+  return new Map(items.map((item) => [item.id, item.title]));
 }
 
 /** The stored, sanitised service times HTML; empty when none is saved. */

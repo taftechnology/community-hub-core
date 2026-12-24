@@ -299,6 +299,7 @@ describe("an announcement from the service's sender", () => {
         over: false,
         actorUserId,
         setting: setting(groups),
+        pushEnabled: false,
         now: at,
       }),
     );

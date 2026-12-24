@@ -4,8 +4,8 @@ import { Alert, Button, Field, Input, Panel, Select, Switch } from "@community-h
 import { type RichTextEditorHandle, RichTextEditor } from "@community-hub/ui/rich-text-editor";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { needsAsking, useAnnouncement } from "./announcement";
-import { announcementRefusal, useEmailConfirm } from "./announcement-confirm";
+import { useAnnouncement } from "./announcement";
+import { announcementRefusal, useSendConfirm } from "./announcement-confirm";
 import {
   browserTimeZone,
   CATEGORY_LABELS,
@@ -251,7 +251,7 @@ export function NoticeForm({
     itemId: editingId,
     stored: original?.announcement,
   });
-  const { sendAsking, dialog } = useEmailConfirm();
+  const { sendAsking, dialog } = useSendConfirm();
 
   const gens = useRef({ load: 0, write: 0 });
   const mounted = useRef(false);
@@ -386,23 +386,21 @@ export function NoticeForm({
       original === null
         ? canApprove
         : original.approvalStatus === "approved" && (canApprove || !contentChanged);
-    const stored = original?.announcement;
-    const ask = needsAsking(announcement, stored, {
+    const effect = {
       goesLive:
         approved &&
         isActive &&
         (expiryDate === "" || expiryDate >= todayIn(now(), timeZone ?? browserTimeZone())),
-      wasDue:
-        original?.approvalStatus === "approved" && original.isActive && stored?.email === true,
+      wasDue: original?.approvalStatus === "approved" && original.isActive,
       moved: original === null || publishDate !== original.publishDate,
-    });
+    };
     const isCurrent = guard("write");
     setSaving(true);
     const sent = await sendAsking({
-      ask,
-      count: announcement.countBody(),
+      title: input.title,
+      ...announcement.asks(effect),
       send: (confirmed) => {
-        const body = confirmed ? { ...input, emailConfirmed: true } : input;
+        const body = { ...input, ...confirmed };
         return original === null || editingId === null
           ? createNotice(communitySlug, body, isCurrent)
           : updateNotice(communitySlug, editingId, original.updatedAt, body, isCurrent);

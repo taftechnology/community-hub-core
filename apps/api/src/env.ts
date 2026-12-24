@@ -117,6 +117,11 @@ export type ServiceEnv = {
   /** Broadcast emails a second from each task, 1 to 50. 1 when unset. */
   BULK_MAIL_PER_SECOND: number;
   /**
+   * The push keys, an ECS secret (see `readPushKeys`). Kept as text: a missing or malformed value
+   * leaves push off and never stops the service from starting.
+   */
+  PUSH_KEYS?: string;
+  /**
    * Form file fields. Only the exact text `true` turns it on. Off, the builder offers no file field
    * and publishing a version with one is refused (422 `uploads_unavailable`).
    */
@@ -482,6 +487,11 @@ export function readServiceEnv(
 
   if (turnstileSecret !== undefined) {
     env.TURNSTILE_SECRET = turnstileSecret;
+  }
+
+  const pushKeys = text(source, "PUSH_KEYS");
+  if (pushKeys !== undefined) {
+    env.PUSH_KEYS = pushKeys;
   }
 
   if (turnstileSiteKey !== undefined) {

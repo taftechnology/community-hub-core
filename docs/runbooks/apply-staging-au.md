@@ -5283,9 +5283,9 @@ The rehearsal is not a proof. It finds harness bugs before the unpark. The stagi
 
 Once only, for `docs/specs/2026-12-23-public-route-settings.md`. The next unpark's service task can't start until the Turnstile secret has a value, so do this first, while staging is parked:
 
-1. Run **Before each apply** against the `main` SHA, with the committed, parked `env/staging.tfvars` and no `service_image` in the gitignored file. Then plan and apply with the four commands under **Unpark apply** below. This creates the two secrets, the gateway's browser access and rate caps, and the files bucket's CORS rule, and starts no task.
+1. Run **Before each apply** against the `main` SHA, with the committed, parked `env/staging.tfvars` and no `service_image` in the gitignored file. Then plan and apply with the four commands under **Unpark apply** below. This creates the two secrets (and the empty push secret below), the gateway's browser access and rate caps, and the files bucket's CORS rule, and starts no task.
 2. Put Cloudflare's test secret key in and check it, as in [`turnstile-setup.md`](turnstile-setup.md) step 4.
-3. Then the unpark apply below. The two secrets cost USD 0.80 a month together, also while staging is parked.
+3. Then the unpark apply below. The two secrets cost USD 0.80 a month together, also while staging is parked. The push secret below adds USD 0.40.
 
 ### At the next unpark: broadcast email
 
@@ -5294,6 +5294,10 @@ Once only, for `docs/specs/2026-12-23-broadcast-messages.md`. Any apply from thi
 ### At the next unpark: announcement email
 
 Once only, for `docs/specs/2026-12-23-announcement-email.md`. The apply must come before the new version runs, because the service now reads the account's email limits first: without `ses:GetAccount`, every broadcast and announcement waits and newsletter sign-ups are refused. The parked apply under **Before the next unpark: the public route settings** adds the permission too, as one change to the service's role. After the unpark, the service's log must not show `send_brake_on` with an error class. Staging's sandbox allows 200 emails a day, so list email waits once 100 have been sent in 24 hours, by the proof's own sign-in codes included.
+
+### At the next unpark: push notifications
+
+Once only, for `docs/specs/2026-12-24-push-and-inbox.md`. The parked apply under **Before the next unpark: the public route settings** also creates the empty secret `ch-staging-push` (USD 0.40 a month, also while parked) and lets the execution role read it. Leave `enable_push` out of the variable file: a task can't start with an empty secret. The milestone proof then covers the staff switch, the audiences, the question before publishing, the inbox, and the app's route with its check. Sending to real phones is proved with A10d3f, after [`push-setup.md`](push-setup.md).
 
 ### Unpark apply
 

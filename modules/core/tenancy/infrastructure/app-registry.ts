@@ -115,6 +115,31 @@ export async function findAppByKeyOrAlias(db: PlatformDb, name: string): Promise
   return rows[0] ? toDetail(rows[0]) : null;
 }
 
+/**
+ * The apps whose push app id is this one, so whose phones this service's keys can reach; with
+ * `communityId`, only those that list the community.
+ */
+export async function listPushApps(
+  db: PlatformDb,
+  input: { pushAppId: string; communityId?: string },
+): Promise<{ key: string; iosBundleId: string | null }[]> {
+  const communityId = input.communityId ?? null;
+  const rows = await db<{ key: string; ios: string | null }[]>`
+    select a.key, a.bundle_ids ->> 'ios' as ios
+    from platform.mobile_apps a
+    where a.push_app_id = ${input.pushAppId}
+      and (
+        ${communityId}::uuid is null
+        or exists (
+          select 1 from platform.app_listings l
+          where l.app_id = a.id and l.community_id = ${communityId}::uuid
+        )
+      )
+    order by a.key collate "C"
+  `;
+  return rows.map((row) => ({ key: row.key, iosBundleId: row.ios }));
+}
+
 export type AppFields = {
   name: string;
   aliases: string[];

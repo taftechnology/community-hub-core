@@ -219,6 +219,7 @@ export interface EventDetail extends EventRow {
 export interface EventInput {
   readonly announcement?: AnnouncementSetting;
   readonly emailConfirmed?: boolean;
+  readonly pushConfirmed?: boolean;
   readonly title: string;
   readonly description: string | null;
   readonly categories: readonly string[];

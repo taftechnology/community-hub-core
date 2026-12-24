@@ -176,6 +176,14 @@ run "staging_happy" {
   }
 
   override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.push
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:push"
+    }
+    override_during = plan
+  }
+
+  override_resource {
     target = aws_s3_bucket.proof_inbox[0]
     values = {
       id  = "ch-staging-proof-inbox-2026"
@@ -284,9 +292,21 @@ run "staging_happy" {
     condition = (
       length(regexall("(?m)^\\s*rate_limit_secret_arn\\s*=\\s*module\\.db_secrets\\.rate_limit_secret_arn\\s*$", file("${path.module}/main.tf"))) == 1 &&
       length(regexall("(?m)^\\s*turnstile_secret_arn\\s*=\\s*var\\.enable_turnstile \\? module\\.db_secrets\\.turnstile_secret_arn : null\\s*$", file("${path.module}/main.tf"))) == 1 &&
-      length(regexall("public_route_secret_arns\\s*=\\s*\\[\\s*module\\.db_secrets\\.rate_limit_secret_arn,\\s*module\\.db_secrets\\.turnstile_secret_arn,\\s*\\]", file("${path.module}/main.tf"))) == 1
+      length(regexall("public_route_secret_arns\\s*=\\s*\\[\\s*module\\.db_secrets\\.rate_limit_secret_arn,\\s*module\\.db_secrets\\.turnstile_secret_arn,\\s*module\\.db_secrets\\.push_secret_arn,\\s*\\]", file("${path.module}/main.tf"))) == 1
     )
-    error_message = "the execution role reads both secrets, the task always takes the rate-limit key, and Turnstile's only when switched on"
+    error_message = "the execution role reads these three secrets by their own ARNs, the task always takes the rate-limit key, and Turnstile's only when switched on"
+  }
+
+  assert {
+    condition = (
+      var.enable_push == false &&
+      length(regexall("(?m)^\\s*push_secret_arn\\s*=\\s*var\\.enable_push \\? module\\.db_secrets\\.push_secret_arn : null\\s*$", file("${path.module}/main.tf"))) == 1 &&
+      alltrue([
+        for var_file in fileset("${path.module}/env", "*.tfvars*") :
+        !strcontains(file("${path.module}/env/${var_file}"), "enable_push")
+      ])
+    )
+    error_message = "push is off by default, no var file turns it on, and the task gets the keys only when it is on"
   }
 
   assert {
@@ -649,6 +669,14 @@ run "prod_tfvars" {
     override_during = plan
   }
 
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.push
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:push"
+    }
+    override_during = plan
+  }
+
   assert {
     condition     = length(regexall("(?m)^\\s*environment\\s*=\\s*\"prod\"", file("${path.module}/env/prod.tfvars"))) > 0
     error_message = "env/prod.tfvars must set environment = \"prod\""
@@ -798,6 +826,14 @@ run "prod_ses_on" {
     target = module.db_secrets.aws_secretsmanager_secret.turnstile
     values = {
       arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.push
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:push"
     }
     override_during = plan
   }
@@ -1060,6 +1096,14 @@ run "staging_image_set" {
     target = module.db_secrets.aws_secretsmanager_secret.turnstile
     values = {
       arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.push
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:push"
     }
     override_during = plan
   }
@@ -1383,6 +1427,14 @@ run "prod_image_set" {
     target = module.db_secrets.aws_secretsmanager_secret.turnstile
     values = {
       arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.push
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:push"
     }
     override_during = plan
   }

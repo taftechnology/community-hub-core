@@ -548,6 +548,7 @@ resource "aws_ecs_task_definition" "this" {
         ],
         var.rate_limit_secret_arn == null ? [] : [{ name = "PUBLIC_RATE_LIMIT_KEY", valueFrom = var.rate_limit_secret_arn }],
         var.turnstile_secret_arn == null ? [] : [{ name = "TURNSTILE_SECRET", valueFrom = var.turnstile_secret_arn }],
+        var.push_secret_arn == null ? [] : [{ name = "PUSH_KEYS", valueFrom = var.push_secret_arn }],
       )
       healthCheck = {
         command     = ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

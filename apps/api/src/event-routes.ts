@@ -118,6 +118,8 @@ export type EventRouteDeps = {
   apiHostname: string;
   /** The operator's bulk mail switch, as a read reports it. */
   sendingEnabled: () => boolean;
+  /** Whether notifications can be sent now for this community. */
+  pushSendingEnabled: (scope: { communityId: string }) => Promise<boolean>;
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
   ports: (sql: EventSql) => EventPorts;

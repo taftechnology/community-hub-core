@@ -367,6 +367,7 @@ describe("bulletin routes integration tests (real DB, in-memory file store)", ()
         now: () => sessionNow,
         apiHostname: API_HOSTNAME,
         sendingEnabled: () => true,
+        pushSendingEnabled: async () => false,
         log: () => undefined,
         guardLog: () => undefined,
         housekeepingLog: ({ errorClass }) => {

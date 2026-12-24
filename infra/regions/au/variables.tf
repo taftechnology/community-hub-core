@@ -74,6 +74,12 @@ variable "enable_turnstile" {
   description = "Passes the Turnstile secret to the service task (TURNSTILE_SECRET). Put the secret's value in first: an empty secret stops the task from starting."
 }
 
+variable "enable_push" {
+  type        = bool
+  default     = false
+  description = "Passes the push keys to the service task (PUSH_KEYS). The secret must hold a value before this is applied: a task can't start with an empty secret."
+}
+
 variable "turnstile_site_key" {
   type        = string
   description = "Cloudflare Turnstile's site key (public, not a secret) for the app's check page. Null until the widget solves in the app's web views; then the page and the app's guest RSVP are on."

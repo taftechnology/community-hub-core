@@ -56,7 +56,7 @@ import {
   unpinNotice,
   viewNotice,
 } from "./notices-api";
-import { announcementRefusal, type Held, held, useEmailConfirm } from "./announcement-confirm";
+import { announcementRefusal, type Held, held, useSendConfirm } from "./announcement-confirm";
 import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
@@ -189,7 +189,7 @@ export function NoticesPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
-  const { sendAsking, dialog: emailDialog } = useEmailConfirm();
+  const { sendAsking, dialog: emailDialog } = useSendConfirm();
 
   const gens = useRef({ load: 0, write: 0, export: 0, view: 0 });
   const mounted = useRef(false);
@@ -426,16 +426,24 @@ export function NoticesPage() {
   }
 
   function approve(row: NoticeRow) {
+    const staff = row.isActive && !isSupportSession();
+    const emails = staff && row.emailSwitch?.on === true && !row.emailSwitch.settled;
+    const pushes = staff && row.pushSwitch?.on === true && !row.pushSwitch.settled;
+    const item = { communitySlug, itemType: "notice", itemId: row.id } as const;
     void mutate(
       row.id,
       async (isCurrent) => {
         const sent = await sendAsking({
-          ask:
-            row.emailSwitch?.on === true &&
-            !row.emailSwitch.settled &&
-            row.isActive &&
-            !isSupportSession(),
-          count: { communitySlug, itemType: "notice", itemId: row.id },
+          title: row.title,
+          email: { ask: emails, possible: emails, count: item },
+          push: {
+            ask: pushes,
+            possible: pushes,
+            count:
+              access.entitlements["communications.push"] === true
+                ? { ...item, channel: "push" }
+                : null,
+          },
           send: (confirmed) =>
             approveNotice(communitySlug, row.id, row.updatedAt, isCurrent, confirmed),
         });

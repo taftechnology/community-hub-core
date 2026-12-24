@@ -298,6 +298,7 @@ describe("event routes", () => {
       now: () => CLOCK,
       apiHostname: API_HOSTNAME,
       sendingEnabled: () => true,
+      pushSendingEnabled: async () => false,
       log: (message, fields) => {
         logged.push({ message, fields });
       },

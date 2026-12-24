@@ -1,7 +1,13 @@
 // A harness for the ops billing integration tests that need a passkey operator, a fake Stripe that
 // keeps subscriptions, schedules and coupons in memory, and a fake billing notice service. It never
 // touches the network. Used by the special pricing and price move tests.
-import { createHash, generateKeyPairSync, sign as signDer } from "node:crypto";
+import {
+  createHash,
+  generateKeyPairSync,
+  sign as signDer,
+  verify,
+  type KeyObject,
+} from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1114,5 +1120,47 @@ export async function createOpsBillingHarness() {
     rebuildRoutes,
     routeCount: () => routes.length,
     stop,
+  };
+}
+
+// ---- Push keys, for the push sender's tests ----
+
+// Keys made for one test run, so that none is ever committed. For tests only.
+
+const pem = (key: KeyObject) => key.export({ type: "pkcs8", format: "pem" }).toString();
+
+export function testKeys(extra: Record<string, unknown> = {}) {
+  const apple = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const google = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const value = {
+    apple: { team_id: "SYNTHTEAM1", key_id: "SYNTHKEY01", private_key: pem(apple.privateKey) },
+    google: {
+      project_id: "synthetic-project",
+      client_email: "push@synthetic-project.example.test",
+      private_key: pem(google.privateKey),
+      ...extra,
+    },
+  };
+  return {
+    value,
+    json: JSON.stringify(value),
+    applePublic: apple.publicKey,
+    googlePublic: google.publicKey,
+  };
+}
+
+export function readToken(token: string, key: KeyObject) {
+  const [header, claims, signature] = token.split(".");
+  const decode = (part: string) =>
+    JSON.parse(Buffer.from(part, "base64url").toString()) as Record<string, unknown>;
+  return {
+    header: decode(header!),
+    claims: decode(claims!),
+    verified: verify(
+      "sha256",
+      Buffer.from(`${header!}.${claims!}`),
+      { key, ...(key.asymmetricKeyType === "ec" ? { dsaEncoding: "ieee-p1363" as const } : {}) },
+      Buffer.from(signature!, "base64url"),
+    ),
   };
 }

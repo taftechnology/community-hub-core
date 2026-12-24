@@ -1,9 +1,10 @@
 import { holdsPermission } from "@community-hub/access";
-import { countAudience, readAnnouncements } from "@community-hub/communications";
+import { countAudience, countPushAudience, readAnnouncements } from "@community-hub/communications";
 import {
   announcementsAudienceCountBody,
   type AnnouncementItemType,
   type AnnouncementsAudienceCountResponse,
+  type AnnouncementsPushCountResponse,
 } from "@community-hub/contracts/announcements";
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
@@ -19,14 +20,19 @@ import type { GateRoute } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { empty } from "./people-routes.js";
 
-// How many people an item's email would reach (spec docs/specs/2026-12-23-announcement-email.md).
-// Counts only. A support session is not accepted here.
+// How many people an item's email, or how many phones its notification, would reach (specs
+// docs/specs/2026-12-23-announcement-email.md and 2026-12-24-push-and-inbox.md). Counts only. A
+// notification is counted for Everyone only: a count for one contact would show whether that person
+// uses the app. A support session is not accepted here.
 
 type AnnouncementSql = Parameters<typeof readSession>[0];
 
 const PATTERN = "/v1/announcements/audience-count";
 const DENIED = "engagement.permission.denied";
-const ENTITLEMENTS: readonly EntitlementKey[] = ["module.engagement", "communications.email"];
+const CHANNEL_ENTITLEMENT: Record<"email" | "push", EntitlementKey> = {
+  email: "communications.email",
+  push: "communications.push",
+};
 // Who may publish each kind of item.
 const PUBLISH: Record<AnnouncementItemType, readonly string[]> = {
   bulletin: ["bulletins.manage"],
@@ -41,6 +47,8 @@ export type AnnouncementRouteDeps = {
   now: () => Date;
   apiHostname: string;
   enabled: () => boolean;
+  /** Whether notifications can be sent now for this community. */
+  pushSendingEnabled: (scope: { communityId: string }) => Promise<boolean>;
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
 };
@@ -101,12 +109,15 @@ export function announcementRoutes(deps: AnnouncementRouteDeps): GateRoute[] {
     }
     const scope = { orgId: found.organisationId, communityId: found.id };
     const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
-    for (const key of ENTITLEMENTS) {
+    const channel = body.channel ?? "email";
+    for (const key of ["module.engagement", CHANNEL_ENTITLEMENT[channel]] as const) {
       const blocked = await guardEntitlement(guardDeps, scope, key);
       if (blocked !== null) {
         return blocked;
       }
     }
+    // Asked first: it reads the app registry on another connection.
+    const pushSending = channel === "push" && (await deps.pushSendingEnabled(scope));
     return deps.checkout("app", (sql) =>
       withAppTransaction(sql, scope, async (tx) => {
         const { userId } = session;
@@ -142,17 +153,29 @@ export function announcementRoutes(deps: AnnouncementRouteDeps): GateRoute[] {
               withIds: true,
             })
           ).get(body.itemId.toLowerCase());
+          const kept = channel === "push" ? stored?.push : stored;
           choice = {
-            audience: stored?.audience ?? ("everyone" as const),
-            ids: stored?.ids ?? [],
+            audience: kept?.audience ?? ("everyone" as const),
+            ids: kept?.ids ?? [],
           };
         } else {
           choice = { audience: body.audience, ids: body.ids };
         }
+        const headers = { "cache-control": "private, no-store" };
+        if (channel === "push") {
+          if (choice.audience !== "everyone") {
+            return Response.json({ error: "audience_not_counted" }, { status: 409 });
+          }
+          const { phones } = await countPushAudience(tx, scope);
+          return Response.json(
+            { phones, sendingEnabled: pushSending } satisfies AnnouncementsPushCountResponse,
+            { headers },
+          );
+        }
         const count = await countAudience(tx, scope, choice, audienceMembers);
         return Response.json(
           { ...count, sendingEnabled: deps.enabled() } satisfies AnnouncementsAudienceCountResponse,
-          { headers: { "cache-control": "private, no-store" } },
+          { headers },
         );
       }),
     );

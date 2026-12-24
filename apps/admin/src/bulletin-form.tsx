@@ -4,8 +4,8 @@ import { Alert, Button, Field, Input, Panel, Select } from "@community-hub/ui";
 import { type RichTextEditorHandle, RichTextEditor } from "@community-hub/ui/rich-text-editor";
 import { useEffect, useRef, useState } from "react";
 
-import { needsAsking, useAnnouncement } from "./announcement";
-import { announcementRefusal, useEmailConfirm } from "./announcement-confirm";
+import { useAnnouncement } from "./announcement";
+import { announcementRefusal, useSendConfirm } from "./announcement-confirm";
 import {
   BULLETIN_HTML_MAX,
   BULLETIN_TITLE_MAX,
@@ -117,7 +117,7 @@ export function BulletinForm({
     itemId: editingId,
     stored: original?.detail.announcement,
   });
-  const { sendAsking, dialog } = useEmailConfirm();
+  const { sendAsking, dialog } = useSendConfirm();
 
   useEffect(() => {
     if (editingId === null) {
@@ -275,18 +275,15 @@ export function BulletinForm({
       return;
     }
     Object.assign(input, announcement.fields());
-    const stored = original?.detail.announcement;
-    const ask = needsAsking(announcement, stored, {
-      goesLive: status === "publish" && original?.detail.status !== "published",
-      wasDue: original?.detail.status === "scheduled" && stored?.email === true,
-      moved: original === null || date !== original.date || time !== original.time,
-    });
     setSaving(true);
     const sent = await sendAsking({
-      ask,
-      count: announcement.countBody(),
-      send: (confirmed) =>
-        saveBulletin(communitySlug, confirmed ? { ...input, emailConfirmed: true } : input),
+      title,
+      ...announcement.asks({
+        goesLive: status === "publish" && original?.detail.status !== "published",
+        wasDue: original?.detail.status === "scheduled",
+        moved: original === null || date !== original.date || time !== original.time,
+      }),
+      send: (confirmed) => saveBulletin(communitySlug, { ...input, ...confirmed }),
     });
     setSaving(false);
     if (sent.kind !== "sent") {

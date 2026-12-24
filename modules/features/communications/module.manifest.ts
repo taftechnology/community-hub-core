@@ -1,7 +1,7 @@
 import { defineModule } from "@community-hub/kernel/module";
 
 // The architecture's `communications` module: what a community sends to its people. This chunk
-// (A3a) is Broadcast Messages by email; announcements and push join it later (A3b, A3c).
+// (A3a) is Broadcast Messages by email; announcements (A3b) and push notifications (A3c) joined it.
 export default defineModule({
   key: "communications",
   version: 1,
@@ -9,7 +9,7 @@ export default defineModule({
   publishes: [],
   subscribes: [],
   ports: [],
-  features: ["communications.email"],
+  features: ["communications.email", "communications.push"],
   permissions: ["broadcasts.send"],
   dataClasses: {
     "broadcasts.org_id": "internal",
@@ -79,5 +79,22 @@ export default defineModule({
     "newsletter_sign_ups.created_at": "internal",
     "newsletter_sign_ups.confirmed_at": "internal",
     "newsletter_sign_ups.ended_at": "internal",
+    "broadcasts.channel": "internal",
+    "push_devices.org_id": "internal",
+    "push_devices.community_id": "internal",
+    "push_devices.id": "internal",
+    "push_devices.app_key": "internal",
+    "push_devices.platform": "internal",
+    // Apple's or Google's random value: names no one. Never logged or shown to staff.
+    "push_devices.token": "internal",
+    "push_devices.person_id": "internal",
+    "push_devices.opted_in_at": "internal",
+    "push_devices.last_seen_at": "internal",
+    "push_recipients.org_id": "internal",
+    "push_recipients.community_id": "internal",
+    "push_recipients.broadcast_id": "internal",
+    "push_recipients.device_id": "internal",
+    "push_recipients.status": "internal",
+    "push_recipients.retry_at": "internal",
   },
 });
