@@ -32,7 +32,12 @@ export class AnnouncementRefusal extends Error {
   }
 }
 
-export function createItemAnnouncer(): ItemAnnouncer {
+export function createItemAnnouncer(
+  options: {
+    /** Whether push can be sent now for this community. Without it, never. */
+    readonly pushReady?: (scope: { communityId: string }) => Promise<boolean>;
+  } = {},
+): ItemAnnouncer {
   return {
     async changed(tx, scope, change) {
       const request = change.request as AnnouncementRequest | undefined;
@@ -48,8 +53,8 @@ export function createItemAnnouncer(): ItemAnnouncer {
         actorUserId: change.actorUserId,
         actorKind,
         ...(setting === undefined ? {} : { setting }),
-        // Nothing sends a notification yet, so an item going live settles push as never sent.
-        pushEnabled: false,
+        // An item going live while it can't be sent is settled as never sent.
+        pushEnabled: (await options.pushReady?.(scope)) ?? false,
         now: change.now,
       });
       // Publishing on time asks nobody: it was asked when the bulletin was scheduled.

@@ -152,6 +152,9 @@ import {
   startBroadcastTimer,
   type BroadcastTimer,
 } from "./broadcast-sender.js";
+import { createApiPushSender, startPushTimer } from "./push-sender.js";
+import { createPushSettings, readPushKeys } from "./push/push-settings.js";
+import type { SenderTimer } from "./sender-timer.js";
 import { createSesBulkMail } from "./mail/ses-bulk-mail.js";
 import { createSesSendBrake } from "./mail/ses-send-quota.js";
 import { createFormRecipients } from "./forms-recipients.js";
@@ -267,7 +270,7 @@ export function run(source: NodeJS.ProcessEnv, pem: string, routes: readonly Gat
 
 /** The timers the server starts once it listens, and stops together. */
 function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) | undefined {
-  const starts = [bound.broadcasts.startTimer, bound.bulletinTimer].filter(
+  const starts = [bound.broadcasts.startTimer, bound.bulletinTimer, bound.pushTimer].filter(
     (start): start is () => BroadcastTimer => start !== undefined,
   );
   if (starts.length === 0) {
@@ -373,6 +376,8 @@ export type BoundServices = {
   broadcasts: BroadcastService;
   /** Publishes scheduled bulletins on time. Absent where no bucket is set up. */
   bulletinTimer: (() => BulletinTimer) | undefined;
+  /** The push sender's timer. */
+  pushTimer: (() => SenderTimer) | undefined;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -713,6 +718,14 @@ export function bindServices(
     buildFilesService === undefined
       ? undefined
       : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]);
+  // Push (ADR 0048). Keys that are missing or wrong leave it off, and never stop the service.
+  const pushKeysRead = readPushKeys(env.PUSH_KEYS);
+  if (pushKeysRead.state === "invalid") {
+    logger.info("push_keys_invalid", { outcome: "rejected" });
+  }
+  const pushKeys = pushKeysRead.state === "ok" ? pushKeysRead.keys : null;
+  const pushSettings = createPushSettings({ keys: pushKeys, checkout: shared.checkout });
+  const announcer = () => createItemAnnouncer({ pushReady: pushSettings.canSend });
   const bulletinPorts: BulletinRouteDeps["ports"] =
     buildFilesService === undefined || filesEnv === undefined
       ? undefined
@@ -725,7 +738,7 @@ export function bindServices(
               sql: typed,
               files: filesService,
               publicBaseUrl: filesEnv.publicBaseUrl,
-              announcer: createItemAnnouncer(),
+              announcer: announcer(),
               now: shared.now,
               logger: {
                 log: (event) => {
@@ -944,9 +957,33 @@ export function bindServices(
             },
           });
 
+  // It runs wherever another timer does, keys or not, so that what waits still ends.
+  const pushTimer =
+    env.PUSH_KEYS !== undefined ||
+    broadcasts.startTimer !== undefined ||
+    bulletinTimer !== undefined
+      ? () =>
+          startPushTimer({
+            sender: createApiPushSender({
+              checkout: shared.checkout,
+              keys: pushKeys,
+              settings: pushSettings,
+              now: shared.now,
+              events: { rsvpPersonIds: eventRsvpPersonIds, eventExists },
+              keyRefused: (platform) => {
+                logger.info("push_key_refused", { errorCode: platform.toUpperCase() });
+              },
+            }),
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          })
+      : undefined;
+
   return {
     broadcasts,
     bulletinTimer,
+    pushTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,
@@ -1186,7 +1223,7 @@ export function bindServices(
         notices: createNoticesRepository({
           sql: sql as unknown as Parameters<typeof createNoticesRepository>[0]["sql"],
           now: shared.now,
-          announcer: createItemAnnouncer(),
+          announcer: announcer(),
           communityZone: savedZoneIn,
           logger: {
             log: (event) => {
@@ -1259,7 +1296,7 @@ export function bindServices(
             keyArn: shared.keyArn,
           }),
           now: shared.now,
-          announcer: createItemAnnouncer(),
+          announcer: announcer(),
           communityZone: savedZoneIn,
           logger: {
             log: (event) => {

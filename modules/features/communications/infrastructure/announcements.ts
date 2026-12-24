@@ -16,6 +16,7 @@ import {
 } from "../domain/announcement.js";
 import { BroadcastsError } from "../domain/error.js";
 import type { AudienceScope } from "./audience.js";
+import { endPushRecipients, refreshCounts } from "./lease.js";
 
 // The switches on a bulletin, notice or event, and the one email and one push notification they
 // can cause. Each channel has its own row and is decided on its own. Audit rows and results hold
@@ -196,6 +197,11 @@ async function withdraw(
     returning id
   `;
   if (stopped.length > 0) {
+    // No sender claims a stopped message again, so its phones are closed here.
+    if (channel === "push") {
+      await endPushRecipients(tx, scope, broadcastId);
+      await refreshCounts(tx, "push_recipients", scope, broadcastId);
+    }
     await audit(tx, scope, change, channel, "stopped", [change.id, broadcastId]);
   }
 }

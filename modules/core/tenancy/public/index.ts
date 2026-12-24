@@ -20,6 +20,7 @@ export {
   findCommunityBySlug,
   findOrganisationBySlug,
 } from "../infrastructure/implicit-organisation.js";
+export { readCommunitySlug } from "../infrastructure/community-slug.js";
 export { listCommunityIds, readCommunityName } from "../infrastructure/communities.js";
 export {
   findOrganisationCommunity,
@@ -86,6 +87,7 @@ export {
   listEligibleCommunities,
   listListings,
   listLiveListings,
+  listPushApps,
   setListing,
   updateApp,
   type AppDetail,
