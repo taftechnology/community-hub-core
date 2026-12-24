@@ -1940,8 +1940,18 @@ describe("family parity routes against a real database", () => {
     expect((await list()).status).toBe(200);
     expect(await eventIds(org)).toEqual([inside]);
     expect(await purgeAudits(org)).toEqual([{ actor_kind: "system", target_ids: [due] }]);
+    // The other organisation's due event is left by those sweeps, and goes on its own sweep.
     expect(await eventIds(other)).toEqual([otherDue]);
     expect(await purgeAudits(other)).toEqual([]);
+    const otherList = await post(
+      "/v1/households/list",
+      { communitySlug: other.slug },
+      other.owner.accessToken,
+    );
+    expect(otherList.status).toBe(200);
+    expect(await eventIds(other)).toEqual([]);
+    expect(await purgeAudits(other)).toEqual([{ actor_kind: "system", target_ids: [otherDue] }]);
+    expect(await eventIds(org)).toEqual([inside]);
   });
 
   // Pin 69

@@ -57,15 +57,18 @@ describe("purgeDeletedLifeEvents", () => {
   });
 
   // A community in its own organisation, with one family.
-  async function tenant(): Promise<Scope & { householdId: string }> {
-    const orgId = newId();
+  // With `sameOrgAs`, a second community in that organisation.
+  async function tenant(sameOrgAs?: Scope): Promise<Scope & { householdId: string }> {
+    const orgId = sameOrgAs?.orgId ?? newId();
     const communityId = newId();
     const householdId = newId();
     await platform.begin(async (tx) => {
-      await tx`
-        insert into platform.organisations (id, slug, region, kind)
-        values (${orgId}, ${`event-purge-${orgId}`}, 'au', 'implicit')
-      `;
+      if (sameOrgAs === undefined) {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${orgId}, ${`event-purge-${orgId}`}, 'au', 'implicit')
+        `;
+      }
       await tx`
         insert into platform.communities (id, organisation_id, slug, region)
         values (${communityId}, ${orgId}, ${`event-purge-${communityId}`}, 'au')
@@ -110,7 +113,9 @@ describe("purgeDeletedLifeEvents", () => {
 
   async function remaining(t: Scope): Promise<string[]> {
     const rows = await direct<{ id: string }[]>`
-      select id::text as id from app.life_events where org_id = ${t.orgId}::uuid order by id
+      select id::text as id from app.life_events
+      where org_id = ${t.orgId}::uuid and community_id = ${t.communityId}::uuid
+      order by id
     `;
     return rows.map((row) => row.id);
   }
@@ -128,9 +133,11 @@ describe("purgeDeletedLifeEvents", () => {
     expect(isAuditPurpose("people.life_event.purged")).toBe(true);
   });
 
-  it("purges a due event and writes one system audit row with its id, leaving other organisations", async () => {
+  it("purges a due event and writes one system audit row with its id, leaving other communities and organisations", async () => {
     const home = await tenant();
     const other = await tenant();
+    const sibling = await tenant(home);
+    const siblingDue = await event(sibling, 721);
     const due = await event(home, 721);
     const inside = await event(home, 719);
     const visible = await event(home);
@@ -138,7 +145,9 @@ describe("purgeDeletedLifeEvents", () => {
 
     expect(await purge(home)).toEqual([due]);
     expect(await remaining(home)).toEqual([inside, visible].sort());
+    expect(await remaining(sibling)).toEqual([siblingDue]);
     expect(await remaining(other)).toEqual([otherDue]);
+    // Audit rows are read by organisation, so this also shows none was written for the sibling.
     expect(await audits(home)).toEqual([
       { actor_kind: "system", actor_id: null, target_ids: [due] },
     ]);

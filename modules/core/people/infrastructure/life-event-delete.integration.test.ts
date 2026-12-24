@@ -250,6 +250,26 @@ async function activity(world: World) {
   `;
 }
 
+// The statement another backend is running while it waits on a lock that `pid`'s transaction holds,
+// or null if the caller's work ends first. The deadline only stops a hung run.
+async function statementWaitingOn(
+  world: World,
+  pid: number,
+  ended: () => boolean,
+): Promise<string | null> {
+  const deadline = Date.now() + 30_000;
+  while (!ended() && Date.now() < deadline) {
+    const rows = await world.direct<{ query: string }[]>`
+      select query from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))
+    `;
+    if (rows[0] !== undefined) {
+      return rows[0].query;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return null;
+}
+
 beforeAll(async () => {
   const migration = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
   try {
@@ -711,6 +731,25 @@ describe("restore a life event", () => {
       await expect(world.restore(eventId, 2, "admin")).rejects.toEqual(
         new PeopleError("subject_hidden"),
       );
+
+      // At the cap of 50 too: missing for a non-admin, never too_many.
+      const fullChildId = await world.child(householdId);
+      const fullEventId = await world.event({ personId: fullChildId });
+      await world.hide(fullEventId, 1, "admin");
+      await world.run(world.home, async (tx) => {
+        for (let i = 0; i < 50; i += 1) {
+          await createLifeEvent(tx, world.kms, KEY_ARN, {
+            ...FIELDS,
+            personId: fullChildId,
+            title: "Parish record",
+            date: "2020-02-02",
+          });
+        }
+      });
+      await expect(world.restore(fullEventId, 2)).rejects.toEqual(MISSING);
+      await expect(world.restore(fullEventId, 2, "admin")).rejects.toEqual(
+        new PeopleError("too_many"),
+      );
     });
   });
 
@@ -740,6 +779,7 @@ describe("restore a life event", () => {
         const started = new Promise<void>((resolve) => {
           firstStarted = resolve;
         });
+        let holderPid = 0;
         const first = world.run(world.home, async (tx) => {
           await createLifeEvent(tx, world.kms, KEY_ARN, {
             ...FIELDS,
@@ -747,23 +787,34 @@ describe("restore a life event", () => {
             title: "Parish record",
             date: "2020-02-02",
           });
+          const backend = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+          holderPid = backend[0]!.pid;
           firstStarted();
           await hold;
         });
         await started;
-        const settled = world.restore(eventId, 2).then(
-          () => "restored",
-          (error: unknown) => error,
-        );
-        const early = await Promise.race([
-          settled,
-          new Promise((resolve) => setTimeout(() => resolve("waiting"), 500)),
-        ]);
-        release();
-        await first;
-        expect(early).toBe("waiting");
+        let done = false;
+        const settled = world
+          .restore(eventId, 2)
+          .then(
+            () => "restored",
+            (error: unknown) => error,
+          )
+          .finally(() => {
+            done = true;
+          });
+        let waiting: string | null = null;
+        try {
+          waiting = await statementWaitingOn(world, holderPid, () => done);
+        } finally {
+          release();
+          await first;
+        }
+        // The restore waits for the subject's row, before it counts. A wait further on (the audit
+        // chain) would be too late.
+        expect(waiting).toMatch(/from app\.(persons|households)[\s\S]*for update/);
         expect(await settled).toEqual(new PeopleError("too_many"));
       }
     });
-  });
+  }, 90_000);
 });

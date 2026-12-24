@@ -760,14 +760,14 @@ add("listFamilyLifeEvents", true, "", (x) =>
 );
 // The child's event is hidden first, inside the call's own rolled-back transaction, so the deleted
 // list and the restore have a hidden child's event to answer about. With another scope's ids the
-// hide is refused, and so is the call that follows.
+// hide answers missing, and so does the call that follows; any other failure is thrown.
 type EventCtx = Ctx & { eventId: string };
 
 async function hideFirst({ tx, actor, eventId }: EventCtx): Promise<void> {
   await people
     .hideLifeEvent(tx, { eventId, version: 1, actorUserId: actor, childView: "admin", now: NOW })
     .catch((error: unknown) => {
-      if (!(error instanceof people.PeopleError)) {
+      if (!(error instanceof people.PeopleError) || error.code !== "life_event_not_found") {
         throw error;
       }
     });
