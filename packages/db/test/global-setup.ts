@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { runBootstrap, setLoginPasswords } from "../src/bootstrap.js";
 import { createPlaintextAppSql, createPlaintextDirectSql } from "../src/plaintext.js";
+import { acquireRunLock } from "./run-lock.js";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const COMPOSE = path.join(DIR, "docker-compose.yml");
@@ -53,12 +54,31 @@ async function waitForPgbouncer(appPassword: string, attempts = 60): Promise<voi
   throw last instanceof Error ? last : new Error("pgbouncer did not become ready");
 }
 
-export default async function setup(): Promise<() => void> {
+export default async function setup(): Promise<() => Promise<void>> {
+  // Taken before anything shared is touched, and held until the teardown is done.
+  const releaseRunLock = await acquireRunLock();
+  try {
+    await startDatabase();
+  } catch (error) {
+    await releaseRunLock();
+    throw error;
+  }
+
+  return async () => {
+    try {
+      compose(["down", "-v"]);
+    } finally {
+      await releaseRunLock();
+    }
+  };
+}
+
+async function startDatabase(): Promise<void> {
   writeFileSync(USERLIST, `"placeholder" "unused"\n`, { encoding: "utf8" });
   try {
     // A test run that was killed (Turbo cancels the other tasks when one fails) never reaches its
-    // teardown, and leaves the database behind, so "create database" below would fail. turbo.json
-    // runs every package that uses this setup one after another, so nothing else is using it now.
+    // teardown, and leaves the database behind, so "create database" below would fail. This run
+    // holds the lock in run-lock.ts, so no other test run is using it now.
     compose(["down", "-v"]);
     compose(["up", "-d", "postgres"]);
     await waitForDirect();
@@ -102,8 +122,4 @@ export default async function setup(): Promise<() => void> {
     }
     throw error;
   }
-
-  return () => {
-    compose(["down", "-v"]);
-  };
 }
