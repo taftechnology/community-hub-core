@@ -1,7 +1,7 @@
 import {
   NEVER_SET,
   readAnnouncements,
-  type AnnouncementState,
+  type AnnouncementChannelState,
 } from "@community-hub/communications";
 import type {
   AnnouncementAudienceState,
@@ -30,45 +30,71 @@ import { guardEntitlement } from "./entitlement-guard.js";
 import { savedZoneIn, type AnnouncementRequest } from "./item-announcer.js";
 import { auditDenied, holds, refusal, type Caller } from "./support-actor.js";
 
-// What the bulletin, notice and event routes do about an item's email (spec
-// docs/specs/2026-12-23-announcement-email.md): what a write may ask for, and what a read says.
+// What the bulletin, notice and event routes do about an item's email and notification (specs
+// docs/specs/2026-12-23-announcement-email.md and 2026-12-24-push-and-inbox.md): what a write may
+// ask for, and what a read says.
 
 const PEOPLE_VIEW = "people.view";
 const EMAIL_ENTITLEMENT: EntitlementKey = "communications.email";
+const PUSH_ENTITLEMENT: EntitlementKey = "communications.push";
 
 type Scope = { orgId: string; communityId: string };
 type ItemSql = Parameters<typeof withAppTransaction>[0];
 
 // ---- Writes ------------------------------------------------------------------------------------
 
-/** For a write that takes no setting: who is writing, so an operator can't cause or move an email. */
+/**
+ * For a write that takes no setting: who is writing, so an operator can't cause or move an email or
+ * a notification.
+ */
 export function writtenBy(caller: Caller): AnnouncementRequest {
   return { confirmed: false, actorKind: caller.kind };
 }
 
+type ChosenAudience = {
+  audience?: AnnouncementSetting["audience"] | undefined;
+  ids?: string[] | undefined;
+};
+
+// What a channel has stored. A new item has nothing.
+type StoredChoice = Pick<AnnouncementChannelState, "on" | "audience" | "ids">;
+
+// Whether the choice differs from what the channel has stored.
+function audienceChanges(chosen: ChosenAudience, stored: StoredChoice): boolean {
+  if (chosen.audience === undefined) {
+    return false;
+  }
+  const kept = new Set(stored.ids ?? []);
+  const ids = chosen.ids ?? [];
+  return (
+    chosen.audience !== stored.audience ||
+    ids.length !== kept.size ||
+    ids.some((id) => !kept.has(id.toLowerCase()))
+  );
+}
+
+/**
+ * Whether the plan is needed: to switch a channel on, or to change who it goes to, except to narrow
+ * to everyone with the switch off. What a save leaves as it was needs none.
+ */
+function needsPlan(on: boolean, chosen: ChosenAudience, stored: StoredChoice): boolean {
+  const changed = audienceChanges(chosen, stored);
+  const wider = chosen.audience !== undefined && chosen.audience !== "everyone";
+  return (on && (!stored.on || changed)) || (wider && changed);
+}
+
 async function idsUsable(
   tx: AppTransaction,
-  scope: Scope,
-  item: { type: AnnouncementItemType; id?: string | undefined },
-  setting: AnnouncementSetting,
+  chosen: ChosenAudience,
+  stored: StoredChoice,
 ): Promise<boolean> {
-  const { audience } = setting;
+  const { audience } = chosen;
   if (audience !== "contacts" && audience !== "groups") {
     return true;
   }
   // An id already stored is let through, so a contact who has since gone doesn't block an edit.
-  const stored =
-    item.id === undefined
-      ? undefined
-      : (
-          await readAnnouncements(tx, scope, {
-            type: item.type,
-            itemIds: [item.id],
-            withIds: true,
-          })
-        ).get(item.id);
-  const kept = new Set(stored?.audience === audience ? stored.ids : []);
-  const fresh = (setting.ids ?? []).map((id) => id.toLowerCase()).filter((id) => !kept.has(id));
+  const kept = new Set(stored.audience === audience ? stored.ids : []);
+  const fresh = (chosen.ids ?? []).map((id) => id.toLowerCase()).filter((id) => !kept.has(id));
   if (fresh.length === 0) {
     return true;
   }
@@ -81,6 +107,27 @@ async function idsUsable(
   return fresh.every((id) => active.has(id));
 }
 
+async function storedChoices(
+  tx: AppTransaction,
+  scope: Scope,
+  item: { type: AnnouncementItemType; id?: string | undefined },
+): Promise<{ email: StoredChoice; push: StoredChoice }> {
+  const id = item.id?.toLowerCase();
+  const stored =
+    (id === undefined
+      ? undefined
+      : (await readAnnouncements(tx, scope, { type: item.type, itemIds: [id], withIds: true })).get(
+          id,
+        )) ?? NEVER_SET;
+  return {
+    email: { on: stored.email, audience: stored.audience, ids: stored.ids ?? [] },
+    push: stored.push,
+  };
+}
+
+const wider = (chosen: ChosenAudience | undefined) =>
+  chosen?.audience !== undefined && chosen.audience !== "everyone";
+
 /**
  * The adapter's request for a write that carries a setting, or the answer that refuses it. An
  * operator's setting is passed on unchecked: the adapter refuses it (409) inside the write.
@@ -91,20 +138,28 @@ export async function announcementRequest(
   caller: Caller,
   scope: Scope,
   item: { type: AnnouncementItemType; id?: string | undefined },
-  body: { announcement?: AnnouncementSetting | undefined; emailConfirmed?: boolean | undefined },
+  body: {
+    announcement?: AnnouncementSetting | undefined;
+    emailConfirmed?: boolean | undefined;
+    pushConfirmed?: boolean | undefined;
+  },
   denied: { action: string; purpose: string },
 ): Promise<AnnouncementRequest | Response> {
-  const request = { confirmed: body.emailConfirmed === true, actorKind: caller.kind };
+  const request = {
+    confirmed: body.emailConfirmed === true,
+    pushConfirmed: body.pushConfirmed === true,
+    actorKind: caller.kind,
+  };
   let setting = body.announcement;
   if (setting === undefined || caller.kind === "support") {
     return setting === undefined ? request : { ...request, setting };
   }
-  const wider = setting.audience !== undefined && setting.audience !== "everyone";
+  const choosingWider = wider(setting) || wider(setting.push);
   const choosing = await withAppTransaction(sql, scope, async (tx) => {
     if (await holds(tx, caller, PEOPLE_VIEW)) {
       return true;
     }
-    if (wider) {
+    if (choosingWider) {
       await auditDenied(tx, caller, scope, denied);
       return null;
     }
@@ -113,19 +168,36 @@ export async function announcementRequest(
   if (choosing === null) {
     return refusal(caller);
   }
-  // Without people.view the stored audience stays, even when the body says "everyone".
+  // Without people.view the stored audiences stay, even when the body says "everyone".
   if (!choosing) {
-    setting = { email: setting.email };
+    setting = {
+      email: setting.email,
+      ...(setting.push === undefined ? {} : { push: { on: setting.push.on } }),
+    };
   }
-  // Turning the switch off, and saves that leave it alone, need no plan.
-  if (setting.email || wider) {
-    const blocked = await guardEntitlement(deps, scope, EMAIL_ENTITLEMENT);
+  const chosen = setting;
+  const stored = await withAppTransaction(sql, scope, (tx) => storedChoices(tx, scope, item));
+  // Each channel has its own plan key: a community may have either without the other.
+  const keys: EntitlementKey[] = [];
+  if (needsPlan(chosen.email, chosen, stored.email)) {
+    keys.push(EMAIL_ENTITLEMENT);
+  }
+  if (chosen.push !== undefined && needsPlan(chosen.push.on, chosen.push, stored.push)) {
+    keys.push(PUSH_ENTITLEMENT);
+  }
+  for (const key of keys) {
+    const blocked = await guardEntitlement(deps, scope, key);
     if (blocked !== null) {
       return blocked;
     }
   }
-  const chosen = setting;
-  const usable = await withAppTransaction(sql, scope, (tx) => idsUsable(tx, scope, item, chosen));
+  const usable = await withAppTransaction(
+    sql,
+    scope,
+    async (tx) =>
+      (await idsUsable(tx, chosen, stored.email)) &&
+      (chosen.push === undefined || (await idsUsable(tx, chosen.push, stored.push))),
+  );
   if (!usable) {
     return Response.json({ error: "audience_unknown" }, { status: 409 });
   }
@@ -179,7 +251,10 @@ export function eventStanding(
   };
 }
 
-function isSettled(stored: AnnouncementState, item: ItemStanding): boolean {
+// One channel's row, as both sections of a read need it.
+type ChannelRow = Omit<AnnouncementChannelState, "audience" | "ids">;
+
+function isSettled(stored: Pick<ChannelRow, "outcome" | "message">, item: ItemStanding): boolean {
   return (
     stored.outcome !== null ||
     item.live ||
@@ -188,7 +263,7 @@ function isSettled(stored: AnnouncementState, item: ItemStanding): boolean {
 }
 
 function progressOf(
-  stored: AnnouncementState,
+  stored: ChannelRow,
   item: ItemStanding,
   timeZone: string,
 ): AnnouncementProgress {
@@ -215,7 +290,7 @@ function progressOf(
   if (isSettled(stored, item)) {
     return { state: "never" };
   }
-  if (!stored.email) {
+  if (!stored.on) {
     return { state: "off" };
   }
   return item.dueAt === null
@@ -227,7 +302,7 @@ async function audienceOf(
   tx: AppTransaction,
   deps: { kms: KmsPort; keyArn: string },
   caller: Caller,
-  stored: AnnouncementState,
+  stored: Pick<AnnouncementChannelState, "audience" | "ids">,
 ): Promise<AnnouncementAudienceState> {
   if (stored.audience === "everyone") {
     return { audience: "everyone" };
@@ -261,12 +336,13 @@ async function audienceOf(
   };
 }
 
-/** The email section of one item. */
+/** The email section of one item, with the notification section beside it. */
 export async function itemAnnouncementState(
   deps: {
     kms: KmsPort;
     keyArn: string;
     sendingEnabled: () => boolean;
+    pushSendingEnabled: (scope: { communityId: string }) => Promise<boolean>;
   },
   sql: ItemSql,
   caller: Caller,
@@ -274,6 +350,8 @@ export async function itemAnnouncementState(
   type: AnnouncementItemType,
   standing: (zone: string) => ItemStanding,
 ): Promise<AnnouncementStateJson> {
+  // Asked first: it reads the app registry on another connection.
+  const pushSending = await deps.pushSendingEnabled(scope);
   return withAppTransaction(sql, scope, async (tx) => {
     const zone = usableZone(await savedZoneIn(tx, scope));
     const item = standing(zone);
@@ -281,30 +359,42 @@ export async function itemAnnouncementState(
       (await readAnnouncements(tx, scope, { type, itemIds: [item.id], withIds: true })).get(
         item.id,
       ) ?? NEVER_SET;
+    const section = async (row: ChannelRow & Pick<StoredChoice, "audience" | "ids">) => ({
+      canChange: caller.kind !== "support" && !isSettled(row, item),
+      audience: await audienceOf(tx, deps, caller, row),
+      progress: progressOf(row, item, zone),
+    });
+    const email = await section({ ...stored, on: stored.email });
+    const push = await section(stored.push);
     return {
       email: stored.email,
-      canChange: caller.kind !== "support" && !isSettled(stored, item),
       sendingEnabled: deps.sendingEnabled(),
-      audience: await audienceOf(tx, deps, caller, stored),
-      progress: progressOf(stored, item, zone),
+      ...email,
+      push: { on: stored.push.on, sendingEnabled: pushSending, ...push },
     };
   });
 }
 
-/** Each list row's switch, by item id, read for the whole page at once. */
+/** Each list row's two switches, by item id, read for the whole page at once. */
 export async function listSwitches<T extends { id: string }>(
   sql: ItemSql,
   scope: Scope,
   type: AnnouncementItemType,
   rows: readonly T[],
   standing: (row: T, zone: string) => ItemStanding,
-): Promise<(row: T) => AnnouncementListSwitch> {
+): Promise<
+  (row: T) => { emailSwitch: AnnouncementListSwitch; pushSwitch: AnnouncementListSwitch }
+> {
   const { zone, stored } = await withAppTransaction(sql, scope, async (tx) => ({
     zone: usableZone(await savedZoneIn(tx, scope)),
     stored: await readAnnouncements(tx, scope, { type, itemIds: rows.map((row) => row.id) }),
   }));
   return (row) => {
     const found = stored.get(row.id) ?? NEVER_SET;
-    return { on: found.email, settled: isSettled(found, standing(row, zone)) };
+    const item = standing(row, zone);
+    return {
+      emailSwitch: { on: found.email, settled: isSettled(found, item) },
+      pushSwitch: { on: found.push.on, settled: isSettled(found.push, item) },
+    };
   };
 }

@@ -124,6 +124,7 @@ export const bulletinRow = z
     createdAt: z.string(),
     /** On list rows. */
     emailSwitch: announcementListSwitch.optional(),
+    pushSwitch: announcementListSwitch.optional(),
   })
   .strict();
 export type BulletinRow = z.infer<typeof bulletinRow>;

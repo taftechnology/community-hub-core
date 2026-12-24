@@ -256,6 +256,7 @@ export const noticeRow = z
     updatedAt: z.string(),
     /** On list rows. */
     emailSwitch: announcementListSwitch.optional(),
+    pushSwitch: announcementListSwitch.optional(),
   })
   .strict();
 export type NoticeRow = z.infer<typeof noticeRow>;

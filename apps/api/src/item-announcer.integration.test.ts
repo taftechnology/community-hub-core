@@ -90,7 +90,7 @@ const inRequest = <T>(fn: () => Promise<T>): Promise<T> => withRequest({ request
 
 type AppPool = Parameters<typeof createBulletinsRepository>[0]["sql"];
 
-function bulletins(sql: unknown = appSql) {
+function bulletins(sql: unknown = appSql, announcer = createItemAnnouncer()) {
   return createBulletinsRepository({
     sql: sql as AppPool,
     files: createFilesService({
@@ -100,9 +100,20 @@ function bulletins(sql: unknown = appSql) {
       now: () => clock,
     }),
     publicBaseUrl: "https://files.example.test",
-    announcer: createItemAnnouncer(),
+    announcer,
     now: () => clock,
   });
+}
+
+/** The adapter as the service builds it when notifications can be sent. */
+const pushing = () => createItemAnnouncer({ pushReady: async () => true });
+
+async function pushCount(scope: Scope) {
+  const [found] = await direct<{ n: number }[]>`
+    select count(*)::int as n from app.broadcasts
+    where org_id = ${scope.orgId}::uuid and channel = 'push'
+  `;
+  return found?.n;
 }
 
 function events() {
@@ -290,6 +301,58 @@ const unsuspend = (scope: Scope) => direct`
   update platform.communities set suspended_at = null, suspended_reason = null
   where id = ${scope.communityId}::uuid
 `;
+
+describe("a notification", () => {
+  const PUSH = { email: false, push: { on: true } };
+  const scheduled = (scope: Scope, request: AnnouncementRequest) =>
+    inRequest(() =>
+      bulletins(appSql, pushing()).save(scope, {
+        title: "Weekly bulletin",
+        kind: "text",
+        html: "<p>News</p>",
+        status: "publish",
+        publishAt: later(1),
+        publishDate: null,
+        timeZone: "Australia/Sydney",
+        actorUserId: STAFF,
+        announcement: request,
+      }),
+    );
+
+  it("has a confirmation of its own, asked after the email one", async () => {
+    const scope = await newScope();
+    const both = { ...ON, push: { on: true } };
+    for (const [request, code] of [
+      [staff({ setting: PUSH }), "push_confirm_required"],
+      [staff({ setting: PUSH, confirmed: true }), "push_confirm_required"],
+      [staff({ setting: both, pushConfirmed: true }), "email_confirm_required"],
+      [staff({ setting: both }), "email_confirm_required"],
+      [support({ setting: PUSH, pushConfirmed: true }), "announcement_needs_staff"],
+    ] as const) {
+      expect(await refusalOf(scheduled(scope, request))).toBe(code);
+    }
+    expect(await pushCount(scope)).toBe(0);
+  });
+
+  it("asks nobody when a scheduled bulletin publishes on time", async () => {
+    const scope = await newScope();
+    const due = await scheduled(scope, staff({ setting: PUSH, pushConfirmed: true }));
+    expect(await pushCount(scope)).toBe(0);
+    clock = later(2);
+    log.mockClear();
+    await inRequest(() =>
+      publishDueBulletins({
+        checkout,
+        now: () => clock,
+        promoteDue: (sql, found) => bulletins(sql, pushing()).promoteDue(found),
+        log,
+      }),
+    );
+    expect(await status(due.id)).toBe("published");
+    expect(await pushCount(scope)).toBe(1);
+    expect(log).not.toHaveBeenCalled();
+  });
+});
 
 describe("publishing on time", () => {
   it("queues the email when it publishes, and not before", async () => {

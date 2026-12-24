@@ -207,6 +207,7 @@ async function announce(w: World, itemId: string) {
         request: {
           setting: { email: false, push: { on: true, audience: "everyone", ids: [] } },
           confirmed: false,
+          pushConfirmed: true,
           actorKind: "user",
         },
       }),

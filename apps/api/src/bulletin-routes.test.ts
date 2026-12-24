@@ -186,6 +186,7 @@ describe("bulletin routes", () => {
       now: () => FIXED_NOW,
       apiHostname: API_HOSTNAME,
       sendingEnabled: () => true,
+      pushSendingEnabled: async () => false,
       log: () => undefined,
       guardLog: () => undefined,
       housekeepingLog,

@@ -229,6 +229,7 @@ describe("notice routes", () => {
       now: () => CLOCK,
       apiHostname: API_HOSTNAME,
       sendingEnabled: () => true,
+      pushSendingEnabled: async () => false,
       log: (message, fields) => {
         logged.push({ message, fields });
       },
@@ -954,7 +955,7 @@ describe("notice routes", () => {
         expiryDate: "2026-12-31",
         isActive: true,
         timeZone: ZONE,
-        announcement: { confirmed: false, actorKind: "user" },
+        announcement: { confirmed: false, pushConfirmed: false, actorKind: "user" },
       });
       expect(actor).toEqual({ userId: USER, canApprove: true });
       expect(await response.json()).toMatchObject({ id: ID, approvalStatus: "approved" });
@@ -981,7 +982,7 @@ describe("notice routes", () => {
           id: ID,
           expectedUpdatedAt: new Date(VERSION),
           timeZone: ZONE,
-          announcement: { confirmed: false, actorKind: "user" },
+          announcement: { confirmed: false, pushConfirmed: false, actorKind: "user" },
         },
         { userId: USER },
         expect.anything(),

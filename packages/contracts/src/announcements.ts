@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-// "Email this to your community" on bulletins, notices and events
-// (spec 2026-12-23-announcement-email). The item routes carry the setting and its state.
+// "Email this to your community" and "Notify people in the app" on bulletins, notices and events
+// (specs 2026-12-23-announcement-email and 2026-12-24-push-and-inbox). The item routes carry each
+// setting and its state.
 
 const uuid = z.string().uuid();
 const count = z.number().int().min(0);
@@ -11,6 +12,9 @@ export type AnnouncementAudience = (typeof ANNOUNCEMENT_AUDIENCES)[number];
 
 export const ANNOUNCEMENT_ITEM_TYPES = ["bulletin", "notice", "event"] as const;
 export type AnnouncementItemType = (typeof ANNOUNCEMENT_ITEM_TYPES)[number];
+
+export const ANNOUNCEMENT_CHANNELS = ["email", "push"] as const;
+export type AnnouncementChannel = (typeof ANNOUNCEMENT_CHANNELS)[number];
 
 export const ANNOUNCEMENT_MAX_CONTACTS = 500;
 export const ANNOUNCEMENT_MAX_GROUPS = 100;
@@ -46,28 +50,48 @@ function idsFitAudience(
   }
 }
 
+function withIds<
+  T extends { audience?: AnnouncementAudience | undefined; ids?: string[] | undefined },
+>(setting: T): T {
+  return setting.audience === undefined ? setting : { ...setting, ids: setting.ids ?? [] };
+}
+
+/** The push switch and its own audience, under the same rules as email's. */
+export const announcementPushSetting = z
+  .object({
+    on: z.boolean(),
+    audience: z.enum(ANNOUNCEMENT_AUDIENCES).optional(),
+    ids: audienceIds,
+  })
+  .strict()
+  .superRefine(idsFitAudience)
+  .transform(withIds);
+export type AnnouncementPushSetting = z.infer<typeof announcementPushSetting>;
+
 /**
- * What a save asks for. Leave `audience` out to keep the stored one. With an audience, `ids` is
- * always there after parsing: empty for "everyone" and "all_groups".
+ * What a save asks for. Leave `audience` out to keep the stored one, and `push` out to leave
+ * everything about push as it is. With an audience, `ids` is always there after parsing: empty for
+ * "everyone" and "all_groups".
  */
 export const announcementSetting = z
   .object({
     email: z.boolean(),
     audience: z.enum(ANNOUNCEMENT_AUDIENCES).optional(),
     ids: audienceIds,
+    push: announcementPushSetting.optional(),
   })
   .strict()
   .superRefine(idsFitAudience)
-  .transform((setting) =>
-    setting.audience === undefined ? setting : { ...setting, ids: setting.ids ?? [] },
-  );
+  .transform(withIds);
 export type AnnouncementSetting = z.infer<typeof announcementSetting>;
 
-/** The two optional keys of every write that can queue or move an item's email. */
+/** The optional keys of every write that can queue or move an item's email or notification. */
 export const announcementWriteFields = {
   announcement: announcementSetting.optional(),
   /** Staff were asked. Without it a write that would queue or move an email answers 409. */
   emailConfirmed: z.boolean().optional(),
+  /** The same for a notification. Neither confirmation stands for the other. */
+  pushConfirmed: z.boolean().optional(),
 };
 
 // ---- What a read says --------------------------------------------------------------------------
@@ -77,7 +101,7 @@ export const announcementChoice = z.object({ id: uuid, label: z.string().nullabl
 export type AnnouncementChoice = z.infer<typeof announcementChoice>;
 
 /**
- * Who the email is for. "hidden": people or groups were chosen, and the caller (no `people.view`,
+ * Who the email or notification is for. "hidden": people or groups were chosen, and the caller (no `people.view`,
  * or a support session) may not know who or how many.
  */
 export const announcementAudienceState = z.discriminatedUnion("audience", [
@@ -89,7 +113,7 @@ export const announcementAudienceState = z.discriminatedUnion("audience", [
 ]);
 export type AnnouncementAudienceState = z.infer<typeof announcementAudienceState>;
 
-/** Why an item's email stopped. "withdrawn": the item stopped being live. */
+/** Why an item's email or notification stopped. "withdrawn": the item stopped being live. */
 export const ANNOUNCEMENT_STOP_REASONS = [
   "withdrawn",
   "suspended",
@@ -100,7 +124,7 @@ export const ANNOUNCEMENT_STOP_REASONS = [
 export type AnnouncementStopReason = (typeof ANNOUNCEMENT_STOP_REASONS)[number];
 
 /**
- * Where the item's email has got to:
+ * Where the item's email, or its notification, has got to. A notification's counts are of phones.
  * - off: the switch is off and the item has not been live.
  * - on: the switch is on and the item is not live yet, with no time to name.
  * - waiting: it goes at `at`, to be shown in `timeZone`.
@@ -139,17 +163,32 @@ export const announcementProgress = z.discriminatedUnion("state", [
 ]);
 export type AnnouncementProgress = z.infer<typeof announcementProgress>;
 
-/** The email section of one item. */
-export const announcementState = z
+const sectionFields = {
+  /** False once the item has been live, and always for a support session. */
+  canChange: z.boolean(),
+  /** False while the service can't send on this channel. */
+  sendingEnabled: z.boolean(),
+  audience: announcementAudienceState,
+  progress: announcementProgress,
+};
+
+/** The notification section of one item. */
+export const announcementPushState = z
   .object({
     /** Whether the switch is on. */
+    on: z.boolean(),
+    ...sectionFields,
+  })
+  .strict();
+export type AnnouncementPushState = z.infer<typeof announcementPushState>;
+
+/** The email section of one item, with the notification section beside it. */
+export const announcementState = z
+  .object({
+    /** Whether the email switch is on. */
     email: z.boolean(),
-    /** False once the item has been live, and always for a support session. */
-    canChange: z.boolean(),
-    /** False while the service has sending switched off. */
-    sendingEnabled: z.boolean(),
-    audience: announcementAudienceState,
-    progress: announcementProgress,
+    ...sectionFields,
+    push: announcementPushState,
   })
   .strict();
 export type AnnouncementState = z.infer<typeof announcementState>;
@@ -170,6 +209,7 @@ export type AnnouncementListSwitch = z.infer<typeof announcementListSwitch>;
 export const ANNOUNCEMENT_REFUSALS = [
   "announcement_needs_staff",
   "email_confirm_required",
+  "push_confirm_required",
 ] as const;
 export type AnnouncementRefusalError = (typeof ANNOUNCEMENT_REFUSALS)[number];
 
@@ -183,11 +223,18 @@ export const announcementAudienceUnknownBody = z
   .strict();
 export type AnnouncementAudienceUnknownBody = z.infer<typeof announcementAudienceUnknownBody>;
 
+/** 409 on a count: a chosen audience of a notification has no count. */
+export const announcementAudienceNotCountedBody = z
+  .object({ error: z.literal("audience_not_counted") })
+  .strict();
+export type AnnouncementAudienceNotCountedBody = z.infer<typeof announcementAudienceNotCountedBody>;
+
 // ---- POST /v1/announcements/audience-count -----------------------------------------------------
 
 const chosenAudienceCountBody = z
   .object({
     communitySlug: z.string().min(1),
+    channel: z.enum(ANNOUNCEMENT_CHANNELS).optional(),
     audience: z.enum(ANNOUNCEMENT_AUDIENCES),
     ids: audienceIds,
   })
@@ -198,6 +245,7 @@ const chosenAudienceCountBody = z
 const itemAudienceCountBody = z
   .object({
     communitySlug: z.string().min(1),
+    channel: z.enum(ANNOUNCEMENT_CHANNELS).optional(),
     itemType: z.enum(ANNOUNCEMENT_ITEM_TYPES),
     itemId: uuid,
   })
@@ -205,7 +253,8 @@ const itemAudienceCountBody = z
 
 /**
  * Either an audience being chosen, or an item's stored one, which the caller may not be able to
- * see: the answer is counts only. An item with no setting counts everyone.
+ * see: the answer is counts only. An item with no setting counts everyone. `channel` is "email"
+ * when left out.
  */
 export const announcementsAudienceCountBody = z.union([
   chosenAudienceCountBody,
@@ -224,3 +273,13 @@ export const announcementsAudienceCountResponse = z
   })
   .strict();
 export type AnnouncementsAudienceCountResponse = z.infer<typeof announcementsAudienceCountResponse>;
+
+/** The answer for `channel: "push"`, which counts everyone who turned notifications on. */
+export const announcementsPushCountResponse = z
+  .object({
+    phones: count,
+    /** False while notifications can't be sent for this community. */
+    sendingEnabled: z.boolean(),
+  })
+  .strict();
+export type AnnouncementsPushCountResponse = z.infer<typeof announcementsPushCountResponse>;

@@ -30,7 +30,7 @@ export interface AnnouncementSettingInput {
   audience?: unknown;
   ids?: unknown;
   // Left out, the push setting stays as it is.
-  push?: { on: unknown; audience?: unknown; ids?: unknown };
+  push?: { on: unknown; audience?: unknown; ids?: unknown } | undefined;
 }
 
 export interface ItemChange extends ItemState {

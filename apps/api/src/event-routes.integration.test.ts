@@ -220,6 +220,7 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
     now,
     apiHostname: API_HOSTNAME,
     sendingEnabled: () => true,
+    pushSendingEnabled: async () => false,
     log: (message: string, fields?: Record<string, unknown>) => {
       capturedLogs.push({ message, fields });
     },

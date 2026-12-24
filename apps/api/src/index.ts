@@ -1166,6 +1166,7 @@ export function bindServices(
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
       sendingEnabled: broadcasts.enabled,
+      pushSendingEnabled: pushSettings.canSend,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1220,6 +1221,7 @@ export function bindServices(
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
       sendingEnabled: broadcasts.enabled,
+      pushSendingEnabled: pushSettings.canSend,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1267,6 +1269,7 @@ export function bindServices(
       apiHostname: env.API_HOSTNAME,
       // The same switch the sender's timer reads.
       enabled: broadcasts.enabled,
+      pushSendingEnabled: pushSettings.canSend,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1287,6 +1290,7 @@ export function bindServices(
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
       sendingEnabled: broadcasts.enabled,
+      pushSendingEnabled: pushSettings.canSend,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);

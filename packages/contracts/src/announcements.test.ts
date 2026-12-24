@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  announcementAudienceNotCountedBody,
   announcementAudienceUnknownBody,
   announcementListSwitch,
   announcementRefusedBody,
@@ -8,6 +9,7 @@ import {
   announcementState,
   announcementsAudienceCountBody,
   announcementsAudienceCountResponse,
+  announcementsPushCountResponse,
 } from "./announcements.js";
 import { bulletinsDuplicateBody, bulletinsSaveBody, bulletinsSetStatusBody } from "./bulletins.js";
 import { eventsCreateBody, eventsDuplicateBody, eventsUpdateBody } from "./events.js";
@@ -94,6 +96,47 @@ const notice = {
 const event = { communitySlug, timeZone: "Australia/Perth", title: "Synthetic", action: "draft" };
 const versioned = { id, expectedUpdatedAt: at };
 
+describe("the push setting in a request", () => {
+  it("sits beside the email one, and is left out to keep what is stored", () => {
+    expect(announcementSetting.parse({ email: true })).not.toHaveProperty("push");
+    for (const push of [
+      { on: false },
+      { on: true, audience: "everyone", ids: [] },
+      { on: true, audience: "contacts", ids: [id] },
+      { on: true, audience: "groups", ids: many(100) },
+    ]) {
+      expect(announcementSetting.parse({ email: false, push }), JSON.stringify(push)).toEqual({
+        email: false,
+        push,
+      });
+    }
+    expect(
+      announcementSetting.parse({ email: true, push: { on: true, audience: "all_groups" } }).push,
+    ).toEqual({ on: true, audience: "all_groups", ids: [] });
+  });
+
+  it("refuses a push choice that doesn't hold together", () => {
+    for (const push of [
+      {},
+      { on: "yes" },
+      { email: true },
+      { on: true, ids: [id] },
+      { on: true, audience: "contacts" },
+      { on: true, audience: "event_rsvps", ids: [id] },
+      { on: true, audience: "everyone", ids: [id] },
+      { on: true, audience: "contacts", ids: [id, id] },
+      { on: true, audience: "contacts", ids: many(501) },
+      { on: true, setBy: id },
+    ]) {
+      expect(
+        announcementSetting.safeParse({ email: true, push }).success,
+        JSON.stringify(push),
+      ).toBe(false);
+    }
+    expect(announcementSetting.safeParse({ push: { on: true } }).success).toBe(false);
+  });
+});
+
 describe("the item writes", () => {
   const writes = [
     ["bulletin save", bulletinsSaveBody, bulletin],
@@ -130,6 +173,18 @@ describe("the item writes", () => {
     }
   });
 
+  it("take the push setting and its own confirmation", () => {
+    for (const [name, schema, body] of writes) {
+      const asked = {
+        ...body,
+        announcement: { email: false, push: { on: true, audience: "contacts", ids: [id] } },
+        pushConfirmed: true,
+      };
+      expect(schema.parse(asked), name).toEqual(asked);
+      expect(schema.safeParse({ ...body, pushConfirmed: "yes" }).success, name).toBe(false);
+    }
+  });
+
   it("take neither on a duplicate, whose copy starts switched off", () => {
     for (const [schema, body] of [
       [bulletinsDuplicateBody, { communitySlug, id }],
@@ -139,6 +194,7 @@ describe("the item writes", () => {
       expect(schema.safeParse(body).success).toBe(true);
       expect(schema.safeParse({ ...body, announcement: { email: true } }).success).toBe(false);
       expect(schema.safeParse({ ...body, emailConfirmed: true }).success).toBe(false);
+      expect(schema.safeParse({ ...body, pushConfirmed: true }).success).toBe(false);
     }
   });
 });
@@ -150,7 +206,28 @@ describe("the email state in a read", () => {
     sendingEnabled: true,
     audience: { audience: "everyone" },
     progress: { state: "on" },
+    push: {
+      on: true,
+      canChange: true,
+      sendingEnabled: true,
+      audience: { audience: "everyone" },
+      progress: { state: "on" },
+    },
   };
+
+  it("carries the push setting and its state beside the email one", () => {
+    expect(announcementState.safeParse(state).success).toBe(true);
+    const { push, ...without } = state;
+    expect(announcementState.safeParse(without).success).toBe(false);
+    for (const bad of [
+      { ...push, email: true },
+      { ...push, ids: [id] },
+      { ...push, audience: { audience: "hidden", count: 1 } },
+      { ...push, progress: { state: "sending", sent: 1 } },
+    ]) {
+      expect(announcementState.safeParse({ ...state, push: bad }).success).toBe(false);
+    }
+  });
 
   it("has one shape for each row of the note", () => {
     for (const progress of [
@@ -205,6 +282,7 @@ describe("the email state in a read", () => {
   });
 
   it("gives a list row only the switch and whether it's settled", () => {
+    // The push switch of a row has the same shape.
     expect(announcementListSwitch.safeParse({ on: true, settled: false }).success).toBe(true);
     expect(Object.keys(announcementListSwitch.shape).sort()).toEqual(["on", "settled"]);
   });
@@ -212,7 +290,11 @@ describe("the email state in a read", () => {
 
 describe("refusals and counts", () => {
   it("name the refusal and no id", () => {
-    for (const error of ["announcement_needs_staff", "email_confirm_required"]) {
+    for (const error of [
+      "announcement_needs_staff",
+      "email_confirm_required",
+      "push_confirm_required",
+    ]) {
       expect(announcementRefusedBody.safeParse({ error }).success).toBe(true);
     }
     expect(announcementAudienceUnknownBody.safeParse({ error: "audience_unknown" }).success).toBe(
@@ -221,6 +303,33 @@ describe("refusals and counts", () => {
     expect(
       announcementAudienceUnknownBody.safeParse({ error: "audience_unknown", id }).success,
     ).toBe(false);
+  });
+
+  it("counts phones when asked for push, and says when a chosen audience isn't counted", () => {
+    const everyone = { communitySlug, channel: "push", audience: "everyone" };
+    expect(announcementsAudienceCountBody.parse(everyone)).toEqual({ ...everyone, ids: [] });
+    const item = { communitySlug, channel: "push", itemType: "event", itemId: id };
+    expect(announcementsAudienceCountBody.parse(item)).toEqual(item);
+    expect(
+      announcementsAudienceCountBody.safeParse({
+        communitySlug,
+        channel: "sms",
+        audience: "everyone",
+      }).success,
+    ).toBe(false);
+    expect(
+      announcementsPushCountResponse.safeParse({ phones: 84, sendingEnabled: false }).success,
+    ).toBe(true);
+    expect(
+      announcementsPushCountResponse.safeParse({
+        phones: 84,
+        unsubscribed: 0,
+        sendingEnabled: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      announcementAudienceNotCountedBody.safeParse({ error: "audience_not_counted" }).success,
+    ).toBe(true);
   });
 
   it("counts an item's stored audience, and never both at once", () => {

@@ -19,10 +19,13 @@ export interface AnnouncementRequest {
   readonly setting?: AnnouncementSettingInput | undefined;
   /** The request carried `emailConfirmed: true`. */
   readonly confirmed: boolean;
+  /** The request carried `pushConfirmed: true`. Neither stands for the other. */
+  readonly pushConfirmed?: boolean | undefined;
   readonly actorKind: "user" | "support";
 }
 
-export type AnnouncementRefusalCode = "announcement_needs_staff" | "email_confirm_required";
+export type AnnouncementRefusalCode =
+  "announcement_needs_staff" | "email_confirm_required" | "push_confirm_required";
 
 /** Thrown inside the write's transaction, so the item is left as it was. */
 export class AnnouncementRefusal extends Error {
@@ -43,7 +46,7 @@ export function createItemAnnouncer(
       const request = change.request as AnnouncementRequest | undefined;
       const actorKind = request?.actorKind ?? "user";
       const setting = request?.setting;
-      const { email } = await itemChanged(tx, scope, {
+      const { email, push } = await itemChanged(tx, scope, {
         type: change.type,
         id: change.id,
         wasLive: change.wasLive,
@@ -61,11 +64,18 @@ export function createItemAnnouncer(
       if (change.actorUserId === null) {
         return;
       }
-      if (actorKind === "support" && (email !== "none" || setting !== undefined)) {
+      if (
+        actorKind === "support" &&
+        (email !== "none" || push !== "none" || setting !== undefined)
+      ) {
         throw new AnnouncementRefusal("announcement_needs_staff");
       }
       if (email !== "none" && request?.confirmed !== true) {
         throw new AnnouncementRefusal("email_confirm_required");
+      }
+      // Email first: a client that lacks both confirmations learns of each in turn.
+      if (push !== "none" && request?.pushConfirmed !== true) {
+        throw new AnnouncementRefusal("push_confirm_required");
       }
     },
   };

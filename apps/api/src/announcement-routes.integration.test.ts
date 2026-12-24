@@ -7,6 +7,7 @@ import { addMember } from "@community-hub/access/testing";
 import { bulletinDetail, bulletinsListResponse } from "@community-hub/contracts/bulletins";
 import {
   announcementsAudienceCountResponse,
+  announcementsPushCountResponse,
   type AnnouncementState,
 } from "@community-hub/contracts/announcements";
 import {
@@ -165,6 +166,8 @@ type Session = { userId: string; accessToken: string };
 type Answer = { status: number; text: string };
 
 let clock = new Date(T0);
+// Whether the service can send a notification, as the push keys and the app registry would say.
+let pushReady = true;
 
 beforeAll(async () => {
   const migration = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
@@ -229,6 +232,9 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
 
   // ---- the services, built as the service builds them -------------------------------------------
 
+  const canSend = async () => pushReady;
+  const announcer = () => createItemAnnouncer({ pushReady: canSend });
+
   function bulletinPorts(sql: unknown) {
     const typed = sql as Parameters<typeof createBulletinsRepository>[0]["sql"];
     const files = createFilesService({
@@ -243,7 +249,7 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
         sql: typed,
         files,
         publicBaseUrl: "https://files.example.test",
-        announcer: createItemAnnouncer(),
+        announcer: announcer(),
         now: () => clock,
       }),
     };
@@ -259,7 +265,7 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
       log: () => undefined,
       guardLog: () => undefined,
     };
-    const item = { ...shared, sendingEnabled: () => true };
+    const item = { ...shared, sendingEnabled: () => true, pushSendingEnabled: canSend };
     return [
       ...bulletinRoutes({ ...item, housekeepingLog: () => undefined, ports: bulletinPorts }),
       ...noticeRoutes({
@@ -267,7 +273,7 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
         ports: (sql) => ({
           notices: createNoticesRepository({
             sql: sql as never,
-            announcer: createItemAnnouncer(),
+            announcer: announcer(),
             communityZone: savedZoneIn,
             now: () => clock,
           }),
@@ -279,20 +285,23 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
           events: createEventsRepository({
             sql: sql as never,
             people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
-            announcer: createItemAnnouncer(),
+            announcer: announcer(),
             communityZone: savedZoneIn,
             now: () => clock,
           }),
         }),
       }),
       ...broadcastRoutes({ ...shared, enabled: () => true }),
-      ...announcementRoutes({ ...shared, enabled: () => true }),
+      ...announcementRoutes({ ...shared, enabled: () => true, pushSendingEnabled: canSend }),
     ];
   }
 
   // ---- the world -------------------------------------------------------------------------------
 
-  async function newOrg(label: string, options: { email?: boolean; stripeStatus?: string } = {}) {
+  async function newOrg(
+    label: string,
+    options: { email?: boolean; push?: boolean; stripeStatus?: string } = {},
+  ) {
     const orgId = newId();
     const tag = orgId.slice(-12);
     const slug = `an-${label}-${tag}`;
@@ -314,6 +323,7 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
         { key: "module.engagement", limit: null },
         { key: "people.directory", limit: null },
         ...(options.email === false ? [] : [{ key: "communications.email" as const, limit: null }]),
+        ...(options.push === false ? [] : [{ key: "communications.push" as const, limit: null }]),
       ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now: T0 });
@@ -498,6 +508,7 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
 
   beforeEach(() => {
     clock = new Date(T0);
+    pushReady = true;
   });
 
   async function quiet(): Promise<void> {
@@ -614,14 +625,15 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
       }[]
     >`
       select enabled, audience, audience_ids::text[] as ids, updated_at
-      from app.announcements where item_id = ${itemId}::uuid
+      from app.announcements where item_id = ${itemId}::uuid and channel = 'email'
     `;
     return row;
   }
 
   async function emails(itemId: string) {
     return direct<{ status: string; scheduled_at: Date }[]>`
-      select status, scheduled_at from app.broadcasts where item_id = ${itemId}::uuid order by id
+      select status, scheduled_at from app.broadcasts
+      where item_id = ${itemId}::uuid and channel = 'email' order by id
     `;
   }
 
@@ -1329,6 +1341,578 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
       reason: "withdrawn",
       sent: 1,
       people: 2,
+    });
+  });
+
+  // ---- notifications ---------------------------------------------------------------------------
+
+  const PUSH = { email: false, push: { on: true, audience: "everyone" } };
+  const pushTo = (...ids: string[]) => ({
+    email: false,
+    push: { on: true, audience: "contacts", ids },
+  });
+  const BOTH = { email: true, audience: "everyone", push: { on: true, audience: "everyone" } };
+
+  async function storedPush(itemId: string) {
+    const [row] = await direct<{ enabled: boolean; audience: string; ids: string[] }[]>`
+      select enabled, audience, audience_ids::text[] as ids
+      from app.announcements where item_id = ${itemId}::uuid and channel = 'push'
+    `;
+    return row;
+  }
+
+  async function pushes(itemId: string) {
+    return direct<{ status: string; scheduled_at: Date }[]>`
+      select status, scheduled_at from app.broadcasts
+      where item_id = ${itemId}::uuid and channel = 'push' order by id
+    `;
+  }
+
+  async function unasked(): Promise<number> {
+    const [kept] = await direct<{ n: number }[]>`
+      select (select count(*) from app.bulletins where title = 'Unasked push')::int
+        + (select count(*) from app.notices where title = 'Unasked push')::int
+        + (select count(*) from app.events where title = 'Unasked push')::int as n
+    `;
+    return kept?.n ?? -1;
+  }
+
+  async function newPlan(org: Org, keys: ("communications.email" | "communications.push")[]) {
+    const planKey = `synth_an_plan_${newId().slice(-12)}`;
+    await upsertPlan(platform, {
+      key: planKey,
+      entitlements: [
+        { key: "module.engagement", limit: null },
+        { key: "people.directory", limit: null },
+        ...keys.map((key) => ({ key, limit: null })),
+      ],
+    });
+    await assignPlan(platform, { organisationId: org.orgId, planKey, now: T0 });
+  }
+
+  async function phone(org: Org, personId: string | null = null): Promise<void> {
+    await direct`
+      insert into app.push_devices
+        (org_id, community_id, id, app_key, platform, token, person_id, opted_in_at, last_seen_at)
+      values (${org.scope.orgId}::uuid, ${org.scope.communityId}::uuid, ${newId()}::uuid,
+        'synthetic_app', 'ios', ${newId()}, ${personId}::uuid, ${T0}, ${T0})
+    `;
+  }
+
+  it("lets a content editor notify Everyone and refuses them contacts and groups", async () => {
+    const { a, ada, choir, editor } = world;
+    const made = await saveBulletin(editor.accessToken, a.slug, {
+      status: "publish",
+      announcement: PUSH,
+      pushConfirmed: true,
+    });
+    expect(made.announcement).toMatchObject({
+      email: false,
+      push: {
+        on: true,
+        canChange: false,
+        sendingEnabled: true,
+        audience: { audience: "everyone" },
+        progress: { state: "waiting", timeZone: ZONE },
+      },
+    });
+    expect(await pushes(made.id)).toHaveLength(1);
+    expect(await emails(made.id)).toEqual([]);
+
+    const before = await audits(a.orgId, "engagement.permission.denied");
+    for (const push of [
+      { on: true, audience: "contacts", ids: [ada] },
+      { on: true, audience: "all_groups" },
+      { on: false, audience: "groups", ids: [choir] },
+    ]) {
+      const announcement = { email: false, push };
+      for (const [route, body] of [
+        [`${BULLETINS}/save`, bulletinBody(a.slug, { title: "Refused push", announcement })],
+        [`${NOTICES}/create`, noticeBody(a.slug, { title: "Refused push", announcement })],
+        [`${EVENTS}/create`, eventBody(a.slug, { title: "Refused push", announcement })],
+      ] as const) {
+        refused(await post(route, body, editor.accessToken), 403);
+      }
+    }
+    expect((await audits(a.orgId, "engagement.permission.denied")) - before).toBe(9);
+    const [kept] = await direct<{ n: number }[]>`
+      select (select count(*) from app.bulletins where title = 'Refused push')::int
+        + (select count(*) from app.notices where title = 'Refused push')::int
+        + (select count(*) from app.events where title = 'Refused push')::int as n
+    `;
+    expect(kept?.n).toBe(0);
+  });
+
+  it("keeps the chosen phones' audience when someone without people.view saves", async () => {
+    const { a, ada, editor, picker } = world;
+    const made = await saveBulletin(picker.accessToken, a.slug, { announcement: pushTo(ada) });
+    expect(made.announcement?.push.audience).toEqual({
+      audience: "contacts",
+      contacts: [{ id: ada, label: "Ada Testperson" }],
+    });
+    const edited = await saveBulletin(editor.accessToken, a.slug, {
+      id: made.id,
+      announcement: { email: false, push: { on: false, audience: "everyone" } },
+    });
+    expect(edited.announcement?.push).toMatchObject({
+      on: false,
+      canChange: true,
+      audience: { audience: "hidden" },
+      progress: { state: "off" },
+    });
+    expect(await storedPush(made.id)).toMatchObject({ audience: "contacts", ids: [ada] });
+    const read = await post(
+      `${BULLETINS}/get`,
+      { communitySlug: a.slug, id: made.id },
+      editor.accessToken,
+    );
+    expect(read.text).not.toContain(ada);
+  });
+
+  it("asks for each confirmation on its own, and saves nothing without it", async () => {
+    const { a, editor } = world;
+    const token = editor.accessToken;
+    const published = { title: "Unasked push", status: "publish" };
+    const save = (over: Record<string, unknown>) =>
+      post(`${BULLETINS}/save`, bulletinBody(a.slug, { ...published, ...over }), token);
+
+    refused(await save({ announcement: PUSH }), 409, "push_confirm_required");
+    refused(await save({ announcement: PUSH, emailConfirmed: true }), 409, "push_confirm_required");
+    // Both are missing: email's is named first, then push's once email's is given.
+    refused(await save({ announcement: BOTH }), 409, "email_confirm_required");
+    refused(await save({ announcement: BOTH, pushConfirmed: true }), 409, "email_confirm_required");
+    refused(await save({ announcement: BOTH, emailConfirmed: true }), 409, "push_confirm_required");
+    refused(
+      await post(
+        `${EVENTS}/create`,
+        eventBody(a.slug, { title: "Unasked push", announcement: PUSH }),
+        token,
+      ),
+      409,
+      "push_confirm_required",
+    );
+    expect(await unasked()).toBe(0);
+
+    const sent = ok(
+      await save({
+        title: "Asked",
+        announcement: BOTH,
+        emailConfirmed: true,
+        pushConfirmed: true,
+      }),
+      bulletinDetail,
+    );
+    expect(await emails(sent.id)).toHaveLength(1);
+    expect(await pushes(sent.id)).toHaveLength(1);
+
+    const draft = await saveBulletin(token, a.slug, { announcement: PUSH });
+    const status = { communitySlug: a.slug, id: draft.id, status: "published", timeZone: ZONE };
+    refused(await post(`${BULLETINS}/set-status`, status, token), 409, "push_confirm_required");
+    expect((await getBulletin(token, a.slug, draft.id)).status).toBe("draft");
+    ok(
+      await post(`${BULLETINS}/set-status`, { ...status, pushConfirmed: true }, token),
+      bulletinDetail,
+    );
+    expect(await pushes(draft.id)).toHaveLength(1);
+
+    const manager = await holder(a, `an_manager_${newId().slice(-6)}`, ["notices.manage"]);
+    const pending = await createNotice(manager.accessToken, a.slug, { announcement: PUSH });
+    const approval = {
+      communitySlug: a.slug,
+      id: pending.id,
+      expectedUpdatedAt: pending.updatedAt,
+      timeZone: ZONE,
+    };
+    refused(await post(`${NOTICES}/approve`, approval, token), 409, "push_confirm_required");
+    expect(await pushes(pending.id)).toEqual([]);
+    ok(await post(`${NOTICES}/approve`, { ...approval, pushConfirmed: true }, token), noticeDetail);
+    expect(await pushes(pending.id)).toHaveLength(1);
+  });
+
+  it("leaves a support session unable to set push or cause a notification", async () => {
+    const { a, ada, editor, picker, support } = world;
+    const chosen = await saveBulletin(picker.accessToken, a.slug, { announcement: pushTo(ada) });
+    for (const push of [{ on: false }, { on: true }]) {
+      refused(
+        await post(
+          `${BULLETINS}/save`,
+          bulletinBody(a.slug, {
+            id: chosen.id,
+            announcement: { email: false, push },
+            pushConfirmed: true,
+          }),
+          support,
+        ),
+        409,
+        "announcement_needs_staff",
+      );
+    }
+    const read = await post(`${BULLETINS}/get`, { communitySlug: a.slug, id: chosen.id }, support);
+    expect(ok(read, bulletinDetail).announcement?.push).toMatchObject({
+      on: true,
+      canChange: false,
+      audience: { audience: "hidden" },
+    });
+    expect(read.text).not.toContain(ada);
+
+    // Publishing.
+    const draft = await saveBulletin(editor.accessToken, a.slug, { announcement: PUSH });
+    refused(
+      await post(
+        `${BULLETINS}/set-status`,
+        {
+          communitySlug: a.slug,
+          id: draft.id,
+          status: "published",
+          timeZone: ZONE,
+          pushConfirmed: true,
+        },
+        support,
+      ),
+      409,
+      "announcement_needs_staff",
+    );
+    expect(await pushes(draft.id)).toEqual([]);
+
+    // Approving.
+    const manager = await holder(a, `an_manager_${newId().slice(-6)}`, ["notices.manage"]);
+    const pending = await createNotice(manager.accessToken, a.slug, { announcement: PUSH });
+    refused(
+      await post(
+        `${NOTICES}/approve`,
+        {
+          communitySlug: a.slug,
+          id: pending.id,
+          expectedUpdatedAt: pending.updatedAt,
+          timeZone: ZONE,
+          pushConfirmed: true,
+        },
+        support,
+      ),
+      409,
+      "announcement_needs_staff",
+    );
+    expect(await pushes(pending.id)).toEqual([]);
+
+    // Moving a date.
+    const later = new Date(T0.getTime() + 24 * HOUR).toISOString();
+    const event = await createEvent(editor.accessToken, a.slug, {
+      publishAt: later,
+      announcement: PUSH,
+      pushConfirmed: true,
+    });
+    refused(
+      await post(
+        `${EVENTS}/update`,
+        {
+          ...eventBody(a.slug, { publishAt: new Date(T0.getTime() + 48 * HOUR).toISOString() }),
+          id: event.id,
+          expectedUpdatedAt: event.updatedAt,
+          pushConfirmed: true,
+        },
+        support,
+      ),
+      409,
+      "announcement_needs_staff",
+    );
+    expect((await pushes(event.id)).map((row) => row.scheduled_at.toISOString())).toEqual([later]);
+  });
+
+  it("refuses chosen phones' ids that can't be used, and keeps ones already chosen", async () => {
+    const { a, ada, stranger, theirGroup, picker } = world;
+    const child = await person(a, "Pip");
+    await makeMinor(a, child);
+    for (const push of [
+      { on: true, audience: "contacts", ids: [stranger] },
+      { on: true, audience: "contacts", ids: [ada, child] },
+      { on: true, audience: "contacts", ids: [newId()] },
+      { on: true, audience: "groups", ids: [theirGroup] },
+    ]) {
+      refused(
+        await post(
+          `${BULLETINS}/save`,
+          bulletinBody(a.slug, { announcement: { email: false, push } }),
+          picker.accessToken,
+        ),
+        409,
+        "audience_unknown",
+      );
+    }
+    refused(
+      await post(
+        `${BULLETINS}/save`,
+        bulletinBody(a.slug, {
+          announcement: { email: false, push: { on: true, audience: "event_rsvps", ids: [ada] } },
+        }),
+        picker.accessToken,
+      ),
+      400,
+    );
+    const leaving = await person(a, "Lou");
+    const made = await saveBulletin(picker.accessToken, a.slug, { announcement: pushTo(leaving) });
+    await direct`update app.persons set deleted_at = now(), deleted_by = ${a.owner.userId}::uuid where id = ${leaving}::uuid`;
+    const kept = await saveBulletin(picker.accessToken, a.slug, {
+      id: made.id,
+      announcement: pushTo(leaving),
+    });
+    expect(kept.announcement?.push.audience).toEqual({
+      audience: "contacts",
+      contacts: [{ id: leaving, label: null }],
+    });
+  });
+
+  it("checks the plan for each channel on its own", async () => {
+    const noPush = await newOrg("p", { push: false });
+    const noEmail = await newOrg("m", { email: false });
+
+    await saveBulletin(noPush.owner.accessToken, noPush.slug, {
+      status: "publish",
+      announcement: { email: true, push: { on: false } },
+      emailConfirmed: true,
+    });
+    for (const push of [{ on: true }, { on: false, audience: "all_groups" }]) {
+      refused(
+        await post(
+          `${BULLETINS}/save`,
+          bulletinBody(noPush.slug, { announcement: { email: false, push } }),
+          noPush.owner.accessToken,
+        ),
+        403,
+      );
+    }
+
+    await saveBulletin(noEmail.owner.accessToken, noEmail.slug, {
+      status: "publish",
+      announcement: PUSH,
+      pushConfirmed: true,
+    });
+    refused(
+      await post(
+        `${BULLETINS}/save`,
+        bulletinBody(noEmail.slug, { announcement: { email: true, push: { on: true } } }),
+        noEmail.owner.accessToken,
+      ),
+      403,
+    );
+    for (const [org, channel] of [
+      [noPush, "push"],
+      [noEmail, "email"],
+    ] as const) {
+      const body = { communitySlug: org.slug, channel, audience: "everyone" };
+      expect((await post(COUNT, body, org.owner.accessToken)).status).toBe(403);
+    }
+  });
+
+  it("doesn't refuse a save that leaves a setting as it was after the plan is lost", async () => {
+    const org = await newOrg("k");
+    const token = org.owner.accessToken;
+    const made = await saveBulletin(token, org.slug, { announcement: BOTH });
+    await newPlan(org, []);
+    const edited = await saveBulletin(token, org.slug, {
+      id: made.id,
+      title: "Tidied",
+      announcement: BOTH,
+    });
+    expect(edited.title).toBe("Tidied");
+    for (const announcement of [
+      { ...BOTH, push: { on: true, audience: "all_groups" } },
+      { ...BOTH, audience: "all_groups" },
+    ]) {
+      refused(
+        await post(
+          `${BULLETINS}/save`,
+          bulletinBody(org.slug, { id: made.id, announcement }),
+          token,
+        ),
+        403,
+      );
+    }
+    // Switching off needs none, and switching back on does.
+    const off = { email: false, push: { on: false } };
+    await saveBulletin(token, org.slug, { id: made.id, announcement: off });
+    refused(
+      await post(
+        `${BULLETINS}/save`,
+        bulletinBody(org.slug, { id: made.id, announcement: PUSH }),
+        token,
+      ),
+      403,
+    );
+  });
+
+  it("changes nothing about push for a page that sends nothing about it", async () => {
+    const { a, ada, picker } = world;
+    const token = picker.accessToken;
+    const older = { email: true, audience: "everyone" };
+    const made = await saveBulletin(token, a.slug, { announcement: pushTo(ada) });
+    const before = await storedPush(made.id);
+    await saveBulletin(token, a.slug, { id: made.id, title: "Older page", announcement: older });
+    await saveBulletin(token, a.slug, { id: made.id, title: "Older still" });
+    expect(await storedPush(made.id)).toEqual(before);
+
+    // Push never switched on: its publish goes as it did, and no notification is made.
+    const plain = await saveBulletin(token, a.slug, {
+      status: "publish",
+      announcement: older,
+      emailConfirmed: true,
+    });
+    expect(plain.announcement?.push).toMatchObject({ on: false, progress: { state: "never" } });
+    expect(await pushes(plain.id)).toEqual([]);
+
+    // Switched on by a newer page: publishing from an older one would send what nobody confirmed.
+    refused(
+      await post(
+        `${BULLETINS}/set-status`,
+        {
+          communitySlug: a.slug,
+          id: made.id,
+          status: "published",
+          timeZone: ZONE,
+          emailConfirmed: true,
+        },
+        token,
+      ),
+      409,
+      "push_confirm_required",
+    );
+    expect(await pushes(made.id)).toEqual([]);
+  });
+
+  it("counts phones for Everyone only, and never a chosen audience", async () => {
+    const org = await newOrg("h");
+    const token = org.owner.accessToken;
+    const who = await person(org, "Hal");
+    await phone(org);
+    await phone(org, who);
+    const everyone = { communitySlug: org.slug, channel: "push", audience: "everyone" };
+    expect(ok(await post(COUNT, everyone, token), announcementsPushCountResponse)).toEqual({
+      phones: 2,
+      sendingEnabled: true,
+    });
+    pushReady = false;
+    expect(ok(await post(COUNT, everyone, token), announcementsPushCountResponse)).toEqual({
+      phones: 2,
+      sendingEnabled: false,
+    });
+    pushReady = true;
+
+    const chosen = await saveBulletin(token, org.slug, { announcement: pushTo(who) });
+    const plain = await saveBulletin(token, org.slug);
+    const item = (itemId: string) => ({
+      communitySlug: org.slug,
+      channel: "push",
+      itemType: "bulletin",
+      itemId,
+    });
+    expect(ok(await post(COUNT, item(plain.id), token), announcementsPushCountResponse)).toEqual({
+      phones: 2,
+      sendingEnabled: true,
+    });
+    for (const body of [
+      item(chosen.id),
+      { communitySlug: org.slug, channel: "push", audience: "contacts", ids: [who] },
+      { communitySlug: org.slug, channel: "push", audience: "all_groups" },
+    ]) {
+      refused(await post(COUNT, body, token), 409, "audience_not_counted");
+    }
+    // The email count of the same item is still its own.
+    expect(
+      (
+        await post(
+          COUNT,
+          { communitySlug: org.slug, itemType: "bulletin", itemId: chosen.id },
+          token,
+        )
+      ).status,
+    ).toBe(200);
+  });
+
+  it("answers push reads and counts but refuses writes when suspended or read-only", async () => {
+    const suspended = await newOrg("u");
+    const readOnly = await newOrg("v");
+    for (const org of [suspended, readOnly]) {
+      const made = await saveBulletin(org.owner.accessToken, org.slug, { announcement: PUSH });
+      if (org === suspended) {
+        await platform`
+          update platform.communities set suspended_at = now(), suspended_reason = 'other'
+          where id = ${org.scope.communityId}::uuid
+        `;
+      } else {
+        await platform`
+          update platform.billing_accounts set stripe_status = 'canceled'
+          where organisation_id = ${org.orgId}::uuid
+        `;
+      }
+      const token = org.owner.accessToken;
+      expect((await getBulletin(token, org.slug, made.id)).announcement?.push.on).toBe(true);
+      const count = { communitySlug: org.slug, channel: "push", audience: "everyone" };
+      expect((await post(COUNT, count, token)).status).toBe(200);
+      const write = await post(
+        `${BULLETINS}/save`,
+        bulletinBody(org.slug, { id: made.id, status: "publish", pushConfirmed: true }),
+        token,
+      );
+      expect(write.status, write.text).toBeGreaterThanOrEqual(402);
+      expect(await pushes(made.id)).toEqual([]);
+    }
+  });
+
+  it("reads where the notification has got to, and settles it unsent when it can't be sent", async () => {
+    const { a, editor } = world;
+    const token = editor.accessToken;
+    const dueAt = new Date(T0.getTime() + 24 * HOUR).toISOString();
+    const scheduled = await saveBulletin(token, a.slug, {
+      status: "publish",
+      publishAt: dueAt,
+      announcement: PUSH,
+      pushConfirmed: true,
+    });
+    expect(scheduled.announcement?.push.progress).toEqual({
+      state: "waiting",
+      at: dueAt,
+      timeZone: ZONE,
+    });
+    const draft = await saveBulletin(token, a.slug, { announcement: PUSH });
+    expect(draft.announcement?.push.progress).toEqual({ state: "on" });
+
+    // The push switch is not the email one: nothing to send it with settles only push.
+    pushReady = false;
+    const unsent = await saveBulletin(token, a.slug, {
+      status: "publish",
+      announcement: BOTH,
+      emailConfirmed: true,
+    });
+    expect(unsent.announcement).toMatchObject({
+      sendingEnabled: true,
+      progress: { state: "waiting" },
+      push: { sendingEnabled: false, canChange: false, progress: { state: "never" } },
+    });
+    expect(await pushes(unsent.id)).toEqual([]);
+  });
+
+  it("gives each list row its push switch", async () => {
+    const { a, editor } = world;
+    const token = editor.accessToken;
+    const bulletin = await saveBulletin(token, a.slug, { announcement: PUSH });
+    const notice = await createNotice(token, a.slug, {
+      publishDate: "2027-01-10",
+      announcement: { email: false },
+    });
+    const bulletins = ok(
+      await post(`${BULLETINS}/list`, { communitySlug: a.slug }, token),
+      bulletinsListResponse,
+    );
+    expect(bulletins.bulletins.find((row) => row.id === bulletin.id)).toMatchObject({
+      emailSwitch: { on: false, settled: false },
+      pushSwitch: { on: true, settled: false },
+    });
+    const notices = ok(
+      await post(`${NOTICES}/list`, { communitySlug: a.slug, timeZone: ZONE }, token),
+      noticesListResponse,
+    );
+    expect(notices.notices.find((row) => row.id === notice.id)?.pushSwitch).toEqual({
+      on: false,
+      settled: false,
     });
   });
 });

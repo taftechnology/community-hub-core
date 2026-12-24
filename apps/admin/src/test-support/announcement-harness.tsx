@@ -59,6 +59,13 @@ export function stateOf(over: Partial<AnnouncementState> = {}): AnnouncementStat
     sendingEnabled: true,
     audience: { audience: "everyone" },
     progress: { state: "off" },
+    push: {
+      on: false,
+      canChange: true,
+      sendingEnabled: true,
+      audience: { audience: "everyone" },
+      progress: { state: "off" },
+    },
     ...over,
   };
 }
