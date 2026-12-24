@@ -199,6 +199,22 @@ describe("Support request", () => {
       expect(within(side).queryByRole("button", { name: SUPPORT_SHOW_REQUEST_LABEL })).toBeNull();
       expect(screen.getByRole("button", { name: SUPPORT_SHOW_REQUEST_LABEL })).not.toBeNull();
     });
+
+    it("stacks each detail term above its value in the narrow desktop column", async () => {
+      const deps = stubDeps(routesFor());
+      renderAt("#/support", deps);
+      fireEvent.click(await screen.findByRole("link", { name: REFERENCE }));
+      const heading = await screen.findByRole("heading", {
+        level: 2,
+        name: SUPPORT_DETAILS_HEADING,
+      });
+      const rows = Array.from(heading.closest("section")!.querySelectorAll("dl > div"));
+      expect(rows).toHaveLength(7);
+      for (const row of rows) {
+        // jsdom has no layout: the class is what keeps the term column from taking the panel.
+        expect(row.classList.contains("lg:grid-cols-1")).toBe(true);
+      }
+    });
   });
 
   describe("layout", () => {
