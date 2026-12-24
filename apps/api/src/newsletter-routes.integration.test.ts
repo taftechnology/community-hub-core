@@ -9,6 +9,7 @@ import { addMember } from "@community-hub/access/testing";
 import {
   countAudience,
   newsletterConsent,
+  readContactNewsletter,
   type NewsletterMailMessage,
 } from "@community-hub/communications";
 import {
@@ -401,6 +402,35 @@ async function child(scope: Scope, email: string): Promise<string> {
   });
 }
 
+// A contact who unsubscribed at one address and now has another. A second contact made for the
+// new address lends its index, which only the service can compute.
+async function movedAway(scope: Scope, from: string, to: string): Promise<string> {
+  const personId = await contact(scope, from);
+  await unsubscribe(scope, personId);
+  const lender = await contact(scope, to);
+  const [lent] = await direct<{ email_bidx: Uint8Array }[]>`
+    select email_bidx from app.persons where id = ${lender}::uuid
+  `;
+  // Freed from the lender first: one adult per address.
+  await direct`
+    update app.persons set email_bidx = sha256(convert_to(${lender}, 'utf8'))
+    where id = ${lender}::uuid
+  `;
+  await hide(lender);
+  await direct`
+    update app.persons set email_bidx = ${lent!.email_bidx} where id = ${personId}::uuid
+  `;
+  return personId;
+}
+
+async function confirm(scope: Scope, email: string): Promise<void> {
+  const { token } = await invited(scope, email);
+  expect((await page("POST", token)).status).toBe(200);
+}
+
+const unsubscribed = (scope: Scope, personId: string) =>
+  inScope(scope, async (tx) => (await readContactNewsletter(tx, scope, personId))!.unsubscribed);
+
 const audience = (scope: Scope) => inScope(scope, (tx) => countAudience(tx, scope));
 
 describe("sign-up", { timeout: 180_000 }, () => {
@@ -643,22 +673,61 @@ describe("confirming", { timeout: 180_000 }, () => {
     ]);
   });
 
-  it("lifts the blocks of two contacts who share the unsubscribed address", async () => {
+  it("keeps another contact blocked who has moved from the confirmed address", async () => {
     const scope = await community();
-    const email = address();
-    const first = await contact(scope, email);
-    await unsubscribe(scope, first);
-    // The first contact has moved to another address, and a second one now has this one.
-    await direct`
-      update app.persons set email_bidx = sha256('moved'::bytea) where id = ${first}::uuid
-    `;
-    const second = await contact(scope, email);
+    const old = address();
+    const moved = address();
+    const first = await movedAway(scope, old, moved);
+    const second = await contact(scope, old);
     await unsubscribe(scope, second);
-    const { token } = await invited(scope, email);
-    await page("POST", token);
+    await confirm(scope, old);
+
+    expect((await signUpRows(scope))[0]!.person_id).toBe(second);
+    expect(await unsubscribed(scope, first)).toBe(true);
+    expect(await unsubscribed(scope, second)).toBe(false);
+    expect(await audience(scope)).toEqual({ recipients: 1, unsubscribed: 1 });
+  });
+
+  it("blocks the other contact again when their row for the person alone was lifted", async () => {
+    const scope = await community();
+    const old = address();
+    const first = await movedAway(scope, old, address());
+    await direct`
+      insert into app.email_unsubscribes
+        (org_id, community_id, email_bidx, person_id, created_at, lifted_at, source)
+      values (${scope.orgId}, ${scope.communityId}, null, ${first}, now() - interval '1 day', now(),
+        'link')
+    `;
+    const second = await contact(scope, old);
+    await confirm(scope, old);
+
+    expect(await unsubscribed(scope, first)).toBe(true);
+    expect(await unsubscribed(scope, second)).toBe(false);
+    expect(await audience(scope)).toEqual({ recipients: 1, unsubscribed: 1 });
+  });
+
+  it("frees the other contact once they confirm their own address", async () => {
+    const scope = await community();
+    const old = address();
+    const moved = address();
+    const first = await movedAway(scope, old, moved);
+    await contact(scope, old);
+    await confirm(scope, old);
+    await confirm(scope, moved);
+
+    expect(await unsubscribed(scope, first)).toBe(false);
+    expect(await audience(scope)).toEqual({ recipients: 2, unsubscribed: 0 });
+  });
+
+  it("lifts the confirmed person's own blocks at old and new addresses", async () => {
+    const scope = await community();
+    const moved = address();
+    const first = await movedAway(scope, address(), moved);
+    await unsubscribe(scope, first);
+    await confirm(scope, moved);
 
     expect((await blocks(scope)).map((block) => block.lifted)).toEqual([true, true]);
-    expect((await signUpRows(scope))[0]!.person_id).toBe(second);
+    expect(await audience(scope)).toEqual({ recipients: 1, unsubscribed: 0 });
   });
 
   it("changes neither an existing contact's name nor their Inactive status", async () => {

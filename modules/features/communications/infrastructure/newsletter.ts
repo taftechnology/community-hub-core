@@ -158,8 +158,8 @@ export interface SignUpContact {
 export type ConfirmResult = "confirmed" | "already" | "unlinked" | "gone";
 
 // Confirms one sign-up in the caller's transaction: the row is locked, the contact is linked, the
-// consent is recorded and the unsubscribes of that contact and that address are lifted. When the
-// contact can't be linked, nothing is written.
+// consent is recorded and the unsubscribes of that contact and that address are lifted, without
+// freeing anyone else. When the contact can't be linked, nothing is written.
 export async function confirmSignUp(
   tx: AppTransaction,
   scope: AudienceScope,
@@ -215,6 +215,21 @@ export async function confirmSignUp(
     where org_id = ${scope.orgId}::uuid
       and community_id = ${scope.communityId}::uuid
       and id = ${input.signUpId}::uuid
+  `;
+  // A confirmation frees the confirmed person and the confirmed address, never another person.
+  // Someone else who unsubscribed from this address, and may have moved since, first gets a block
+  // of their own with no address.
+  await tx`
+    insert into app.email_unsubscribes
+      (org_id, community_id, email_bidx, person_id, created_at, source)
+    select org_id, community_id, null, person_id, created_at, source
+    from app.email_unsubscribes
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and lifted_at is null
+      and email_bidx = ${row.email_bidx}
+      and person_id <> ${personId}::uuid
+    on conflict (org_id, community_id, email_bidx, person_id) do update set lifted_at = null
   `;
   const lifted = await tx`
     update app.email_unsubscribes
