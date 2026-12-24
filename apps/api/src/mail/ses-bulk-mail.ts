@@ -33,6 +33,9 @@ const NOT_TAKEN = new Set([
   "AccessDeniedException",
   "AccessDenied",
   "CredentialsProviderError",
+  "ThrottlingException",
+  "ExpiredTokenException",
+  "UnrecognizedClientException",
 ]);
 // A fault of this one email.
 const REFUSED = new Set(["MessageRejected", "BadRequestException"]);
