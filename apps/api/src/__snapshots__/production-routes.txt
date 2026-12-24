@@ -132,8 +132,10 @@ POST /v1/engagement/notices/unpin tenant write
 POST /v1/broadcasts/list tenant read
 POST /v1/broadcasts/read tenant read
 POST /v1/broadcasts/audience-count tenant read
+POST /v1/broadcasts/month-count tenant read
 POST /v1/broadcasts/create tenant write
 POST /v1/broadcasts/delete tenant write
+POST /v1/announcements/audience-count tenant read
 GET /v1/public/unsubscribe tenant exempt
 POST /v1/public/unsubscribe tenant exempt
 POST /v1/public/newsletter/sign-ups tenant exempt

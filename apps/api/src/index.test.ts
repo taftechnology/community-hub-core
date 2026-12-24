@@ -894,6 +894,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
         { method: "POST", pattern: "/v1/broadcasts/list", billing: "read" },
         { method: "POST", pattern: "/v1/broadcasts/read", billing: "read" },
         { method: "POST", pattern: "/v1/broadcasts/audience-count", billing: "read" },
+        { method: "POST", pattern: "/v1/broadcasts/month-count", billing: "read" },
+        { method: "POST", pattern: "/v1/announcements/audience-count", billing: "read" },
         { method: "POST", pattern: "/v1/broadcasts/create", billing: "write" },
         { method: "POST", pattern: "/v1/broadcasts/delete", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/events/list", billing: "read" },
@@ -996,7 +998,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(403);
+    expect(routes).toHaveLength(405);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1147,6 +1149,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/broadcasts/list", "read"],
         ["POST /v1/broadcasts/read", "read"],
         ["POST /v1/broadcasts/audience-count", "read"],
+        ["POST /v1/broadcasts/month-count", "read"],
+        ["POST /v1/announcements/audience-count", "read"],
         ["POST /v1/broadcasts/create", "write"],
         ["POST /v1/broadcasts/delete", "write"],
         ["GET /v1/public/unsubscribe", "exempt"],

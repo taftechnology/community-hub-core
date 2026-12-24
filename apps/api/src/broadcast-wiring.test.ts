@@ -12,6 +12,7 @@ const made = vi.hoisted(() => ({
   timer: vi.fn<(options: unknown) => object>(() => ({})),
   server: vi.fn<(options: unknown) => object>(() => ({})),
   publisher: vi.fn<(options: unknown) => object>(() => ({})),
+  newsletter: vi.fn<(deps: unknown) => []>(() => []),
 }));
 
 vi.mock("./mail/ses-bulk-mail.js", () => ({ createSesBulkMail: made.mail }));
@@ -19,6 +20,7 @@ vi.mock("./broadcast-sender.js", () => ({
   createApiBroadcastSender: made.sender,
   startBroadcastTimer: made.timer,
 }));
+vi.mock("./newsletter-routes.js", () => ({ newsletterRoutes: made.newsletter }));
 vi.mock("./bulletin-timer.js", () => ({ startBulletinTimer: made.publisher }));
 vi.mock("./server.js", async () => ({
   ...(await vi.importActual<typeof import("./server.js")>("./server.js")),
@@ -133,6 +135,15 @@ describe("the switch on", () => {
       expect.objectContaining({ client: expect.anything() }),
     );
     expect(bindServices(env(on), pem).broadcasts.enabled()).toBe(true);
+  });
+
+  it("gives the newsletter routes and the sender one brake, so their mail is counted together", () => {
+    expect(run(source(on), pem, [])).toBe(0);
+    background()?.();
+    const routes = made.newsletter.mock.calls[0]?.[0] as { brake: unknown };
+    const sender = made.sender.mock.calls[0]?.[0] as { brake: unknown };
+    expect(routes.brake).toBeDefined();
+    expect(routes.brake).toBe(sender.brake);
   });
 
   it("isn't started by building the routes", () => {

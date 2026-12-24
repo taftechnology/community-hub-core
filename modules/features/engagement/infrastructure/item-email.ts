@@ -289,3 +289,21 @@ export async function eventExists(
   `;
   return rows.length > 0;
 }
+
+/** Whether this community has the item, whatever its state. */
+export async function itemExists(
+  tx: AppTransaction,
+  scope: ItemEmailScope,
+  input: { readonly type: AnnouncedItemType; readonly id: string },
+): Promise<boolean> {
+  const table = { bulletin: "app.bulletins", notice: "app.notices", event: "app.events" }[
+    input.type
+  ];
+  const rows = await tx`
+    select 1 from ${tx(table)}
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and id = ${input.id}::uuid
+  `;
+  return rows.length > 0;
+}

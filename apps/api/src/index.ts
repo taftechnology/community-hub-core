@@ -73,6 +73,7 @@ import {
 import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home-public-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { broadcastRoutes, type BroadcastRouteDeps } from "./broadcast-routes.js";
+import { announcementRoutes, type AnnouncementRouteDeps } from "./announcement-routes.js";
 import { unsubscribeRoutes, type UnsubscribeRouteDeps } from "./unsubscribe-routes.js";
 import { newsletterRoutes, type NewsletterRouteDeps } from "./newsletter-routes.js";
 import { createSesNewsletterMail } from "./mail/ses-newsletter-mail.js";
@@ -387,6 +388,7 @@ export type BoundServices = {
   mobileHome: MobileHomeRouteDeps;
   notices: NoticeRouteDeps;
   staffBroadcasts: BroadcastRouteDeps;
+  announcements: AnnouncementRouteDeps;
   unsubscribe: UnsubscribeRouteDeps;
   newsletter: NewsletterRouteDeps;
   events: EventRouteDeps;
@@ -1121,6 +1123,7 @@ export function bindServices(
       keyArn: shared.keyArn,
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
+      sendingEnabled: broadcasts.enabled,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1174,6 +1177,7 @@ export function bindServices(
       keyArn: shared.keyArn,
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
+      sendingEnabled: broadcasts.enabled,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1211,6 +1215,21 @@ export function bindServices(
         logger.info(message, fields);
       },
     },
+    announcements: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      // The same switch the sender's timer reads.
+      enabled: broadcasts.enabled,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+    },
     unsubscribe: {
       checkout: shared.checkout,
       apiHostname: env.API_HOSTNAME,
@@ -1225,6 +1244,7 @@ export function bindServices(
       keyArn: shared.keyArn,
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
+      sendingEnabled: broadcasts.enabled,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1750,6 +1770,7 @@ export function buildRoutes(
     ...mobileHomeRoutes(bound.mobileHome),
     ...noticeRoutes(bound.notices),
     ...broadcastRoutes(bound.staffBroadcasts),
+    ...announcementRoutes(bound.announcements),
     ...unsubscribeRoutes(bound.unsubscribe),
     ...newsletterRoutes(bound.newsletter),
     ...eventRoutes(bound.events),

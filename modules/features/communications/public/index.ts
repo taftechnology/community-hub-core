@@ -84,6 +84,7 @@ export {
 } from "../infrastructure/announcements.js";
 export {
   BROADCAST_PAGE_SIZE,
+  countBroadcastsStarted,
   createBroadcast,
   deleteBroadcast,
   listBroadcasts,

@@ -366,6 +366,28 @@ export async function readBroadcast(
   return { ...summary(row, subject), body, deletedAt: row.deleted_at, mayHaveIt };
 }
 
+// How many staff messages started this calendar month in the zone. Announcements don't count;
+// a message deleted since it started does.
+export async function countBroadcastsStarted(
+  tx: AppTransaction,
+  ctx: BroadcastContext,
+  input: { timeZone: string },
+): Promise<number> {
+  const rows = await tx<{ n: number }[]>`
+    with month as (
+      select date_trunc('month', ${ctx.now}::timestamptz at time zone ${input.timeZone}) as first
+    )
+    select count(*)::int as n
+    from app.broadcasts, month
+    where org_id = ${ctx.orgId}::uuid
+      and community_id = ${ctx.communityId}::uuid
+      and kind = 'message'
+      and started_at >= month.first at time zone ${input.timeZone}
+      and started_at < (month.first + interval '1 month') at time zone ${input.timeZone}
+  `;
+  return rows[0]?.n ?? 0;
+}
+
 // Removes the text and the history entry. A scheduled message is thereby cancelled and a sending
 // one stopped: both end as 'stopped', and the sender no longer claims them. The recipient rows
 // stay, so the unsubscribe links already sent keep working. Deleting twice changes nothing.

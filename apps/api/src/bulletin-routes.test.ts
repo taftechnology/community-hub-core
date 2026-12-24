@@ -185,6 +185,7 @@ describe("bulletin routes", () => {
       keyArn: "synthetic",
       now: () => FIXED_NOW,
       apiHostname: API_HOSTNAME,
+      sendingEnabled: () => true,
       log: () => undefined,
       guardLog: () => undefined,
       housekeepingLog,

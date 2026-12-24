@@ -302,9 +302,14 @@ export {
 export {
   eventExists,
   eventRsvpPersonIds,
+  itemExists,
   readItemForEmail,
   type ItemEmailScope,
   type ItemForEmail,
   type ReadItemForEmailInput,
 } from "../infrastructure/item-email.js";
-export { ANNOUNCEMENT_DEFAULT_ZONE, noticeLiveAt } from "../domain/announcement-times.js";
+export {
+  ANNOUNCEMENT_DEFAULT_ZONE,
+  noticeLiveAt,
+  usableZone,
+} from "../domain/announcement-times.js";
