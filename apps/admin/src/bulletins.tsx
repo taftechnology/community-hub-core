@@ -27,7 +27,7 @@ import {
   setBulletinStatus,
   viewBulletin,
 } from "./bulletins-api";
-import { announcementRefusal, useEmailConfirm } from "./announcement-confirm";
+import { announcementRefusal, useSendConfirm } from "./announcement-confirm";
 import { isSupportSession } from "./support-session";
 import { bulletinsCsv, STATUS_LABELS } from "./bulletins-csv";
 import { useCommunity } from "./community";
@@ -102,7 +102,7 @@ export function BulletinsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
-  const { sendAsking, dialog: emailDialog } = useEmailConfirm();
+  const { sendAsking, dialog: emailDialog } = useSendConfirm();
 
   const reload = useCallback(async () => {
     if (slug === null || slug === "") {
@@ -199,12 +199,23 @@ export function BulletinsPage() {
 
   function togglePublished(row: BulletinRow) {
     const publishing = row.status !== "published";
-    const emails =
-      publishing && row.emailSwitch?.on === true && !row.emailSwitch.settled && !isSupportSession();
+    const staff = publishing && !isSupportSession();
+    const emails = staff && row.emailSwitch?.on === true && !row.emailSwitch.settled;
+    const pushes = staff && row.pushSwitch?.on === true && !row.pushSwitch.settled;
+    const item = { communitySlug, itemType: "bulletin", itemId: row.id } as const;
     void mutate(async () => {
       const sent = await sendAsking({
-        ask: emails,
-        count: publishing ? { communitySlug, itemType: "bulletin", itemId: row.id } : null,
+        title: row.title,
+        email: { ask: emails, possible: emails, count: publishing ? item : null },
+        push: {
+          ask: pushes,
+          possible: pushes,
+          // Without the plan no phone would be reached, and a count would be refused.
+          count:
+            publishing && access.entitlements["communications.push"] === true
+              ? { ...item, channel: "push" }
+              : null,
+        },
         send: (confirmed) =>
           setBulletinStatus(communitySlug, row.id, publishing ? "published" : "draft", confirmed),
       });

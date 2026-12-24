@@ -55,6 +55,7 @@ export type PeopleAccess = {
     // Absent means the plan does not include Forms.
     "module.forms"?: boolean;
     "communications.email"?: boolean;
+    "communications.push"?: boolean;
   };
   // The caller's own user id, as the service answers it, so a list can tell which row is theirs.
   // Null when it is missing: whatever needs it then stays hidden. It is never written to the
@@ -112,6 +113,7 @@ export const defaultAccess: PeopleAccess = {
     "module.giving": false,
     "module.forms": false,
     "communications.email": false,
+    "communications.push": false,
   },
   userId: null,
   roles: {
@@ -185,6 +187,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "module.giving": ents["module.giving"] === true,
       "module.forms": ents["module.forms"] === true,
       "communications.email": ents["communications.email"] === true,
+      "communications.push": ents["communications.push"] === true,
     },
     roles: {
       communityAdmin: roles.communityAdmin === true,

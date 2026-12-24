@@ -14,8 +14,8 @@ import {
 } from "@community-hub/ui";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { needsAsking, useAnnouncement } from "./announcement";
-import { announcementRefusal, useEmailConfirm } from "./announcement-confirm";
+import { useAnnouncement } from "./announcement";
+import { announcementRefusal, useSendConfirm } from "./announcement-confirm";
 import {
   browserTimeZone,
   createEvent,
@@ -502,7 +502,7 @@ export function EventForm({
     itemId: editingId,
     stored: original?.announcement,
   });
-  const { sendAsking, dialog } = useEmailConfirm();
+  const { sendAsking, dialog } = useSendConfirm();
 
   const gens = useRef({ load: 0, write: 0 });
   const mounted = useRef(false);
@@ -616,22 +616,21 @@ export function EventForm({
     }
     const publishAt = action === "publish" ? publishAtOf(values, original, zone) : null;
     const input = { ...inputOf(values, action, publishAt), ...announcement.fields() };
-    const stored = original?.announcement;
-    const ask = needsAsking(announcement, stored, {
+    const effect = {
       // An event that has ended is never emailed.
       goesLive:
         action === "publish" &&
         (values.endDate === "" || values.endDate >= localInZone(Date.now(), zone).slice(0, 10)),
-      wasDue: original?.status === "scheduled" && stored?.email === true,
+      wasDue: original?.status === "scheduled",
       moved: original === null || publishAt !== original.publishAt,
-    });
+    };
     const isCurrent = guard("write");
     setSaving(true);
     const sent = await sendAsking({
-      ask,
-      count: announcement.countBody(),
+      title: input.title,
+      ...announcement.asks(effect),
       send: (confirmed) => {
-        const body = confirmed ? { ...input, emailConfirmed: true } : input;
+        const body = { ...input, ...confirmed };
         return original === null
           ? createEvent(communitySlug, zone, body, isCurrent)
           : updateEvent(communitySlug, zone, original.id, original.updatedAt, body, isCurrent);

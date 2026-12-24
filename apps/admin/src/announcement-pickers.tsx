@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { post } from "./api";
 import { searchAdultContacts } from "./events-api";
 
-// The two pickers of "Email this to your community". A chosen contact or group that can no longer
+// The two pickers of the email and notification sections. A chosen contact or group that can no longer
 // be named stays in the list, so it can be seen and removed. Contacts are adults only.
 
 const NO_CONTACT = "No longer a contact";
@@ -25,6 +25,8 @@ interface Item {
 
 export interface PickerProps {
   readonly communitySlug: string;
+  /** The list's name, when "Contacts" or "Groups" alone would not tell two lists apart. */
+  readonly label?: string;
   readonly chosen: readonly AnnouncementChoice[];
   readonly onChange: (chosen: AnnouncementChoice[]) => void;
 }
@@ -44,7 +46,12 @@ function chosenFrom(
   );
 }
 
-export function ContactPicker({ communitySlug, chosen, onChange }: PickerProps) {
+export function ContactPicker({
+  communitySlug,
+  label = "Contacts",
+  chosen,
+  onChange,
+}: PickerProps) {
   const [found, setFound] = useState<readonly Item[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -97,7 +104,7 @@ export function ContactPicker({ communitySlug, chosen, onChange }: PickerProps) 
     <>
       {failed ? <Alert variant="warning">Your contacts could not be loaded.</Alert> : null}
       <SearchableList
-        label="Contacts"
+        label={label}
         items={items}
         selected={chosen.map((choice) => choice.id)}
         onChange={(ids) => {
@@ -131,7 +138,7 @@ function groupsOf(value: unknown): { items: Item[]; total: number } | null {
   return { items: groups, total };
 }
 
-export function GroupPicker({ communitySlug, chosen, onChange }: PickerProps) {
+export function GroupPicker({ communitySlug, label = "Groups", chosen, onChange }: PickerProps) {
   const [groups, setGroups] = useState<readonly Item[] | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -174,7 +181,7 @@ export function GroupPicker({ communitySlug, chosen, onChange }: PickerProps) {
     <>
       {failed ? <Alert variant="warning">Your groups could not be loaded.</Alert> : null}
       <SearchableList
-        label="Groups"
+        label={label}
         items={groups === null ? [] : [...gone, ...found]}
         selected={chosen.map((choice) => choice.id)}
         onChange={(ids) => {

@@ -23,9 +23,17 @@ export function accessWith(
     support?: boolean;
     send?: boolean;
     approve?: boolean;
+    push?: boolean;
   } = {},
 ): PeopleAccess {
-  const { email = true, view = true, support = false, send = true, approve = true } = over;
+  const {
+    email = true,
+    view = true,
+    support = false,
+    send = true,
+    approve = true,
+    push = false,
+  } = over;
   return {
     permissions: {
       "people.view": view,
@@ -44,6 +52,7 @@ export function accessWith(
       "people.households": true,
       "module.engagement": true,
       "communications.email": email,
+      "communications.push": push,
     },
     userId: null,
     roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
@@ -74,6 +83,28 @@ export const counted =
   (recipients = 214, unsubscribed = 3, sendingEnabled = true) =>
   () =>
     json(200, { recipients, unsubscribed, sendingEnabled });
+
+export function pushOf(over: Partial<AnnouncementState["push"]> = {}): AnnouncementState["push"] {
+  return { ...stateOf().push, ...over };
+}
+
+/** The count of either channel: the body says which. */
+export const bothCounted =
+  (options: { recipients?: number; phones?: number; pushSending?: boolean } = {}) =>
+  (body: Record<string, unknown>) =>
+    body.channel === "push"
+      ? json(200, {
+          phones: options.phones ?? 84,
+          sendingEnabled: options.pushSending ?? true,
+        })
+      : json(200, {
+          recipients: options.recipients ?? 214,
+          unsubscribed: 0,
+          sendingEnabled: true,
+        });
+
+export const pushSwitch = () =>
+  screen.getByRole("switch", { name: "Notify people in the app" }) as HTMLInputElement;
 
 export async function settle(): Promise<void> {
   for (let i = 0; i < 4; i += 1) {

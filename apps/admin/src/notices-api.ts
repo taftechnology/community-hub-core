@@ -3,6 +3,7 @@ import type {
   AnnouncementSetting,
   AnnouncementState,
 } from "@community-hub/contracts/announcements";
+import type { Confirmations } from "./announcement-confirm";
 import type { StatusBadgeTone } from "@community-hub/ui";
 
 import { post } from "./api";
@@ -179,6 +180,7 @@ export interface NoticeRow {
   readonly updatedAt: string;
   /** List rows: enough for Approve to know whether to ask. */
   readonly emailSwitch?: AnnouncementListSwitch;
+  readonly pushSwitch?: AnnouncementListSwitch;
 }
 
 export interface NoticeDetail extends NoticeRow {
@@ -201,6 +203,7 @@ export interface NoticeInput {
   readonly isActive: boolean;
   readonly announcement?: AnnouncementSetting;
   readonly emailConfirmed?: boolean;
+  readonly pushConfirmed?: boolean;
 }
 
 export interface NoticeStats {
@@ -418,7 +421,7 @@ export const approveNotice = (
   id: string,
   expectedUpdatedAt: string,
   isCurrent: IsCurrent,
-  confirmed = false,
+  confirmed: Confirmations = {},
 ) =>
   call(
     "approve",
@@ -427,7 +430,7 @@ export const approveNotice = (
       timeZone: browserTimeZone(),
       id,
       expectedUpdatedAt,
-      ...(confirmed ? { emailConfirmed: true } : {}),
+      ...confirmed,
     },
     isDetail,
     isCurrent,

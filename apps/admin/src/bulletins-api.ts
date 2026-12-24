@@ -3,6 +3,7 @@ import type {
   AnnouncementSetting,
   AnnouncementState,
 } from "@community-hub/contracts/announcements";
+import type { Confirmations } from "./announcement-confirm";
 import { post } from "./api";
 
 export const BULLETIN_TITLE_MAX = 255;
@@ -25,6 +26,7 @@ export interface BulletinRow {
   readonly createdAt: string;
   /** List rows: enough for the list's switch to know whether to ask. */
   readonly emailSwitch?: AnnouncementListSwitch;
+  readonly pushSwitch?: AnnouncementListSwitch;
 }
 
 export interface BulletinDetail extends BulletinRow {
@@ -57,6 +59,7 @@ export interface SaveInput {
   readonly publishDate?: string;
   readonly announcement?: AnnouncementSetting;
   readonly emailConfirmed?: boolean;
+  readonly pushConfirmed?: boolean;
 }
 
 /** What a call came to. `failed` carries the HTTP status and the API's error code, if any. */
@@ -167,7 +170,7 @@ export const setBulletinStatus = (
   communitySlug: string,
   id: string,
   status: "published" | "draft",
-  confirmed = false,
+  confirmed: Confirmations = {},
 ) =>
   call(
     "set-status",
@@ -176,7 +179,7 @@ export const setBulletinStatus = (
       id,
       status,
       timeZone: browserTimeZone(),
-      ...(confirmed ? { emailConfirmed: true } : {}),
+      ...confirmed,
     },
     isDetail,
   );

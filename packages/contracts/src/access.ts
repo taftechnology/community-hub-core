@@ -204,6 +204,7 @@ export const CAPABILITIES_ENTITLEMENTS = [
   "module.giving",
   "module.forms",
   "communications.email",
+  "communications.push",
 ] as const;
 
 export type CapabilityPermission = (typeof CAPABILITIES_PERMISSIONS)[number];
@@ -254,6 +255,7 @@ export const capabilitiesResponse = z
         "module.giving": z.boolean(),
         "module.forms": z.boolean(),
         "communications.email": z.boolean(),
+        "communications.push": z.boolean(),
       })
       .strict(),
     roles: z
