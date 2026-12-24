@@ -1000,7 +1000,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(407);
+    expect(routes).toHaveLength(409);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
