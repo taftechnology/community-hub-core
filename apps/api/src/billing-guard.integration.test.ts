@@ -19,6 +19,7 @@ import {
   createPlaintextIdentitySql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
+import { createBroadcast } from "@community-hub/communications";
 import { createEventsRepository, createNoticesRepository } from "@community-hub/engagement";
 import {
   createEnquiriesRepository,
@@ -70,6 +71,7 @@ import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes } from "./giving-donation-routes.js";
 import { givingSettingsRoutes } from "./giving-settings-routes.js";
+import { broadcastRoutes } from "./broadcast-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
 import { certificationsRoutes } from "./certifications-routes.js";
 import { createRecordsSealer } from "./records-sealer.js";
@@ -314,6 +316,7 @@ describe("billing guard against a real database", () => {
         { key: "module.giving", limit: null },
         { key: "module.forms", limit: null },
         { key: "mobile.listing", limit: null },
+        { key: "communications.email", limit: null },
       ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now });
@@ -756,6 +759,38 @@ describe("billing guard against a real database", () => {
   // A synthetic notice written through the repository: Pending (as a user who cannot approve
   // would leave it), or Approved, and optionally pinned.
   const CAMPAIGN_EDITED_TITLE = "Edited by the guard test";
+
+  async function broadcastCount(setup: OrgSetup): Promise<number> {
+    const rows = await withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      (tx) =>
+        tx<{ n: number }[]>`
+          select count(*)::int as n from app.broadcasts where deleted_at is null
+        `,
+    );
+    return rows[0]?.n ?? 0;
+  }
+
+  async function seedBroadcast(setup: OrgSetup): Promise<string> {
+    const scope = { orgId: setup.orgId, communityId: setup.communityId };
+    const made = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, (tx) =>
+        createBroadcast(
+          tx,
+          { ...scope, userId: setup.ownerUserId, kms, keyArn: KEY_ARN, now },
+          // Scheduled far enough ahead that no sender in another test file claims it.
+          {
+            clientKey: newId(),
+            subject: "Guard broadcast",
+            body: "Guard broadcast body",
+            scheduledAt: new Date(now.getTime() + 300 * 24 * 60 * 60_000),
+          },
+        ),
+      ),
+    );
+    return made.id;
+  }
 
   function campaignInput(title: string) {
     return {
@@ -2681,6 +2716,35 @@ describe("billing guard against a real database", () => {
       },
     ],
     [
+      "POST /v1/broadcasts/create",
+      {
+        path: "/v1/broadcasts/create",
+        prepare: async (setup) => ({
+          body: {
+            communitySlug: setup.slug,
+            clientKey: newId(),
+            subject: "Guard broadcast",
+            body: "Guard broadcast body",
+            schedule: null,
+          },
+          count: () => broadcastCount(setup),
+        }),
+      },
+    ],
+    [
+      "POST /v1/broadcasts/delete",
+      {
+        path: "/v1/broadcasts/delete",
+        prepare: async (setup) => {
+          const id = await seedBroadcast(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => broadcastCount(setup),
+          };
+        },
+      },
+    ],
+    [
       "POST /v1/engagement/events/create",
       {
         path: "/v1/engagement/events/create",
@@ -3099,6 +3163,16 @@ describe("billing guard against a real database", () => {
             now: () => now,
           }),
         }),
+      }),
+      ...broadcastRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        enabled: () => true,
+        log: () => undefined,
+        guardLog: () => undefined,
       }),
       ...enquiriesRoutes({
         checkout,

@@ -9,6 +9,7 @@ import { identityTables } from "../../modules/core/identity/db/schema.js";
 import { peopleTables } from "../../modules/core/people/db/schema.js";
 import { platformTables } from "../../modules/core/tenancy/db/schema.js";
 import { usageTables } from "../../modules/core/usage/db/schema.js";
+import { communicationsTables } from "../../modules/features/communications/db/schema.js";
 import { communityInfoTables } from "../../modules/features/community-info/db/schema.js";
 import { engagementTables } from "../../modules/features/engagement/db/schema.js";
 import { formsTables } from "../../modules/features/forms/db/schema.js";
@@ -169,3 +170,12 @@ const recordsRows = recordsTables(appNamespace, { persons, files });
 
 export const certificateRequests = recordsRows.certificateRequests;
 export const certificateRequestKeys = recordsRows.certificateRequestKeys;
+
+const communicationsRows = communicationsTables(appNamespace, {
+  encryptedColumn,
+  blindIndexColumn,
+});
+
+export const broadcasts = communicationsRows.broadcasts;
+export const broadcastRecipients = communicationsRows.broadcastRecipients;
+export const emailUnsubscribes = communicationsRows.emailUnsubscribes;

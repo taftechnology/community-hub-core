@@ -360,6 +360,7 @@ describe("access flow", () => {
           "enquiries.export": true,
           "settings.manage": true,
           "certifications.manage": true,
+          "broadcasts.send": true,
         },
         entitlements: {
           "people.directory": true,
@@ -368,6 +369,7 @@ describe("access flow", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
         suspended: false,
@@ -412,6 +414,7 @@ describe("access flow", () => {
           "enquiries.export": true,
           "settings.manage": true,
           "certifications.manage": true,
+          "broadcasts.send": true,
         },
         entitlements: {
           "people.directory": true,
@@ -420,6 +423,7 @@ describe("access flow", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         // The same caller is the Community Admin of the first community, so this is the case of
         // a Community Admin elsewhere in the organisation, who reaches this one by an
@@ -467,6 +471,7 @@ describe("access flow", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": true,
@@ -475,6 +480,7 @@ describe("access flow", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,

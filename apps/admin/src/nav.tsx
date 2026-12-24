@@ -15,6 +15,7 @@ const entitlementMap: Readonly<Record<string, string>> = {
   Donations: "module.giving",
   Enquiries: "module.forms",
   Forms: "module.forms",
+  Communication: "communications.email",
 };
 
 export function findActiveId(
@@ -105,6 +106,13 @@ export function useSidebarItems(): {
     entitledKeys.push("module.forms");
   }
 
+  // Broadcast Messages, like Forms, needs only its permission to be listed: the page shows the
+  // upgrade prompt when the plan lacks email.
+  const showBroadcasts = access.permissions["broadcasts.send"] === true;
+  if (showBroadcasts) {
+    entitledKeys.push("communications.email");
+  }
+
   const shown = visibleLabels(labels, entitledKeys, entitlementMap);
 
   const items: SidebarItem[] = [];
@@ -127,6 +135,14 @@ export function useSidebarItems(): {
       if (showForms) {
         items.push({ id: "forms", label: "Forms", href: "/forms" });
       }
+    } else if (label === "Communication") {
+      items.push({
+        id: "communication",
+        label: "Communication",
+        children: [
+          { id: "broadcasts", label: "Broadcast Messages", href: "/communication/broadcasts" },
+        ],
+      });
     } else if (label === "Engagement") {
       items.push({
         id: "engagement",

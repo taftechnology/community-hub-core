@@ -750,6 +750,29 @@ describe("assertRoutes", () => {
     ).toThrow(RoutesRejected);
   });
 
+  it("allows the broadcast body size on POST /v1/broadcasts/create alone", () => {
+    const handle = () => new Response(null, { status: 204 });
+    const route = (pattern: string, surface: Surface = "tenant"): GateRoute => ({
+      method: "POST",
+      pattern,
+      surface,
+      billing: "write",
+      largeBody: "broadcast",
+      handle,
+    });
+    expect(() => assertRoutes([route("/v1/broadcasts/create")])).not.toThrow();
+    for (const wrong of [
+      route("/v1/broadcasts/delete"),
+      route("/v1/broadcasts/list"),
+      route("/v1/broadcasts/create", "ops"),
+      route("/v1/engagement/notices/create"),
+    ]) {
+      expect(() => assertRoutes([wrong]), `${wrong.surface} ${wrong.pattern}`).toThrow(
+        RoutesRejected,
+      );
+    }
+  });
+
   it("rejects largeBody on any route other than POST /v1/stripe/webhook", () => {
     const handle = () => new Response(null, { status: 204 });
     expect(() =>

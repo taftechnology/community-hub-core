@@ -15,4 +15,7 @@ support_requests_enabled   = true
 form_mail_enabled          = true
 form_uploads_enabled       = true
 # Cloudflare's published "always passes" test site key, not a secret.
-turnstile_site_key = "1x00000000000000000000AA"
+turnstile_site_key     = "1x00000000000000000000AA"
+enable_ses             = true
+broadcast_mail_enabled = true
+bulk_mail_per_second   = 1

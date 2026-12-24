@@ -137,3 +137,21 @@ variable "form_uploads_enabled" {
   default     = false
   description = "Turns file uploads on forms on for the service task (FORM_UPLOADS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
 }
+
+variable "enable_ses" {
+  type        = bool
+  default     = false
+  description = "Creates the SES identity, configuration set, mail DNS records, send policy and reputation alarms."
+}
+
+variable "broadcast_mail_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns broadcast sending on for the service task (BROADCAST_MAIL_ENABLED). Off in production until docs/runbooks/production-email.md is done."
+}
+
+variable "bulk_mail_per_second" {
+  type        = number
+  default     = 1
+  description = "Broadcast emails each task sends a second (BULK_MAIL_PER_SECOND)."
+}

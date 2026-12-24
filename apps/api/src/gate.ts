@@ -19,7 +19,15 @@ export type GateRoute = {
   billing: BillingMarking;
   handle: (request: Request, context: RouteContext) => Response | Promise<Response>;
   largeBody?:
-    "webhooks" | "content" | "bulletin" | "support" | "notice" | "event" | "giving" | "forms";
+    | "webhooks"
+    | "content"
+    | "bulletin"
+    | "support"
+    | "notice"
+    | "event"
+    | "giving"
+    | "forms"
+    | "broadcast";
   static?: true;
   // Served on the API hostname only: the gate refuses it on the auth, webhooks and ops hostnames.
   // Only the App Registry's three public directory reads and the four member routes carry it
@@ -229,7 +237,12 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
           route.method === "POST" &&
           (route.pattern === PUBLIC_FORMS_SUBMIT ||
             (route.surface === "tenant" &&
-              (route.pattern === "/v1/forms/create" || route.pattern === "/v1/forms/save-draft"))))
+              (route.pattern === "/v1/forms/create" ||
+                route.pattern === "/v1/forms/save-draft")))) ||
+        (route.largeBody === "broadcast" &&
+          route.method === "POST" &&
+          route.surface === "tenant" &&
+          route.pattern === "/v1/broadcasts/create")
       )
     ) {
       throw new RoutesRejected();

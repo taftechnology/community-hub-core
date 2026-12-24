@@ -12,14 +12,14 @@ locals {
 }
 
 resource "aws_s3_bucket" "proof_inbox" {
-  count         = local.ses_enabled ? 1 : 0
+  count         = local.proof_inbox_enabled ? 1 : 0
   bucket_prefix = local.proof_inbox_bucket_prefix
   region        = var.aws_region
   force_destroy = true
 }
 
 resource "aws_s3_bucket_public_access_block" "proof_inbox" {
-  count                   = local.ses_enabled ? 1 : 0
+  count                   = local.proof_inbox_enabled ? 1 : 0
   bucket                  = aws_s3_bucket.proof_inbox[0].id
   region                  = var.aws_region
   block_public_acls       = true
@@ -29,7 +29,7 @@ resource "aws_s3_bucket_public_access_block" "proof_inbox" {
 }
 
 resource "aws_s3_bucket_ownership_controls" "proof_inbox" {
-  count  = local.ses_enabled ? 1 : 0
+  count  = local.proof_inbox_enabled ? 1 : 0
   bucket = aws_s3_bucket.proof_inbox[0].id
   region = var.aws_region
 
@@ -39,7 +39,7 @@ resource "aws_s3_bucket_ownership_controls" "proof_inbox" {
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "proof_inbox" {
-  count  = local.ses_enabled ? 1 : 0
+  count  = local.proof_inbox_enabled ? 1 : 0
   bucket = aws_s3_bucket.proof_inbox[0].id
   region = var.aws_region
 
@@ -51,7 +51,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "proof_inbox" {
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "proof_inbox" {
-  count  = local.ses_enabled ? 1 : 0
+  count  = local.proof_inbox_enabled ? 1 : 0
   bucket = aws_s3_bucket.proof_inbox[0].id
   region = var.aws_region
 
@@ -68,7 +68,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "proof_inbox" {
 }
 
 resource "aws_s3_bucket_policy" "proof_inbox" {
-  count  = local.ses_enabled ? 1 : 0
+  count  = local.proof_inbox_enabled ? 1 : 0
   bucket = aws_s3_bucket.proof_inbox[0].id
   region = var.aws_region
 
@@ -105,7 +105,7 @@ resource "aws_s3_bucket_policy" "proof_inbox" {
 }
 
 resource "aws_sesv2_email_identity" "proof_inbox" {
-  count          = local.ses_enabled ? 1 : 0
+  count          = local.proof_inbox_enabled ? 1 : 0
   email_identity = local.proof_inbox_domain
 
   dkim_signing_attributes {
@@ -114,7 +114,7 @@ resource "aws_sesv2_email_identity" "proof_inbox" {
 }
 
 resource "aws_route53_record" "proof_inbox_dkim" {
-  count   = local.ses_enabled ? 3 : 0
+  count   = local.proof_inbox_enabled ? 3 : 0
   zone_id = coalesce(var.staging_zone_id, "ZUNUSED")
   name    = "${aws_sesv2_email_identity.proof_inbox[0].dkim_signing_attributes[0].tokens[count.index]}._domainkey.${local.proof_inbox_domain}"
   type    = "CNAME"
@@ -123,7 +123,7 @@ resource "aws_route53_record" "proof_inbox_dkim" {
 }
 
 resource "aws_route53_record" "proof_inbox_mx" {
-  count   = local.ses_enabled ? 1 : 0
+  count   = local.proof_inbox_enabled ? 1 : 0
   zone_id = coalesce(var.staging_zone_id, "ZUNUSED")
   name    = local.proof_inbox_domain
   type    = "MX"
@@ -132,17 +132,17 @@ resource "aws_route53_record" "proof_inbox_mx" {
 }
 
 resource "aws_ses_receipt_rule_set" "proof_inbox" {
-  count         = local.ses_enabled ? 1 : 0
+  count         = local.proof_inbox_enabled ? 1 : 0
   rule_set_name = local.proof_inbox_rule_set
 }
 
 resource "aws_ses_active_receipt_rule_set" "proof_inbox" {
-  count         = local.ses_enabled ? 1 : 0
+  count         = local.proof_inbox_enabled ? 1 : 0
   rule_set_name = aws_ses_receipt_rule_set.proof_inbox[0].rule_set_name
 }
 
 resource "aws_ses_receipt_rule" "proof_inbox" {
-  count         = local.ses_enabled ? 1 : 0
+  count         = local.proof_inbox_enabled ? 1 : 0
   name          = local.proof_inbox_rule
   rule_set_name = aws_ses_receipt_rule_set.proof_inbox[0].rule_set_name
   recipients    = [local.proof_inbox_domain]

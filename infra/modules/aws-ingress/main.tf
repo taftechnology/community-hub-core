@@ -521,6 +521,8 @@ resource "aws_ecs_task_definition" "this" {
         [{ name = "SUPPORT_REQUESTS_ENABLED", value = var.support_requests_enabled ? "true" : "false" }],
         [{ name = "FORM_MAIL_ENABLED", value = var.form_mail_enabled ? "true" : "false" }],
         [{ name = "FORM_UPLOADS_ENABLED", value = var.form_uploads_enabled ? "true" : "false" }],
+        [{ name = "BROADCAST_MAIL_ENABLED", value = var.broadcast_mail_enabled ? "true" : "false" }],
+        [{ name = "BULK_MAIL_PER_SECOND", value = tostring(var.bulk_mail_per_second) }],
         [{ name = "ADMIN_ORIGIN", value = local.admin_origin }],
         var.files == null ? [] : [
           { name = "FILES_BUCKET", value = var.files.bucket },

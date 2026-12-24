@@ -392,3 +392,25 @@ variable "app_passkey" {
     error_message = "app_passkey is null, or an iOS app id (team id, dot, bundle id), an Android package, and one to five different upper-case colon-separated SHA-256 fingerprints."
   }
 }
+
+variable "broadcast_mail_enabled" {
+  type        = bool
+  default     = false
+  description = "Sets BROADCAST_MAIL_ENABLED on the task."
+
+  validation {
+    condition     = !var.broadcast_mail_enabled || var.mail_from_address != null
+    error_message = "broadcast mail needs mail_from_address."
+  }
+}
+
+variable "bulk_mail_per_second" {
+  type        = number
+  default     = 1
+  description = "Sets BULK_MAIL_PER_SECOND on the task."
+
+  validation {
+    condition     = var.bulk_mail_per_second >= 1 && var.bulk_mail_per_second <= 50 && floor(var.bulk_mail_per_second) == var.bulk_mail_per_second
+    error_message = "bulk_mail_per_second is a whole number from 1 to 50."
+  }
+}

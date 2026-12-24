@@ -193,6 +193,7 @@ export const CAPABILITIES_PERMISSIONS = [
   "enquiries.export",
   "settings.manage",
   "certifications.manage",
+  "broadcasts.send",
 ] as const;
 
 export const CAPABILITIES_ENTITLEMENTS = [
@@ -202,6 +203,7 @@ export const CAPABILITIES_ENTITLEMENTS = [
   "groups.basic",
   "module.giving",
   "module.forms",
+  "communications.email",
 ] as const;
 
 export type CapabilityPermission = (typeof CAPABILITIES_PERMISSIONS)[number];
@@ -240,6 +242,7 @@ export const capabilitiesResponse = z
         "enquiries.export": z.boolean(),
         "settings.manage": z.boolean(),
         "certifications.manage": z.boolean(),
+        "broadcasts.send": z.boolean(),
       })
       .strict(),
     entitlements: z
@@ -250,6 +253,7 @@ export const capabilitiesResponse = z
         "groups.basic": z.boolean(),
         "module.giving": z.boolean(),
         "module.forms": z.boolean(),
+        "communications.email": z.boolean(),
       })
       .strict(),
     roles: z
