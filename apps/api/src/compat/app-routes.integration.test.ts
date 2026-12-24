@@ -80,7 +80,11 @@ describe("compat app routes, real database", { timeout: 180_000 }, () => {
       },
     };
     h.setRoutes([
-      ...compatHomeRoutes(h.compatDeps, home),
+      ...compatHomeRoutes(h.compatDeps, home, {
+        apps: () => Promise.resolve([]),
+        checkout: h.checkout,
+        now,
+      }),
       ...compatFormRoutes(h.compatDeps, home, formsDeps),
     ]);
   });
@@ -206,6 +210,7 @@ describe("compat app routes, real database", { timeout: 180_000 }, () => {
         welcome_title: "Welcome, friends",
         show_welcome: true,
         push_notifications: false,
+        phone_notifications: false,
         welcome_image: null,
       });
       const cards = data.cards as { id: string; type: string; is_custom: boolean }[];

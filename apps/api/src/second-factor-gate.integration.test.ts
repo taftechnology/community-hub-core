@@ -291,6 +291,10 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /api/v1/mobile-app/guest-check",
   "POST /api/mobile-app/events/{id}/guest-rsvp",
   "POST /api/v1/mobile-app/events/{id}/guest-rsvp",
+  // The app's notification switch (spec 2026-12-24-push-and-inbox): no sign-in needed; a member
+  // token only links the phone, pinned by notification-routes.integration.test.ts.
+  "POST /api/mobile-app/phone-notifications",
+  "POST /api/v1/mobile-app/phone-notifications",
   // The app's giving return pages (spec 2026-12-22-app-giving): no sign-in.
   "GET /v1/public/giving/app-done/{community}",
   "GET /v1/public/giving/app-cancelled/{community}",

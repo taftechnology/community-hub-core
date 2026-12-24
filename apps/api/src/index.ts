@@ -61,6 +61,7 @@ import { compatHomeRoutes } from "./compat/home-routes.js";
 import { compatCertificateRoutes } from "./compat/certificate-routes.js";
 import { compatFamilyRoutes } from "./compat/family-routes.js";
 import { compatMyChildrenRoutes } from "./compat/my-children-routes.js";
+import { compatNotificationRoutes } from "./compat/notification-routes.js";
 import { compatSecondStepRoutes } from "./compat/second-step-routes.js";
 import { compatRsvpRoutes } from "./compat/rsvp-routes.js";
 import type { CompatDeps } from "./compat/router.js";
@@ -153,7 +154,7 @@ import {
   type BroadcastTimer,
 } from "./broadcast-sender.js";
 import { createApiPushSender, startPushTimer } from "./push-sender.js";
-import { createPushSettings, readPushKeys } from "./push/push-settings.js";
+import { createPushSettings, readPushKeys, type PushSettings } from "./push/push-settings.js";
 import type { SenderTimer } from "./sender-timer.js";
 import { createSesBulkMail } from "./mail/ses-bulk-mail.js";
 import { createSesSendBrake } from "./mail/ses-send-quota.js";
@@ -417,6 +418,7 @@ export type BoundServices = {
   member: MemberRouteDeps;
   /** The mobile compatibility router (ADR 0041). */
   compat: CompatDeps;
+  pushSettings: PushSettings;
   appGiving: AppGivingDeps;
   appDirectory: AppDirectoryRouteDeps;
   appLinks: AppLinkRouteDeps;
@@ -1577,6 +1579,7 @@ export function bindServices(
             },
     },
     appGiving: { home: mobileHomePublic, siteKey: env.TURNSTILE_SITE_KEY },
+    pushSettings,
     compat: {
       checkout: shared.checkout,
       communityHostZone: env.COMMUNITY_HOST_ZONE,
@@ -1825,7 +1828,11 @@ export function buildRoutes(
     ...mobileHomePublicRoutes(bound.mobileHomePublic),
     ...memberRoutes(bound.member),
     ...compatAuthRoutes(bound.compat, memberHandlers(bound.member)),
-    ...compatHomeRoutes(bound.compat, bound.mobileHomePublic),
+    ...compatHomeRoutes(bound.compat, bound.mobileHomePublic, {
+      apps: bound.pushSettings.apps,
+      checkout: bound.mobileHomePublic.checkout,
+      now: bound.mobileHomePublic.now,
+    }),
     ...compatContentRoutes(bound.compat, bound.mobileHomePublic),
     ...compatFormRoutes(bound.compat, bound.mobileHomePublic, bound.formsPublic),
     ...compatRsvpRoutes(bound.compat, memberHandlers(bound.member)),
@@ -1834,6 +1841,11 @@ export function buildRoutes(
     ...compatSecondStepRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatMyChildrenRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatGuestRsvpRoutes(bound.compat, bound.guestRsvp),
+    ...compatNotificationRoutes(bound.compat, {
+      home: bound.mobileHomePublic,
+      signedInPerson: memberHandlers(bound.member).signedInPerson,
+      verifyTurnstile: bound.guestRsvp.verifyTurnstile,
+    }),
     ...compatGivingRoutes(bound.compat, bound.appGiving, bound.givingCheckout),
     ...compatGivingHistoryRoutes(bound.compat, memberHandlers(bound.member)),
     ...eventsPublicRoutes(bound.eventsPublic),

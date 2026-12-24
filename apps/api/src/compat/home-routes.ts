@@ -5,12 +5,17 @@ import type {
 } from "@community-hub/contracts/mobile-home";
 import { readPublicHomeIn, readPublicScreenIn } from "@community-hub/mobile-home";
 
+import type { Checkout } from "../checkout.js";
+import { planHolds } from "../community-plan.js";
 import type { GateRoute } from "../gate.js";
 import {
   servePublicRead,
   type MobileHomePublicDeps,
   type PublicReadResult,
 } from "../mobile-home-public-routes.js";
+import type { PushSettings } from "../push/push-settings.js";
+import { PUSH_PLAN_KEYS } from "../push-sender.js";
+import { REVIEW_APP_KEY } from "./auth-routes.js";
 import {
   compatRoutes,
   legacyError,
@@ -102,24 +107,44 @@ export function mapScreen(screen: MobileScreenPublicResponse) {
   };
 }
 
-export function homeSpecs(deps: MobileHomePublicDeps): CompatSpec[] {
+/** What the app's `phone_notifications` flag asks: the keys, the registry and the plan. */
+export type PhoneFlagDeps = Pick<PushSettings, "apps"> & {
+  readonly checkout: Checkout<unknown>;
+  readonly now: () => Date;
+};
+
+export function homeSpecs(deps: MobileHomePublicDeps, push: PhoneFlagDeps): CompatSpec[] {
   const settings: CompatSpec["run"] = async ({ community, address }) => {
     // Fail closed: with no https base address a picture would be sent as a relative address.
     if (!deps.publicBaseUrl.startsWith("https://")) {
       return serviceUnavailable();
     }
-    const result = await servePublicRead<MobileHomePublicResponse>(deps, {
+    const result = await servePublicRead(deps, {
       communityId: community.id,
       address,
-      work: (tx, scope) =>
-        readPublicHomeIn(tx, scope, {
+      work: async (tx, scope) => ({
+        scope,
+        home: await readPublicHomeIn(tx, scope, {
           publicBaseUrl: deps.publicBaseUrl,
           ...(deps.note === undefined ? {} : { note: deps.note }),
         }),
+      }),
     });
-    return result.kind === "ok"
-      ? legacyJson(200, { success: true, data: mapHome(result.body) }, CACHE)
-      : readRefusal(result);
+    if (result.kind !== "ok") {
+      return readRefusal(result);
+    }
+    // True only when a phone registered through this app could be sent to now. A read that fails
+    // throws, and the router answers 503.
+    const { scope, home } = result.body;
+    const apps = await push.apps(community.id);
+    const phoneNotifications =
+      apps.some((app) => app.key === REVIEW_APP_KEY) &&
+      (await planHolds(push, scope, PUSH_PLAN_KEYS));
+    return legacyJson(
+      200,
+      { success: true, data: { ...mapHome(home), phone_notifications: phoneNotifications } },
+      CACHE,
+    );
   };
 
   const customCard: CompatSpec["run"] = async ({ community, address, params }) => {
@@ -184,8 +209,12 @@ export function homeSpecs(deps: MobileHomePublicDeps): CompatSpec[] {
   ];
 }
 
-export function compatHomeRoutes(deps: CompatDeps, home: MobileHomePublicDeps): GateRoute[] {
-  return compatRoutes(deps, homeSpecs(home));
+export function compatHomeRoutes(
+  deps: CompatDeps,
+  home: MobileHomePublicDeps,
+  push: PhoneFlagDeps,
+): GateRoute[] {
+  return compatRoutes(deps, homeSpecs(home, push));
 }
 
 export { refusalAnswer };
