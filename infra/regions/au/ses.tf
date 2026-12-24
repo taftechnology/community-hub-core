@@ -93,6 +93,13 @@ resource "aws_iam_role_policy" "ses_send" {
           }
         }
       },
+      # The sender reads the account's sending limits before each pass. IAM gives
+      # ses:GetAccount no resource type, so the resource has to be "*".
+      {
+        Effect   = "Allow"
+        Action   = ["ses:GetAccount"]
+        Resource = "*"
+      },
     ]
   })
 }

@@ -52,10 +52,23 @@ function words(page: UnsubscribePage): { heading: string; lines: string[]; form?
 const STATUS = { live: 200, done: 200, expired: 404, failed: 500 } as const;
 
 export function unsubscribeResponse(page: UnsubscribePage): Response {
-  const nonce = randomBytes(16).toString("base64");
   const { heading, lines, form } = words(page);
-  const title = escapeHtml(heading);
-  const paragraphs = lines.map((line) => `<p>${escapeHtml(line)}</p>\n`).join("");
+  return publicPage({ heading, lines, status: STATUS[page.kind], ...(form ? { form: FORM } : {}) });
+}
+
+/**
+ * The page a link in an email opens, with its headers and content policy. `form` is fixed markup
+ * of the caller's own; the heading and the lines are escaped here.
+ */
+export function publicPage(page: {
+  readonly heading: string;
+  readonly lines: readonly string[];
+  readonly status: number;
+  readonly form?: string;
+}): Response {
+  const nonce = randomBytes(16).toString("base64");
+  const title = escapeHtml(page.heading);
+  const paragraphs = page.lines.map((line) => `<p>${escapeHtml(line)}</p>\n`).join("");
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -67,12 +80,12 @@ export function unsubscribeResponse(page: UnsubscribePage): Response {
 <body>
 <main>
 <h1>${title}</h1>
-${paragraphs}${form ? FORM : ""}</main>
+${paragraphs}${page.form ?? ""}</main>
 </body>
 </html>
 `;
   return new Response(html, {
-    status: STATUS[page.kind],
+    status: page.status,
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",

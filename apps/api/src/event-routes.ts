@@ -47,6 +47,13 @@ import type { Checkout } from "./checkout.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
+import { AnnouncementRefusal } from "./item-announcer.js";
+import {
+  announcementRequest,
+  eventStanding,
+  itemAnnouncementState,
+  writtenBy,
+} from "./item-announcements.js";
 import { storedZone, withZone } from "./community-zone.js";
 import { empty } from "./people-routes.js";
 import {
@@ -109,6 +116,8 @@ export type EventRouteDeps = {
   keyArn: string;
   now: () => Date;
   apiHostname: string;
+  /** The operator's bulk mail switch, as a read reports it. */
+  sendingEnabled: () => boolean;
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
   ports: (sql: EventSql) => EventPorts;
@@ -374,6 +383,9 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
   }
 
   function mapError(request: Request, error: unknown): Response {
+    if (error instanceof AnnouncementRefusal) {
+      return finish(request, failure(409, error.code));
+    }
     if (error instanceof EventsError) {
       switch (error.code) {
         case "invalid_input":
@@ -485,6 +497,20 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     return names.get(authorUserId) ?? UNKNOWN_AUTHOR;
   }
 
+  /** One event with its organiser and its email. */
+  async function itemOf(
+    sql: EventSql,
+    scope: Scope,
+    caller: Caller,
+    record: EventDetail,
+  ): Promise<EventDetailJson> {
+    const organiser = await organiserOf(sql, scope, caller.userId, record.authorUserId);
+    const announcement = await itemAnnouncementState(deps, sql, caller, scope, "event", () =>
+      eventStanding(record, deps.now()),
+    );
+    return { ...toDetail(record, organiser), announcement };
+  }
+
   const list = (request: Request, context: RouteContext): Promise<Response> =>
     handle(
       request,
@@ -547,29 +573,21 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     );
 
   const getOne = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventsGetBody, false, async ({ body, userId, scope, sql, ports }) => {
+    handle(request, context, eventsGetBody, false, async ({ body, caller, scope, sql, ports }) => {
       const found = await ports.events.get(scope, { id: body.id, timeZone: body.timeZone });
-      const organiser = await organiserOf(sql, scope, userId, found.authorUserId);
-      return Response.json(toDetail(found, organiser));
+      return Response.json(await itemOf(sql, scope, caller, found));
     });
 
   const viewOne = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(
-      request,
-      context,
-      eventsViewBody,
-      false,
-      async ({ body, userId, caller, scope, sql, ports }) => {
-        // An operator's look is not a parishioner's view: it counts nothing.
-        const input = { id: body.id, timeZone: body.timeZone };
-        const found =
-          caller.kind === "support"
-            ? await ports.events.get(scope, input)
-            : await ports.events.view(scope, input);
-        const organiser = await organiserOf(sql, scope, userId, found.authorUserId);
-        return Response.json(toDetail(found, organiser));
-      },
-    );
+    handle(request, context, eventsViewBody, false, async ({ body, caller, scope, sql, ports }) => {
+      // An operator's look is not a parishioner's view: it counts nothing.
+      const input = { id: body.id, timeZone: body.timeZone };
+      const found =
+        caller.kind === "support"
+          ? await ports.events.get(scope, input)
+          : await ports.events.view(scope, input);
+      return Response.json(await itemOf(sql, scope, caller, found));
+    });
 
   const exportAll = (request: Request, context: RouteContext): Promise<Response> =>
     handle(
@@ -604,15 +622,26 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       context,
       eventsCreateBody,
       false,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, caller, userId, scope, sql, ports, audit }) => {
+        const announcement = await announcementRequest(
+          deps,
+          sql,
+          caller,
+          scope,
+          { type: "event" },
+          body,
+          { action: DENIED, purpose: DENIED },
+        );
+        if (announcement instanceof Response) {
+          return announcement;
+        }
         const saved = await ports.events.create(
           scope,
-          writeInput(body),
+          { ...writeInput(body), announcement },
           { actorUserId: userId },
           { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
         );
-        const organiser = await organiserOf(sql, scope, userId, saved.authorUserId);
-        return Response.json(toDetail(saved, organiser));
+        return Response.json(await itemOf(sql, scope, caller, saved));
       },
     );
 
@@ -622,18 +651,31 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       context,
       eventsUpdateBody,
       false,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, caller, userId, scope, sql, ports, audit }) => {
+        const announcement = await announcementRequest(
+          deps,
+          sql,
+          caller,
+          scope,
+          { type: "event", id: body.id },
+          body,
+          { action: DENIED, purpose: DENIED },
+        );
+        if (announcement instanceof Response) {
+          return announcement;
+        }
         const saved = await ports.events.update(
           scope,
           {
             ...writeInput(body),
+            announcement,
             id: body.id,
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
+            actorUserId: userId,
           },
           { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
         );
-        const organiser = await organiserOf(sql, scope, userId, saved.authorUserId);
-        return Response.json(toDetail(saved, organiser));
+        return Response.json(await itemOf(sql, scope, caller, saved));
       },
     );
 
@@ -643,18 +685,19 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       context,
       eventsUnpublishBody,
       false,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, caller, userId, scope, sql, ports, audit }) => {
         const saved = await ports.events.unpublish(
           scope,
           {
             id: body.id,
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
             timeZone: body.timeZone,
+            actorUserId: userId,
+            announcement: writtenBy(caller),
           },
           { onCommitting: (tx, row) => audit(tx, UNPUBLISHED, [row.id], false) },
         );
-        const organiser = await organiserOf(sql, scope, userId, saved.authorUserId);
-        return Response.json(toDetail(saved, organiser));
+        return Response.json(await itemOf(sql, scope, caller, saved));
       },
     );
 
@@ -664,28 +707,33 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       context,
       eventsDuplicateBody,
       false,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, caller, userId, scope, sql, ports, audit }) => {
         const copy = await ports.events.duplicate(
           scope,
-          { id: body.id, timeZone: body.timeZone },
+          { id: body.id, timeZone: body.timeZone, announcement: writtenBy(caller) },
           { actorUserId: userId },
           { onCommitting: (tx, row) => audit(tx, DUPLICATED, [row.id], true) },
         );
-        const organiser = await organiserOf(sql, scope, userId, copy.authorUserId);
-        return Response.json(toDetail(copy, organiser));
+        return Response.json(await itemOf(sql, scope, caller, copy));
       },
     );
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventsDeleteBody, false, async ({ body, scope, ports, audit }) => {
-      const deleted = await ports.events.delete(
-        scope,
-        { id: body.id },
-        { onCommitting: (tx, deletedId) => audit(tx, DELETED, [deletedId], false) },
-      );
-      const answer: EventsDeleteResponse = deleted;
-      return Response.json(answer);
-    });
+    handle(
+      request,
+      context,
+      eventsDeleteBody,
+      false,
+      async ({ body, userId, caller, scope, ports, audit }) => {
+        const deleted = await ports.events.delete(
+          scope,
+          { id: body.id, actorUserId: userId, announcement: writtenBy(caller) },
+          { onCommitting: (tx, deletedId) => audit(tx, DELETED, [deletedId], false) },
+        );
+        const answer: EventsDeleteResponse = deleted;
+        return Response.json(answer);
+      },
+    );
 
   const rsvpsList = (request: Request, context: RouteContext): Promise<Response> =>
     handle(
@@ -693,7 +741,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       context,
       eventRsvpsListBody,
       true,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, caller, userId, scope, sql, ports, audit }) => {
         const result = await ports.events.listRsvps(
           scope,
           {
@@ -712,9 +760,8 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             },
           },
         );
-        const organiser = await organiserOf(sql, scope, userId, result.event.authorUserId);
         const answer: RsvpsListResponse = {
-          event: toDetail(result.event, organiser),
+          event: await itemOf(sql, scope, caller, result.event),
           stats: result.stats,
           rsvps: [...result.rsvps],
           page: result.page,

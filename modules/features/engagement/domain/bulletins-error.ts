@@ -5,7 +5,8 @@ export type BulletinsErrorCode =
   | "file_in_use"
   | "public_copy_failed"
   | "too_many"
-  | "store_failed";
+  | "store_failed"
+  | "conflict";
 
 /** A refusal or failure of a bulletin operation. Carries a code only, never a title or key. */
 export class BulletinsError extends Error {

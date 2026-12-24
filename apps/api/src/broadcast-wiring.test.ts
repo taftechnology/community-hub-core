@@ -11,6 +11,8 @@ const made = vi.hoisted(() => ({
   sender: vi.fn<(options: unknown) => object>(() => ({})),
   timer: vi.fn<(options: unknown) => object>(() => ({})),
   server: vi.fn<(options: unknown) => object>(() => ({})),
+  publisher: vi.fn<(options: unknown) => object>(() => ({})),
+  newsletter: vi.fn<(deps: unknown) => []>(() => []),
 }));
 
 vi.mock("./mail/ses-bulk-mail.js", () => ({ createSesBulkMail: made.mail }));
@@ -18,6 +20,8 @@ vi.mock("./broadcast-sender.js", () => ({
   createApiBroadcastSender: made.sender,
   startBroadcastTimer: made.timer,
 }));
+vi.mock("./newsletter-routes.js", () => ({ newsletterRoutes: made.newsletter }));
+vi.mock("./bulletin-timer.js", () => ({ startBulletinTimer: made.publisher }));
 vi.mock("./server.js", async () => ({
   ...(await vi.importActual<typeof import("./server.js")>("./server.js")),
   startServer: made.server,
@@ -86,6 +90,21 @@ describe("the switch off", () => {
     expect(made.sender).not.toHaveBeenCalled();
     expect(made.timer).not.toHaveBeenCalled();
   });
+
+  it("still publishes scheduled bulletins on time, where files are set up", () => {
+    const files = {
+      FILES_BUCKET: "synthetic-private-files",
+      PUBLIC_FILES_BUCKET: "synthetic-public-files",
+      PUBLIC_FILES_BASE_URL: "https://files.example.test",
+      PUBLIC_FILES_DISTRIBUTION_ID: "E2SYNTHETIC123",
+    };
+    expect(run(source(files), pem, [])).toBe(0);
+    expect(made.publisher).not.toHaveBeenCalled();
+    background()?.();
+    expect(made.publisher).toHaveBeenCalledTimes(1);
+    expect(made.timer).not.toHaveBeenCalled();
+    expect(made.mail).not.toHaveBeenCalled();
+  });
 });
 
 describe("the switch on", () => {
@@ -108,6 +127,7 @@ describe("the switch on", () => {
       expect.objectContaining({
         unsubscribeBaseUrl: "https://au.api.example.test",
         mailPerSecond: 7,
+        brake: expect.objectContaining({ holds: expect.any(Function) }),
       }),
     );
     // No client is handed in, so the adapter's own, without retries, is the one used.
@@ -115,6 +135,15 @@ describe("the switch on", () => {
       expect.objectContaining({ client: expect.anything() }),
     );
     expect(bindServices(env(on), pem).broadcasts.enabled()).toBe(true);
+  });
+
+  it("gives the newsletter routes and the sender one brake, so their mail is counted together", () => {
+    expect(run(source(on), pem, [])).toBe(0);
+    background()?.();
+    const routes = made.newsletter.mock.calls[0]?.[0] as { brake: unknown };
+    const sender = made.sender.mock.calls[0]?.[0] as { brake: unknown };
+    expect(routes.brake).toBeDefined();
+    expect(routes.brake).toBe(sender.brake);
   });
 
   it("isn't started by building the routes", () => {

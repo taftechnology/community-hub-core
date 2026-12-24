@@ -1,6 +1,6 @@
 # Production email
 
-How production starts sending email (ADR 0013, ADR 0046). The project owner runs every step. Until step 7, production sends no broadcasts.
+How production starts sending email (ADR 0013, ADR 0046, ADR 0047). The project owner runs every step. Until step 7, production sends no broadcasts, announcements or newsletter confirmations, and the newsletter form answers that it's unavailable.
 
 Print lengths and words only, never an account id, a zone id or a token.
 
@@ -11,7 +11,7 @@ Print lengths and words only, never an account id, a zone id or a token.
 
 ## Steps
 
-1. **Turn the mail resources on.** In a pull request, set `enable_ses = true` in `infra/regions/au/env/prod.tfvars`, and change the test that pins it to `false`. Merge, plan and apply. The plan adds the mail identity, its DNS records in the new zone, the configuration set, the send permission and two alarms. It must not add a proof inbox.
+1. **Turn the mail resources on.** In a pull request, set `enable_ses = true` in `infra/regions/au/env/prod.tfvars`, and change the test that pins it to `false`. Merge, plan and apply. The plan adds the mail identity, its DNS records in the new zone, the configuration set, permission to send and to read the account's limits (`ses:GetAccount`), and two alarms. It must not add a proof inbox.
 2. **Copy the mail records to the live DNS.** AWS checks the live domain. Until the cutover the new zone isn't attached to it (ADR 0041), so copy each record under `mail.` (three DKIM records, the bounce domain's MX and SPF, and DMARC) from the new zone to the domain's current DNS. Change no other record.
 3. **Check them.** Both answers must be `SUCCESS`:
 
@@ -28,14 +28,14 @@ Print lengths and words only, never an account id, a zone id or a token.
 
    The first word must be `True`. Set `bulk_mail_per_second` in `prod.tfvars` to at most a quarter of the second number. The rate is for each task, and two run during a deploy, so sign-in codes always have room in each second. It doesn't protect the third number, the daily limit: see step 6.
 
-6. **Protect the daily limit.** Broadcasts and sign-in codes share the account's daily limit, and nothing in the service caps broadcasts by day or by community. If broadcasts use the whole limit, sign-in codes stop until it frees up. Messages take turns, so a community that queues many also gets more turns than one that queues one. Before you switch on, compare the daily limit with the emails you expect on the busiest day. If broadcasts could pass half of it, ask AWS for a higher limit, or add a daily cap for each community first.
-7. **Switch on.** In the same pull request set `broadcast_mail_enabled = true` and update its test. Merge, plan and apply. Send one broadcast in a test community to your own address, then use its unsubscribe link.
+6. **Check the daily limit.** Every email shares the account's daily limit. The service keeps half of it for sign-in codes and other single emails: at half, broadcasts, announcements and newsletter confirmations wait. A message still waiting 48 hours after its time stops. So compare half of the daily limit with the emails you expect on the busiest day, such as Easter, and ask AWS for more if it's close. There is no cap for each community, so one large parish can use most of that half.
+7. **Switch on.** In the same pull request set `broadcast_mail_enabled = true` and update its test. Merge, plan and apply. Send one broadcast in a test community to your own address, then use its unsubscribe link. The log must not show `send_brake_on`. If it does with an error class, the service can't read the limits, and nothing on a list is sent.
 
 ## If an alarm goes off
 
 The bounce alarm is at 2% and the complaint alarm at 0.1%, the levels AWS advises. AWS can pause the whole account, and that stops sign-in codes too.
 
-1. Stop broadcasts: set `broadcast_mail_enabled = false` and apply. Sending stops after the email in hand, and queued messages wait. A message more than 48 hours past its time won't be sent later.
+1. Stop broadcasts: set `broadcast_mail_enabled = false` and apply. Sending stops after the email in hand, queued messages wait, and newsletter sign-ups are refused. A message more than 48 hours past its time won't be sent later.
 2. Find which community sent just before the alarm, and ask them where the addresses came from.
 3. Turn it on again when the rate has fallen below the alarm.
 

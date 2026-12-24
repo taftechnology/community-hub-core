@@ -1,3 +1,8 @@
+import type {
+  AnnouncementListSwitch,
+  AnnouncementSetting,
+  AnnouncementState,
+} from "@community-hub/contracts/announcements";
 import type { StatusBadgeTone } from "@community-hub/ui";
 
 import { post } from "./api";
@@ -172,9 +177,12 @@ export interface NoticeRow {
   readonly createdAt: string;
   /** The version approve, reject and update carry. */
   readonly updatedAt: string;
+  /** List rows: enough for Approve to know whether to ask. */
+  readonly emailSwitch?: AnnouncementListSwitch;
 }
 
 export interface NoticeDetail extends NoticeRow {
+  readonly announcement?: AnnouncementState;
   readonly html: string;
   readonly link: string | null;
   readonly approvedAt: string | null;
@@ -191,6 +199,8 @@ export interface NoticeInput {
   readonly publishDate: string;
   readonly expiryDate: string | null;
   readonly isActive: boolean;
+  readonly announcement?: AnnouncementSetting;
+  readonly emailConfirmed?: boolean;
 }
 
 export interface NoticeStats {
@@ -408,10 +418,17 @@ export const approveNotice = (
   id: string,
   expectedUpdatedAt: string,
   isCurrent: IsCurrent,
+  confirmed = false,
 ) =>
   call(
     "approve",
-    { communitySlug, timeZone: browserTimeZone(), id, expectedUpdatedAt },
+    {
+      communitySlug,
+      timeZone: browserTimeZone(),
+      id,
+      expectedUpdatedAt,
+      ...(confirmed ? { emailConfirmed: true } : {}),
+    },
     isDetail,
     isCurrent,
   );

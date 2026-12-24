@@ -34,6 +34,8 @@ import {
   STATUS_TONES,
   unpinNotice,
 } from "./notices-api";
+import { announcementRefusal, type Held, held, useEmailConfirm } from "./announcement-confirm";
+import { isSupportSession } from "./support-session";
 
 // Engagement -> Notice Board: one notice, with its approval panel. The notice it shows came from
 // the `view` route (the list's View, which counts one view) or from a write's answer. Every reload
@@ -166,6 +168,7 @@ export function NoticeView({
   const [reason, setReason] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
+  const { sendAsking, dialog: emailDialog } = useEmailConfirm();
 
   const gens = useRef({ load: 0, write: 0 });
   const mounted = useRef(false);
@@ -220,7 +223,7 @@ export function NoticeView({
   // A write: one request, then the notice again. Anything that comes back after a newer write or
   // after leaving the page is dropped by the generation inside the API call.
   async function mutate(
-    action: (isCurrent: IsCurrent) => Promise<Outcome<NoticeDetail>>,
+    action: (isCurrent: IsCurrent) => Promise<Held | Outcome<NoticeDetail>>,
     success: string,
     fallback: string,
   ): Promise<void> {
@@ -233,21 +236,35 @@ export function NoticeView({
       return;
     }
     setBusy(false);
+    if (outcome.kind === "held") {
+      setProblem(outcome.message);
+      return;
+    }
     if (outcome.kind === "ok") {
       setMessage(success);
       refocus.current = true;
       void reload();
       return;
     }
-    setProblem(failureText(outcome, fallback));
-    if (outcome.kind === "failed" && outcome.status === 409) {
+    const refusal = outcome.kind === "failed" ? announcementRefusal(outcome.error) : null;
+    setProblem(refusal ?? failureText(outcome, fallback));
+    if (refusal === null && outcome.kind === "failed" && outcome.status === 409) {
       void reload();
     }
   }
 
   function approve() {
     void mutate(
-      (isCurrent) => approveNotice(communitySlug, notice.id, notice.updatedAt, isCurrent),
+      async (isCurrent) => {
+        const email = notice.announcement;
+        const sent = await sendAsking({
+          ask: email?.email === true && email.canChange && notice.isActive && !isSupportSession(),
+          count: { communitySlug, itemType: "notice", itemId: notice.id },
+          send: (confirmed) =>
+            approveNotice(communitySlug, notice.id, notice.updatedAt, isCurrent, confirmed),
+        });
+        return held(sent);
+      },
       "Notice approved",
       "The notice could not be approved. Try again.",
     );
@@ -522,6 +539,7 @@ export function NoticeView({
         </section>
       </Panel>
 
+      {emailDialog}
       <ConfirmDialog
         open={deleting}
         onOpenChange={(open) => {

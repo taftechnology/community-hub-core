@@ -228,6 +228,7 @@ const GROUPS_EXPORTS: Record<string, Entry> = {
   GROUP_COLOURS: ["covered-by-GS", "a constant list; classified in the groups sweep"],
   DEFAULT_GROUP_COLOUR: ["covered-by-GS", "a constant tone key; classified in the groups sweep"],
   activeGroupsForPersons: ["covered-by-GS", "takes childView; called under both views in GS"],
+  activeGroupMemberIds: ["covered-by-GS", "adults' ids only; called for each child in GS"],
   addMember: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
   addMembers: [
     "covered-by-GS",

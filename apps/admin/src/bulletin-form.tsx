@@ -4,6 +4,8 @@ import { Alert, Button, Field, Input, Panel, Select } from "@community-hub/ui";
 import { type RichTextEditorHandle, RichTextEditor } from "@community-hub/ui/rich-text-editor";
 import { useEffect, useRef, useState } from "react";
 
+import { needsAsking, useAnnouncement } from "./announcement";
+import { announcementRefusal, useEmailConfirm } from "./announcement-confirm";
 import {
   BULLETIN_HTML_MAX,
   BULLETIN_TITLE_MAX,
@@ -59,6 +61,13 @@ function saveErrorMessage(status: number, error: string | null): string {
   if (status === 403) {
     return "You do not have permission to change bulletins.";
   }
+  const refusal = announcementRefusal(error);
+  if (refusal !== null) {
+    return refusal;
+  }
+  if (error === "conflict") {
+    return "The bulletin changed while you were saving. Reload the page and try again.";
+  }
   if (error === "file_in_use") {
     return "That PDF is already used by another bulletin. Upload it again.";
   }
@@ -96,6 +105,19 @@ export function BulletinForm({
   const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // What was read, so a save knows whether it moves the publish time.
+  const [original, setOriginal] = useState<{
+    detail: BulletinDetail;
+    date: string;
+    time: string;
+  } | null>(null);
+  const announcement = useAnnouncement({
+    communitySlug,
+    itemType: "bulletin",
+    itemId: editingId,
+    stored: original?.detail.announcement,
+  });
+  const { sendAsking, dialog } = useEmailConfirm();
 
   useEffect(() => {
     if (editingId === null) {
@@ -115,14 +137,16 @@ export function BulletinForm({
       setTitle(detail.title);
       setKind(detail.kind);
       setStatus(formStatusOf(detail));
+      let readDate = detail.status === "published" ? detail.publishDate : "";
+      let readTime = "";
       if (detail.publishAt !== null) {
         const at = new Date(detail.publishAt);
-        setDate(localDate(at));
-        setTime(localTime(at));
-      } else {
-        setDate(detail.status === "published" ? detail.publishDate : "");
-        setTime("");
+        readDate = localDate(at);
+        readTime = localTime(at);
       }
+      setDate(readDate);
+      setTime(readTime);
+      setOriginal({ detail, date: readDate, time: readTime });
       htmlRef.current = detail.html ?? "";
       if (detail.fileId !== null) {
         setPdf({ phase: "ready", fileId: detail.fileId, name: null });
@@ -247,9 +271,31 @@ export function BulletinForm({
       input.publishAt = new Date(`${date}T${time === "" ? "00:00" : time}`).toISOString();
       input.publishDate = date;
     }
+    if (announcement.check() !== null) {
+      return;
+    }
+    Object.assign(input, announcement.fields());
+    const stored = original?.detail.announcement;
+    const ask = needsAsking(announcement, stored, {
+      goesLive: status === "publish" && original?.detail.status !== "published",
+      wasDue: original?.detail.status === "scheduled" && stored?.email === true,
+      moved: original === null || date !== original.date || time !== original.time,
+    });
     setSaving(true);
-    const outcome = await saveBulletin(communitySlug, input);
+    const sent = await sendAsking({
+      ask,
+      count: announcement.countBody(),
+      send: (confirmed) =>
+        saveBulletin(communitySlug, confirmed ? { ...input, emailConfirmed: true } : input),
+    });
     setSaving(false);
+    if (sent.kind !== "sent") {
+      if (sent.kind === "uncounted") {
+        setSaveError(sent.message);
+      }
+      return;
+    }
+    const { outcome } = sent;
     if (outcome.kind === "ok") {
       onSaved();
       return;
@@ -428,6 +474,8 @@ export function BulletinForm({
           </div>
         ) : null}
 
+        {announcement.section}
+
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={saving || uploading}>
             {saving ? "Saving..." : "Save"}
@@ -437,6 +485,7 @@ export function BulletinForm({
           </Button>
         </div>
       </Panel>
+      {dialog}
     </form>
   );
 }

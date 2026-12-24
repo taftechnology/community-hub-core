@@ -12,7 +12,13 @@ export const BROADCAST_STATUSES = ["scheduled", "sending", "sent", "stopped"] as
 export type BroadcastStatus = (typeof BROADCAST_STATUSES)[number];
 
 /** Why the sender stopped a message. A message staff deleted is not answered at all. */
-export const BROADCAST_STOP_REASONS = ["suspended", "read_only", "no_plan", "expired"] as const;
+export const BROADCAST_STOP_REASONS = [
+  "suspended",
+  "read_only",
+  "no_plan",
+  "expired",
+  "event_deleted",
+] as const;
 export type BroadcastStopReason = (typeof BROADCAST_STOP_REASONS)[number];
 
 export const broadcastsListBody = z
@@ -30,7 +36,13 @@ export const broadcastsReadBody = oneBroadcastBody;
 export const broadcastsDeleteBody = oneBroadcastBody;
 export type BroadcastsOneBody = z.infer<typeof oneBroadcastBody>;
 
-export const broadcastsAudienceCountBody = z.object({ communitySlug: slug }).strict();
+export const broadcastsAudienceCountBody = z
+  .object({
+    communitySlug: slug,
+    /** For the people who RSVP'd to this event. Left out, for everyone. */
+    eventId: uuid.optional(),
+  })
+  .strict();
 export type BroadcastsAudienceCountBody = z.infer<typeof broadcastsAudienceCountBody>;
 
 /** A day that is on the calendar, and a time on the community's clock. */
@@ -60,9 +72,18 @@ export const broadcastsCreateBody = z
     body: z.string(),
     /** Null to send now. */
     schedule: schedule.nullable(),
+    /** For the people who RSVP'd to this event. Left out, for everyone. */
+    eventId: uuid.optional(),
   })
   .strict();
 export type BroadcastsCreateBody = z.infer<typeof broadcastsCreateBody>;
+
+/** Who a message was for. `eventTitle` is null once the event is gone. */
+export const broadcastAudience = z.discriminatedUnion("audience", [
+  z.object({ audience: z.literal("everyone") }).strict(),
+  z.object({ audience: z.literal("event_rsvps"), eventTitle: z.string().nullable() }).strict(),
+]);
+export type BroadcastAudienceState = z.infer<typeof broadcastAudience>;
 
 export const broadcastRow = z
   .object({
@@ -80,6 +101,8 @@ export const broadcastRow = z
     counts: z
       .object({ people: count, sent: count, failed: count, unsure: count, notSent: count })
       .strict(),
+    /** On list rows and on one message. */
+    audience: broadcastAudience.optional(),
   })
   .strict();
 export type BroadcastRow = z.infer<typeof broadcastRow>;
@@ -128,3 +151,16 @@ export type BroadcastsCreateResponse = z.infer<typeof broadcastsCreateResponse>;
 
 export const broadcastsDeleteResponse = z.object({ deleted: z.literal(true) }).strict();
 export type BroadcastsDeleteResponse = z.infer<typeof broadcastsDeleteResponse>;
+
+// ---- POST /v1/broadcasts/month-count, for the Dashboard card ----------------------------------
+
+export const broadcastsMonthCountBody = z.object({ communitySlug: slug }).strict();
+export type BroadcastsMonthCountBody = z.infer<typeof broadcastsMonthCountBody>;
+
+export const broadcastsMonthCountResponse = z
+  .object({
+    /** Messages that started this month in the community's time zone. Announcements don't count. */
+    count,
+  })
+  .strict();
+export type BroadcastsMonthCountResponse = z.infer<typeof broadcastsMonthCountResponse>;

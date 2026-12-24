@@ -8,6 +8,7 @@ import {
   fetchBulletinsRecent,
   fetchEnquiriesRecent,
   fetchEventsRecent,
+  fetchMonthCount,
   fetchNoticesRecent,
   fetchWeekTotals,
   formatDollars,
@@ -103,7 +104,7 @@ function StatSlot({
 }: {
   label: string;
   value: number | string;
-  hint?: string;
+  hint?: ReactNode;
   loading: boolean;
 }) {
   return (
@@ -170,6 +171,34 @@ function DonationsCard({
       value={formatDollars(thisWeekCents)}
       {...(hint === undefined ? {} : { hint })}
       loading={false}
+    />
+  );
+}
+
+function MessagesCard({
+  outcome,
+  retry,
+}: {
+  outcome: Outcome<{ count: number }> | undefined;
+  retry: () => void;
+}) {
+  const label = "Messages this month";
+  if (outcome !== undefined && outcome.kind !== "ok") {
+    return <FailedCard label={label} onRetry={retry} />;
+  }
+  return (
+    <StatSlot
+      label={label}
+      value={outcome?.data.count ?? 0}
+      loading={outcome === undefined}
+      hint={
+        <Link
+          to="/communication/broadcasts"
+          className={`font-medium text-primary-ink underline-offset-4 hover:underline ${FOCUS_RING}`}
+        >
+          Open Broadcast Messages
+        </Link>
+      }
     />
   );
 }
@@ -244,6 +273,11 @@ export function DashboardPage(): ReactNode {
     !inSupportSession &&
     access.entitlements["module.forms"] === true &&
     access.permissions["enquiries.view"] === true;
+  const messagesWanted =
+    ready &&
+    !inSupportSession &&
+    access.entitlements["communications.email"] === true &&
+    access.permissions["broadcasts.send"] === true;
   const bulletinsWanted =
     ready &&
     access.entitlements["module.engagement"] &&
@@ -258,6 +292,7 @@ export function DashboardPage(): ReactNode {
   const events = useRoute(slug, version, eventsWanted, refreshes, fetchEventsRecent);
   const week = useRoute(slug, version, donationsWanted, refreshes, fetchWeekTotals);
   const enquiries = useRoute(slug, version, enquiriesWanted, refreshes, fetchEnquiriesRecent);
+  const messages = useRoute(slug, version, messagesWanted, refreshes, fetchMonthCount);
   const bulletins = useRoute(slug, version, bulletinsWanted, refreshes, fetchBulletinsRecent);
   const notices = useRoute(slug, version, noticesWanted, refreshes, fetchNoticesRecent);
   // Read once per render: the panels show relative times from this instant.
@@ -271,7 +306,7 @@ export function DashboardPage(): ReactNode {
       )
     : [];
   const hasPanel = eventsWanted || enquiriesWanted || bulletinsWanted || noticesWanted;
-  const hasCard = eventsWanted || donationsWanted || hasPanel;
+  const hasCard = eventsWanted || donationsWanted || messagesWanted || hasPanel;
 
   return (
     <>
@@ -297,6 +332,9 @@ export function DashboardPage(): ReactNode {
         <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {eventsWanted ? <ActiveEventsCard outcome={events.outcome} retry={events.retry} /> : null}
           {donationsWanted ? <DonationsCard outcome={week.outcome} retry={week.retry} /> : null}
+          {messagesWanted ? (
+            <MessagesCard outcome={messages.outcome} retry={messages.retry} />
+          ) : null}
         </div>
       ) : null}
       {actions.length > 0 ? <QuickActionsList actions={actions} /> : null}

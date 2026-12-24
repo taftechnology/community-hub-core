@@ -41,6 +41,14 @@ import type { Checkout } from "./checkout.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
+import { AnnouncementRefusal } from "./item-announcer.js";
+import {
+  announcementRequest,
+  itemAnnouncementState,
+  listSwitches,
+  noticeStanding,
+  writtenBy,
+} from "./item-announcements.js";
 import { storedZone, withZone } from "./community-zone.js";
 import { empty } from "./people-routes.js";
 import {
@@ -102,6 +110,8 @@ export type NoticeRouteDeps = {
   keyArn: string;
   now: () => Date;
   apiHostname: string;
+  /** The operator's bulk mail switch, as a read reports it. */
+  sendingEnabled: () => boolean;
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
   ports: (sql: NoticeSql) => NoticePorts;
@@ -297,6 +307,9 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
   }
 
   function mapError(request: Request, error: unknown): Response {
+    if (error instanceof AnnouncementRefusal) {
+      return finish(request, failure(409, error.code));
+    }
     if (error instanceof NoticesError) {
       switch (error.code) {
         case "invalid_input":
@@ -427,6 +440,20 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
     return names.get(authorUserId) ?? UNKNOWN_AUTHOR;
   }
 
+  /** One notice as a route answers it: with its author and its email. */
+  async function detailOf(
+    sql: NoticeSql,
+    scope: Scope,
+    caller: Caller,
+    record: NoticeDetail,
+  ): Promise<Response> {
+    const author = await authorOf(sql, scope, caller.userId, record.authorUserId);
+    const announcement = await itemAnnouncementState(deps, sql, caller, scope, "notice", (zone) =>
+      noticeStanding(record, zone, deps.now()),
+    );
+    return Response.json({ ...toDetail(record, author), announcement });
+  }
+
   const list = (request: Request, context: RouteContext): Promise<Response> =>
     handle(
       request,
@@ -447,10 +474,14 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
             result.notices.map((row) => row.authorUserId),
           ),
         );
+        const switchOf = await listSwitches(sql, scope, "notice", result.notices, (row, saved) =>
+          noticeStanding(row, saved, deps.now()),
+        );
         const answer: NoticesListResponse = {
-          notices: result.notices.map((row) =>
-            toRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
-          ),
+          notices: result.notices.map((row) => ({
+            ...toRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
+            emailSwitch: switchOf(row),
+          })),
           page: result.page,
           pageSize: result.pageSize,
           total: result.total,
@@ -486,10 +517,9 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesGetBody,
       "either",
       false,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, caller, scope, sql, ports }) => {
         const found = await ports.notices.get(scope, { id: body.id, timeZone: body.timeZone });
-        const author = await authorOf(sql, scope, userId, found.authorUserId);
-        return Response.json(toDetail(found, author));
+        return detailOf(sql, scope, caller, found);
       },
     );
 
@@ -500,15 +530,14 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesViewBody,
       "either",
       false,
-      async ({ body, userId, caller, scope, sql, ports }) => {
+      async ({ body, caller, scope, sql, ports }) => {
         // An operator's look is not a parishioner's view: it counts nothing.
         const input = { id: body.id, timeZone: body.timeZone };
         const found =
           caller.kind === "support"
             ? await ports.notices.get(scope, input)
             : await ports.notices.view(scope, input);
-        const author = await authorOf(sql, scope, userId, found.authorUserId);
-        return Response.json(toDetail(found, author));
+        return detailOf(sql, scope, caller, found);
       },
     );
 
@@ -547,15 +576,26 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesCreateBody,
       "manage",
       true,
-      async ({ body, userId, scope, sql, ports, canApprove, audit }) => {
+      async ({ body, caller, userId, scope, sql, ports, canApprove, audit }) => {
+        const announcement = await announcementRequest(
+          deps,
+          sql,
+          caller,
+          scope,
+          { type: "notice" },
+          body,
+          { action: DENIED, purpose: DENIED },
+        );
+        if (announcement instanceof Response) {
+          return announcement;
+        }
         const saved = await ports.notices.create(
           scope,
-          writeInput(body),
+          { ...writeInput(body), announcement },
           { userId, canApprove },
           { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
         );
-        const author = await authorOf(sql, scope, userId, saved.authorUserId);
-        return Response.json(toDetail(saved, author));
+        return detailOf(sql, scope, caller, saved);
       },
     );
 
@@ -566,19 +606,31 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesUpdateBody,
       "manage",
       true,
-      async ({ body, userId, scope, sql, ports, canApprove, audit }) => {
+      async ({ body, caller, userId, scope, sql, ports, canApprove, audit }) => {
+        const announcement = await announcementRequest(
+          deps,
+          sql,
+          caller,
+          scope,
+          { type: "notice", id: body.id },
+          body,
+          { action: DENIED, purpose: DENIED },
+        );
+        if (announcement instanceof Response) {
+          return announcement;
+        }
         const saved = await ports.notices.update(
           scope,
           {
             ...writeInput(body),
+            announcement,
             id: body.id,
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
           },
           { userId, canApprove },
           { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
         );
-        const author = await authorOf(sql, scope, userId, saved.authorUserId);
-        return Response.json(toDetail(saved, author));
+        return detailOf(sql, scope, caller, saved);
       },
     );
 
@@ -589,15 +641,14 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesDuplicateBody,
       "manage",
       true,
-      async ({ body, userId, scope, sql, ports, canApprove, audit }) => {
+      async ({ body, caller, userId, scope, sql, ports, canApprove, audit }) => {
         const copy = await ports.notices.duplicate(
           scope,
-          { id: body.id, timeZone: body.timeZone },
+          { id: body.id, timeZone: body.timeZone, announcement: writtenBy(caller) },
           { userId, canApprove },
           { onCommitting: (tx, row) => audit(tx, DUPLICATED, [row.id], true) },
         );
-        const author = await authorOf(sql, scope, userId, copy.authorUserId);
-        return Response.json(toDetail(copy, author));
+        return detailOf(sql, scope, caller, copy);
       },
     );
 
@@ -608,10 +659,13 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesDeleteBody,
       "manage",
       false,
-      async ({ body, scope, ports, audit }) => {
-        const deleted = await ports.notices.deleteMany(scope, body.ids, {
-          onCommitting: (tx, ids) => audit(tx, DELETED, ids, false),
-        });
+      async ({ body, userId, caller, scope, ports, audit }) => {
+        const deleted = await ports.notices.deleteMany(
+          scope,
+          body.ids,
+          { onCommitting: (tx, ids) => audit(tx, DELETED, ids, false) },
+          { actorUserId: userId, announcement: writtenBy(caller) },
+        );
         const answer: NoticesDeleteResponse = { deleted };
         return Response.json(answer);
       },
@@ -624,10 +678,23 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesApproveBody,
       "approve",
       false,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, caller, userId, scope, sql, ports, audit }) => {
+        const announcement = await announcementRequest(
+          deps,
+          sql,
+          caller,
+          scope,
+          { type: "notice", id: body.id },
+          body,
+          { action: DENIED, purpose: DENIED },
+        );
+        if (announcement instanceof Response) {
+          return announcement;
+        }
         const approved = await ports.notices.approve(
           scope,
           {
+            announcement,
             id: body.id,
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
             timeZone: body.timeZone,
@@ -635,8 +702,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
           { userId },
           { onCommitting: (tx, row) => audit(tx, APPROVED, [row.id], false) },
         );
-        const author = await authorOf(sql, scope, userId, approved.authorUserId);
-        return Response.json(toDetail(approved, author));
+        return detailOf(sql, scope, caller, approved);
       },
     );
 
@@ -647,7 +713,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesRejectBody,
       "approve",
       false,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, caller, userId, scope, sql, ports, audit }) => {
         const rejected = await ports.notices.reject(
           scope,
           {
@@ -655,12 +721,12 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
             timeZone: body.timeZone,
             ...(body.reason === undefined ? {} : { reason: body.reason }),
+            announcement: writtenBy(caller),
           },
           { userId },
           { onCommitting: (tx, row) => audit(tx, REJECTED, [row.id], false) },
         );
-        const author = await authorOf(sql, scope, userId, rejected.authorUserId);
-        return Response.json(toDetail(rejected, author));
+        return detailOf(sql, scope, caller, rejected);
       },
     );
 
@@ -671,14 +737,13 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesPinBody,
       "approve",
       false,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, caller, scope, sql, ports, audit }) => {
         const pinned = await ports.notices.pin(
           scope,
           { id: body.id, timeZone: body.timeZone },
           { onCommitting: (tx, row) => audit(tx, PINNED, [row.id], false) },
         );
-        const author = await authorOf(sql, scope, userId, pinned.authorUserId);
-        return Response.json(toDetail(pinned, author));
+        return detailOf(sql, scope, caller, pinned);
       },
     );
 
@@ -689,14 +754,13 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesUnpinBody,
       "approve",
       false,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, caller, scope, sql, ports, audit }) => {
         const unpinned = await ports.notices.unpin(
           scope,
           { id: body.id, timeZone: body.timeZone },
           { onCommitting: (tx, row) => audit(tx, UNPINNED, [row.id], false) },
         );
-        const author = await authorOf(sql, scope, userId, unpinned.authorUserId);
-        return Response.json(toDetail(unpinned, author));
+        return detailOf(sql, scope, caller, unpinned);
       },
     );
 

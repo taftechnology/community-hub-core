@@ -64,6 +64,7 @@ export const PUBLIC_FORMS_SCHEMA = "/v1/public/forms/schema";
 export const PUBLIC_FORMS_SUBMIT = "/v1/public/forms/submissions";
 export const PUBLIC_FORMS_UPLOAD = "/v1/public/forms/uploads";
 export const PUBLIC_EVENT_RSVP = "/v1/public/events/rsvps";
+export const PUBLIC_NEWSLETTER_SIGN_UP = "/v1/public/newsletter/sign-ups";
 
 // The Parish Hub app's two reads of a community's home (spec 2026-12-17-mobile-home). Fixed GET
 // paths; the community is a query parameter, not a path part. They are not called from a browser
@@ -88,6 +89,7 @@ const PUBLIC_SUBMIT_PATHS: ReadonlySet<string> = new Set([
   PUBLIC_FORMS_SUBMIT,
   PUBLIC_FORMS_UPLOAD,
   PUBLIC_EVENT_RSVP,
+  PUBLIC_NEWSLETTER_SIGN_UP,
 ]);
 
 /** How long a browser may keep a preflight answer. */

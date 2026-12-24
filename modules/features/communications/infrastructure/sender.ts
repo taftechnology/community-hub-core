@@ -12,13 +12,26 @@ import { withRequest } from "@community-hub/kernel";
 import { openCommunityKeySession, readMailableAddress } from "@community-hub/people";
 import type { Sql } from "postgres";
 
+import type {
+  AnnouncementItemType,
+  AudienceChoice,
+  BroadcastAudience,
+} from "../domain/announcement.js";
 import {
+  announcementSubject,
+  announcementText,
   broadcastText,
   type BulkMail,
   type BulkMailMessage,
   type BulkMailResult,
+  type SendBrake,
 } from "../domain/bulk-mail.js";
-import { audienceQuery, type AudienceScope } from "./audience.js";
+import {
+  audienceQuery,
+  resolveAudience,
+  type AudienceMembers,
+  type AudienceScope,
+} from "./audience.js";
 import { BODY_LABEL, SUBJECT_LABEL } from "./broadcasts.js";
 
 // The send queue (ADR 0046). A message is leased, its people are taken one at a time, and each is
@@ -35,13 +48,29 @@ const PURGE_SIZE = 10_000;
 
 // Why a community can't send, and why the sender stops a message ('deleted' is staff's own).
 export type CommunityBlock = "suspended" | "read_only" | "no_plan";
-export type StopReason = CommunityBlock | "expired";
+export type StopReason = CommunityBlock | "expired" | "withdrawn" | "event_deleted";
+
+// What an item is at this moment, for its email. "text" is the finished body.
+export type AnnouncementItemNow =
+  { state: "live"; title: string; text: string } | { state: "later"; at: Date } | { state: "gone" };
+
+export interface AnnouncementItems {
+  // Asked before the list is made and again before each person. It must not lock the item: the
+  // sender holds its message's lock, and a write holds the item's before it takes that one.
+  read(
+    tx: AppTransaction,
+    scope: AudienceScope,
+    input: { type: AnnouncementItemType; id: string; website: string | null; now: Date },
+  ): Promise<AnnouncementItemNow>;
+}
 
 export interface SenderCommunity {
   // The Site Title, or null before one is saved.
   name: string | null;
   postalAddress: string | null;
   replyTo: string | null;
+  // Named in an announcement's "Read the rest" line.
+  website: string | null;
 }
 
 export interface BroadcastSenderDeps {
@@ -50,8 +79,12 @@ export interface BroadcastSenderDeps {
   kms: KmsPort;
   keyArn: string;
   mail: BulkMail;
+  items: AnnouncementItems;
+  members: AudienceMembers;
+  brake: SendBrake;
   // Suspension, billing and the plan live outside the app schema. It throws when it can't tell.
-  blocked: (scope: AudienceScope) => Promise<CommunityBlock | null>;
+  // "engagement": the message is about an item or an event, so the plan needs that module too.
+  blocked: (scope: AudienceScope, needs: { engagement: boolean }) => Promise<CommunityBlock | null>;
   community: (tx: AppTransaction, scope: AudienceScope) => Promise<SenderCommunity>;
   // The community's own name, for one with no Site Title. It lives outside the app schema, so it
   // is read with no app transaction open.
@@ -66,7 +99,8 @@ export interface BroadcastSenderDeps {
 export interface BroadcastSender {
   // Sends for one due message. False when there was none, or when stopping.
   pass(stopping?: () => boolean): Promise<boolean>;
-  // Removes recipient rows more than a year old, in every community.
+  // Removes recipient rows more than a year old and newsletter sign-ups past their time, in
+  // every community.
   purge(): Promise<number>;
 }
 
@@ -79,15 +113,26 @@ interface Claim {
 interface Leased {
   scheduled_at: Date;
   started_at: Date | null;
-  subject: Uint8Array;
-  body: Uint8Array;
+  // Null for an announcement: its text is the item's.
+  subject: Uint8Array | null;
+  body: Uint8Array | null;
+  kind: "message" | "announcement";
+  item_type: AnnouncementItemType | null;
+  item_id: string | null;
+  audience: BroadcastAudience;
+  audience_ids: string[];
 }
+
+// Where the words come from. An announcement's are read again for each person.
+type Source =
+  | { kind: "message"; subject: string; body: string }
+  | { kind: "announcement"; type: AnnouncementItemType; id: string };
 
 // What one pass reads once, so that each email costs one key unwrap: the person's.
 interface Content {
   scheduledAt: Date;
-  subject: string;
-  body: string;
+  source: Source;
+  audience: AudienceChoice;
   community: SenderCommunity & { name: string };
   people: string[];
 }
@@ -97,6 +142,8 @@ type Prepared = Omit<Content, "community"> & { community: SenderCommunity };
 export function hashUnsubscribeToken(token: string): Buffer {
   return createHash("sha256").update(token).digest();
 }
+
+type Unscoped = Parameters<Parameters<typeof withUnscopedAppTransaction>[1]>[0];
 
 // For the definer functions alone: each works across communities, refuses a scope, and answers
 // with ids or a count.
@@ -148,7 +195,8 @@ async function renew(tx: AppTransaction, claim: Claim, statuses: string[]): Prom
       and lease_until > now()
       and deleted_at is null
       and status in ${tx(statuses)}
-    returning scheduled_at, started_at, subject, body
+    returning scheduled_at, started_at, subject, body, kind, item_type, item_id::text as item_id,
+      audience, audience_ids::text[] as audience_ids
   `;
   return rows[0] ?? null;
 }
@@ -208,18 +256,40 @@ async function stopMessage(tx: AppTransaction, claim: Claim, now: Date, reason: 
       and lease_token = ${claim.lease}::uuid
       and status in ('scheduled', 'sending')
       and deleted_at is null
-    returning id
+    returning item_id::text as item_id
   `;
-  if (stopped.length > 0) {
+  const row = stopped[0];
+  if (row !== undefined) {
+    const itemId = row.item_id as string | null;
+    const action =
+      itemId === null ? "communications.broadcast.stopped" : "communications.announcement.stopped";
     await appendAuditEvent(tx, {
       actorKind: "system",
       actorId: null,
-      action: "communications.broadcast.stopped",
-      purpose: "communications.broadcast.stopped",
-      targetIds: [claim.scope.orgId, claim.scope.communityId, claim.id],
+      action,
+      purpose: action,
+      targetIds: [
+        claim.scope.orgId,
+        claim.scope.communityId,
+        ...(itemId === null ? [] : [itemId]),
+        claim.id,
+      ],
     });
   }
   await settle(tx, claim, now, null);
+}
+
+// Moves the message to the time its item now goes live, and lets it go. The queue waits for both
+// times.
+async function postpone(tx: AppTransaction, claim: Claim, now: Date, at: Date) {
+  await tx`
+    update app.broadcasts set scheduled_at = ${at}
+    where org_id = ${claim.scope.orgId}::uuid
+      and id = ${claim.id}::uuid
+      and lease_token = ${claim.lease}::uuid
+      and status in ('scheduled', 'sending')
+  `;
+  await settle(tx, claim, now, at);
 }
 
 export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSender {
@@ -250,9 +320,44 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
         };
   }
 
+  // The item and event rules, inside the caller's transaction. Answers the announcement as it is
+  // now, or null for a message; "halted" when the message was stopped or moved here.
+  async function checkSubject(
+    tx: AppTransaction,
+    claim: Claim,
+    held: { source: Source; audience: AudienceChoice; website: string | null },
+  ): Promise<{ title: string; text: string } | null | "halted"> {
+    const { source, audience } = held;
+    if (source.kind === "announcement") {
+      const item = await deps.items.read(tx, claim.scope, {
+        type: source.type,
+        id: source.id,
+        website: held.website,
+        now: deps.now(),
+      });
+      if (item.state === "live") {
+        return item;
+      }
+      if (item.state === "later") {
+        await postpone(tx, claim, deps.now(), item.at);
+      } else {
+        await stopMessage(tx, claim, deps.now(), "withdrawn");
+      }
+      return "halted";
+    }
+    if (audience.audience === "event_rsvps") {
+      const eventId = audience.ids[0]!;
+      if (!(await deps.members.eventExists(tx, claim.scope, { eventId }))) {
+        await stopMessage(tx, claim, deps.now(), "event_deleted");
+        return "halted";
+      }
+    }
+    return null;
+  }
+
   // People an earlier lease had marked and never recorded may or may not have their email.
-  // Answers when the message was due, or null when it is no longer this sender's.
-  async function takeOver(claim: Claim): Promise<Date | null> {
+  // Answers what the message is, or null when it is no longer this sender's.
+  async function takeOver(claim: Claim): Promise<Leased | null> {
     return scoped(claim, async (tx) => {
       const held = await renew(tx, claim, ["scheduled", "sending"]);
       if (held === null) {
@@ -265,7 +370,7 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
           and broadcast_id = ${claim.id}::uuid
           and status = 'sending'
       `;
-      return held.scheduled_at;
+      return held;
     });
   }
 
@@ -278,12 +383,34 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
         return null;
       }
       const { orgId, communityId } = claim.scope;
+      const community = await deps.community(tx, claim.scope);
+      const audience: AudienceChoice = { audience: held.audience, ids: held.audience_ids };
+      let source: Source;
+      if (held.kind === "announcement") {
+        source = { kind: "announcement", type: held.item_type!, id: held.item_id! };
+      } else {
+        const session = await openCommunityKeySession(tx, deps.kms, deps.keyArn, {
+          create: false,
+        });
+        const open = (label: string, bytes: Uint8Array) =>
+          session.open({ label, rowId: claim.id, bytes: new Uint8Array(bytes) });
+        source = {
+          kind: "message",
+          subject: await open(SUBJECT_LABEL, held.subject!),
+          body: await open(BODY_LABEL, held.body!),
+        };
+      }
+      const now = await checkSubject(tx, claim, { source, audience, website: community.website });
+      if (now === "halted") {
+        return null;
+      }
       if (held.started_at === null) {
+        const resolved = await resolveAudience(tx, claim.scope, audience, deps.members);
         await tx`
           insert into app.broadcast_recipients
             (org_id, community_id, broadcast_id, person_id, status)
           select ${orgId}::uuid, ${communityId}::uuid, ${claim.id}::uuid, a.person_id, 'pending'
-          from (${audienceQuery(tx, claim.scope)}) a
+          from (${audienceQuery(tx, claim.scope, resolved)}) a
           where not a.blocked
           on conflict do nothing
         `;
@@ -293,9 +420,6 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
         `;
         await refreshCounts(tx, claim);
       }
-      const session = await openCommunityKeySession(tx, deps.kms, deps.keyArn, { create: false });
-      const open = (label: string, bytes: Uint8Array) =>
-        session.open({ label, rowId: claim.id, bytes: new Uint8Array(bytes) });
       const pending = await tx<{ person_id: string }[]>`
         select person_id::text as person_id from app.broadcast_recipients
         where org_id = ${orgId}::uuid and broadcast_id = ${claim.id}::uuid and status = 'pending'
@@ -304,9 +428,9 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
       `;
       return {
         scheduledAt: held.scheduled_at,
-        subject: await open(SUBJECT_LABEL, held.subject),
-        body: await open(BODY_LABEL, held.body),
-        community: await deps.community(tx, claim.scope),
+        source,
+        audience,
+        community,
         people: pending.map((row) => row.person_id),
       };
     });
@@ -322,8 +446,12 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
     deps.now().getTime() - scheduledAt.getTime() > SEND_WINDOW_MS;
 
   // Why the message must not go on, asked before each person.
-  async function reasonToStop(claim: Claim, scheduledAt: Date): Promise<StopReason | null> {
-    const blocked = await deps.blocked(claim.scope);
+  async function reasonToStop(
+    claim: Claim,
+    scheduledAt: Date,
+    needs: { engagement: boolean },
+  ): Promise<StopReason | null> {
+    const blocked = await deps.blocked(claim.scope, needs);
     if (blocked !== null) {
       return blocked;
     }
@@ -333,18 +461,34 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
   const stop = (claim: Claim, reason: StopReason) =>
     scoped(claim, (tx) => stopMessage(tx, claim, deps.now(), reason));
 
-  // Checks the person again, and marks them and stores their link's hash in one transaction.
+  // Checks the item and the person again, and marks them and stores their link's hash in one
+  // transaction.
   async function mark(
     claim: Claim,
     content: Content,
     personId: string,
-  ): Promise<BulkMailMessage | "lost" | "skipped"> {
+  ): Promise<BulkMailMessage | "lost" | "skipped" | "halted"> {
     return scoped(claim, async (tx) => {
       if ((await renew(tx, claim, ["sending"])) === null) {
         return "lost";
       }
+      const item = await checkSubject(tx, claim, {
+        source: content.source,
+        audience: content.audience,
+        website: content.community.website,
+      });
+      if (item === "halted") {
+        return "halted";
+      }
+      const resolved = await resolveAudience(
+        tx,
+        claim.scope,
+        content.audience,
+        deps.members,
+        personId,
+      );
       const eligible = await tx`
-        select 1 from (${audienceQuery(tx, claim.scope)}) a
+        select 1 from (${audienceQuery(tx, claim.scope, resolved)}) a
         where a.person_id = ${personId}::uuid and not a.blocked
       `;
       const to =
@@ -377,19 +521,19 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
       }
       const link = new URL(UNSUBSCRIBE_PATH, deps.unsubscribeBaseUrl);
       link.searchParams.set("t", token);
-      return {
-        to,
-        fromName: content.community.name,
-        replyTo: content.community.replyTo,
-        subject: content.subject,
-        text: broadcastText({
-          body: content.body,
-          communityName: content.community.name,
-          postalAddress: content.community.postalAddress,
-          unsubscribeUrl: link.href,
-        }),
-        unsubscribeUrl: link.href,
-      };
+      const { name, postalAddress, replyTo } = content.community;
+      const closing = { communityName: name, postalAddress, unsubscribeUrl: link.href };
+      const words =
+        content.source.kind === "message"
+          ? {
+              subject: content.source.subject,
+              text: broadcastText({ body: content.source.body, ...closing }),
+            }
+          : {
+              subject: announcementSubject(name, item!.title),
+              text: announcementText({ text: item!.text, ...closing }),
+            };
+      return { to, fromName: name, replyTo, ...words, unsubscribeUrl: link.href };
     });
   }
 
@@ -428,11 +572,15 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
   }
 
   async function work(claim: Claim, stopping: () => boolean): Promise<void> {
-    const scheduledAt = await takeOver(claim);
-    if (scheduledAt === null) {
+    const taken = await takeOver(claim);
+    if (taken === null) {
       return;
     }
-    const blocked = await deps.blocked(claim.scope);
+    const scheduledAt = taken.scheduled_at;
+    const needs = {
+      engagement: taken.kind === "announcement" || taken.audience === "event_rsvps",
+    };
+    const blocked = await deps.blocked(claim.scope, needs);
     if (blocked !== null) {
       await stop(claim, blocked);
       return;
@@ -464,12 +612,20 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
           break;
         }
       }
-      const reason = await reasonToStop(claim, content.scheduledAt);
+      const reason = await reasonToStop(claim, content.scheduledAt, needs);
       if (reason !== null) {
         await stop(claim, reason);
         return;
       }
+      // Held: the message keeps its place in the line.
+      if (await deps.brake.holds()) {
+        paused = true;
+        break;
+      }
       const message = await mark(claim, content, personId);
+      if (message === "halted") {
+        return;
+      }
       if (message === "lost") {
         break;
       }
@@ -477,6 +633,7 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
         continue;
       }
       lastSendAt = deps.now().getTime();
+      deps.brake.sent();
       let result: BulkMailResult;
       try {
         result = await deps.mail.send(message);
@@ -494,7 +651,7 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
 
   return {
     async pass(stopping = () => false) {
-      if (stopping()) {
+      if (stopping() || (await deps.brake.holds())) {
         return false;
       }
       const claim = await claimOne();
@@ -507,19 +664,31 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
     },
     async purge() {
       let total = 0;
-      for (;;) {
-        const rows = await unscoped(
-          deps.app,
-          (tx) => tx<{ removed: number }[]>`
-            select app.purge_broadcast_recipients(${PURGE_SIZE}) as removed
-          `,
-        );
-        const removed = rows[0]?.removed ?? 0;
-        total += removed;
-        if (removed < PURGE_SIZE) {
-          return total;
+      let failure: { error: unknown } | undefined;
+      // One failing doesn't stop the other.
+      for (const purgeOne of [
+        (tx: Unscoped) => tx<{ removed: number }[]>`
+          select app.purge_broadcast_recipients(${PURGE_SIZE}) as removed
+        `,
+        (tx: Unscoped) => tx<{ removed: number }[]>`
+          select app.purge_newsletter_sign_ups(${PURGE_SIZE}) as removed
+        `,
+      ]) {
+        try {
+          let removed: number;
+          do {
+            const rows = await unscoped(deps.app, purgeOne);
+            removed = rows[0]?.removed ?? 0;
+            total += removed;
+          } while (removed >= PURGE_SIZE);
+        } catch (error) {
+          failure ??= { error };
         }
       }
+      if (failure !== undefined) {
+        throw failure.error;
+      }
+      return total;
     },
   };
 }

@@ -5291,6 +5291,10 @@ Once only, for `docs/specs/2026-12-23-public-route-settings.md`. The next unpark
 
 Once only, for `docs/specs/2026-12-23-broadcast-messages.md`. Any apply from this version, parked or not, adds the two mail alarms and changes no other mail resource: `enable_ses` keeps in staging what was there. Stop if the plan shows a mail identity, a DNS record or the proof inbox being destroyed or replaced. Broadcast sending is on in staging at one email a second. Staging's SES is in the sandbox, so it sends only to verified addresses, 200 a day, and anyone else counts as failed.
 
+### At the next unpark: announcement email
+
+Once only, for `docs/specs/2026-12-23-announcement-email.md`. The apply must come before the new version runs, because the service now reads the account's email limits first: without `ses:GetAccount`, every broadcast and announcement waits and newsletter sign-ups are refused. The parked apply under **Before the next unpark: the public route settings** adds the permission too, as one change to the service's role. After the unpark, the service's log must not show `send_brake_on` with an error class. Staging's sandbox allows 200 emails a day, so list email waits once 100 have been sent in 24 hours, by the proof's own sign-in codes included.
+
 ### Unpark apply
 
 The chunk's approved spec must say why staging is unparked, the extra cost and how long it stays up (AGENTS.md section 6). Commit `enable_database = true` and `desired_count = 1` in `infra/regions/au/env/staging.tfvars`. `service_image` stays only in the gitignored file, set to the digest from the pre-check. Run **Before each apply** against that commit. From `infra/regions/au`:

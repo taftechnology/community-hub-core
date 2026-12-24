@@ -28,6 +28,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
+import { createItemAnnouncer } from "./item-announcer.js";
 import { bulletinRoutes, type BulletinPorts } from "./bulletin-routes.js";
 import { startServer } from "./server.js";
 
@@ -189,6 +190,7 @@ describe("bulletin routes integration tests (real DB, in-memory file store)", ()
         sql: typed,
         files,
         publicBaseUrl: "https://files.example.test",
+        announcer: createItemAnnouncer(),
         now: () => repoClock,
       }),
     };
@@ -245,6 +247,49 @@ describe("bulletin routes integration tests (real DB, in-memory file store)", ()
       timeZone: ZONE,
       ...overrides,
     };
+  }
+
+  /** A scheduled bulletin whose email staff have chosen. */
+  async function scheduleWithEmail(
+    bulletins: BulletinPorts["bulletins"],
+    scope: { orgId: string; communityId: string },
+    publishAt: Date,
+  ) {
+    const saved = await withRequest({ requestId: newId() }, () =>
+      bulletins.save(scope, {
+        title: "Scheduled with email",
+        kind: "text",
+        html: "<p>x</p>",
+        status: "publish",
+        publishAt,
+        publishDate: "2026-11-01",
+        timeZone: ZONE,
+        actorUserId: newId(),
+        announcement: {
+          setting: { email: true, audience: "everyone", ids: [] },
+          confirmed: true,
+          actorKind: "user",
+        },
+      }),
+    );
+    expect(saved.status).toBe("scheduled");
+    return saved;
+  }
+
+  async function emailOf(id: string) {
+    const [row] = await directSql<{ broadcasts: number; outcome: string | null }[]>`
+      select
+        (select count(*)::int from app.broadcasts where item_id = ${id}::uuid) as broadcasts,
+        (select outcome from app.announcements where item_id = ${id}::uuid) as outcome
+    `;
+    return row;
+  }
+
+  async function setBilling(org: string, status: string) {
+    await platform`
+      update platform.billing_accounts set stripe_status = ${status}
+      where organisation_id = ${org}::uuid
+    `;
   }
 
   async function auditRows(
@@ -321,6 +366,7 @@ describe("bulletin routes integration tests (real DB, in-memory file store)", ()
         keyArn: KEY_ARN,
         now: () => sessionNow,
         apiHostname: API_HOSTNAME,
+        sendingEnabled: () => true,
         log: () => undefined,
         guardLog: () => undefined,
         housekeepingLog: ({ errorClass }) => {
@@ -633,22 +679,12 @@ describe("bulletin routes integration tests (real DB, in-memory file store)", ()
     expect(Number(usage[0]?.n)).toBeGreaterThanOrEqual(2);
   });
 
-  it("in a read-only community, list still runs the housekeeping and writes are refused with 402", async () => {
+  it("in a read-only community, list still clears removals and writes are refused with 402", async () => {
     const { bulletins } = portsFor(app);
     const files = fullFiles();
     const scope = { orgId: orgRo, communityId: communityRo };
     const publishAt = new Date(repoClock.getTime() + 60 * 60 * 1000);
-    const scheduled = await bulletins.save(scope, {
-      title: "Scheduled while paid",
-      kind: "text",
-      html: "<p>x</p>",
-      status: "publish",
-      publishAt,
-      publishDate: "2026-11-01",
-      timeZone: ZONE,
-      actorUserId: manager.userId,
-    });
-    expect(scheduled.status).toBe("scheduled");
+    const scheduled = await scheduleWithEmail(bulletins, scope, publishAt);
 
     // A removal queued before the community went read-only.
     const key = `p/${newId()}.pdf`;
@@ -666,7 +702,9 @@ describe("bulletin routes integration tests (real DB, in-memory file store)", ()
       const response = await post(`${BASE}/list`, { communitySlug: slugRo }, tokenRo);
       expect(response.status).toBe(200);
       const listed = bulletinsListResponse.parse(await response.json());
-      expect(listed.bulletins.find((b) => b.id === scheduled.id)?.status).toBe("published");
+      // Due, and waiting: nothing is queued or settled while the community can't write.
+      expect(listed.bulletins.find((b) => b.id === scheduled.id)?.status).toBe("scheduled");
+      expect(await emailOf(scheduled.id)).toEqual({ broadcasts: 0, outcome: null });
       expect(store.publicObjects.has(key)).toBe(false);
       expect(listed.pendingRemovals).toBe(0);
 
@@ -675,7 +713,50 @@ describe("bulletin routes integration tests (real DB, in-memory file store)", ()
         (await post(`${BASE}/duplicate`, { communitySlug: slugRo, id: scheduled.id }, tokenRo))
           .status,
       ).toBe(402);
+
+      await setBilling(orgRo, "active");
+      const after = bulletinsListResponse.parse(
+        await (await post(`${BASE}/list`, { communitySlug: slugRo }, tokenRo)).json(),
+      );
+      expect(after.bulletins.find((b) => b.id === scheduled.id)?.status).toBe("published");
+      expect(await emailOf(scheduled.id)).toEqual({ broadcasts: 1, outcome: "queued" });
     } finally {
+      await setBilling(orgRo, "canceled");
+      repoClock = new Date("2026-11-01T12:00:00Z");
+    }
+  });
+
+  it("in a suspended community, a due bulletin and its email wait for the suspension to end", async () => {
+    const scope = { orgId: orgA, communityId: communityA };
+    const publishAt = new Date(repoClock.getTime() + 60 * 60 * 1000);
+    const scheduled = await scheduleWithEmail(portsFor(app).bulletins, scope, publishAt);
+    repoClock = new Date(publishAt.getTime() + 1000);
+    const list = async () => {
+      const response = await post(`${BASE}/list`, { communitySlug: slugA }, tokenA);
+      expect(response.status).toBe(200);
+      return bulletinsListResponse
+        .parse(await response.json())
+        .bulletins.find((b) => b.id === scheduled.id)?.status;
+    };
+    try {
+      await platform`
+        update platform.communities set suspended_at = now(), suspended_reason = 'other'
+        where id = ${communityA}::uuid
+      `;
+      expect(await list()).toBe("scheduled");
+      expect(await emailOf(scheduled.id)).toEqual({ broadcasts: 0, outcome: null });
+
+      await platform`
+        update platform.communities set suspended_at = null, suspended_reason = null
+        where id = ${communityA}::uuid
+      `;
+      expect(await list()).toBe("published");
+      expect(await emailOf(scheduled.id)).toEqual({ broadcasts: 1, outcome: "queued" });
+    } finally {
+      await platform`
+        update platform.communities set suspended_at = null, suspended_reason = null
+        where id = ${communityA}::uuid
+      `;
       repoClock = new Date("2026-11-01T12:00:00Z");
     }
   });

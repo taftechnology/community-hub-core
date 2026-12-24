@@ -73,9 +73,14 @@ import {
 import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home-public-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { broadcastRoutes, type BroadcastRouteDeps } from "./broadcast-routes.js";
+import { announcementRoutes, type AnnouncementRouteDeps } from "./announcement-routes.js";
 import { unsubscribeRoutes, type UnsubscribeRouteDeps } from "./unsubscribe-routes.js";
+import { newsletterRoutes, type NewsletterRouteDeps } from "./newsletter-routes.js";
+import { createSesNewsletterMail } from "./mail/ses-newsletter-mail.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
+import { startBulletinTimer, type BulletinTimer } from "./bulletin-timer.js";
+import { createAnnouncementItems, createItemAnnouncer, savedZoneIn } from "./item-announcer.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
 import {
@@ -148,6 +153,7 @@ import {
   type BroadcastTimer,
 } from "./broadcast-sender.js";
 import { createSesBulkMail } from "./mail/ses-bulk-mail.js";
+import { createSesSendBrake } from "./mail/ses-send-quota.js";
 import { createFormRecipients } from "./forms-recipients.js";
 import { createSesFormConfirmation } from "./mail/ses-form-confirmation.js";
 import { createSesFormNotice, FormMailUnavailable } from "./mail/ses-form-notice.js";
@@ -160,6 +166,8 @@ import {
   createBulletinsRepository,
   createEventsRepository,
   createNoticesRepository,
+  eventExists,
+  eventRsvpPersonIds,
 } from "@community-hub/engagement";
 import {
   createFilesService,
@@ -236,12 +244,12 @@ export function run(source: NodeJS.ProcessEnv, pem: string, routes: readonly Gat
     });
     const service = productionService(read.env, pem, deferred);
     // Only here, in the web service: the one-off commands never start the sender.
-    const { startTimer } = service.bound.broadcasts;
+    const background = backgroundOf(service.bound);
     current = startServer({
       env: read.env,
       routes: [...routes, ...service.routes],
       deferred,
-      ...(startTimer === undefined ? {} : { background: startTimer }),
+      ...(background === undefined ? {} : { background }),
     });
   } catch (error) {
     if (error instanceof RoutesRejected) {
@@ -255,6 +263,24 @@ export function run(source: NodeJS.ProcessEnv, pem: string, routes: readonly Gat
     throw error;
   }
   return 0;
+}
+
+/** The timers the server starts once it listens, and stops together. */
+function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) | undefined {
+  const starts = [bound.broadcasts.startTimer, bound.bulletinTimer].filter(
+    (start): start is () => BroadcastTimer => start !== undefined,
+  );
+  if (starts.length === 0) {
+    return undefined;
+  }
+  return () => {
+    const timers = starts.map((start) => start());
+    return {
+      stop: async () => {
+        await Promise.all(timers.map((timer) => timer.stop()));
+      },
+    };
+  };
 }
 
 const healthRoute: GateRoute = {
@@ -345,6 +371,8 @@ export type BroadcastService = {
 
 export type BoundServices = {
   broadcasts: BroadcastService;
+  /** Publishes scheduled bulletins on time. Absent where no bucket is set up. */
+  bulletinTimer: (() => BulletinTimer) | undefined;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -360,7 +388,9 @@ export type BoundServices = {
   mobileHome: MobileHomeRouteDeps;
   notices: NoticeRouteDeps;
   staffBroadcasts: BroadcastRouteDeps;
+  announcements: AnnouncementRouteDeps;
   unsubscribe: UnsubscribeRouteDeps;
+  newsletter: NewsletterRouteDeps;
   events: EventRouteDeps;
   giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
   givingCheckout: GivingCheckoutDeps;
@@ -695,6 +725,8 @@ export function bindServices(
               sql: typed,
               files: filesService,
               publicBaseUrl: filesEnv.publicBaseUrl,
+              announcer: createItemAnnouncer(),
+              now: shared.now,
               logger: {
                 log: (event) => {
                   logger.info(event.event, {
@@ -836,6 +868,19 @@ export function bindServices(
   // The broadcast sender (ADR 0046). Its mail adapter has a client of its own, and nothing for it
   // is built until the timer starts.
   const { BROADCAST_MAIL_ENABLED, MAIL_FROM_ADDRESS, SES_CONFIGURATION_SET } = env;
+  // One brake for every email to a list, so that they are all counted. Its client is built at its
+  // first reading.
+  let quotaClient: SESv2Client | undefined;
+  const sendBrake = createSesSendBrake({
+    client: () => {
+      quotaClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+      return quotaClient;
+    },
+    now: shared.now,
+    log: (message, fields) => {
+      logger.info(message, fields);
+    },
+  });
   const broadcasts: BroadcastService = {
     enabled: () => BROADCAST_MAIL_ENABLED,
     startTimer:
@@ -855,6 +900,9 @@ export function bindServices(
                     logger.info("mail", fields);
                   },
                 }),
+                brake: sendBrake,
+                items: createAnnouncementItems({ publicBaseUrl: filesEnv?.publicBaseUrl ?? "" }),
+                events: { rsvpPersonIds: eventRsvpPersonIds, eventExists },
                 now: shared.now,
                 unsubscribeBaseUrl: `https://${env.API_HOSTNAME}`,
                 mailPerSecond: env.BULK_MAIL_PER_SECOND,
@@ -866,9 +914,62 @@ export function bindServices(
         : undefined,
   };
 
+  // The newsletter's confirmations. With no sending address or configuration set nothing is sent,
+  // and sign-ups are refused.
+  const newsletterEnabled =
+    BROADCAST_MAIL_ENABLED &&
+    MAIL_FROM_ADDRESS !== undefined &&
+    SES_CONFIGURATION_SET !== undefined;
+  const newsletterMail = newsletterEnabled
+    ? createSesNewsletterMail({
+        from: MAIL_FROM_ADDRESS,
+        configurationSet: SES_CONFIGURATION_SET,
+        info: (fields) => {
+          logger.info("mail", fields);
+        },
+      })
+    : { send: async () => {} };
+
+  const bulletinTimer =
+    bulletinPorts === undefined
+      ? undefined
+      : () =>
+          startBulletinTimer({
+            checkout: shared.checkout,
+            now: shared.now,
+            promoteDue: (sql, scope) =>
+              bulletinPorts(sql as Parameters<typeof bulletinPorts>[0]).bulletins.promoteDue(scope),
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          });
+
   return {
     broadcasts,
+    bulletinTimer,
     deferred,
+    newsletter: {
+      checkout: shared.checkout,
+      kms: () => shared.kms,
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+      enabled: () => newsletterEnabled,
+      brake: sendBrake,
+      mail: newsletterMail,
+      deferred,
+      limiter: (sql) =>
+        createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+    },
     publicSubmit: {
       config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
       verifyTurnstile,
@@ -1022,6 +1123,7 @@ export function bindServices(
       keyArn: shared.keyArn,
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
+      sendingEnabled: broadcasts.enabled,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1075,6 +1177,7 @@ export function bindServices(
       keyArn: shared.keyArn,
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
+      sendingEnabled: broadcasts.enabled,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1083,6 +1186,8 @@ export function bindServices(
         notices: createNoticesRepository({
           sql: sql as unknown as Parameters<typeof createNoticesRepository>[0]["sql"],
           now: shared.now,
+          announcer: createItemAnnouncer(),
+          communityZone: savedZoneIn,
           logger: {
             log: (event) => {
               // The notice id, an outcome and an error class only: never a title, text, link or reason.
@@ -1096,6 +1201,21 @@ export function bindServices(
       }),
     },
     staffBroadcasts: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      // The same switch the sender's timer reads.
+      enabled: broadcasts.enabled,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+    },
+    announcements: {
       checkout: shared.checkout,
       get kms() {
         return shared.kms;
@@ -1124,6 +1244,7 @@ export function bindServices(
       keyArn: shared.keyArn,
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
+      sendingEnabled: broadcasts.enabled,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
@@ -1138,6 +1259,8 @@ export function bindServices(
             keyArn: shared.keyArn,
           }),
           now: shared.now,
+          announcer: createItemAnnouncer(),
+          communityZone: savedZoneIn,
           logger: {
             log: (event) => {
               // Outcome and error class only: never log a title, name, email, phone or link.
@@ -1647,7 +1770,9 @@ export function buildRoutes(
     ...mobileHomeRoutes(bound.mobileHome),
     ...noticeRoutes(bound.notices),
     ...broadcastRoutes(bound.staffBroadcasts),
+    ...announcementRoutes(bound.announcements),
     ...unsubscribeRoutes(bound.unsubscribe),
+    ...newsletterRoutes(bound.newsletter),
     ...eventRoutes(bound.events),
     ...givingCampaignRoutes(bound.giving),
     ...givingDonationRoutes(bound.giving),

@@ -72,6 +72,23 @@ export function writeRefusal(error: unknown): Response | null {
   return null;
 }
 
+// The same question for work that nobody asked for, such as publishing on time: a community that
+// may not change is left alone. A read that fails is thrown, not answered.
+export async function canWrite(
+  deps: Pick<BillingGuardDeps, "checkout" | "now">,
+  scope: CommunityScope,
+): Promise<boolean> {
+  try {
+    await assertCommunityWritable(deps, scope);
+    return true;
+  } catch (error) {
+    if (writeRefusal(error) !== null) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 export async function guardWrite(
   deps: BillingGuardDeps,
   scope: CommunityScope,

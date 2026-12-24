@@ -324,16 +324,18 @@ describe("broadcasts migration 0062", () => {
           "failed_count",
           "unsure_count",
           "not_sent_count",
+          // Added by 0063, to move a waiting announcement.
+          "scheduled_at",
         ].sort(),
       );
       expect(granted("broadcast_recipients")).toEqual(["attempted_at", "status", "token_hash"]);
-      expect(granted("email_unsubscribes")).toEqual([]);
+      // Added by 0063, to lift a block and to set it again.
+      expect(granted("email_unsubscribes")).toEqual(["created_at", "lifted_at"]);
     });
 
     it.each([
       ["broadcasts", "client_key = gen_random_uuid()"],
       ["broadcasts", "created_by = gen_random_uuid()"],
-      ["broadcasts", "scheduled_at = now()"],
       ["broadcasts", "community_id = gen_random_uuid()"],
       ["broadcast_recipients", "person_id = gen_random_uuid()"],
       ["broadcast_recipients", "broadcast_id = gen_random_uuid()"],

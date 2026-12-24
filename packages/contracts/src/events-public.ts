@@ -62,6 +62,8 @@ const email = z
   .trim()
   .max(PUBLIC_RSVP_EMAIL_MAX)
   .refine((value) => validEmail(value));
+/** The one rule for an address typed into a public form. */
+export const publicEmail = email;
 const phone = z
   .string()
   .trim()

@@ -6,6 +6,7 @@ import {
   formatMoment,
   MESSAGES,
   people,
+  audienceText,
   STATUS_LABELS,
   STATUS_TONES,
   STOP_REASONS,
@@ -51,6 +52,7 @@ export function BroadcastView({ message, timeZone, onBack, onDelete }: Broadcast
             ...(message.stopReason !== null
               ? [{ term: "Why it stopped", value: STOP_REASONS[message.stopReason] }]
               : []),
+            { term: "Who it was for", value: audienceText(message.audience) },
             { term: "Sent by", value: message.sender },
             { term: "Due", value: at(message.scheduledAt) },
             ...(message.startedAt !== null

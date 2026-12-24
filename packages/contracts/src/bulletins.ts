@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+import {
+  announcementListSwitch,
+  announcementState,
+  announcementWriteFields,
+} from "./announcements.js";
+
 const slug = z.string().min(1);
 const uuid = z.string().uuid();
 
@@ -57,6 +63,7 @@ export const bulletinsSaveBody = z
     publishAt: isoInstant.optional(),
     publishDate: isoDate.optional(),
     timeZone,
+    ...announcementWriteFields,
   })
   .strict()
   .superRefine((body, ctx) => {
@@ -88,6 +95,7 @@ export const bulletinsSetStatusBody = z
     id: uuid,
     status: z.enum(["published", "draft"]),
     timeZone,
+    ...announcementWriteFields,
   })
   .strict();
 export type BulletinsSetStatusBody = z.infer<typeof bulletinsSetStatusBody>;
@@ -114,6 +122,8 @@ export const bulletinRow = z
     /** The name the Users & Roles list shows, or "Unknown". Filled in by the route. */
     author: z.string(),
     createdAt: z.string(),
+    /** On list rows. */
+    emailSwitch: announcementListSwitch.optional(),
   })
   .strict();
 export type BulletinRow = z.infer<typeof bulletinRow>;
@@ -161,6 +171,8 @@ export const bulletinDetail = bulletinRow
   .extend({
     html: z.string().nullable(),
     fileId: uuid.nullable(),
+    /** On every answer that is one bulletin. */
+    announcement: announcementState.optional(),
   })
   .strict();
 export type BulletinDetail = z.infer<typeof bulletinDetail>;

@@ -37,6 +37,8 @@ import {
 } from "./contact-fields";
 import { duplicateDeletedMessage, readErrorCode } from "./duplicate-deleted";
 import { TONE_CHIP, TONE_DOT } from "./groups";
+import { NewsletterStatus } from "./newsletter-status";
+import { isSupportSession } from "./support-session";
 import { ParishHubAppLine } from "./parish-hub-app-line";
 import { ScreenTitle } from "./screen-title";
 
@@ -51,6 +53,7 @@ export const PERSON_SOURCES = [
   "volunteer_application",
   "mobile_app",
   "mobile_app_family",
+  "newsletter",
   "auto",
 ] as const;
 
@@ -67,6 +70,7 @@ export const PERSON_SOURCE_LABELS: Record<string, string> = {
   volunteer_application: "Volunteer Application",
   mobile_app: "Mobile App",
   mobile_app_family: "Mobile App Family",
+  newsletter: "Newsletter",
   auto: "Auto",
 };
 
@@ -2053,6 +2057,9 @@ export function AllContactsPage() {
 
         {detailLoaded && detailPerson.isAdultConfirmed && slug ? (
           <>
+            {isSupportSession() ? null : (
+              <NewsletterStatus communitySlug={slug} personId={detailPerson.personId} />
+            )}
             <ParishHubAppLine
               key={`app-${detailPerson.personId}`}
               slug={slug}

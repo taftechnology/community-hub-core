@@ -1437,3 +1437,37 @@ describe("Keyboard focus", () => {
     }
   });
 });
+
+describe("the Messages this month card", () => {
+  const MONTH = "/v1/broadcasts/month-count";
+  const SENDER = { perms: ["broadcasts.send"], ents: ["communications.email"] };
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("shows the count and links to Broadcast Messages", async () => {
+    serve({
+      grants: { parish: SENDER },
+      handlers: [(call) => (call.path === MONTH ? Response.json({ count: 4 }) : undefined)],
+    });
+    await openDashboard();
+    const link = await screen.findByRole("link", { name: "Open Broadcast Messages" });
+    expect(link.getAttribute("href")).toBe("/communication/broadcasts");
+    expect(link.getAttribute("tabindex")).not.toBe("-1");
+    const card = screen.getByRole("group", { name: "Messages this month" });
+    expect(card.contains(link)).toBe(true);
+    // The card itself is the grid cell, so it is as tall as its neighbours.
+    expect(card.parentElement?.className).toContain("grid");
+    expect(card.querySelector('[data-slot="stat-card-value"]')?.textContent).toBe("4");
+    expect(pathCalls(MONTH)).toEqual([{ path: MONTH, body: { communitySlug: "parish" } }]);
+  });
+
+  it("isn't read or shown without broadcasts.send", async () => {
+    serve({ grants: { parish: FULL } });
+    await openDashboard();
+    await screen.findByRole("group", { name: "Active events" });
+    expect(screen.queryByRole("group", { name: "Messages this month" })).toBeNull();
+    expect(pathCalls(MONTH)).toEqual([]);
+  });
+});

@@ -38,6 +38,8 @@ import {
   type NoticeSourceRow,
   type PublicNotice,
 } from "../domain/notices-projection.js";
+import { noticeLiveAt, usableZone } from "../domain/announcement-times.js";
+import type { CommunityZoneReader, ItemAnnouncer, ItemWriter } from "./item-announcer.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The longest page number a request may name. Beyond the last page the answer is empty. */
@@ -92,6 +94,10 @@ export interface NoticesLogger {
 
 export interface NoticesRepositoryDeps {
   readonly sql: Sql;
+  /** Told of every write that can change whether a notice is live. */
+  readonly announcer?: ItemAnnouncer;
+  /** For the announcer: the community's saved zone. Without it the write's own zone counts. */
+  readonly communityZone?: CommunityZoneReader;
   readonly logger?: NoticesLogger;
   readonly now?: () => Date;
 }
@@ -180,6 +186,8 @@ export interface CreateNoticeInput {
   readonly expiryDate?: string | null;
   readonly isActive: boolean;
   readonly timeZone: string;
+  /** Passed on to the announcer as it comes. */
+  readonly announcement?: unknown;
 }
 
 export interface UpdateNoticeInput extends CreateNoticeInput {
@@ -506,6 +514,16 @@ async function insertNotice(tx: AppTransaction, scope: NoticeScope, row: NewRow)
   return inserted;
 }
 
+/** The columns that decide whether a notice is live. */
+type LiveColumns = Pick<DbRow, "approval_status" | "is_active" | "publish_date" | "expiry_date">;
+
+/** When the notice goes or went live for its email: 8:00 am on its publish date. */
+function liveAtOf(row: LiveColumns, zone: string): Date | null {
+  return row.approval_status === "approved" && row.is_active
+    ? noticeLiveAt(row.publish_date, zone)
+    : null;
+}
+
 export function createNoticesRepository(deps: NoticesRepositoryDeps) {
   const { sql } = deps;
   const now = deps.now ?? (() => new Date());
@@ -544,6 +562,54 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
       });
       throw error;
     }
+  }
+
+  /** Staff writes name their actor to the announcer: it has no write without one. */
+  function actorOf(actorUserId: string | undefined): string | null {
+    if (deps.announcer === undefined) {
+      return actorUserId ?? null;
+    }
+    assertId(actorUserId);
+    return actorUserId;
+  }
+
+  /**
+   * Tells the announcer, inside the write's transaction. `before` is the locked row, or null for a
+   * new notice; `after` is null for a deleted one.
+   */
+  async function announce(
+    tx: AppTransaction,
+    scope: NoticeScope,
+    change: {
+      readonly id: string;
+      readonly before: LiveColumns | null;
+      readonly after: LiveColumns | null;
+      readonly actorUserId: string | null;
+      readonly request: unknown;
+      readonly timeZone: string | undefined;
+      readonly now: Date;
+    },
+  ): Promise<void> {
+    if (deps.announcer === undefined) {
+      return;
+    }
+    const zone = usableZone(
+      deps.communityZone === undefined ? change.timeZone : await deps.communityZone(tx, scope),
+    );
+    const { before, after } = change;
+    const wasAt = before === null ? null : liveAtOf(before, zone);
+    const expiry = after?.expiry_date ?? null;
+    await deps.announcer.changed(tx, scope, {
+      type: "notice",
+      id: change.id,
+      wasLive: wasAt !== null && wasAt <= change.now,
+      liveAt: after === null ? null : liveAtOf(after, zone),
+      wasDueAt: null,
+      over: expiry !== null && expiry < todayInZone(change.now, zone),
+      actorUserId: change.actorUserId,
+      request: change.request,
+      now: change.now,
+    });
   }
 
   /**
@@ -753,6 +819,15 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
           authorUserId: actor.userId,
           at,
         });
+        await announce(tx, scope, {
+          id,
+          before: null,
+          after: row,
+          actorUserId: actor.userId,
+          request: input.announcement,
+          timeZone: input.timeZone,
+          now: at,
+        });
         const record = toDetail(row, today);
         await hooks?.onCommitting?.(tx, record);
         return record;
@@ -798,7 +873,17 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
           now: at,
           actorUserId: actor.userId,
         });
+        const told = {
+          id: input.id,
+          before: existing,
+          actorUserId: actor.userId,
+          request: input.announcement,
+          timeZone: input.timeZone,
+          now: at,
+        };
         if (!decision.changed) {
+          // The email switch alone may have changed.
+          await announce(tx, scope, { ...told, after: existing });
           return toDetail(existing, today);
         }
         const rows = await tx<DbRow[]>`
@@ -826,6 +911,7 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
         if (written === undefined) {
           throw new NoticesError("stale");
         }
+        await announce(tx, scope, { ...told, after: written });
         const record = toDetail(written, today);
         await hooks?.onCommitting?.(tx, record);
         return record;
@@ -840,7 +926,7 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
    */
   function approve(
     scope: NoticeScope,
-    input: { id: string; expectedUpdatedAt: Date; timeZone: string },
+    input: { id: string; expectedUpdatedAt: Date; timeZone: string; announcement?: unknown },
     actor: NoticeReviewActor,
     hooks?: NoticeWriteHooks,
   ): Promise<NoticeDetail> {
@@ -871,7 +957,16 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
           actorUserId: actor.userId,
         });
         await hooks?.afterRead?.(tx);
+        const told = {
+          id: input.id,
+          before: existing,
+          actorUserId: actor.userId,
+          request: input.announcement,
+          timeZone: input.timeZone,
+          now: at,
+        };
         if (!decision.changed) {
+          await announce(tx, scope, { ...told, after: existing });
           return toDetail(existing, today);
         }
         const rows = await tx<DbRow[]>`
@@ -891,6 +986,7 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
         if (written === undefined) {
           throw new NoticesError("stale");
         }
+        await announce(tx, scope, { ...told, after: written });
         const record = toDetail(written, today);
         await hooks?.onCommitting?.(tx, record);
         return record;
@@ -901,7 +997,13 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
   /** Rejects the version the reviewer saw, with an optional reason. Locked and conditional. */
   function reject(
     scope: NoticeScope,
-    input: { id: string; expectedUpdatedAt: Date; reason?: string | null; timeZone: string },
+    input: {
+      id: string;
+      expectedUpdatedAt: Date;
+      reason?: string | null;
+      timeZone: string;
+      announcement?: unknown;
+    },
     actor: NoticeReviewActor,
     hooks?: NoticeWriteHooks,
   ): Promise<NoticeDetail> {
@@ -946,6 +1048,15 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
         if (written === undefined) {
           throw new NoticesError("stale");
         }
+        await announce(tx, scope, {
+          id: input.id,
+          before: existing,
+          after: written,
+          actorUserId: actor.userId,
+          request: input.announcement,
+          timeZone: input.timeZone,
+          now: at,
+        });
         const record = toDetail(written, today);
         await hooks?.onCommitting?.(tx, record);
         return record;
@@ -1049,7 +1160,7 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
    */
   function duplicate(
     scope: NoticeScope,
-    input: { id: string; timeZone: string },
+    input: { id: string; timeZone: string; announcement?: unknown },
     actor: NoticeWriteActor,
     hooks?: NoticeWriteHooks,
   ): Promise<NoticeDetail> {
@@ -1090,6 +1201,15 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
           authorUserId: copy.authorUserId,
           at,
         });
+        await announce(tx, scope, {
+          id: row.id,
+          before: null,
+          after: row,
+          actorUserId: actor.userId,
+          request: input.announcement,
+          timeZone: input.timeZone,
+          now: at,
+        });
         const record = toDetail(row, today);
         await hooks?.onCommitting?.(tx, record);
         return record;
@@ -1105,6 +1225,7 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
     scope: NoticeScope,
     ids: readonly string[],
     hooks?: NoticeDeleteHooks,
+    writer: ItemWriter = {},
   ): Promise<number> {
     return run("notices.delete", undefined, "write", async () => {
       assertScope(scope);
@@ -1117,15 +1238,29 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
       for (const id of ids) {
         assertId(id);
       }
+      const actorUserId = actorOf(writer.actorUserId);
       const unique = [...new Set(ids.map((id) => id.toLowerCase()))];
       return withAppTransaction(sql, scope, async (tx) => {
-        const deleted = await tx<{ id: string }[]>`
+        const deleted = await tx<({ id: string } & LiveColumns)[]>`
           delete from app.notices
           where org_id = ${scope.orgId}::uuid
             and community_id = ${scope.communityId}::uuid
             and id = any(${unique}::uuid[])
-          returning id
+          returning id, approval_status, is_active, publish_date::text as publish_date,
+                    expiry_date::text as expiry_date
         `;
+        const at = now();
+        for (const row of deleted) {
+          await announce(tx, scope, {
+            id: row.id,
+            before: row,
+            after: null,
+            actorUserId,
+            request: writer.announcement,
+            timeZone: undefined,
+            now: at,
+          });
+        }
         await hooks?.onCommitting?.(
           tx,
           deleted.map((r) => r.id),

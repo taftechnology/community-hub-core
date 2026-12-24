@@ -1,6 +1,7 @@
 import { holdsPermission } from "@community-hub/access";
 import {
   countAudience,
+  countBroadcastsStarted,
   createBroadcast,
   deleteBroadcast,
   listBroadcasts,
@@ -15,6 +16,7 @@ import {
   broadcastsCreateBody,
   broadcastsDeleteBody,
   broadcastsListBody,
+  broadcastsMonthCountBody,
   broadcastsReadBody,
   type BroadcastDetail as BroadcastDetailJson,
   type BroadcastRow,
@@ -22,13 +24,16 @@ import {
   type BroadcastsCreateResponse,
   type BroadcastsDeleteResponse,
   type BroadcastsListResponse,
+  type BroadcastsMonthCountResponse,
 } from "@community-hub/contracts/broadcasts";
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { eventExists, readEventTitlesIn, usableZone } from "@community-hub/engagement";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 
+import { audienceMembers } from "./audience-members.js";
 import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
@@ -43,6 +48,8 @@ type BroadcastSql = Parameters<typeof readSession>[0];
 const BASE = "/v1/broadcasts";
 const PERMISSION = "broadcasts.send";
 const EMAIL_ENTITLEMENT: EntitlementKey = "communications.email";
+// A message about an event needs the module that holds events.
+const EVENT_ENTITLEMENT: EntitlementKey = "module.engagement";
 const DENIED = "communications.permission.denied";
 // The zone of a community that has not saved Community Info, as the event routes use.
 const DEFAULT_ZONE = "Australia/Sydney";
@@ -90,7 +97,24 @@ function iso(value: Date | null): string | null {
   return value === null ? null : value.toISOString();
 }
 
-function toRow(record: BroadcastSummary, sender: string): BroadcastRow {
+/** The titles of the events these messages are for. A deleted event has none. */
+function eventTitles(
+  tx: AppTransaction,
+  scope: Scope,
+  records: readonly BroadcastSummary[],
+): Promise<Map<string, string>> {
+  return readEventTitlesIn(
+    tx,
+    scope,
+    records.flatMap((record) => (record.eventId === null ? [] : [record.eventId])),
+  );
+}
+
+function toRow(
+  record: BroadcastSummary,
+  sender: string,
+  titles: ReadonlyMap<string, string>,
+): BroadcastRow {
   return {
     id: record.id,
     status: record.status,
@@ -102,6 +126,10 @@ function toRow(record: BroadcastSummary, sender: string): BroadcastRow {
     startedAt: iso(record.startedAt),
     finishedAt: iso(record.finishedAt),
     counts: record.counts,
+    audience:
+      record.eventId === null
+        ? { audience: "everyone" }
+        : { audience: "event_rsvps", eventTitle: titles.get(record.eventId) ?? null },
   };
 }
 
@@ -240,6 +268,19 @@ export function broadcastRoutes(deps: BroadcastRouteDeps): GateRoute[] {
     };
   }
 
+  const eventRsvps = (eventId: string) => ({
+    audience: "event_rsvps" as const,
+    ids: [eventId],
+  });
+
+  function blockedForEvents(scope: Scope): Promise<Response | null> {
+    return guardEntitlement(
+      { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog },
+      scope,
+      EVENT_ENTITLEMENT,
+    );
+  }
+
   return [
     post("list", "read", (request, context) =>
       handle(request, context, broadcastsListBody, async ({ body, scope, sql, ctx }) => {
@@ -254,9 +295,10 @@ export function broadcastRoutes(deps: BroadcastRouteDeps): GateRoute[] {
             ctx,
             found.broadcasts.map((row) => row.createdBy),
           );
+          const titles = await eventTitles(tx, scope, found.broadcasts);
           return {
             broadcasts: found.broadcasts.map((row) =>
-              toRow(row, senders.get(row.createdBy) ?? UNKNOWN_AUTHOR),
+              toRow(row, senders.get(row.createdBy) ?? UNKNOWN_AUTHOR, titles),
             ),
             nextCursor: found.nextCursor,
             totals: found.totals,
@@ -278,7 +320,11 @@ export function broadcastRoutes(deps: BroadcastRouteDeps): GateRoute[] {
           }
           const senders = await names(tx, ctx, [found.createdBy]);
           return {
-            ...toRow(found, senders.get(found.createdBy) ?? UNKNOWN_AUTHOR),
+            ...toRow(
+              found,
+              senders.get(found.createdBy) ?? UNKNOWN_AUTHOR,
+              await eventTitles(tx, scope, [found]),
+            ),
             body: found.body ?? "",
             mayHaveIt: found.mayHaveIt,
           };
@@ -287,9 +333,33 @@ export function broadcastRoutes(deps: BroadcastRouteDeps): GateRoute[] {
       }),
     ),
     post("audience-count", "read", (request, context) =>
-      handle(request, context, broadcastsAudienceCountBody, async ({ scope, sql }) => {
-        const count = await withAppTransaction(sql, scope, (tx) => countAudience(tx, scope));
-        return answer<BroadcastsAudienceCountResponse>(count);
+      handle(request, context, broadcastsAudienceCountBody, async ({ body, scope, sql }) => {
+        const { eventId } = body;
+        if (eventId === undefined) {
+          const count = await withAppTransaction(sql, scope, (tx) => countAudience(tx, scope));
+          return answer<BroadcastsAudienceCountResponse>(count);
+        }
+        const blocked = await blockedForEvents(scope);
+        if (blocked !== null) {
+          return blocked;
+        }
+        const count = await withAppTransaction(sql, scope, async (tx) =>
+          (await eventExists(tx, scope, { eventId }))
+            ? countAudience(tx, scope, eventRsvps(eventId), audienceMembers)
+            : null,
+        );
+        return count === null
+          ? failure(409, "audience_unknown")
+          : answer<BroadcastsAudienceCountResponse>(count);
+      }),
+    ),
+    post("month-count", "read", (request, context) =>
+      handle(request, context, broadcastsMonthCountBody, async ({ scope, sql, ctx }) => {
+        const timeZone = usableZone(await storedZone(sql, scope));
+        const count = await withAppTransaction(sql, scope, (tx) =>
+          countBroadcastsStarted(tx, ctx, { timeZone }),
+        );
+        return answer<BroadcastsMonthCountResponse>({ count });
       }),
     ),
     post(
@@ -304,15 +374,28 @@ export function broadcastRoutes(deps: BroadcastRouteDeps): GateRoute[] {
             body.schedule === null
               ? null
               : scheduleInZone(body.schedule.date, body.schedule.time, await zoneOf(sql, scope));
-          const made = await withAppTransaction(sql, scope, (tx) =>
-            createBroadcast(tx, ctx, {
+          const { eventId } = body;
+          if (eventId !== undefined) {
+            const blocked = await blockedForEvents(scope);
+            if (blocked !== null) {
+              return blocked;
+            }
+          }
+          const made = await withAppTransaction(sql, scope, async (tx) => {
+            if (eventId !== undefined && !(await eventExists(tx, scope, { eventId }))) {
+              return null;
+            }
+            return createBroadcast(tx, ctx, {
               clientKey: body.clientKey,
               subject: body.subject,
               body: body.body,
               scheduledAt,
-            }),
-          );
-          return answer<BroadcastsCreateResponse>(made);
+              ...(eventId === undefined ? {} : { audience: eventRsvps(eventId) }),
+            });
+          });
+          return made === null
+            ? failure(409, "audience_unknown")
+            : answer<BroadcastsCreateResponse>(made);
         }),
       "broadcast",
     ),

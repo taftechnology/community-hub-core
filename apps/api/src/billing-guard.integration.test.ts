@@ -3087,6 +3087,7 @@ describe("billing guard against a real database", () => {
         keyArn: KEY_ARN,
         now: () => now,
         apiHostname: API_HOSTNAME,
+        sendingEnabled: () => true,
         log: () => undefined,
         guardLog: () => undefined,
         housekeepingLog: () => undefined,
@@ -3142,6 +3143,7 @@ describe("billing guard against a real database", () => {
         keyArn: KEY_ARN,
         now: () => now,
         apiHostname: API_HOSTNAME,
+        sendingEnabled: () => true,
         log: () => undefined,
         guardLog: () => undefined,
         ports: (sql) => ({
@@ -3154,6 +3156,7 @@ describe("billing guard against a real database", () => {
         keyArn: KEY_ARN,
         now: () => now,
         apiHostname: API_HOSTNAME,
+        sendingEnabled: () => true,
         log: () => undefined,
         guardLog: () => undefined,
         ports: (sql) => ({

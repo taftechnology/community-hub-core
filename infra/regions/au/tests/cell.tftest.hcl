@@ -409,10 +409,15 @@ run "staging_happy" {
               "ses:FromAddress" = "no-reply@mail.communityhub-staging.net"
             }
           }
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["ses:GetAccount"]
+          Resource = "*"
         }
       ]
     )
-    error_message = "staging attaches exact task role policy for SES send"
+    error_message = "staging attaches exact task role policy for SES send and the sending limits"
   }
 
   assert {
@@ -859,8 +864,13 @@ run "prod_ses_on" {
           }
         }
       },
+      {
+        Effect   = "Allow"
+        Action   = ["ses:GetAccount"]
+        Resource = "*"
+      },
     ]
-    error_message = "the send policy names the identities, the configuration set and the one sender"
+    error_message = "the send policy names the identities, the configuration set and the one sender, and reads only the sending limits besides"
   }
 
   assert {

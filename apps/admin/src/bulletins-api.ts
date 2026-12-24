@@ -1,3 +1,8 @@
+import type {
+  AnnouncementListSwitch,
+  AnnouncementSetting,
+  AnnouncementState,
+} from "@community-hub/contracts/announcements";
 import { post } from "./api";
 
 export const BULLETIN_TITLE_MAX = 255;
@@ -18,11 +23,14 @@ export interface BulletinRow {
   readonly downloads: number;
   readonly author: string;
   readonly createdAt: string;
+  /** List rows: enough for the list's switch to know whether to ask. */
+  readonly emailSwitch?: AnnouncementListSwitch;
 }
 
 export interface BulletinDetail extends BulletinRow {
   readonly html: string | null;
   readonly fileId: string | null;
+  readonly announcement?: AnnouncementState;
 }
 
 export interface BulletinStats {
@@ -47,6 +55,8 @@ export interface SaveInput {
   readonly status: "draft" | "publish" | "archived";
   readonly publishAt?: string;
   readonly publishDate?: string;
+  readonly announcement?: AnnouncementSetting;
+  readonly emailConfirmed?: boolean;
 }
 
 /** What a call came to. `failed` carries the HTTP status and the API's error code, if any. */
@@ -157,7 +167,19 @@ export const setBulletinStatus = (
   communitySlug: string,
   id: string,
   status: "published" | "draft",
-) => call("set-status", { communitySlug, id, status, timeZone: browserTimeZone() }, isDetail);
+  confirmed = false,
+) =>
+  call(
+    "set-status",
+    {
+      communitySlug,
+      id,
+      status,
+      timeZone: browserTimeZone(),
+      ...(confirmed ? { emailConfirmed: true } : {}),
+    },
+    isDetail,
+  );
 
 export const deleteBulletins = (communitySlug: string, ids: readonly string[]) =>
   call("delete", { communitySlug, ids }, isDeleted);
