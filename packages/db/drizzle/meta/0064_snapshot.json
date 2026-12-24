@@ -1,5 +1,5 @@
 {
-  "id": "2cb80c87-5f43-48fb-abdf-952cc9fc6044",
+  "id": "d74534ec-e6c8-498c-a4b2-f9541a3c96e2",
   "prevId": "da297dfe-097d-41df-a2bf-149354e47069",
   "version": "7",
   "dialect": "postgresql",
@@ -235,7 +235,7 @@
         },
         "announcements_channel": {
           "name": "announcements_channel",
-          "value": "\"app\".\"announcements\".\"channel\" in ('email', 'push')"
+          "value": "\"app\".\"announcements\".\"channel\" in ('email')"
         },
         "announcements_audience": {
           "name": "announcements_audience",
@@ -1293,13 +1293,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::uuid[]"
-        },
-        "channel": {
-          "name": "channel",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'email'"
         }
       },
       "indexes": {
@@ -1396,10 +1389,6 @@
         "broadcasts_audience_ids": {
           "name": "broadcasts_audience_ids",
           "value": "array_position(\"app\".\"broadcasts\".\"audience_ids\", null) is null and case \"app\".\"broadcasts\".\"audience\" when 'contacts' then cardinality(\"app\".\"broadcasts\".\"audience_ids\") between 1 and 500 when 'groups' then cardinality(\"app\".\"broadcasts\".\"audience_ids\") between 1 and 100 when 'event_rsvps' then cardinality(\"app\".\"broadcasts\".\"audience_ids\") = 1 else cardinality(\"app\".\"broadcasts\".\"audience_ids\") = 0 end"
-        },
-        "broadcasts_channel": {
-          "name": "broadcasts_channel",
-          "value": "\"app\".\"broadcasts\".\"channel\" in ('email', 'push') and (\"app\".\"broadcasts\".\"channel\" = 'email' or \"app\".\"broadcasts\".\"kind\" = 'announcement')"
         }
       },
       "isRLSEnabled": true
@@ -7840,7 +7829,13 @@
           "name": "person_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "household_id": {
+          "name": "household_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "version": {
           "name": "version",
@@ -7848,6 +7843,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
+        },
+        "title": {
+          "name": "title",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
         },
         "event_type": {
           "name": "event_type",
@@ -7870,6 +7871,18 @@
         "notes": {
           "name": "notes",
           "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         }
@@ -7895,6 +7908,27 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "life_events_household_idx": {
+          "name": "life_events_household_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "household_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -7906,6 +7940,22 @@
           "columnsFrom": [
             "org_id",
             "person_id"
+          ],
+          "columnsTo": [
+            "org_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "life_events_household_fk": {
+          "name": "life_events_household_fk",
+          "tableFrom": "life_events",
+          "tableTo": "households",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "org_id",
+            "household_id"
           ],
           "columnsTo": [
             "org_id",
@@ -7937,7 +7987,12 @@
           "withCheck": "\"app\".\"life_events\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"life_events\".\"community_id\" = current_setting('app.community_id')::uuid"
         }
       },
-      "checkConstraints": {},
+      "checkConstraints": {
+        "life_events_subject_one": {
+          "name": "life_events_subject_one",
+          "value": "num_nonnulls(\"app\".\"life_events\".\"person_id\", \"app\".\"life_events\".\"household_id\") = 1"
+        }
+      },
       "isRLSEnabled": true
     },
     "platform.mobile_apps": {
@@ -10711,7 +10766,7 @@
       "checkConstraints": {
         "person_activity_kind": {
           "name": "person_activity_kind",
-          "value": "\"app\".\"person_activity\".\"kind\" in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked', 'updated', 'group_added', 'group_removed', 'group_role_changed', 'household_joined', 'household_left', 'life_event_added', 'life_event_updated', 'status_changed', 'event_rsvp')"
+          "value": "\"app\".\"person_activity\".\"kind\" in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked', 'updated', 'group_added', 'group_removed', 'group_role_changed', 'household_joined', 'household_left', 'life_event_added', 'life_event_updated', 'status_changed', 'event_rsvp', 'life_event_deleted', 'life_event_restored')"
         },
         "person_activity_detail_object": {
           "name": "person_activity_detail_object",
@@ -12016,235 +12071,6 @@
         "public_site_origins_len": {
           "name": "public_site_origins_len",
           "value": "char_length(\"app\".\"public_site_origins\".\"origin\") <= 200"
-        }
-      },
-      "isRLSEnabled": true
-    },
-    "app.push_devices": {
-      "name": "push_devices",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "app_key": {
-          "name": "app_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "platform": {
-          "name": "platform",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "token": {
-          "name": "token",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "person_id": {
-          "name": "person_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "opted_in_at": {
-          "name": "opted_in_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "last_seen_at": {
-          "name": "last_seen_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "push_devices_person_idx": {
-          "name": "push_devices_person_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "person_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"app\".\"push_devices\".\"person_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "push_devices_org_id_id_pk": {
-          "name": "push_devices_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "push_devices_token_unique": {
-          "name": "push_devices_token_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "org_id",
-            "community_id",
-            "app_key",
-            "platform",
-            "token"
-          ]
-        }
-      },
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"push_devices\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"push_devices\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"push_devices\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"push_devices\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "push_devices_platform": {
-          "name": "push_devices_platform",
-          "value": "\"app\".\"push_devices\".\"platform\" in ('ios', 'android')"
-        },
-        "push_devices_token_len": {
-          "name": "push_devices_token_len",
-          "value": "char_length(\"app\".\"push_devices\".\"token\") between 1 and 1024"
-        }
-      },
-      "isRLSEnabled": true
-    },
-    "app.push_recipients": {
-      "name": "push_recipients",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "broadcast_id": {
-          "name": "broadcast_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "device_id": {
-          "name": "device_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "retry_at": {
-          "name": "retry_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "push_recipients_broadcast_fk": {
-          "name": "push_recipients_broadcast_fk",
-          "tableFrom": "push_recipients",
-          "tableTo": "broadcasts",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "broadcast_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "push_recipients_org_id_broadcast_id_device_id_pk": {
-          "name": "push_recipients_org_id_broadcast_id_device_id_pk",
-          "columns": [
-            "org_id",
-            "broadcast_id",
-            "device_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"push_recipients\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"push_recipients\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"push_recipients\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"push_recipients\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "push_recipients_status": {
-          "name": "push_recipients_status",
-          "value": "\"app\".\"push_recipients\".\"status\" in ('pending', 'sending', 'sent', 'failed', 'unsure', 'skipped')"
         }
       },
       "isRLSEnabled": true

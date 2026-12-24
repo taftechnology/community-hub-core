@@ -394,6 +394,7 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
             cursor: body.cursor ?? null,
             ...(body.limit !== undefined ? { limit: body.limit } : {}),
             includeRestricted,
+            includeLifeEventCount: includeRestricted,
             actorUserId: actor.userId,
             ...(body.status !== undefined ? { status: body.status } : {}),
           });

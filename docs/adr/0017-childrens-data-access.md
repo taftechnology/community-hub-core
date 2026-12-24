@@ -51,6 +51,14 @@ Recorded for `Family Records: children` (spec `docs/specs/2026-12-19-family-reco
 - **Edit (O2).** The edit form is never prefilled. A field left blank keeps its value, and only the explicit Clear checkbox removes email, phone, gender or address. Names and date of birth cannot be cleared. Edit needs no fresh second factor, because a write shows nothing.
 - **Hidden child (O2).** A child deleted in the last 720 hours is visible, and restorable, only to a `community_admin` in that community. Until the purge, a hidden child still counts for the family-delete guard, the sole-guardian rule and the family-label check (`label_contains_child_name`), so a restore is always safe.
 
+## Status note (2026-12-24): life event title, and family events
+
+Recorded for `Life events: Laravel parity` (spec `docs/specs/2026-12-23-life-events-parity.md`).
+
+- **Title View.** A child's life event has a title. It is one more hidden field with its own View (purpose `people.minor_view.life_event_title`). An event saved before titles answers that View with null. The move's re-seal includes the title.
+- **Family events.** An event that belongs to the family and has no person is not a child's event. Holders of `people.restricted.read` read it, and the form warns not to record a child's details there; the warning is the only control on what is typed. The family list's life event count includes family and adults' events and never a child's.
+- **Delete and restore.** A child's event is deleted, listed as deleted and restored by a `community_admin` only, with no fresh second factor, because a write shows nothing. A hidden child's event has no View.
+
 ## Consequences
 
 - Family Records and Life events must change: they cannot treat `people.restricted.read` as sufficient to show minors to non-guardian staff.

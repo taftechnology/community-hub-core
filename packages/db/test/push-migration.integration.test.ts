@@ -15,7 +15,7 @@ type Scope = { orgId: string; communityId: string };
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const DRIZZLE = path.join(DIR, "../drizzle");
-const MIGRATION = "0064_push_notifications.sql";
+const MIGRATION = "0065_push_notifications.sql";
 const BLOB = Buffer.from("0123456789abcdef0123456789abcdef");
 const NEW_TABLES = ["push_devices", "push_recipients"];
 
@@ -78,7 +78,7 @@ type Push = Partial<{
   finished: string | null;
 }>;
 
-describe("push notifications migration 0064", () => {
+describe("push notifications migration 0065", () => {
   let database: FreshDatabase;
   let sql: Sql;
 
@@ -616,9 +616,9 @@ describe("push notifications migration 0064", () => {
     };
 
     it.each([
-      ["self_delete_member", "v_all"],
-      ["purge_deleted_persons", "v_target_ids"],
-    ])("changes only one delete in %s", (name, list) => {
+      ["self_delete_member", "v_all", "0064_life_events_parity.sql"],
+      ["purge_deleted_persons", "v_target_ids", "0063_announcement_email.sql"],
+    ])("changes only one delete in %s", (name, list, before) => {
       const added = [
         "  DELETE FROM app.push_devices",
         "  WHERE org_id = v_org_uuid",
@@ -629,7 +629,7 @@ describe("push notifications migration 0064", () => {
       ].join("\n");
       const now = body(MIGRATION, name);
       expect(now.split(added)).toHaveLength(2);
-      expect(now.replace(added, "")).toBe(body("0063_announcement_email.sql", name));
+      expect(now.replace(added, "")).toBe(body(before, name));
     });
 
     it("changes only the channel filter in the email claim", () => {

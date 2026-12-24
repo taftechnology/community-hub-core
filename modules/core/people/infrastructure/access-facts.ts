@@ -132,23 +132,29 @@ export async function guardianLinkChildIsMinor(
   return row === undefined ? null : row.is_minor;
 }
 
-// Whether a life event is a minor's; null when there is no such event, or its person is hidden,
-// which updateLifeEvent answers as not found.
+// Whether a life event is a minor's; null when there is no such event, or its person or family is
+// hidden, which updateLifeEvent answers as not found. A family's own event is nobody's: false.
 export async function lifeEventPersonIsMinor(
   tx: AppTransaction,
   eventId: string,
 ): Promise<boolean | null> {
   const rows = await tx<{ is_minor: boolean }[]>`
-    select p.is_minor
+    select coalesce(p.is_minor, false) as is_minor
     from app.life_events e
-    join app.persons p
+    left join app.persons p
       on p.id = e.person_id
      and p.org_id = e.org_id
      and p.community_id = e.community_id
+     and p.deleted_at is null
+    left join app.households h
+      on h.id = e.household_id
+     and h.org_id = e.org_id
+     and h.community_id = e.community_id
+     and h.deleted_at is null
     where e.id = ${eventId}::uuid
       and e.org_id = current_setting('app.org_id')::uuid
       and e.community_id = current_setting('app.community_id')::uuid
-      and p.deleted_at is null
+      and (p.id is not null or h.id is not null)
   `;
   const row = rows[0];
   return row === undefined ? null : row.is_minor;

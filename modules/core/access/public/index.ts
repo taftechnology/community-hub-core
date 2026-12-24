@@ -52,6 +52,7 @@ defineAuditPurpose("people.minor_view.life_event_type");
 defineAuditPurpose("people.minor_view.life_event_date");
 defineAuditPurpose("people.minor_view.life_event_place");
 defineAuditPurpose("people.minor_view.life_event_notes");
+defineAuditPurpose("people.minor_view.life_event_title");
 defineAuditAction("access.second_factor.reset");
 defineAuditPurpose("access.second_factor.reset");
 // Issuing a set-up code (ADR 0024). The action is written once per issue; denials use the purpose

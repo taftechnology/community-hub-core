@@ -175,6 +175,8 @@ export const PERSON_ACTIVITY_KINDS = [
   "life_event_updated",
   "status_changed",
   "event_rsvp",
+  "life_event_deleted",
+  "life_event_restored",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -269,6 +271,7 @@ export const PEOPLE_ERROR_CODES = [
   "pending_invitation",
   "sole_guardian",
   "duplicate_deleted",
+  "subject_hidden",
 ] as const;
 
 export type PeopleErrorCode = (typeof PEOPLE_ERROR_CODES)[number];
@@ -318,7 +321,7 @@ export const MINOR_VIEW_FIELDS = [
 ] as const;
 export type MinorViewField = (typeof MINOR_VIEW_FIELDS)[number];
 
-export const MINOR_LIFE_EVENT_VIEW_FIELDS = ["type", "date", "place", "notes"] as const;
+export const MINOR_LIFE_EVENT_VIEW_FIELDS = ["type", "date", "place", "notes", "title"] as const;
 export type MinorLifeEventViewField = (typeof MINOR_LIFE_EVENT_VIEW_FIELDS)[number];
 
 // POST /v1/people/minors/view

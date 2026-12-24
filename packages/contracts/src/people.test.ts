@@ -917,12 +917,13 @@ describe("contact delete contracts", () => {
     expect(deletedPeopleListResponse.safeParse({ items: [listed] }).success).toBe(false);
   });
 
-  it("the error body is a code from the four refusals and nothing else", () => {
+  it("the error body is a code from the five refusals and nothing else", () => {
     for (const code of [
       "linked_user",
       "pending_invitation",
       "sole_guardian",
       "duplicate_deleted",
+      "subject_hidden",
     ]) {
       expect(peopleErrorBody.safeParse({ code }).success).toBe(true);
     }
@@ -937,7 +938,7 @@ describe("the View contracts for a child's fields", () => {
   const person = { communitySlug: "parish-au", personId: VALID_UUID };
   const lifeEvent = { ...person, lifeEventId: OTHER_UUID };
   const PERSON_FIELDS = ["name", "dateOfBirth", "email", "phone", "gender", "address"];
-  const EVENT_FIELDS = ["type", "date", "place", "notes"];
+  const EVENT_FIELDS = ["type", "date", "place", "notes", "title"];
 
   it("pin 72: each View body takes only its own fields; the person route refuses notes", () => {
     expect(minorViewBody.safeParse({ ...person, field: "notes" }).success).toBe(false);

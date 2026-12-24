@@ -511,6 +511,11 @@ BEGIN
       AND community_id = v_community_uuid
       AND household_id = v_household;
 
+    DELETE FROM app.life_events
+    WHERE org_id = v_org_uuid
+      AND community_id = v_community_uuid
+      AND household_id = v_household;
+
     DELETE FROM app.households
     WHERE org_id = v_org_uuid
       AND community_id = v_community_uuid

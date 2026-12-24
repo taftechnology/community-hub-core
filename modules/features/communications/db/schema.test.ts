@@ -230,9 +230,9 @@ describe("announcement email migration 0063 text", () => {
   });
 });
 
-describe("push notifications migration 0064 text", () => {
+describe("push notifications migration 0065 text", () => {
   const sql = readFileSync(
-    path.resolve(HERE, "../../../../packages/db/drizzle/0064_push_notifications.sql"),
+    path.resolve(HERE, "../../../../packages/db/drizzle/0065_push_notifications.sql"),
     "utf8",
   );
 

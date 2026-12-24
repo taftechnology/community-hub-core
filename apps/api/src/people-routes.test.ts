@@ -1997,5 +1997,11 @@ describe("people routes (list and read)", () => {
       expect(res?.status).toBe(409);
       expect(await res?.json()).toEqual({ code: "household_has_children" });
     });
+
+    it("maps subject_hidden to 409 with JSON { code }", async () => {
+      const res = statusForPeople(new PeopleError("subject_hidden"));
+      expect(res?.status).toBe(409);
+      expect(await res?.json()).toEqual({ code: "subject_hidden" });
+    });
   });
 });

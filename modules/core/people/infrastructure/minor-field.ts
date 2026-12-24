@@ -8,7 +8,7 @@ import { openField } from "./person.js";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type MinorPersonField = "name" | "dateOfBirth" | "email" | "phone" | "gender" | "address";
-export type MinorLifeEventField = "type" | "date" | "place" | "notes";
+export type MinorLifeEventField = "type" | "date" | "place" | "notes" | "title";
 
 // A child's name is two parts. Either can be null: this reader answers an empty part as null and
 // never throws for it.
@@ -43,6 +43,7 @@ const LIFE_EVENT_FIELDS: ReadonlySet<string> = new Set<MinorLifeEventField>([
   "date",
   "place",
   "notes",
+  "title",
 ]);
 
 // The field labels the values were sealed under (they are part of the ciphertext's context).
@@ -58,6 +59,7 @@ const LABEL_EVENT_TYPE = "people.life_event_type";
 const LABEL_EVENT_DATE = "people.life_event_date";
 const LABEL_EVENT_PLACE = "people.life_event_place";
 const LABEL_EVENT_NOTES = "people.life_event_notes";
+const LABEL_EVENT_TITLE = "people.life_event_title";
 
 // The one reader that opens a child's field (ADR 0017, plan P1). It opens exactly one field of one
 // child, under the child's household key, and returns that value and nothing else. It is exported
@@ -234,11 +236,13 @@ async function openLifeEventField(
       event_date: Uint8Array;
       place: Uint8Array | null;
       notes: Uint8Array | null;
+      title: Uint8Array | null;
     }[]
   >`
     select
       id::text as id,
       community_id::text as community_id,
+      title,
       event_type,
       event_date,
       place,
@@ -248,6 +252,7 @@ async function openLifeEventField(
       and person_id = ${input.personId}::uuid
       and org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
   `;
   const event = events[0];
   if (event === undefined) {
@@ -267,5 +272,8 @@ async function openLifeEventField(
       return openField(event.place, enc, event.id, event.community_id, LABEL_EVENT_PLACE);
     case "notes":
       return openField(event.notes, enc, event.id, event.community_id, LABEL_EVENT_NOTES);
+    // Null for an event saved before events had titles.
+    case "title":
+      return openField(event.title, enc, event.id, event.community_id, LABEL_EVENT_TITLE);
   }
 }

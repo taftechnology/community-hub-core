@@ -104,6 +104,10 @@ describe("core.people manifest", () => {
         "life_events.event_date": "restricted",
         "life_events.place": "restricted",
         "life_events.notes": "restricted",
+        "life_events.title": "restricted",
+        "life_events.household_id": "internal",
+        "life_events.deleted_at": "internal",
+        "life_events.deleted_by": "internal",
       },
     });
     expect(peopleModule).not.toHaveProperty("website");

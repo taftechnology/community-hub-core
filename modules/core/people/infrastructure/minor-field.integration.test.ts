@@ -165,6 +165,7 @@ async function seedFamily(scope: Scope): Promise<Family> {
       actorUserId: null,
     });
     const eventOne = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Zephyr christening",
       personId: childOne.personId,
       type: "baptism",
       date: "2019-03-03",
@@ -174,6 +175,7 @@ async function seedFamily(scope: Scope): Promise<Family> {
       now: NOW,
     });
     const eventTwo = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: childTwo.personId,
       type: "first_communion",
       date: "2026-05-10",
@@ -181,6 +183,7 @@ async function seedFamily(scope: Scope): Promise<Family> {
       now: NOW,
     });
     const adultEvent = await createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: adult.personId,
       type: "baptism",
       date: "1984-04-04",
@@ -318,8 +321,9 @@ describe("openMinorField opens one field of one child", () => {
         date: "2019-03-03",
         place: "Zephyr Chapel",
         notes: "Quillonwick godparents",
+        title: "Zephyr christening",
       } as const;
-      for (const field of ["type", "date", "place", "notes"] as const) {
+      for (const field of ["type", "date", "place", "notes", "title"] as const) {
         const value = await openMinorField(tx, kms, KEY_ARN, {
           personId: family.childOneId,
           lifeEventId: family.eventOneId,
@@ -388,6 +392,22 @@ describe("openMinorField opens one field of one child", () => {
     ]);
   });
 
+  it("answers null for the title of a child's event saved before events had titles", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+
+    await inScope(scope, async (tx) => {
+      await tx`update app.life_events set title = null where id = ${family.eventTwoId}::uuid`;
+      expect(
+        await openMinorField(tx, kms, KEY_ARN, {
+          personId: family.childTwoId,
+          lifeEventId: family.eventTwoId,
+          field: "title",
+        }),
+      ).toBeNull();
+    });
+  });
+
   it("pin 39: openMinorField refuses an adult, and a person that does not exist, as not_found", async () => {
     const scope = await newScope();
     const family = await seedFamily(scope);
@@ -398,7 +418,7 @@ describe("openMinorField opens one field of one child", () => {
           openMinorField(tx, kms, KEY_ARN, { personId: family.adultId, field }),
         ).rejects.toMatchObject({ code: "not_found" });
       }
-      for (const field of ["type", "date", "place", "notes"] as const) {
+      for (const field of ["type", "date", "place", "notes", "title"] as const) {
         await expect(
           openMinorField(tx, kms, KEY_ARN, {
             personId: family.adultId,
@@ -442,6 +462,35 @@ describe("openMinorField opens one field of one child", () => {
       expect(
         await openMinorField(tx, kms, KEY_ARN, { personId: family.childTwoId, field: "name" }),
       ).toEqual({ given: "Quillon", family: "Zephyrwick" });
+    });
+  });
+
+  it("refuses a hidden life event of a child as not_found", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+
+    await inScope(scope, async (tx) => {
+      await tx`
+        update app.life_events set deleted_at = now(), deleted_by = ${newId()}::uuid
+        where id = ${family.eventOneId}::uuid
+      `;
+      for (const field of ["type", "date", "place", "notes", "title"] as const) {
+        await expect(
+          openMinorField(tx, kms, KEY_ARN, {
+            personId: family.childOneId,
+            lifeEventId: family.eventOneId,
+            field,
+          }),
+        ).rejects.toMatchObject({ code: "not_found" });
+      }
+      // The sibling's event still opens.
+      expect(
+        await openMinorField(tx, kms, KEY_ARN, {
+          personId: family.childTwoId,
+          lifeEventId: family.eventTwoId,
+          field: "type",
+        }),
+      ).toBe("first_communion");
     });
   });
 
@@ -497,6 +546,13 @@ describe("openMinorField opens one field of one child", () => {
             personId: family.childOneId,
             lifeEventId: family.eventOneId,
             field: "place",
+          }),
+        ).rejects.toMatchObject({ code: "not_found" });
+        await expect(
+          openMinorField(tx, kms, KEY_ARN, {
+            personId: family.childOneId,
+            lifeEventId: family.eventOneId,
+            field: "title",
           }),
         ).rejects.toMatchObject({ code: "not_found" });
       });

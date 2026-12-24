@@ -61,6 +61,7 @@ type CapabilitiesInput =
       canManage?: boolean;
       canReadMinors?: boolean;
       communityAdmin?: boolean;
+      canDelete?: boolean;
     }
   | number;
 
@@ -90,6 +91,7 @@ function mockCapabilitiesResponse(input: CapabilitiesInput = {}): Response {
         "people.view": input.canView ?? true,
         "people.manage": input.canManage ?? true,
         "people.restricted.read": input.canReadMinors ?? true,
+        "people.delete": input.canDelete ?? false,
       },
       entitlements: {
         "people.directory": input.directoryEnabled ?? true,
@@ -1686,7 +1688,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
     expect(await screen.findByText("Arthur")).toBeTruthy();
 
-    expect(screen.queryByText(/Life events: Arthur Clarke/i)).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Life Events" })).toBeNull();
     expect(screen.queryByText("No life events recorded")).toBeNull();
     expect(postCalls.filter((p) => p.includes("/v1/people/life-events"))).toHaveLength(0);
   });
@@ -1834,21 +1836,22 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     expect(await screen.findByText("Arthur")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Child 1" })).toBeTruthy();
 
-    expect(await screen.findByText(/Life events: Arthur Clarke/i)).toBeTruthy();
     expect(await screen.findByText(/Life events: Child 1/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Life Events" }));
+    expect(await screen.findByRole("heading", { name: "Life events" })).toBeTruthy();
 
-    const adultPersonId = sampleDetail.adults[0]?.personId;
+    const householdId = sampleDetail.householdId;
     const minorPersonId = sampleDetail.minors.children[0]?.personId;
     await waitFor(() => {
       const lifeEventCalls = postCalls.filter((p) => p.path === "/v1/people/life-events/list");
-      expect(lifeEventCalls).toHaveLength(2);
+      expect(lifeEventCalls).toHaveLength(3); // The family, and the child's current and hidden events.
       expect(
         lifeEventCalls.some(
           (c) =>
             typeof c.body === "object" &&
             c.body !== null &&
-            "personId" in c.body &&
-            (c.body as { personId: string }).personId === adultPersonId,
+            "householdId" in c.body &&
+            (c.body as { householdId: string }).householdId === householdId,
         ),
       ).toBe(true);
       expect(
@@ -1878,6 +1881,8 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       date: "2010-04-15",
       place: "St Stephen Parish",
       notes: "Godparents present",
+      title: null,
+      subject: "00000000-0000-4000-8000-000000000010",
     };
 
     mockApi({
@@ -1906,12 +1911,14 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     fireEvent.click(viewBtn);
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
-    expect(await screen.findByText(/Life events: Arthur Clarke/i)).toBeTruthy();
     expect(await screen.findByText(/Life events: Child 1/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Life Events" }));
+    expect(await screen.findByText("St Stephen Parish")).toBeTruthy();
 
     // While billing status is loading: no Add or Edit button in adult or minor panel
     expect(screen.queryAllByRole("button", { name: "Add life event" })).toHaveLength(0);
     expect(screen.queryAllByRole("button", { name: /Edit/i })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: /^Delete .* for / })).toHaveLength(0);
 
     // Settle billing status as ready and writable
     await act(async () => {
@@ -1929,11 +1936,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       );
     });
 
-    // Once billing is ready and writable: Add renders for the adult and for the child. Edit renders
-    // for the adult's event only: a child's event shows no value to change, so it has no Edit.
-    const addButtons = await screen.findAllByRole("button", { name: "Add life event" });
-    expect(addButtons).toHaveLength(2);
-    const editButtons = await screen.findAllByRole("button", { name: /Edit/i });
+    // Once billing is ready and writable: Add and Edit render on the family's tab.
+    expect(await screen.findByRole("button", { name: "Add life event" })).toBeTruthy();
+    const editButtons = await screen.findAllByRole("button", { name: /^Edit /i });
     expect(editButtons).toHaveLength(1);
     expect(editButtons[0]?.getAttribute("aria-label")).toBe("Edit Baptism for Arthur Clarke");
 
@@ -1966,8 +1971,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     fireEvent.click(viewBtnReadOnly);
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
-    expect(await screen.findByText(/Life events: Arthur Clarke/i)).toBeTruthy();
     expect(await screen.findByText(/Life events: Child 1/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Life Events" }));
+    expect(await screen.findByText("St Stephen Parish")).toBeTruthy();
 
     expect(screen.queryAllByRole("button", { name: "Add life event" })).toHaveLength(0);
     expect(screen.queryAllByRole("button", { name: /Edit/i })).toHaveLength(0);
@@ -5237,15 +5243,12 @@ describe("Family Details restyle & security pins (Task 9)", () => {
     expect(guardiansSection).not.toBeNull();
     expect(within(guardiansSection!).getByRole("button", { name: "Link guardian" })).toBeTruthy();
 
-    // Adult life events inside Adults section, after Adult members table
-    const adultLifeEvents = within(adultsSection!).getByText(/Life events: Arthur Clarke/i);
-    expect(adultLifeEvents).toBeTruthy();
-    const adultTable = within(adultsSection!).getByRole("table", { name: "Adult members" });
-    expect(
-      Boolean(
-        adultTable.compareDocumentPosition(adultLifeEvents) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBe(true);
+    // The adults' life events are on their own tab, not inside the Adults section.
+    expect(within(adultsSection!).queryByText(/Life events/i)).toBeNull();
+    expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(screen.getByRole("tab", { name: "Life Events" })).toBeTruthy();
 
     // Minor life events inside Minors section
     const minorLifeEvents = within(minorsSection!).getByText(/Life events: Child 1/i);
@@ -9137,12 +9140,12 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
       within(table)
         .getAllByRole("columnheader")
         .map((header) => header.textContent),
-    ).toEqual(["Type", "Date", "Place", "Notes"]);
+    ).toEqual(["Life event", "Title", "Type", "Date", "Place", "Notes", "Actions"]);
     expect(document.body.textContent).not.toContain("Leaky Parish");
     expect(document.body.textContent).not.toContain("Baptism");
     // A child's event is added here but not changed: no value is shown to change.
     expect(within(table).queryByRole("button", { name: /^Edit/ })).toBeNull();
-    expect(screen.getAllByRole("button", { name: "Add life event" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "Add life event" })).toHaveLength(2);
 
     await view("View type of life event 1 for Child 1");
     expect(await within(table).findByText("Baptism")).toBeTruthy();
@@ -9456,5 +9459,131 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
     fireEvent.click(await screen.findByRole("button", { name: /^Restore child/ }));
 
     await waitFor(() => expect(document.activeElement).toBe(minorsHeading()));
+  });
+});
+
+describe("Family Records life events: the tab and the count column", () => {
+  const HOUSEHOLD_ID = "00000000-0000-4000-8000-000000000001";
+  const ADULT_ID = "00000000-0000-4000-8000-000000000010";
+  const CHILD_ID = "00000000-0000-4000-8000-000000000020";
+  const detail = {
+    householdId: HOUSEHOLD_ID,
+    version: 1,
+    label: "Clarke Family",
+    adults: [{ personId: ADULT_ID, givenName: "Arthur", familyName: "Clarke", version: 1 }],
+    minors: { childCount: 1, children: [{ personId: CHILD_ID, label: "Child 1" }] },
+    guardians: [],
+  };
+  const item = (lifeEventCount?: number, householdId = HOUSEHOLD_ID, label = "Clarke Family") => ({
+    householdId,
+    version: 1,
+    label,
+    adultCount: 1,
+    ...(lifeEventCount === undefined ? {} : { lifeEventCount }),
+  });
+
+  async function openList(items: unknown[]) {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    mockApi({
+      access: { householdsEnabled: true, canView: true, canManage: true, canReadMinors: true },
+      listResult: { items, nextCursor: null },
+      detailResult: detail,
+    });
+    installCommunitiesList([SLUG]);
+    const container = await showFamilyRecords();
+    await communitiesLoaded();
+    await screen.findByRole("table", { name: "Households" });
+    return container;
+  }
+
+  const headers = () =>
+    within(screen.getByRole("table", { name: "Households" }))
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent);
+
+  it("shows the count after Adults, as 'N events', when the list carries it", async () => {
+    await openList([
+      item(1),
+      item(0, "00000000-0000-4000-8000-000000000002", "Ng Family"),
+      item(2, "00000000-0000-4000-8000-000000000003", "Okoro Family"),
+    ]);
+    expect(headers().indexOf("Life Events")).toBe(headers().indexOf("Adults") + 1);
+    expect(screen.getByText("1 event")).toBeTruthy();
+    expect(screen.getByText("0 events")).toBeTruthy();
+    expect(screen.getByText("2 events")).toBeTruthy();
+  });
+
+  it("has no count column when the list carries no count", async () => {
+    await openList([item()]);
+    expect(headers()).not.toContain("Life Events");
+    expect(screen.queryByText(/^\d+ events?$/)).toBeNull();
+  });
+
+  it("switches between Overview and Life Events, and opens another family on Overview", async () => {
+    await openList([item(0)]);
+    fireEvent.click(screen.getByRole("button", { name: "View Clarke Family" }));
+    await screen.findByRole("heading", { name: "Adults" });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Life Events" }));
+    expect(await screen.findByRole("heading", { name: "Life events" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Adults" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Minors" })).toBeNull();
+    expect(await screen.findByText("No life events recorded")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add life event" }));
+    const who = screen.getByLabelText("Who is it about") as HTMLSelectElement;
+    expect([...who.options].map((option) => option.textContent)).toEqual([
+      "Family",
+      "Arthur Clarke",
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+    fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
+    expect(await screen.findByRole("heading", { name: "Adults" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+  });
+
+  for (const canDelete of [false, true]) {
+    it(`the tab offers Delete and the Deleted filter only with people.delete: ${canDelete}`, async () => {
+      sessionStorage.setItem("community-hub.access-token", TOKEN);
+      mockApi({
+        access: { householdsEnabled: true, canView: true, canManage: true, canDelete },
+        listResult: { items: [item(1)], nextCursor: null },
+        detailResult: { ...detail, minors: { childCount: 0 } },
+        lifeEventsListResult: {
+          items: [
+            {
+              eventId: "00000000-0000-4000-8000-000000000061",
+              version: 1,
+              title: "Silver jubilee",
+              type: "anniversary",
+              date: "2020-02-02",
+              place: null,
+              notes: null,
+              subject: "family",
+            },
+          ],
+        },
+      });
+      installCommunitiesList([SLUG]);
+      await showFamilyRecords();
+      await communitiesLoaded();
+      fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
+      fireEvent.click(await screen.findByRole("tab", { name: "Life Events" }));
+      await screen.findByText("Silver jubilee");
+
+      expect(screen.queryAllByRole("button", { name: /^Delete .* for / })).toHaveLength(
+        canDelete ? 1 : 0,
+      );
+      expect(screen.queryAllByLabelText(/^Show life events/)).toHaveLength(canDelete ? 1 : 0);
+    });
+  }
+
+  it("a Community Admin's child panel has the Deleted filter", async () => {
+    await openList([item(0)]);
+    fireEvent.click(screen.getByRole("button", { name: "View Clarke Family" }));
+    expect(await screen.findByLabelText("Show life events for Child 1")).toBeTruthy();
   });
 });

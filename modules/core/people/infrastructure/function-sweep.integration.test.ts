@@ -188,6 +188,11 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   createLifeEvent: ["writer", "returns an id and a version"],
   listLifeEvents: ["checked", "a minor's events are ids only, for a Community Admin only"],
   updateLifeEvent: ["writer", "returns a version only"],
+  listFamilyLifeEvents: ["checked", "the family's and its adults' events; never a minor's"],
+  hideLifeEvent: ["writer", "returns an id and a version; a child's only for a Community Admin"],
+  restoreLifeEvent: ["writer", "returns an id and a version; a child's only for a Community Admin"],
+  listDeletedLifeEvents: ["checked", "a minor's events are ids, versions and dates only"],
+  purgeDeletedLifeEvents: ["writer", "returns ids of purged life events"],
   openMinorField: [
     "field-opener",
     "the one reader of a child's field; see minor-field.integration",
@@ -540,6 +545,7 @@ async function seedScope(index: number, scope: Scope): Promise<Seeded> {
         actorUserId: null,
       });
       const event = await people.createLifeEvent(tx, kms, KEY_ARN, {
+        title: "Parish record",
         personId: child.personId,
         type: "baptism",
         date: "2019-03-03",
@@ -577,6 +583,7 @@ async function seedScope(index: number, scope: Scope): Promise<Seeded> {
       });
     }
     const adultEvent = await people.createLifeEvent(tx, kms, KEY_ARN, {
+      title: "Parish record",
       personId: adult.personId,
       type: "baptism",
       date: "1980-09-09",
@@ -749,6 +756,64 @@ addForEachChild("listLifeEvents", true, (x, child) =>
     childView: x.view,
   }),
 );
+add("listFamilyLifeEvents", true, "", (x) =>
+  people.listFamilyLifeEvents(x.tx, x.kms, KEY_ARN, {
+    householdId: x.t.householdId,
+    actorUserId: x.actor,
+    childView: x.view,
+  }),
+);
+// The child's event is hidden first, inside the call's own rolled-back transaction, so the deleted
+// list and the restore have a hidden child's event to answer about. With another scope's ids the
+// hide answers missing, and so does the call that follows; any other failure is thrown.
+type EventCtx = Ctx & { eventId: string };
+
+async function hideFirst({ tx, actor, eventId }: EventCtx): Promise<void> {
+  await people
+    .hideLifeEvent(tx, { eventId, version: 1, actorUserId: actor, childView: "admin", now: NOW })
+    .catch((error: unknown) => {
+      if (!(error instanceof people.PeopleError) || error.code !== "life_event_not_found") {
+        throw error;
+      }
+    });
+}
+
+addForEachChild("hideLifeEvent", true, (x, child) =>
+  people.hideLifeEvent(x.tx, {
+    eventId: child.eventId,
+    version: 1,
+    actorUserId: x.actor,
+    childView: x.view,
+    now: NOW,
+  }),
+);
+addForEachChild("restoreLifeEvent", true, async (x, child) => {
+  await hideFirst({ ...x, eventId: child.eventId });
+  return people.restoreLifeEvent(x.tx, {
+    eventId: child.eventId,
+    version: 2,
+    actorUserId: x.actor,
+    childView: x.view,
+    now: NOW,
+  });
+});
+addForEachChild("listDeletedLifeEvents", true, async (x, child) => {
+  await hideFirst({ ...x, eventId: child.eventId });
+  return people.listDeletedLifeEvents(x.tx, x.kms, KEY_ARN, {
+    personId: child.id,
+    actorUserId: x.actor,
+    childView: x.view,
+  });
+});
+add("listDeletedLifeEvents", true, "family", async (x) => {
+  await hideFirst({ ...x, eventId: x.t.eventIds[0] as string });
+  return people.listDeletedLifeEvents(x.tx, x.kms, KEY_ARN, {
+    householdId: x.t.householdId,
+    actorUserId: x.actor,
+    childView: x.view,
+  });
+});
+add("purgeDeletedLifeEvents", false, "", (x) => people.purgeDeletedLifeEvents(x.tx, 10));
 add("readRosterNames", true, "", (x) =>
   people.readRosterNames(x.tx, x.kms, KEY_ARN, {
     personIds: [x.t.adultId, ...x.t.childIds],
@@ -1042,6 +1107,7 @@ for (const slot of [0, 1] as const) {
 add("createTag", false, "", (x) => people.createTag(x.tx, { label: "sweep-tag" }));
 addForEachChild("createLifeEvent", false, (x, child) =>
   people.createLifeEvent(x.tx, x.kms, KEY_ARN, {
+    title: "Parish record",
     personId: child.id,
     type: "baptism",
     date: "2020-01-01",
@@ -1051,6 +1117,7 @@ addForEachChild("createLifeEvent", false, (x, child) =>
 );
 addForEachChild("updateLifeEvent", false, (x, child) =>
   people.updateLifeEvent(x.tx, x.kms, KEY_ARN, {
+    title: "Parish record",
     eventId: child.eventId,
     version: 1,
     type: "baptism",

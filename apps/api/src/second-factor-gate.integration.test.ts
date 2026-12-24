@@ -620,7 +620,13 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/people/life-events/create",
     {
       hostname: API_HOSTNAME,
-      body: { communitySlug: slug, personId: ZERO_UUID, type: "baptism", date: "2026-01-01" },
+      body: {
+        communitySlug: slug,
+        personId: ZERO_UUID,
+        title: "Parish record",
+        type: "baptism",
+        date: "2026-01-01",
+      },
     },
   ],
   [
@@ -631,10 +637,19 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
         communitySlug: slug,
         eventId: ZERO_UUID,
         version: 1,
+        title: "Parish record",
         type: "baptism",
         date: "2026-01-01",
       },
     },
+  ],
+  [
+    "POST /v1/people/life-events/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, eventId: ZERO_UUID, version: 1 } },
+  ],
+  [
+    "POST /v1/people/life-events/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, eventId: ZERO_UUID, version: 1 } },
   ],
   [
     "POST /v1/people/minors/view",
