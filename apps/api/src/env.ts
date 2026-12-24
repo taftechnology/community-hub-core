@@ -110,6 +110,13 @@ export type ServiceEnv = {
    */
   FORM_MAIL_ENABLED: boolean;
   /**
+   * Sending broadcasts. Only the exact text `true` turns it on, and then the mail settings must be
+   * set too. Off, nothing is claimed or sent.
+   */
+  BROADCAST_MAIL_ENABLED: boolean;
+  /** Broadcast emails a second from each task, 1 to 50. 1 when unset. */
+  BULK_MAIL_PER_SECOND: number;
+  /**
    * Form file fields. Only the exact text `true` turns it on. Off, the builder offers no file field
    * and publishing a version with one is refused (422 `uploads_unavailable`).
    */
@@ -285,6 +292,16 @@ export function readServiceEnv(
     }
   }
 
+  const broadcastMail = text(source, "BROADCAST_MAIL_ENABLED") === "true";
+  if (broadcastMail && mailFrom === undefined) {
+    return { ok: false };
+  }
+  const bulkRateText = text(source, "BULK_MAIL_PER_SECOND") ?? "1";
+  const bulkRate = Number(bulkRateText);
+  if (!/^[0-9]+$/.test(bulkRateText) || bulkRate < 1 || bulkRate > 50) {
+    return { ok: false };
+  }
+
   const billingSecretArn = text(source, "BILLING_SECRET_ARN");
   const adminOrigin = text(source, "ADMIN_ORIGIN");
   if (billingSecretArn !== undefined && adminOrigin === undefined) {
@@ -429,6 +446,8 @@ export function readServiceEnv(
     SUPPORT_REQUESTS_ENABLED: text(source, "SUPPORT_REQUESTS_ENABLED") === "true",
     FORM_MAIL_ENABLED: text(source, "FORM_MAIL_ENABLED") === "true",
     FORM_UPLOADS_ENABLED: text(source, "FORM_UPLOADS_ENABLED") === "true",
+    BROADCAST_MAIL_ENABLED: broadcastMail,
+    BULK_MAIL_PER_SECOND: bulkRate,
   };
 
   if (communityHostZone !== undefined) {

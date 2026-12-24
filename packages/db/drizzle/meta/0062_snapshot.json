@@ -1,5 +1,5 @@
 {
-  "id": "d74534ec-e6c8-498c-a4b2-f9541a3c96e2",
+  "id": "e441737e-5ac8-493d-863a-cec7dd7002f0",
   "prevId": "3b663f8a-1eae-42e6-9f1e-1804b7a723ad",
   "version": "7",
   "dialect": "postgresql",
@@ -871,6 +871,327 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "app.broadcast_recipients": {
+      "name": "broadcast_recipients",
+      "schema": "app",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "community_id": {
+          "name": "community_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "broadcast_id": {
+          "name": "broadcast_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempted_at": {
+          "name": "attempted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "broadcast_recipients_broadcast_fk": {
+          "name": "broadcast_recipients_broadcast_fk",
+          "tableFrom": "broadcast_recipients",
+          "tableTo": "broadcasts",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "org_id",
+            "community_id",
+            "broadcast_id"
+          ],
+          "columnsTo": [
+            "org_id",
+            "community_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "broadcast_recipients_org_id_broadcast_id_person_id_pk": {
+          "name": "broadcast_recipients_org_id_broadcast_id_person_id_pk",
+          "columns": [
+            "org_id",
+            "broadcast_id",
+            "person_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "broadcast_recipients_token_hash_unique": {
+          "name": "broadcast_recipients_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {
+        "community_isolation": {
+          "name": "community_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "\"app\".\"broadcast_recipients\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"broadcast_recipients\".\"community_id\" = current_setting('app.community_id')::uuid",
+          "withCheck": "\"app\".\"broadcast_recipients\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"broadcast_recipients\".\"community_id\" = current_setting('app.community_id')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "broadcast_recipients_status": {
+          "name": "broadcast_recipients_status",
+          "value": "\"app\".\"broadcast_recipients\".\"status\" in ('pending', 'sending', 'sent', 'failed', 'unsure', 'skipped')"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "app.broadcasts": {
+      "name": "broadcasts",
+      "schema": "app",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "community_id": {
+          "name": "community_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_key": {
+          "name": "client_key",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stop_reason": {
+          "name": "stop_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "subject": {
+          "name": "subject",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "body": {
+          "name": "body",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scheduled_at": {
+          "name": "scheduled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finished_at": {
+          "name": "finished_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lease_token": {
+          "name": "lease_token",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_until": {
+          "name": "lease_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "people_count": {
+          "name": "people_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "sent_count": {
+          "name": "sent_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "failed_count": {
+          "name": "failed_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "unsure_count": {
+          "name": "unsure_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "not_sent_count": {
+          "name": "not_sent_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {
+        "broadcasts_due_idx": {
+          "name": "broadcasts_due_idx",
+          "columns": [
+            {
+              "expression": "next_attempt_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"app\".\"broadcasts\".\"status\" in ('scheduled', 'sending') and \"app\".\"broadcasts\".\"deleted_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "broadcasts_org_id_id_pk": {
+          "name": "broadcasts_org_id_id_pk",
+          "columns": [
+            "org_id",
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "broadcasts_org_community_id_unique": {
+          "name": "broadcasts_org_community_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "org_id",
+            "community_id",
+            "id"
+          ]
+        },
+        "broadcasts_client_key_unique": {
+          "name": "broadcasts_client_key_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "org_id",
+            "community_id",
+            "client_key"
+          ]
+        }
+      },
+      "policies": {
+        "community_isolation": {
+          "name": "community_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "\"app\".\"broadcasts\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"broadcasts\".\"community_id\" = current_setting('app.community_id')::uuid",
+          "withCheck": "\"app\".\"broadcasts\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"broadcasts\".\"community_id\" = current_setting('app.community_id')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "broadcasts_status": {
+          "name": "broadcasts_status",
+          "value": "\"app\".\"broadcasts\".\"status\" in ('scheduled', 'sending', 'sent', 'stopped')"
+        },
+        "broadcasts_text_deleted": {
+          "name": "broadcasts_text_deleted",
+          "value": "(\"subject\" is null) = (\"app\".\"broadcasts\".\"deleted_at\" is not null) and (\"body\" is null) = (\"app\".\"broadcasts\".\"deleted_at\" is not null)"
+        }
+      },
+      "isRLSEnabled": true
     },
     "app.bulletins": {
       "name": "bulletins",
@@ -2460,7 +2781,7 @@
       "checkConstraints": {
         "custom_role_permissions_permission": {
           "name": "custom_role_permissions_permission",
-          "value": "\"app\".\"custom_role_permissions\".\"permission\" in ('access.users.view', 'access.users.manage', 'access.roles.view', 'access.roles.manage', 'people.view', 'people.manage', 'people.restricted.read', 'entitlements.view', 'entitlements.manage', 'service_times.manage', 'people.delete', 'bulletins.manage', 'groups.manage', 'groups.export', 'notices.manage', 'notices.approve', 'events.manage', 'giving.view', 'giving.manage', 'giving.refund', 'giving.export', 'giving.settings', 'forms.manage', 'enquiries.view', 'enquiries.export', 'settings.manage', 'certifications.manage')"
+          "value": "\"app\".\"custom_role_permissions\".\"permission\" in ('access.users.view', 'access.users.manage', 'access.roles.view', 'access.roles.manage', 'people.view', 'people.manage', 'people.restricted.read', 'entitlements.view', 'entitlements.manage', 'service_times.manage', 'people.delete', 'bulletins.manage', 'groups.manage', 'groups.export', 'notices.manage', 'notices.approve', 'events.manage', 'giving.view', 'giving.manage', 'giving.refund', 'giving.export', 'giving.settings', 'forms.manage', 'enquiries.view', 'enquiries.export', 'settings.manage', 'certifications.manage', 'broadcasts.send')"
         }
       },
       "isRLSEnabled": true
@@ -2968,6 +3289,77 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "app.email_unsubscribes": {
+      "name": "email_unsubscribes",
+      "schema": "app",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "community_id": {
+          "name": "community_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email_bidx": {
+          "name": "email_bidx",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "email_unsubscribes_unique": {
+          "name": "email_unsubscribes_unique",
+          "nullsNotDistinct": true,
+          "columns": [
+            "org_id",
+            "community_id",
+            "email_bidx",
+            "person_id"
+          ]
+        }
+      },
+      "policies": {
+        "community_isolation": {
+          "name": "community_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "\"app\".\"email_unsubscribes\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"email_unsubscribes\".\"community_id\" = current_setting('app.community_id')::uuid",
+          "withCheck": "\"app\".\"email_unsubscribes\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"email_unsubscribes\".\"community_id\" = current_setting('app.community_id')::uuid"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": true
     },
     "platform.entitlement_overrides": {
       "name": "entitlement_overrides",
@@ -7231,13 +7623,7 @@
           "name": "person_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
-        },
-        "household_id": {
-          "name": "household_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "version": {
           "name": "version",
@@ -7245,12 +7631,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
-        },
-        "title": {
-          "name": "title",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": false
         },
         "event_type": {
           "name": "event_type",
@@ -7273,18 +7653,6 @@
         "notes": {
           "name": "notes",
           "type": "bytea",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_by": {
-          "name": "deleted_by",
-          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         }
@@ -7310,27 +7678,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "life_events_household_idx": {
-          "name": "life_events_household_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "household_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -7342,22 +7689,6 @@
           "columnsFrom": [
             "org_id",
             "person_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "life_events_household_fk": {
-          "name": "life_events_household_fk",
-          "tableFrom": "life_events",
-          "tableTo": "households",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "household_id"
           ],
           "columnsTo": [
             "org_id",
@@ -7389,12 +7720,7 @@
           "withCheck": "\"app\".\"life_events\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"life_events\".\"community_id\" = current_setting('app.community_id')::uuid"
         }
       },
-      "checkConstraints": {
-        "life_events_subject_one": {
-          "name": "life_events_subject_one",
-          "value": "num_nonnulls(\"app\".\"life_events\".\"person_id\", \"app\".\"life_events\".\"household_id\") = 1"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": true
     },
     "platform.mobile_apps": {
@@ -9980,7 +10306,7 @@
       "checkConstraints": {
         "person_activity_kind": {
           "name": "person_activity_kind",
-          "value": "\"app\".\"person_activity\".\"kind\" in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked', 'updated', 'group_added', 'group_removed', 'group_role_changed', 'household_joined', 'household_left', 'life_event_added', 'life_event_updated', 'status_changed', 'event_rsvp', 'life_event_deleted', 'life_event_restored')"
+          "value": "\"app\".\"person_activity\".\"kind\" in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked', 'updated', 'group_added', 'group_removed', 'group_role_changed', 'household_joined', 'household_left', 'life_event_added', 'life_event_updated', 'status_changed', 'event_rsvp')"
         },
         "person_activity_detail_object": {
           "name": "person_activity_detail_object",

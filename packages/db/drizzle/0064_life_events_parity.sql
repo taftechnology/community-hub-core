@@ -136,7 +136,7 @@ CREATE TRIGGER life_events_guard_deleted_update
   FOR EACH ROW
   EXECUTE FUNCTION app.life_events_guard_deleted();
 --> statement-breakpoint
--- A family's own events go with the family: the new foreign key does not cascade. Each body below is copied from its latest version (app.purge_deleted_households from 0023_peaceful_the_hunter.sql, app.self_delete_member from 0058_mobile_family_members.sql) with that one delete added. Owner, search path and grants are unchanged.
+-- A family's own events go with the family: the new foreign key does not cascade. Each body below is copied from its latest version (app.purge_deleted_households from 0023_peaceful_the_hunter.sql, app.self_delete_member from 0063_announcement_email.sql) with that one delete added. Owner, search path and grants are unchanged.
 CREATE OR REPLACE FUNCTION app.purge_deleted_households(p_limit integer)
 RETURNS SETOF uuid
 LANGUAGE plpgsql
@@ -478,6 +478,16 @@ BEGIN
     AND person_id = ANY(v_all);
 
   DELETE FROM app.form_submissions
+  WHERE org_id = v_org_uuid
+    AND community_id = v_community_uuid
+    AND person_id = ANY(v_all);
+
+  DELETE FROM app.broadcast_recipients
+  WHERE org_id = v_org_uuid
+    AND community_id = v_community_uuid
+    AND person_id = ANY(v_all);
+
+  DELETE FROM app.newsletter_sign_ups
   WHERE org_id = v_org_uuid
     AND community_id = v_community_uuid
     AND person_id = ANY(v_all);

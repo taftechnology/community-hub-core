@@ -116,6 +116,7 @@ run "staging_happy" {
     aws_region                 = "ap-southeast-2"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
     deletion_protection        = false
     backup_retention_days      = 0
     alert_email                = "alerts@example.com"
@@ -154,6 +155,22 @@ run "staging_happy" {
     target = module.db_secrets.aws_secretsmanager_secret.giving
     values = {
       arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.rate_limit
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:rate-limit"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.turnstile
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
     }
     override_during = plan
   }
@@ -254,11 +271,49 @@ run "staging_happy" {
 
   assert {
     condition = (
+      var.enable_turnstile == false &&
+      length(regexall("(?m)^\\s*enable_turnstile\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      length(regexall("(?m)^\\s*turnstile_site_key\\s*=\\s*\"1x[0-9A-Z]+\"\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      length(regexall("(?m)^\\s*enable_turnstile\\s*=\\s*false\\s*$", file("${path.module}/env/prod.tfvars"))) == 1 &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "turnstile_site_key")
+    )
+    error_message = "Turnstile is off by default and in prod.tfvars, which names no site key; staging.tfvars turns it on with a test site key"
+  }
+
+  assert {
+    condition = (
+      length(regexall("(?m)^\\s*rate_limit_secret_arn\\s*=\\s*module\\.db_secrets\\.rate_limit_secret_arn\\s*$", file("${path.module}/main.tf"))) == 1 &&
+      length(regexall("(?m)^\\s*turnstile_secret_arn\\s*=\\s*var\\.enable_turnstile \\? module\\.db_secrets\\.turnstile_secret_arn : null\\s*$", file("${path.module}/main.tf"))) == 1 &&
+      length(regexall("public_route_secret_arns\\s*=\\s*\\[\\s*module\\.db_secrets\\.rate_limit_secret_arn,\\s*module\\.db_secrets\\.turnstile_secret_arn,\\s*\\]", file("${path.module}/main.tf"))) == 1
+    )
+    error_message = "the execution role reads both secrets, the task always takes the rate-limit key, and Turnstile's only when switched on"
+  }
+
+  assert {
+    condition = (
       var.support_requests_enabled == false &&
       length(regexall("(?m)^\\s*support_requests_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
       !strcontains(file("${path.module}/env/prod.tfvars"), "support_requests_enabled")
     )
     error_message = "support_requests_enabled defaults to false, staging.tfvars turns it on, and prod.tfvars does not mention it"
+  }
+
+  assert {
+    condition = (
+      var.form_mail_enabled == false &&
+      length(regexall("(?m)^\\s*form_mail_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "form_mail_enabled")
+    )
+    error_message = "form_mail_enabled defaults to false, staging.tfvars turns it on, and prod.tfvars does not mention it"
+  }
+
+  assert {
+    condition = (
+      var.form_uploads_enabled == false &&
+      length(regexall("(?m)^\\s*form_uploads_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "form_uploads_enabled")
+    )
+    error_message = "form_uploads_enabled defaults to false, staging.tfvars turns it on, and prod.tfvars does not mention it"
   }
 
   assert {
@@ -354,10 +409,15 @@ run "staging_happy" {
               "ses:FromAddress" = "no-reply@mail.communityhub-staging.net"
             }
           }
+        },
+        {
+          Effect   = "Allow"
+          Action   = ["ses:GetAccount"]
+          Resource = "*"
         }
       ]
     )
-    error_message = "staging attaches exact task role policy for SES send"
+    error_message = "staging attaches exact task role policy for SES send and the sending limits"
   }
 
   assert {
@@ -440,6 +500,46 @@ run "staging_happy" {
     )
     error_message = "staging proof inbox receives only inbox.<staging zone> mail, scanned, TLS required, into the bucket under mail/, with DKIM and MX records"
   }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].alarm_name == "ch-staging-ses-bounce-rate" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].namespace == "AWS/SES" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].metric_name == "Reputation.BounceRate" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].threshold == 0.02 &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].comparison_operator == "GreaterThanOrEqualToThreshold" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].statistic == "Average" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].period == 3600 &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].treat_missing_data == "ignore" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].alarm_actions == toset([aws_sns_topic.alarms.arn])
+    )
+    error_message = "the bounce rate alarm goes to the alarms topic at 0.02"
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].alarm_name == "ch-staging-ses-complaint-rate" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].namespace == "AWS/SES" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].metric_name == "Reputation.ComplaintRate" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].threshold == 0.001 &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].comparison_operator == "GreaterThanOrEqualToThreshold" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].statistic == "Average" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].period == 3600 &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].treat_missing_data == "ignore" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].alarm_actions == toset([aws_sns_topic.alarms.arn])
+    )
+    error_message = "the complaint rate alarm goes to the alarms topic at 0.001"
+  }
+
+  assert {
+    condition = (
+      length(regexall("(?m)^\\s*enable_ses\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      length(regexall("(?m)^\\s*broadcast_mail_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      length(regexall("(?m)^\\s*bulk_mail_per_second\\s*=\\s*1\\s*$", file("${path.module}/env/staging.tfvars"))) == 1
+    )
+    error_message = "staging.tfvars turns mail and broadcasts on at one email a second"
+  }
+
 }
 
 run "budgets_on" {
@@ -449,6 +549,7 @@ run "budgets_on" {
     aws_region                 = "ap-southeast-2"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
     enable_budgets             = true
     alert_email                = "alerts@example.com"
     staging_zone_id            = "ZSTAGING"
@@ -466,6 +567,7 @@ run "staging_endpoint_on" {
     aws_region                 = "ap-southeast-2"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
     deletion_protection        = false
     backup_retention_days      = 0
     enable_kms_endpoint        = true
@@ -527,6 +629,22 @@ run "prod_tfvars" {
     target = module.db_secrets.aws_secretsmanager_secret.giving
     values = {
       arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.rate_limit
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:rate-limit"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.turnstile
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
     }
     override_during = plan
   }
@@ -613,6 +731,177 @@ run "prod_tfvars" {
     )
     error_message = "prod plans no proof inbox bucket, identity, DNS records or receipt rules"
   }
+
+  assert {
+    condition = (
+      length(aws_cloudwatch_metric_alarm.ses_reputation) == 0
+    )
+    error_message = "prod with SES off plans no reputation alarm"
+  }
+
+  assert {
+    condition     = length(regexall("(?m)^\\s*enable_ses\\s*=\\s*false\\s*$", file("${path.module}/env/prod.tfvars"))) == 1
+    error_message = "env/prod.tfvars must set enable_ses = false"
+  }
+
+  assert {
+    condition = (
+      var.enable_ses == false &&
+      var.broadcast_mail_enabled == false &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "broadcast_mail_enabled")
+    )
+    error_message = "broadcast mail defaults to off and prod.tfvars does not mention it"
+  }
+}
+
+run "prod_ses_on" {
+  command = plan
+
+  variables {
+    aws_region            = "ap-southeast-2"
+    aws_account_id        = "123456789012"
+    environment           = "prod"
+    deletion_protection   = true
+    backup_retention_days = 7
+    enable_kms_endpoint   = true
+    alert_email           = "alerts@example.com"
+    create_public_zone    = true
+    attach_public_dns     = false
+    enable_ses            = true
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.billing
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:billing"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.giving
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.rate_limit
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:rate-limit"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.turnstile
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.ingress.aws_route53_zone.public[0]
+    values = {
+      zone_id = "ZPRODMOCK"
+    }
+    override_during = plan
+  }
+
+  assert {
+    condition = (
+      length(aws_sesv2_configuration_set.mail) == 1 &&
+      length(aws_sesv2_email_identity.mail) == 1 &&
+      length(aws_sesv2_email_identity_mail_from_attributes.mail) == 1 &&
+      length(aws_route53_record.ses_dkim) == 3 &&
+      length(aws_route53_record.ses_mail_from_mx) == 1 &&
+      length(aws_route53_record.ses_mail_from_txt) == 1 &&
+      length(aws_route53_record.ses_dmarc_txt) == 1 &&
+      length(aws_iam_role_policy.ses_send) == 1 &&
+      length(aws_cloudwatch_metric_alarm.ses_reputation) == 2
+    )
+    error_message = "prod with SES on plans the same mail set as staging"
+  }
+
+  assert {
+    condition = (
+      aws_sesv2_email_identity.mail[0].email_identity == "mail.communityhub.one" &&
+      alltrue([for r in concat(
+        aws_route53_record.ses_dkim[*], aws_route53_record.ses_mail_from_mx[*],
+        aws_route53_record.ses_mail_from_txt[*], aws_route53_record.ses_dmarc_txt[*]
+      ) : r.zone_id == "ZPRODMOCK" && endswith(r.name, "mail.communityhub.one")])
+    )
+    error_message = "prod mail records go in the zone the cell creates"
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket.proof_inbox) == 0 &&
+      length(aws_sesv2_email_identity.proof_inbox) == 0 &&
+      length(aws_route53_record.proof_inbox_dkim) == 0 &&
+      length(aws_route53_record.proof_inbox_mx) == 0 &&
+      length(aws_ses_receipt_rule_set.proof_inbox) == 0 &&
+      length(aws_ses_active_receipt_rule_set.proof_inbox) == 0 &&
+      length(aws_ses_receipt_rule.proof_inbox) == 0
+    )
+    error_message = "prod with SES on still plans no proof inbox"
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.ses_send[0].policy).Statement == [
+      {
+        Effect = "Allow"
+        Action = ["ses:SendEmail"]
+        Resource = [
+          "arn:aws:ses:ap-southeast-2:123456789012:identity/*",
+          "arn:aws:ses:ap-southeast-2:123456789012:configuration-set/mock-set",
+        ]
+        Condition = {
+          StringEquals = {
+            "ses:FromAddress" = "no-reply@mail.communityhub.one"
+          }
+        }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ses:GetAccount"]
+        Resource = "*"
+      },
+    ]
+    error_message = "the send policy names the identities, the configuration set and the one sender, and reads only the sending limits besides"
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].alarm_name == "ch-prod-ses-bounce-rate" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].namespace == "AWS/SES" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].metric_name == "Reputation.BounceRate" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].threshold == 0.02 &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].comparison_operator == "GreaterThanOrEqualToThreshold" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].statistic == "Average" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].period == 3600 &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].treat_missing_data == "ignore" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["bounce"].alarm_actions == toset([aws_sns_topic.alarms.arn])
+    )
+    error_message = "the bounce rate alarm goes to the alarms topic at 0.02"
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].alarm_name == "ch-prod-ses-complaint-rate" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].namespace == "AWS/SES" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].metric_name == "Reputation.ComplaintRate" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].threshold == 0.001 &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].comparison_operator == "GreaterThanOrEqualToThreshold" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].statistic == "Average" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].period == 3600 &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].treat_missing_data == "ignore" &&
+      aws_cloudwatch_metric_alarm.ses_reputation["complaint"].alarm_actions == toset([aws_sns_topic.alarms.arn])
+    )
+    error_message = "the complaint rate alarm goes to the alarms topic at 0.001"
+  }
 }
 
 run "prod_endpoint_off_fails" {
@@ -643,6 +932,7 @@ run "wrong_region_fails" {
     aws_region                 = "us-east-1"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
     alert_email                = "alerts@example.com"
     staging_zone_id            = "ZSTAGING"
     create_public_zone         = false
@@ -661,6 +951,7 @@ run "staging_without_zone_id_fails" {
     aws_region                 = "ap-southeast-2"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
     deletion_protection        = false
     backup_retention_days      = 0
     alert_email                = "alerts@example.com"
@@ -684,6 +975,8 @@ run "staging_image_set" {
     aws_region                 = "ap-southeast-2"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
+    broadcast_mail_enabled     = true
     deletion_protection        = false
     backup_retention_days      = 0
     alert_email                = "alerts@example.com"
@@ -694,6 +987,8 @@ run "staging_image_set" {
     service_image              = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     github_repository_id       = "100000000001"
     support_requests_enabled   = true
+    form_uploads_enabled       = true
+    form_mail_enabled          = true
     github_repository_owner_id = "100000000002"
   }
 
@@ -749,6 +1044,22 @@ run "staging_image_set" {
     target = module.db_secrets.aws_secretsmanager_secret.giving
     values = {
       arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.rate_limit
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:rate-limit"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.turnstile
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
     }
     override_during = plan
   }
@@ -934,6 +1245,16 @@ run "staging_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["FORM_MAIL_ENABLED"] == "true"
+    error_message = "the staging region passes form_mail_enabled through to FORM_MAIL_ENABLED"
+  }
+
+  assert {
+    condition     = module.ingress.service_environment["FORM_UPLOADS_ENABLED"] == "true"
+    error_message = "the staging region passes form_uploads_enabled through to FORM_UPLOADS_ENABLED"
+  }
+
+  assert {
     condition = (
       module.ingress.service_environment["BILLING_SECRET_ARN"] == module.db_secrets.billing_secret_arn &&
       module.ingress.service_environment["ADMIN_ORIGIN"] == "https://admin.communityhub-staging.net"
@@ -966,6 +1287,14 @@ run "staging_image_set" {
       length(regexall("resource \"aws_iam_role_policy\" \"files\"", file("${path.module}/main.tf"))) == 1
     )
     error_message = "the service task role gets the files policy and nothing else from this module"
+  }
+
+  assert {
+    condition = (
+      module.ingress.service_environment["BROADCAST_MAIL_ENABLED"] == "true" &&
+      module.ingress.service_environment["BULK_MAIL_PER_SECOND"] == "1"
+    )
+    error_message = "the staging task carries the two bulk mail settings"
   }
 }
 
@@ -1043,6 +1372,22 @@ run "prod_image_set" {
   }
 
   override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.rate_limit
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:rate-limit"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.turnstile
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:turnstile"
+    }
+    override_during = plan
+  }
+
+  override_resource {
     target = module.db_secrets.aws_kms_key.secrets
     values = {
       arn = "arn:aws:kms:ap-southeast-2:123456789012:key/role-secrets"
@@ -1098,6 +1443,21 @@ run "prod_image_set" {
   }
 
   assert {
+    condition     = var.enable_turnstile == false
+    error_message = "production leaves Turnstile off by default"
+  }
+
+  assert {
+    condition     = module.ingress.service_environment["FORM_MAIL_ENABLED"] == "false"
+    error_message = "a prod task carries FORM_MAIL_ENABLED = false"
+  }
+
+  assert {
+    condition     = module.ingress.service_environment["FORM_UPLOADS_ENABLED"] == "false"
+    error_message = "a prod task carries FORM_UPLOADS_ENABLED = false"
+  }
+
+  assert {
     condition     = !contains(keys(module.ingress.service_environment), "PROOF_INBOX_DOMAIN")
     error_message = "the prod service environment never carries PROOF_INBOX_DOMAIN"
   }
@@ -1114,12 +1474,12 @@ run "prod_image_set" {
 
   assert {
     condition = (
-      length(module.ingress.service_environment) == 27 &&
+      length(module.ingress.service_environment) == 31 &&
       contains(keys(module.ingress.service_environment), "COMMUNITY_HOST_ZONE") &&
       !contains(keys(module.ingress.service_environment), "MAIL_FROM_ADDRESS") &&
       !contains(keys(module.ingress.service_environment), "SES_CONFIGURATION_SET")
     )
-    error_message = "prod service environment has 27 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
+    error_message = "prod service environment has 31 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
   }
 
   assert {
@@ -1146,6 +1506,11 @@ run "prod_image_set" {
     )
     error_message = "prod service environment names the file buckets, the public base URL and the distribution"
   }
+
+  assert {
+    condition     = module.ingress.service_environment["BROADCAST_MAIL_ENABLED"] == "false"
+    error_message = "a prod task carries BROADCAST_MAIL_ENABLED = false"
+  }
 }
 
 run "database_off" {
@@ -1155,6 +1520,7 @@ run "database_off" {
     aws_region                 = "ap-southeast-2"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
     deletion_protection        = false
     backup_retention_days      = 0
     alert_email                = "alerts@example.com"
@@ -1271,6 +1637,7 @@ run "image_without_database_fails" {
     aws_region                 = "ap-southeast-2"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
     deletion_protection        = false
     backup_retention_days      = 0
     alert_email                = "alerts@example.com"
@@ -1300,6 +1667,7 @@ run "staging_unpark" {
     aws_region                 = "ap-southeast-2"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
     deletion_protection        = false
     backup_retention_days      = 0
     alert_email                = "alerts@example.com"
@@ -1346,6 +1714,7 @@ run "staging_image_null" {
     aws_region                 = "ap-southeast-2"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
     deletion_protection        = false
     backup_retention_days      = 0
     alert_email                = "alerts@example.com"
@@ -1386,6 +1755,7 @@ run "staging_without_github_ids_fails" {
     aws_region            = "ap-southeast-2"
     aws_account_id        = "123456789012"
     environment           = "staging"
+    enable_ses            = true
     deletion_protection   = false
     backup_retention_days = 0
     alert_email           = "alerts@example.com"
@@ -1415,6 +1785,7 @@ run "staging_image_publish" {
     aws_region                 = "ap-southeast-2"
     aws_account_id             = "123456789012"
     environment                = "staging"
+    enable_ses                 = true
     deletion_protection        = false
     backup_retention_days      = 0
     alert_email                = "alerts@example.com"

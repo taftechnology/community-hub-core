@@ -34,8 +34,8 @@ describe("permission lists", () => {
     expect(CATALOGUE_PERMISSIONS).toEqual(catalogue());
   });
 
-  it("ends with the Notice Board and Events permissions, the five Giving permissions, then the three Forms permissions, settings.manage and certifications.manage, the same sequence as the policy catalogue", () => {
-    expect(CATALOGUE_PERMISSIONS.slice(-13)).toEqual([
+  it("ends with the Notice Board and Events permissions, the five Giving permissions, then the three Forms permissions, settings.manage, certifications.manage and broadcasts.send, the same sequence as the policy catalogue", () => {
+    expect(CATALOGUE_PERMISSIONS.slice(-14)).toEqual([
       "notices.manage",
       "notices.approve",
       "events.manage",
@@ -49,8 +49,9 @@ describe("permission lists", () => {
       "enquiries.export",
       "settings.manage",
       "certifications.manage",
+      "broadcasts.send",
     ]);
-    expect(CATALOGUE_PERMISSIONS).toHaveLength(27);
+    expect(CATALOGUE_PERMISSIONS).toHaveLength(28);
   });
 
   it("a custom role may hold any subset of the three forms permissions", () => {

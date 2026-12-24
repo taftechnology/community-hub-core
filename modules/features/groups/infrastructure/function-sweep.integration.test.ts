@@ -90,6 +90,7 @@ const GROUPS_EXPORTS: Record<string, Entry> = {
   groupLeaderFact: ["fact", "a boolean about a group and a person; no field"],
   personIdsInGroup: ["checked", "ids only; a minor's id only for a Community Admin"],
   exportRosterCsv: ["checked", "children omitted, or the label alone for a Community Admin"],
+  activeGroupMemberIds: ["checked", "adults' ids only, for the lists that email goes to"],
 };
 
 // The runtime export names of a `public/index.ts`: named exports that are not type-only, and
@@ -538,6 +539,15 @@ add("exportRosterCsv", true, "a group of children only", (x) =>
     childView: x.view,
     actorUserId: x.actor,
   }),
+);
+add("activeGroupMemberIds", false, "all groups", (x) =>
+  groups.activeGroupMemberIds(x.tx, { groupIds: null }),
+);
+add("activeGroupMemberIds", false, "chosen groups", (x) =>
+  groups.activeGroupMemberIds(x.tx, { groupIds: [x.t.groupId, x.t.otherGroupId] }),
+);
+addForEachChild("activeGroupMemberIds", false, (x, childId) =>
+  groups.activeGroupMemberIds(x.tx, { groupIds: null, personId: childId }),
 );
 addForEachChild("groupLeaderFact", false, (x, childId) =>
   groups.groupLeaderFact(x.tx, x.t.groupId, childId),

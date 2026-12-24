@@ -466,6 +466,7 @@ describe("access routes", () => {
       "enquiries.export",
       "settings.manage",
       "certifications.manage",
+      "broadcasts.send",
     ]);
     expect(body.grants).toEqual([
       {
@@ -1158,6 +1159,7 @@ describe("access routes", () => {
           "enquiries.export": true,
           "settings.manage": true,
           "certifications.manage": true,
+          "broadcasts.send": true,
         },
         entitlements: {
           "people.directory": true,
@@ -1166,6 +1168,7 @@ describe("access routes", () => {
           "groups.basic": true,
           "module.giving": true,
           "module.forms": true,
+          "communications.email": true,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
         suspended: false,
@@ -1379,6 +1382,7 @@ describe("access routes", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
@@ -1387,6 +1391,7 @@ describe("access routes", () => {
         "groups.basic": true,
         "module.giving": true,
         "module.forms": true,
+        "communications.email": true,
       });
       expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
         expect.anything(),
@@ -1492,6 +1497,7 @@ describe("access routes", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       });
 
       // only people.manage
@@ -1530,6 +1536,7 @@ describe("access routes", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       });
 
       // only people.restricted.read
@@ -1568,6 +1575,7 @@ describe("access routes", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       });
 
       // only service_times.manage
@@ -1606,6 +1614,7 @@ describe("access routes", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       });
 
       // only people.delete
@@ -1644,6 +1653,7 @@ describe("access routes", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       });
 
       // only groups.manage
@@ -1682,6 +1692,7 @@ describe("access routes", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       });
 
       // only groups.export
@@ -1720,6 +1731,7 @@ describe("access routes", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       });
 
       // only notices.manage (a content editor), then only notices.approve
@@ -1759,6 +1771,7 @@ describe("access routes", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         });
       }
 
@@ -1798,6 +1811,7 @@ describe("access routes", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       });
 
       // Entitlements toggles
@@ -1822,6 +1836,7 @@ describe("access routes", () => {
         "groups.basic": false,
         "module.giving": false,
         "module.forms": false,
+        "communications.email": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1844,6 +1859,7 @@ describe("access routes", () => {
         "groups.basic": false,
         "module.giving": false,
         "module.forms": false,
+        "communications.email": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1866,6 +1882,7 @@ describe("access routes", () => {
         "groups.basic": false,
         "module.giving": false,
         "module.forms": false,
+        "communications.email": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1888,6 +1905,7 @@ describe("access routes", () => {
         "groups.basic": true,
         "module.giving": false,
         "module.forms": false,
+        "communications.email": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1909,6 +1927,7 @@ describe("access routes", () => {
         "groups.basic": false,
         "module.giving": true,
         "module.forms": false,
+        "communications.email": false,
       });
       expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
         expect.anything(),

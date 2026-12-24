@@ -294,6 +294,13 @@ const PUBLIC_ROUTES = new Set<string>([
   // The app's giving return pages (spec 2026-12-22-app-giving): no sign-in.
   "GET /v1/public/giving/app-done/{community}",
   "GET /v1/public/giving/app-cancelled/{community}",
+  // The unsubscribe page and its one-click request (spec 2026-12-23-broadcast-messages): no
+  // sign-in, the link's token says whose it is.
+  "GET /v1/public/unsubscribe",
+  "POST /v1/public/unsubscribe",
+  "POST /v1/public/newsletter/sign-ups",
+  "GET /v1/public/newsletter/confirm",
+  "POST /v1/public/newsletter/confirm",
   // The app's campaign list, donation link, give page and checkout: no sign-in, and Turnstile
   // guards the checkout.
   "GET /api/mobile-app/campaigns",
@@ -1188,6 +1195,38 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       hostname: API_HOSTNAME,
       body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
     },
+  ],
+  [
+    "POST /v1/newsletter/contact-status",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, personId: ZERO_UUID } },
+  ],
+  ["POST /v1/broadcasts/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/broadcasts/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/broadcasts/audience-count", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/broadcasts/month-count", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/announcements/audience-count",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, audience: "everyone" } },
+  ],
+  [
+    "POST /v1/broadcasts/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        clientKey: ZERO_UUID,
+        subject: "Synthetic",
+        body: "Synthetic",
+        schedule: null,
+      },
+    },
+  ],
+  [
+    "POST /v1/broadcasts/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
   [
     "POST /v1/engagement/events/list",

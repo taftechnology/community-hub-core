@@ -136,6 +136,7 @@ describe("access bodies", () => {
         "enquiries.export": false,
         "settings.manage": false,
         "certifications.manage": false,
+        "broadcasts.send": false,
       };
       const entitlements = {
         "people.directory": true,
@@ -144,6 +145,7 @@ describe("access bodies", () => {
         "groups.basic": false,
         "module.giving": false,
         "module.forms": false,
+        "communications.email": false,
       };
       const roles = { communityAdmin: false, orgOwner: false, orgAdmin: false };
       const userId = "00000000-0000-4000-8000-000000000002";
@@ -208,6 +210,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": true,
@@ -216,6 +219,7 @@ describe("access bodies", () => {
           "groups.basic": true,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
       };
@@ -260,6 +264,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": true,
@@ -268,6 +273,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -333,6 +339,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": true,
@@ -341,6 +348,7 @@ describe("access bodies", () => {
           "groups.basic": true,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -374,6 +382,7 @@ describe("access bodies", () => {
           "enquiries.export",
           "settings.manage",
           "certifications.manage",
+          "broadcasts.send",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
@@ -384,6 +393,7 @@ describe("access bodies", () => {
           "groups.basic",
           "module.giving",
           "module.forms",
+          "communications.email",
         ]),
       );
       expect([...CAPABILITIES_ALLOW_LIST.permissions]).toEqual([
@@ -408,6 +418,7 @@ describe("access bodies", () => {
         "enquiries.export",
         "settings.manage",
         "certifications.manage",
+        "broadcasts.send",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
@@ -416,6 +427,7 @@ describe("access bodies", () => {
         "groups.basic",
         "module.giving",
         "module.forms",
+        "communications.email",
       ]);
 
       // Verify schema shape matches allow-list
@@ -638,6 +650,7 @@ describe("access bodies", () => {
             "enquiries.export",
             "settings.manage",
             "certifications.manage",
+            "broadcasts.send",
             ...keys,
           ].map((key) => [key, key === "giving.refund"]),
         ),
@@ -648,6 +661,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": true,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -697,6 +711,7 @@ describe("access bodies", () => {
             "giving.settings",
             "settings.manage",
             "certifications.manage",
+            "broadcasts.send",
             ...keys,
           ].map((key) => [key, key === "enquiries.view"]),
         ),
@@ -707,6 +722,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": true,
+          "communications.email": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -757,6 +773,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": false,
@@ -765,6 +782,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -818,6 +836,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": false,
@@ -826,6 +845,7 @@ describe("access bodies", () => {
           "groups.basic": true,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -884,6 +904,7 @@ describe("access bodies", () => {
           "enquiries.export": false,
           "settings.manage": false,
           "certifications.manage": false,
+          "broadcasts.send": false,
         },
         entitlements: {
           "people.directory": false,
@@ -892,6 +913,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,

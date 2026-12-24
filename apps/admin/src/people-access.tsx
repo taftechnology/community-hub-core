@@ -42,6 +42,8 @@ export type PeopleAccess = {
     "settings.manage"?: boolean;
     // The Certifications key: absent means not granted.
     "certifications.manage"?: boolean;
+    // The Broadcast Messages key: absent means not granted.
+    "broadcasts.send"?: boolean;
   };
   entitlements: {
     "people.directory": boolean;
@@ -52,6 +54,7 @@ export type PeopleAccess = {
     "module.giving"?: boolean;
     // Absent means the plan does not include Forms.
     "module.forms"?: boolean;
+    "communications.email"?: boolean;
   };
   // The caller's own user id, as the service answers it, so a list can tell which row is theirs.
   // Null when it is missing: whatever needs it then stays hidden. It is never written to the
@@ -99,6 +102,7 @@ export const defaultAccess: PeopleAccess = {
     "enquiries.export": false,
     "settings.manage": false,
     "certifications.manage": false,
+    "broadcasts.send": false,
   },
   entitlements: {
     "people.directory": false,
@@ -107,6 +111,7 @@ export const defaultAccess: PeopleAccess = {
     "groups.basic": false,
     "module.giving": false,
     "module.forms": false,
+    "communications.email": false,
   },
   userId: null,
   roles: {
@@ -170,6 +175,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "enquiries.export": perms["enquiries.export"] === true,
       "settings.manage": perms["settings.manage"] === true,
       "certifications.manage": perms["certifications.manage"] === true,
+      "broadcasts.send": perms["broadcasts.send"] === true,
     },
     entitlements: {
       "people.directory": ents["people.directory"] === true,
@@ -178,6 +184,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "groups.basic": ents["groups.basic"] === true,
       "module.giving": ents["module.giving"] === true,
       "module.forms": ents["module.forms"] === true,
+      "communications.email": ents["communications.email"] === true,
     },
     roles: {
       communityAdmin: roles.communityAdmin === true,

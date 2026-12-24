@@ -630,3 +630,29 @@ describe("AdminNav: Enquiries and Forms (pin 86)", () => {
     expect(findActiveId(items, [], "/enquiries")).toBe("enquiries");
   });
 });
+
+describe("AdminNav: Communication", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("shows Broadcast Messages to a person with broadcasts.send, after Forms and before Giving", () => {
+    renderNav({
+      permissions: { "broadcasts.send": true, "forms.manage": true, "giving.view": true },
+    });
+    const link = screen.getByRole("link", { name: "Broadcast Messages" });
+    expect(link.getAttribute("href")).toBe("/communication/broadcasts");
+    const following = Node.DOCUMENT_POSITION_FOLLOWING;
+    const forms = screen.getByRole("link", { name: "Forms" });
+    expect(
+      forms.compareDocumentPosition(screen.getByText("Communication")) & following,
+    ).toBeTruthy();
+    expect(link.compareDocumentPosition(screen.getByText("Giving")) & following).toBeTruthy();
+  });
+
+  it("hides Communication without broadcasts.send", () => {
+    renderNav({ entitlements: { "communications.email": true } });
+    expect(screen.queryByText("Communication")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Broadcast Messages" })).toBeNull();
+  });
+});

@@ -429,6 +429,16 @@ describe("compat give page and checkout, real database", { timeout: 180_000 }, (
     expect(said).not.toContain("synthetic-token");
   });
 
+  it("takes the page's own post, whose origin is no listed website", async () => {
+    const w = await giving("gp-origin");
+    const id = await campaign(w);
+    const answer = await h.call(w, "POST", "/api/mobile-app/give/checkout", {
+      json: gift(id),
+      headers: { "content-type": "application/json", origin: `https://${w.host}` },
+    });
+    expect(answer.status, answer.text).toBe(201);
+  });
+
   it("keeps the names the page showed when the parish reorders its splits", async () => {
     const w = await giving("gp-order");
     const id = await splitCampaign(w);

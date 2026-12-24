@@ -9,6 +9,7 @@ export { AppShell, type AppShellProps } from "./app-shell.js";
 export { AppSidebar, type AppSidebarProps, type SidebarItem } from "./app-sidebar.js";
 export { Avatar, type AvatarProps, type AvatarTone, AVATAR_TONES } from "./avatar.js";
 export { Button, buttonVariants } from "./button.js";
+export { cn } from "./lib/utils.js";
 export { Checkbox, type CheckboxProps } from "./checkbox.js";
 export { ChipsInput, type ChipsInputProps } from "./chips-input.js";
 export {

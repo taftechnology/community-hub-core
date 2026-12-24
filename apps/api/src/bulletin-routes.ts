@@ -30,11 +30,19 @@ import { getRequestContext } from "@community-hub/kernel";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
-import { guardWrite } from "./billing-guard.js";
+import { canWrite, guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
+import { AnnouncementRefusal } from "./item-announcer.js";
+import {
+  announcementRequest,
+  bulletinStanding,
+  itemAnnouncementState,
+  listSwitches,
+  writtenBy,
+} from "./item-announcements.js";
 import { empty } from "./people-routes.js";
 import {
   auditDenied,
@@ -88,6 +96,8 @@ export type BulletinRouteDeps = {
   keyArn: string;
   now: () => Date;
   apiHostname: string;
+  /** The operator's bulk mail switch, as a read reports it. */
+  sendingEnabled: () => boolean;
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
   /** A failed housekeeping step: the step and the error class only. */
@@ -246,6 +256,9 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
   }
 
   function mapError(request: Request, error: unknown): Response {
+    if (error instanceof AnnouncementRefusal) {
+      return finish(request, failure(409, error.code));
+    }
     if (error instanceof BulletinsError) {
       switch (error.code) {
         case "invalid_input":
@@ -255,6 +268,8 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
           return finish(request, empty(404));
         case "file_invalid":
           return finish(request, failure(422, "file_invalid"));
+        case "conflict":
+          return finish(request, failure(409, "conflict"));
         case "file_in_use":
           return finish(request, failure(409, "file_in_use"));
         case "public_copy_failed":
@@ -358,12 +373,36 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     return names.get(authorUserId) ?? UNKNOWN_AUTHOR;
   }
 
+  /** One bulletin as a route answers it: with its author and its email. */
+  async function detailOf(
+    sql: BulletinSql,
+    scope: Scope,
+    caller: Caller,
+    record: BulletinRecord,
+  ): Promise<Response> {
+    const author = await authorOf(sql, scope, caller.userId, record.authorUserId);
+    const announcement = await itemAnnouncementState(deps, sql, caller, scope, "bulletin", () =>
+      bulletinStanding(record),
+    );
+    return Response.json({ ...toDetail(record, author), announcement });
+  }
+
   /** Each step is best effort, in its own transaction. A failure logs its class and nothing else. */
   async function housekeeping(ports: BulletinPorts, scope: Scope): Promise<void> {
     const steps: [HousekeepingStep, () => Promise<unknown>][] = [
       ["drain", () => ports.files.drainRemovals(scope)],
       ["sweep", () => ports.files.sweepStale(scope)],
-      ["promote", () => ports.bulletins.promoteDue(scope)],
+      [
+        "promote",
+        // Due bulletins of a suspended or read-only community wait, so their email isn't lost.
+        // Nesting this checkout can't deadlock: a checkout hands over the pool and holds no
+        // connection, and no transaction is open here.
+        async () => {
+          if (await canWrite({ checkout: deps.checkout, now: deps.now }, scope)) {
+            await ports.bulletins.promoteDue(scope);
+          }
+        },
+      ],
     ];
     for (const [step, run] of steps) {
       try {
@@ -390,10 +429,18 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
           result.bulletins.map((row) => row.authorUserId),
         ),
       );
+      const switchOf = await listSwitches(
+        sql,
+        scope,
+        "bulletin",
+        result.bulletins,
+        bulletinStanding,
+      );
       const body: BulletinsListResponse = {
-        bulletins: result.bulletins.map((row) =>
-          toRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
-        ),
+        bulletins: result.bulletins.map((row) => ({
+          ...toRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
+          emailSwitch: switchOf(row),
+        })),
         stats: result.stats,
         pendingRemovals: result.pendingRemovals,
       };
@@ -428,27 +475,19 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     });
 
   const getOne = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, bulletinsGetBody, async ({ body, userId, scope, sql, ports }) => {
-      const found = await ports.bulletins.get(scope, body.id);
-      const author = await authorOf(sql, scope, userId, found.authorUserId);
-      return Response.json(toDetail(found, author));
-    });
+    handle(request, context, bulletinsGetBody, async ({ body, caller, scope, sql, ports }) =>
+      detailOf(sql, scope, caller, await ports.bulletins.get(scope, body.id)),
+    );
 
   const viewOne = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(
-      request,
-      context,
-      bulletinsViewBody,
-      async ({ body, userId, caller, scope, sql, ports }) => {
-        // An operator's look is not a parishioner's view: it counts nothing.
-        const found =
-          caller.kind === "support"
-            ? await ports.bulletins.get(scope, body.id)
-            : await ports.bulletins.view(scope, body.id);
-        const author = await authorOf(sql, scope, userId, found.authorUserId);
-        return Response.json(toDetail(found, author));
-      },
-    );
+    handle(request, context, bulletinsViewBody, async ({ body, caller, scope, sql, ports }) => {
+      // An operator's look is not a parishioner's view: it counts nothing.
+      const found =
+        caller.kind === "support"
+          ? await ports.bulletins.get(scope, body.id)
+          : await ports.bulletins.view(scope, body.id);
+      return detailOf(sql, scope, caller, found);
+    });
 
   const openOne = (request: Request, context: RouteContext): Promise<Response> =>
     handle(request, context, bulletinsOpenBody, async ({ body, scope, ports }) => {
@@ -471,7 +510,19 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       request,
       context,
       bulletinsSaveBody,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, userId, caller, scope, sql, ports, audit }) => {
+        const announcement = await announcementRequest(
+          deps,
+          sql,
+          caller,
+          scope,
+          { type: "bulletin", id: body.id },
+          body,
+          { action: DENIED, purpose: DENIED },
+        );
+        if (announcement instanceof Response) {
+          return announcement;
+        }
         const saved = await ports.bulletins.save(
           scope,
           {
@@ -485,11 +536,11 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
             publishDate: body.publishDate ?? null,
             timeZone: body.timeZone,
             actorUserId: userId,
+            announcement,
           },
           { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
         );
-        const author = await authorOf(sql, scope, userId, saved.authorUserId);
-        return Response.json(toDetail(saved, author));
+        return detailOf(sql, scope, caller, saved);
       },
     );
 
@@ -498,14 +549,31 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       request,
       context,
       bulletinsSetStatusBody,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, userId, caller, scope, sql, ports, audit }) => {
+        const announcement = await announcementRequest(
+          deps,
+          sql,
+          caller,
+          scope,
+          { type: "bulletin", id: body.id },
+          body,
+          { action: DENIED, purpose: DENIED },
+        );
+        if (announcement instanceof Response) {
+          return announcement;
+        }
         const changed = await ports.bulletins.setStatus(
           scope,
-          { id: body.id, status: body.status, timeZone: body.timeZone },
+          {
+            id: body.id,
+            status: body.status,
+            timeZone: body.timeZone,
+            actorUserId: userId,
+            announcement,
+          },
           { onCommitting: (tx, row) => audit(tx, STATUS_CHANGED, [row.id], false) },
         );
-        const author = await authorOf(sql, scope, userId, changed.authorUserId);
-        return Response.json(toDetail(changed, author));
+        return detailOf(sql, scope, caller, changed);
       },
     );
 
@@ -514,25 +582,32 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       request,
       context,
       bulletinsDuplicateBody,
-      async ({ body, userId, scope, sql, ports, audit }) => {
+      async ({ body, userId, caller, scope, sql, ports, audit }) => {
         const copy = await ports.bulletins.duplicate(
           scope,
-          { id: body.id, actorUserId: userId },
+          { id: body.id, actorUserId: userId, announcement: writtenBy(caller) },
           { onCommitting: (tx, row) => audit(tx, DUPLICATED, [row.id], true) },
         );
-        const author = await authorOf(sql, scope, userId, copy.authorUserId);
-        return Response.json(toDetail(copy, author));
+        return detailOf(sql, scope, caller, copy);
       },
     );
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, bulletinsDeleteBody, async ({ body, scope, ports, audit }) => {
-      const deleted = await ports.bulletins.deleteMany(scope, body.ids, {
-        onCommitting: (tx, ids) => audit(tx, DELETED, ids, false),
-      });
-      const response: BulletinsDeleteResponse = { deleted };
-      return Response.json(response);
-    });
+    handle(
+      request,
+      context,
+      bulletinsDeleteBody,
+      async ({ body, userId, caller, scope, ports, audit }) => {
+        const deleted = await ports.bulletins.deleteMany(
+          scope,
+          body.ids,
+          { onCommitting: (tx, ids) => audit(tx, DELETED, ids, false) },
+          { actorUserId: userId, announcement: writtenBy(caller) },
+        );
+        const response: BulletinsDeleteResponse = { deleted };
+        return Response.json(response);
+      },
+    );
 
   return [
     { method: "POST", pattern: `${BASE}/list`, surface: "tenant", billing: "read", handle: list },

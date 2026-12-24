@@ -27,3 +27,15 @@ output "giving_secret_arn" {
   description = "ARN of the giving secret."
   value       = aws_secretsmanager_secret.giving.arn
 }
+
+output "rate_limit_secret_arn" {
+  description = "ARN of the public rate-limit key secret."
+  value       = aws_secretsmanager_secret.rate_limit.arn
+  # No task may start before the key has its value.
+  depends_on = [aws_secretsmanager_secret_version.rate_limit]
+}
+
+output "turnstile_secret_arn" {
+  description = "ARN of the Turnstile secret."
+  value       = aws_secretsmanager_secret.turnstile.arn
+}

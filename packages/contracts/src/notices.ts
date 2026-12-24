@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+import {
+  announcementListSwitch,
+  announcementState,
+  announcementWriteFields,
+} from "./announcements.js";
+
 const uuid = z.string().uuid();
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -132,6 +138,7 @@ const noticeFields = {
   publishDate: isoDate,
   expiryDate: isoDate.nullable().optional(),
   isActive: z.boolean(),
+  ...announcementWriteFields,
 };
 
 function expiryNotBeforePublish(
@@ -195,7 +202,13 @@ export const noticesUpdateBody = z
 export type NoticesUpdateBody = z.infer<typeof noticesUpdateBody>;
 
 export const noticesApproveBody = z
-  .object({ communitySlug: slug, timeZone, id: uuid, expectedUpdatedAt: isoInstant })
+  .object({
+    communitySlug: slug,
+    timeZone,
+    id: uuid,
+    expectedUpdatedAt: isoInstant,
+    ...announcementWriteFields,
+  })
   .strict();
 export type NoticesApproveBody = z.infer<typeof noticesApproveBody>;
 
@@ -241,6 +254,8 @@ export const noticeRow = z
     createdAt: z.string(),
     /** The version used by update, approve and reject. */
     updatedAt: z.string(),
+    /** On list rows. */
+    emailSwitch: announcementListSwitch.optional(),
   })
   .strict();
 export type NoticeRow = z.infer<typeof noticeRow>;
@@ -251,6 +266,8 @@ export const noticeDetail = noticeRow
     link: z.string().nullable(),
     approvedAt: z.string().nullable(),
     rejectReason: z.string().nullable(),
+    /** On every answer that is one notice. */
+    announcement: announcementState.optional(),
   })
   .strict();
 export type NoticeDetail = z.infer<typeof noticeDetail>;

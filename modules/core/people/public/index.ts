@@ -269,6 +269,8 @@ export {
   type ReadRosterContactsInput,
   type RosterContact,
 } from "../infrastructure/roster-contacts.js";
+// The address a broadcast is sent to: an active adult's, and nothing else of theirs.
+export { readMailableAddress } from "../infrastructure/mailable-address.js";
 export {
   readLinkedContacts,
   type LinkedContact,

@@ -14,6 +14,8 @@ import {
 } from "@community-hub/ui";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { needsAsking, useAnnouncement } from "./announcement";
+import { announcementRefusal, useEmailConfirm } from "./announcement-confirm";
 import {
   browserTimeZone,
   createEvent,
@@ -430,6 +432,10 @@ function saveFailure(outcome: Failure): string {
   if (outcome.kind === "unavailable") {
     return EVENT_MESSAGES.offline;
   }
+  const refusal = announcementRefusal(outcome.error);
+  if (refusal !== null) {
+    return refusal;
+  }
   switch (outcome.status) {
     case 400:
       return TEXT.checkFields;
@@ -489,6 +495,14 @@ export function EventForm({
   const [capacityRefused, setCapacityRefused] = useState<string | null>(null);
   // Where focus goes after the next render: a field with an error, or the step's heading.
   const [focusOn, setFocusOn] = useState<{ readonly target: FieldName | "heading" } | null>(null);
+
+  const announcement = useAnnouncement({
+    communitySlug,
+    itemType: "event",
+    itemId: editingId,
+    stored: original?.announcement,
+  });
+  const { sendAsking, dialog } = useEmailConfirm();
 
   const gens = useRef({ load: 0, write: 0 });
   const mounted = useRef(false);
@@ -596,14 +610,41 @@ export function EventForm({
     if (!passes({ kind: action })) {
       return;
     }
+    if (announcement.check() !== null) {
+      setStep(LAST_STEP);
+      return;
+    }
     const publishAt = action === "publish" ? publishAtOf(values, original, zone) : null;
-    const input = inputOf(values, action, publishAt);
+    const input = { ...inputOf(values, action, publishAt), ...announcement.fields() };
+    const stored = original?.announcement;
+    const ask = needsAsking(announcement, stored, {
+      // An event that has ended is never emailed.
+      goesLive:
+        action === "publish" &&
+        (values.endDate === "" || values.endDate >= localInZone(Date.now(), zone).slice(0, 10)),
+      wasDue: original?.status === "scheduled" && stored?.email === true,
+      moved: original === null || publishAt !== original.publishAt,
+    });
     const isCurrent = guard("write");
     setSaving(true);
-    const outcome =
-      original === null
-        ? await createEvent(communitySlug, zone, input, isCurrent)
-        : await updateEvent(communitySlug, zone, original.id, original.updatedAt, input, isCurrent);
+    const sent = await sendAsking({
+      ask,
+      count: announcement.countBody(),
+      send: (confirmed) => {
+        const body = confirmed ? { ...input, emailConfirmed: true } : input;
+        return original === null
+          ? createEvent(communitySlug, zone, body, isCurrent)
+          : updateEvent(communitySlug, zone, original.id, original.updatedAt, body, isCurrent);
+      },
+    });
+    if (sent.kind !== "sent") {
+      if (isCurrent()) {
+        setSaving(false);
+        setSaveError(sent.kind === "uncounted" ? sent.message : null);
+      }
+      return;
+    }
+    const { outcome } = sent;
     if (outcome.kind === "stale") {
       return;
     }
@@ -964,6 +1005,7 @@ export function EventForm({
                   />
                 </Field>
               ) : null}
+              {announcement.section}
             </>
           ) : null}
 
@@ -1015,6 +1057,7 @@ export function EventForm({
           </Panel>
         </div>
       </div>
+      {dialog}
     </form>
   );
 }

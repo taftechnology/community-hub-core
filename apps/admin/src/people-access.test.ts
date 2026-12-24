@@ -239,3 +239,16 @@ describe("people-access settings.manage", () => {
     expect(parseAccess({ permissions: {} }).permissions["settings.manage"]).toBe(false);
   });
 });
+
+describe("people-access: broadcasts", () => {
+  it("reads broadcasts.send and communications.email only when they are true", () => {
+    const parsed = parseAccess({
+      permissions: { "broadcasts.send": true },
+      entitlements: { "communications.email": true },
+    });
+    expect(parsed.permissions["broadcasts.send"]).toBe(true);
+    expect(parsed.entitlements["communications.email"]).toBe(true);
+    expect(parseAccess({ permissions: {} }).permissions["broadcasts.send"]).toBe(false);
+    expect(defaultAccess.permissions["broadcasts.send"]).toBe(false);
+  });
+});

@@ -44,6 +44,8 @@ import {
   seatsLeft,
   wouldExceedCapacity,
 } from "../domain/events-rsvps.js";
+import { eventOver, usableZone } from "../domain/announcement-times.js";
+import type { CommunityZoneReader, ItemAnnouncer } from "./item-announcer.js";
 import type { EventRsvpPeoplePort } from "./event-rsvp-people.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -96,6 +98,10 @@ export interface EventsLogger {
 export interface EventsRepositoryDeps {
   readonly sql: Sql;
   readonly people: EventRsvpPeoplePort;
+  /** Told of every write that can change whether an event is live. */
+  readonly announcer?: ItemAnnouncer;
+  /** For the announcer: the community's saved zone. Without it the write's own zone counts. */
+  readonly communityZone?: CommunityZoneReader;
   readonly logger?: EventsLogger;
   readonly now?: () => Date;
   readonly rsvpLimit?: number;
@@ -197,10 +203,14 @@ export interface CreateEventInput extends EventInput {
   readonly action: EventAction;
   readonly publishAt?: Date | null;
   readonly timeZone: string;
+  /** Passed on to the announcer as it comes. */
+  readonly announcement?: unknown;
 }
 
 export interface UpdateEventInput extends CreateEventInput {
   readonly id: string;
+  /** Who saves. Needed when the repository has an announcer. */
+  readonly actorUserId?: string;
   readonly expectedUpdatedAt: Date;
 }
 
@@ -1330,6 +1340,17 @@ export async function readEventTitlesIn(
   return titles;
 }
 
+/** The columns that decide whether an event is live, and whether it is over. */
+type LiveColumns = Pick<
+  EventDbRow,
+  "status" | "publish_at" | "start_date" | "end_date" | "end_time"
+>;
+
+/** When the event is or was published; null for a draft. */
+function liveAtOf(row: LiveColumns): Date | null {
+  return row.status === "published" ? row.publish_at : null;
+}
+
 export function createEventsRepository(deps: EventsRepositoryDeps) {
   const { sql, people } = deps;
   const now = deps.now ?? (() => new Date());
@@ -1371,6 +1392,59 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       });
       throw error;
     }
+  }
+
+  /** Staff writes name their actor to the announcer: it has no write without one. */
+  function actorOf(actorUserId: string | undefined): string | null {
+    if (deps.announcer === undefined) {
+      return actorUserId ?? null;
+    }
+    assertId(actorUserId);
+    return actorUserId;
+  }
+
+  /**
+   * Tells the announcer, inside the write's transaction. `before` is the locked row, or null for a
+   * new event; `after` is null for a deleted one.
+   */
+  async function announce(
+    tx: AppTransaction,
+    scope: EventScope,
+    change: {
+      readonly id: string;
+      readonly before: LiveColumns | null;
+      readonly after: LiveColumns | null;
+      readonly actorUserId: string | null;
+      readonly request: unknown;
+      readonly timeZone: string | undefined;
+      readonly now: Date;
+    },
+  ): Promise<void> {
+    if (deps.announcer === undefined) {
+      return;
+    }
+    const zone = usableZone(
+      deps.communityZone === undefined ? change.timeZone : await deps.communityZone(tx, scope),
+    );
+    const { before, after } = change;
+    const wasAt = before === null ? null : liveAtOf(before);
+    await deps.announcer.changed(tx, scope, {
+      type: "event",
+      id: change.id,
+      wasLive: wasAt !== null && wasAt <= change.now,
+      liveAt: after === null ? null : liveAtOf(after),
+      wasDueAt: null,
+      over:
+        after !== null &&
+        eventOver(
+          { startDate: after.start_date, endDate: after.end_date, endTime: after.end_time },
+          change.now,
+          zone,
+        ),
+      actorUserId: change.actorUserId,
+      request: change.request,
+      now: change.now,
+    });
   }
 
   function list(scope: EventScope, query: EventListQuery): Promise<EventList> {
@@ -1623,6 +1697,15 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           authorUserId: actor.actorUserId,
           at,
         });
+        await announce(tx, scope, {
+          id,
+          before: null,
+          after: row,
+          actorUserId: actor.actorUserId,
+          request: input.announcement,
+          timeZone: input.timeZone,
+          now: at,
+        });
         const record = toDetail(row, at, today, { seatsTaken: 0, rsvpTotal: 0 });
         await hooks?.onCommitting?.(tx, record);
         return record;
@@ -1640,6 +1723,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       assertId(input.id);
       assertVersion(input.expectedUpdatedAt);
       const { normalized, action, publishAt } = validateWritePayload(input);
+      const actorUserId = actorOf(input.actorUserId);
       const at = now();
       const today = todayInZone(at, input.timeZone);
       return withAppTransaction(sql, scope, async (tx) => {
@@ -1662,7 +1746,17 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           { action, publishAt },
           { status: existing.status, publishAt: existing.publish_at },
         );
+        const told = {
+          id: input.id,
+          before: existing,
+          actorUserId,
+          request: input.announcement,
+          timeZone: input.timeZone,
+          now: at,
+        };
         if (isEventUnchanged(existing, normalized, decision)) {
+          // The email switch alone may have changed.
+          await announce(tx, scope, { ...told, after: existing });
           return toDetail(existing, at, today, counts);
         }
         const rows = await tx<EventDbRow[]>`
@@ -1699,6 +1793,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         if (written === undefined) {
           throw new EventsError("stale");
         }
+        await announce(tx, scope, { ...told, after: written });
         const record = toDetail(written, at, today, counts);
         await hooks?.onCommitting?.(tx, record);
         return record;
@@ -1708,7 +1803,13 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
 
   function unpublish(
     scope: EventScope,
-    input: { id: string; expectedUpdatedAt: Date; timeZone: string },
+    input: {
+      id: string;
+      expectedUpdatedAt: Date;
+      timeZone: string;
+      actorUserId?: string;
+      announcement?: unknown;
+    },
     hooks?: EventWriteHooks,
   ): Promise<EventDetail> {
     return run("events.unpublish", { eventId: input.id }, "write", async () => {
@@ -1716,6 +1817,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       assertId(input.id);
       assertVersion(input.expectedUpdatedAt);
       assertZone(input.timeZone);
+      const actorUserId = actorOf(input.actorUserId);
       const at = now();
       const today = todayInZone(at, input.timeZone);
       return withAppTransaction(sql, scope, async (tx) => {
@@ -1735,7 +1837,16 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         await hooks?.afterRead?.(tx);
         const countsMap = await selectRsvpCountsForEvents(tx, scope, [existing.id]);
         const counts = countsMap.get(existing.id) ?? { seatsTaken: 0, rsvpTotal: 0 };
+        const told = {
+          id: input.id,
+          before: existing,
+          actorUserId,
+          request: input.announcement,
+          timeZone: input.timeZone,
+          now: at,
+        };
         if (existing.status === "draft" && existing.publish_at === null) {
+          await announce(tx, scope, { ...told, after: existing });
           return toDetail(existing, at, today, counts);
         }
         const rows = await tx<EventDbRow[]>`
@@ -1753,6 +1864,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         if (written === undefined) {
           throw new EventsError("stale");
         }
+        await announce(tx, scope, { ...told, after: written });
         const record = toDetail(written, at, today, counts);
         await hooks?.onCommitting?.(tx, record);
         return record;
@@ -1762,7 +1874,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
 
   function duplicate(
     scope: EventScope,
-    input: { id: string; timeZone: string },
+    input: { id: string; timeZone: string; announcement?: unknown },
     actor: EventActor,
     hooks?: EventWriteHooks,
   ): Promise<EventDetail> {
@@ -1798,6 +1910,15 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           authorUserId: copy.authorUserId,
           at,
         });
+        await announce(tx, scope, {
+          id: row.id,
+          before: null,
+          after: row,
+          actorUserId: actor.actorUserId,
+          request: input.announcement,
+          timeZone: input.timeZone,
+          now: at,
+        });
         const record = toDetail(row, at, today, { seatsTaken: 0, rsvpTotal: 0 });
         await hooks?.onCommitting?.(tx, record);
         return record;
@@ -1807,15 +1928,16 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
 
   function deleteEvent(
     scope: EventScope,
-    input: { id: string },
+    input: { id: string; actorUserId?: string; announcement?: unknown },
     hooks?: EventDeleteHooks,
   ): Promise<{ readonly deleted: 1 }> {
     return run("events.delete", { eventId: input.id }, "write", async () => {
       assertScope(scope);
       assertId(input.id);
+      const actorUserId = actorOf(input.actorUserId);
       return withAppTransaction(sql, scope, async (tx) => {
-        const locked = await tx<{ id: string }[]>`
-          select id
+        const locked = await tx<EventDbRow[]>`
+          select ${tx.unsafe(columns())}
           from app.events
           where org_id = ${scope.orgId}::uuid
             and community_id = ${scope.communityId}::uuid
@@ -1843,6 +1965,15 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         if (removed === undefined) {
           throw new EventsError("not_found");
         }
+        await announce(tx, scope, {
+          id: removed.id,
+          before: locked[0],
+          after: null,
+          actorUserId,
+          request: input.announcement,
+          timeZone: undefined,
+          now: now(),
+        });
         await hooks?.onCommitting?.(tx, removed.id);
         return { deleted: 1 } as const;
       });

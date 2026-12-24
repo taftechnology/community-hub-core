@@ -1,3 +1,7 @@
+import type {
+  AnnouncementSetting,
+  AnnouncementState,
+} from "@community-hub/contracts/announcements";
 import type { StatusBadgeTone } from "@community-hub/ui";
 
 import { post } from "./api";
@@ -208,10 +212,13 @@ export interface EventDetail extends EventRow {
   readonly externalTicketingUrl: string | null;
   readonly videoUrl: string | null;
   readonly publishAt: string | null;
+  readonly announcement?: AnnouncementState;
 }
 
 /** What the form sends. There is no status, author, views, price, image or recipient field. */
 export interface EventInput {
+  readonly announcement?: AnnouncementSetting;
+  readonly emailConfirmed?: boolean;
   readonly title: string;
   readonly description: string | null;
   readonly categories: readonly string[];

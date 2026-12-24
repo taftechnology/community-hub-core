@@ -58,7 +58,7 @@ async function failureOf(work: () => Promise<unknown>): Promise<PostgresError> {
   return caught as PostgresError;
 }
 
-describe("life events parity migration 0062", () => {
+describe("life events parity migration 0064", () => {
   let database: FreshDatabase;
   let sql: Sql;
 

@@ -21,7 +21,7 @@ Staff need to delete a family. Core cannot: the `app` role has no `DELETE` on `a
 
 ## Status note (2026-12-24): life events are hidden, then purged
 
-Recorded for `Life events: Laravel parity` (spec `docs/specs/2026-12-23-life-events-parity.md`, migration `0062`).
+Recorded for `Life events: Laravel parity` (spec `docs/specs/2026-12-23-life-events-parity.md`, migration `0064`).
 
 - **A further definer purge.** `app.purge_deleted_life_events(p_limit)` erases events hidden for more than 720 hours. It has the same owner, search path, grants, scope checks and limit as its siblings. The family sweep calls it in its own transaction, so one purge failing does not stop the other. The `app` role still gets no `DELETE`.
 - **`deleted_at` triggers.** For adult, child and family events, triggers on `app.life_events` refuse an event inserted hidden, and let `deleted_at` change only from null to the database's `now()` with `deleted_by` set, or back to null with `deleted_by` null.

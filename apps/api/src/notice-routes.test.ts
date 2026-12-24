@@ -228,6 +228,7 @@ describe("notice routes", () => {
       keyArn: "synthetic",
       now: () => CLOCK,
       apiHostname: API_HOSTNAME,
+      sendingEnabled: () => true,
       log: (message, fields) => {
         logged.push({ message, fields });
       },
@@ -953,6 +954,7 @@ describe("notice routes", () => {
         expiryDate: "2026-12-31",
         isActive: true,
         timeZone: ZONE,
+        announcement: { confirmed: false, actorKind: "user" },
       });
       expect(actor).toEqual({ userId: USER, canApprove: true });
       expect(await response.json()).toMatchObject({ id: ID, approvalStatus: "approved" });
@@ -975,19 +977,31 @@ describe("notice routes", () => {
       await call("reject");
       expect(notices.approve).toHaveBeenCalledWith(
         { orgId: ORG, communityId: COMMUNITY },
-        { id: ID, expectedUpdatedAt: new Date(VERSION), timeZone: ZONE },
+        {
+          id: ID,
+          expectedUpdatedAt: new Date(VERSION),
+          timeZone: ZONE,
+          announcement: { confirmed: false, actorKind: "user" },
+        },
         { userId: USER },
         expect.anything(),
       );
       expect(notices.reject).toHaveBeenCalledWith(
         { orgId: ORG, communityId: COMMUNITY },
-        { id: ID, expectedUpdatedAt: new Date(VERSION), timeZone: ZONE, reason: REASON_SENTINEL },
+        {
+          id: ID,
+          expectedUpdatedAt: new Date(VERSION),
+          timeZone: ZONE,
+          reason: REASON_SENTINEL,
+          announcement: { confirmed: false, actorKind: "user" },
+        },
         { userId: USER },
         expect.anything(),
       );
       notices.reject.mockClear();
       await call("reject", { ...ONE, expectedUpdatedAt: VERSION });
       expect(notices.reject.mock.calls[0]?.[1]).toEqual({
+        announcement: { confirmed: false, actorKind: "user" },
         id: ID,
         expectedUpdatedAt: new Date(VERSION),
         timeZone: ZONE,
@@ -1009,7 +1023,7 @@ describe("notice routes", () => {
       await call("duplicate");
       expect(notices.duplicate.mock.calls[0]?.slice(0, 3)).toEqual([
         { orgId: ORG, communityId: COMMUNITY },
-        { id: ID, timeZone: ZONE },
+        { id: ID, timeZone: ZONE, announcement: { confirmed: false, actorKind: "user" } },
         { userId: USER, canApprove: true },
       ]);
       const del = await call("delete");

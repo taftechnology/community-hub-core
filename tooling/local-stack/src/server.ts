@@ -152,6 +152,9 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     TURNSTILE_SECRET: `local-${randomBytes(16).toString("hex")}`,
     PUBLIC_RATE_LIMIT_KEY: new Uint8Array(randomBytes(32)),
     FORM_MAIL_ENABLED: false,
+    // No broadcast leaves a local run.
+    BROADCAST_MAIL_ENABLED: false,
+    BULK_MAIL_PER_SECOND: 1,
     // Uploads are on locally so that the stand-in is reached (Gate B). The bucket names and the
     // distribution id are synthetic and never resolve; the object store is the stand-in, not S3.
     FORM_UPLOADS_ENABLED: true,

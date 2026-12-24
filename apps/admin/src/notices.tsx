@@ -56,6 +56,7 @@ import {
   unpinNotice,
   viewNotice,
 } from "./notices-api";
+import { announcementRefusal, type Held, held, useEmailConfirm } from "./announcement-confirm";
 import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
@@ -188,6 +189,7 @@ export function NoticesPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
+  const { sendAsking, dialog: emailDialog } = useEmailConfirm();
 
   const gens = useRef({ load: 0, write: 0, export: 0, view: 0 });
   const mounted = useRef(false);
@@ -392,7 +394,7 @@ export function NoticesPage() {
   // community change is dropped by the generation inside the API call.
   async function mutate<T>(
     rowId: string,
-    action: (isCurrent: IsCurrent) => Promise<Outcome<T>>,
+    action: (isCurrent: IsCurrent) => Promise<Outcome<T> | Held>,
     success: string,
     fallback: string,
   ): Promise<void> {
@@ -405,6 +407,10 @@ export function NoticesPage() {
       return;
     }
     setBusy(false);
+    if (outcome.kind === "held") {
+      setProblem(outcome.message);
+      return;
+    }
     if (outcome.kind === "ok") {
       setMessage(success);
       focusSawLoading.current = false;
@@ -412,8 +418,9 @@ export function NoticesPage() {
       reload();
       return;
     }
-    setProblem(failureText(outcome, fallback));
-    if (outOfDate(outcome)) {
+    const refusal = outcome.kind === "failed" ? announcementRefusal(outcome.error) : null;
+    setProblem(refusal ?? failureText(outcome, fallback));
+    if (refusal === null && outOfDate(outcome)) {
       reload();
     }
   }
@@ -421,7 +428,19 @@ export function NoticesPage() {
   function approve(row: NoticeRow) {
     void mutate(
       row.id,
-      (isCurrent) => approveNotice(communitySlug, row.id, row.updatedAt, isCurrent),
+      async (isCurrent) => {
+        const sent = await sendAsking({
+          ask:
+            row.emailSwitch?.on === true &&
+            !row.emailSwitch.settled &&
+            row.isActive &&
+            !isSupportSession(),
+          count: { communitySlug, itemType: "notice", itemId: row.id },
+          send: (confirmed) =>
+            approveNotice(communitySlug, row.id, row.updatedAt, isCurrent, confirmed),
+        });
+        return held(sent);
+      },
       "Notice approved",
       "The notice could not be approved. Try again.",
     );
@@ -970,6 +989,7 @@ export function NoticesPage() {
         ) : null}
       </Panel>
 
+      {emailDialog}
       <ConfirmDialog
         open={pendingDelete !== null}
         onOpenChange={(open) => {

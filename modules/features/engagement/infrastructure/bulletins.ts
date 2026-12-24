@@ -22,6 +22,7 @@ import {
   type BulletinSourceRow,
   type PublicBulletin,
 } from "../domain/bulletins-projection.js";
+import type { ItemAnnouncer, ItemWriter } from "./item-announcer.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PURPOSE = "bulletin_pdf";
@@ -34,6 +35,11 @@ const BULLETIN_RECENT_LIMIT = 4;
  * change is rolled back and a public copy made for it is deleted. Used for the audit event.
  */
 export interface BulletinWriteHooks {
+  /**
+   * Runs after the bulletin is read and the change decided, before the transaction, so a test can
+   * interleave another write. Production passes none.
+   */
+  readonly afterRead?: () => Promise<void>;
   readonly onCommitting?: (tx: AppTransaction, record: BulletinRecord) => Promise<void>;
 }
 
@@ -64,6 +70,8 @@ export interface BulletinsRepositoryDeps {
   readonly files: FilesService;
   /** The CDN base URL of the public bucket, for the collection's pdfUrl. */
   readonly publicBaseUrl: string;
+  /** Told of every write that can change whether a bulletin is live. */
+  readonly announcer?: ItemAnnouncer;
   readonly logger?: BulletinsLogger;
   readonly now?: () => Date;
 }
@@ -122,6 +130,8 @@ export interface SaveBulletinInput {
   readonly publishDate: string | null;
   readonly timeZone: string;
   readonly actorUserId: string;
+  /** Passed on to the announcer as it comes. */
+  readonly announcement?: unknown;
 }
 
 interface RecentDbRow {
@@ -197,6 +207,39 @@ function mapFileError(error: unknown): unknown {
   }
   return error;
 }
+
+/** When the bulletin was published or is scheduled for, as its email sees it. */
+function liveAtOf(
+  status: BulletinStatus,
+  publishAt: Date | null,
+  publishedAt: Date | null,
+  now: Date,
+): Date | null {
+  if (status === "published") {
+    return publishedAt ?? now;
+  }
+  if (status !== "scheduled" || publishAt === null) {
+    return null;
+  }
+  // Still scheduled, so not live, even if its time passed while the write was under way.
+  return publishAt > now ? publishAt : new Date(now.getTime() + 1);
+}
+
+/** Whether another write changed what a publish decision was made from. */
+function movedSince(read: DbRow, locked: DbRow): boolean {
+  return (
+    read.status !== locked.status ||
+    read.publish_at?.getTime() !== locked.publish_at?.getTime() ||
+    read.published_at?.getTime() !== locked.published_at?.getTime() ||
+    read.file_id !== locked.file_id ||
+    read.public_object_key !== locked.public_object_key
+  );
+}
+
+/** The bulletin changed between the read and the lock: read it again and decide again. */
+class Moved extends Error {}
+
+const WRITE_ATTEMPTS = 3;
 
 function assertScope(scope: BulletinScope): void {
   if (!isUuid(scope.orgId) || !isUuid(scope.communityId)) {
@@ -296,6 +339,8 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     readonly fileId: string | null;
     readonly decision: PublishDecision;
     readonly authorUserId: string;
+    readonly actorUserId: string | null;
+    readonly announcement: unknown;
     readonly hooks?: BulletinWriteHooks | undefined;
   }
 
@@ -344,6 +389,9 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
           locked = await selectOne(tx, scope, plan.id, true);
           if (locked === null) {
             throw new BulletinsError("not_found");
+          }
+          if (movedSince(existing, locked)) {
+            throw new Moved();
           }
         }
 
@@ -417,6 +465,20 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
         if (row === null) {
           throw new BulletinsError("not_found");
         }
+        await deps.announcer?.changed(tx, scope, {
+          type: "bulletin",
+          id: plan.id,
+          wasLive: locked?.status === "published",
+          liveAt: liveAtOf(row.status, row.publish_at, row.published_at, at),
+          wasDueAt:
+            locked?.status === "scheduled" && locked.publish_at !== null && locked.publish_at > at
+              ? locked.publish_at
+              : null,
+          over: false,
+          actorUserId: plan.actorUserId,
+          request: plan.announcement,
+          now: at,
+        });
         await plan.hooks?.onCommitting?.(tx, toRecord(row));
         return row;
       });
@@ -435,6 +497,31 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
         throw new BulletinsError("file_in_use");
       }
       throw mapFileError(error);
+    }
+  }
+
+  /** Staff writes name their actor: only publishing on time has none. */
+  function actorOf(actorUserId: string | undefined): string | null {
+    if (deps.announcer === undefined) {
+      return actorUserId ?? null;
+    }
+    assertId(actorUserId);
+    return actorUserId;
+  }
+
+  /** Reads, decides and writes, again from the start if the bulletin moved in between. */
+  async function fromFreshRead(write: () => Promise<BulletinRecord>): Promise<BulletinRecord> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await write();
+      } catch (error) {
+        if (!(error instanceof Moved)) {
+          throw error;
+        }
+        if (attempt === WRITE_ATTEMPTS) {
+          throw new BulletinsError("conflict");
+        }
+      }
     }
   }
 
@@ -476,53 +563,71 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
       fileId = input.fileId;
     }
 
-    const existing = input.id === undefined ? null : await readOne(scope, input.id);
-    const decision = decidePublish(
-      now(),
-      {
-        status: input.status,
-        publishAt: input.publishAt,
-        publishDate: input.publishDate,
-        timeZone: input.timeZone,
-      },
-      existing === null ? null : existingState(existing),
-    );
-    return persist(scope, {
-      id: existing?.id ?? newId(),
-      existing,
-      title,
-      kind: input.kind,
-      bodyHtml,
-      fileId,
-      decision,
-      authorUserId: existing?.author_user_id ?? input.actorUserId,
-      hooks,
+    const id = input.id === undefined ? newId() : input.id;
+    return fromFreshRead(async () => {
+      const existing = input.id === undefined ? null : await readOne(scope, input.id);
+      const decision = decidePublish(
+        now(),
+        {
+          status: input.status,
+          publishAt: input.publishAt,
+          publishDate: input.publishDate,
+          timeZone: input.timeZone,
+        },
+        existing === null ? null : existingState(existing),
+      );
+      await hooks?.afterRead?.();
+      return persist(scope, {
+        id: existing?.id ?? id,
+        existing,
+        title,
+        kind: input.kind,
+        bodyHtml,
+        fileId,
+        decision,
+        authorUserId: existing?.author_user_id ?? input.actorUserId,
+        actorUserId: input.actorUserId,
+        announcement: input.announcement,
+        hooks,
+      });
     });
   }
 
   async function setStatus(
     scope: BulletinScope,
-    input: { id: string; status: "published" | "draft"; timeZone: string },
+    input: {
+      id: string;
+      status: "published" | "draft";
+      timeZone: string;
+      actorUserId?: string;
+      announcement?: unknown;
+    },
     hooks?: BulletinWriteHooks,
   ): Promise<BulletinRecord> {
-    const existing = await readOne(scope, input.id);
-    const decision = decideSwitch(now(), input.status, existingState(existing), input.timeZone);
-    return persist(scope, {
-      id: existing.id,
-      existing,
-      title: existing.title,
-      kind: existing.kind,
-      bodyHtml: existing.body_html,
-      fileId: existing.file_id,
-      decision,
-      authorUserId: existing.author_user_id,
-      hooks,
+    const actorUserId = actorOf(input.actorUserId);
+    return fromFreshRead(async () => {
+      const existing = await readOne(scope, input.id);
+      const decision = decideSwitch(now(), input.status, existingState(existing), input.timeZone);
+      await hooks?.afterRead?.();
+      return persist(scope, {
+        id: existing.id,
+        existing,
+        title: existing.title,
+        kind: existing.kind,
+        bodyHtml: existing.body_html,
+        fileId: existing.file_id,
+        decision,
+        authorUserId: existing.author_user_id,
+        actorUserId,
+        announcement: input.announcement,
+        hooks,
+      });
     });
   }
 
   async function duplicate(
     scope: BulletinScope,
-    input: { id: string; actorUserId: string },
+    input: { id: string; actorUserId: string; announcement?: unknown },
     hooks?: BulletinWriteHooks,
   ): Promise<BulletinRecord> {
     assertId(input.actorUserId);
@@ -552,6 +657,8 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
         publishDate: existing.publish_date,
       },
       authorUserId: input.actorUserId,
+      actorUserId: input.actorUserId,
+      announcement: input.announcement,
       hooks,
     });
   }
@@ -560,8 +667,10 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     scope: BulletinScope,
     ids: readonly string[],
     hooks?: BulletinDeleteHooks,
+    writer: ItemWriter = {},
   ): Promise<number> {
     assertScope(scope);
+    const actorUserId = actorOf(writer.actorUserId);
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new BulletinsError("invalid_input");
     }
@@ -575,9 +684,15 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
 
     const deleted = await withAppTransaction(sql, scope, async (tx) => {
       const rows = await tx<
-        { id: string; file_id: string | null; public_object_key: string | null }[]
+        {
+          id: string;
+          file_id: string | null;
+          public_object_key: string | null;
+          status: BulletinStatus;
+          publish_at: Date | null;
+        }[]
       >`
-        select id, file_id, public_object_key
+        select id, file_id, public_object_key, status, publish_at
         from app.bulletins
         where org_id = ${scope.orgId}::uuid
           and community_id = ${scope.communityId}::uuid
@@ -600,6 +715,23 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
         if (row.file_id !== null) {
           await files.discard(tx, scope, row.file_id);
         }
+      }
+      const at = now();
+      for (const row of rows) {
+        await deps.announcer?.changed(tx, scope, {
+          type: "bulletin",
+          id: row.id,
+          wasLive: row.status === "published",
+          liveAt: null,
+          wasDueAt:
+            row.status === "scheduled" && row.publish_at !== null && row.publish_at > at
+              ? row.publish_at
+              : null,
+          over: false,
+          actorUserId,
+          request: writer.announcement,
+          now: at,
+        });
       }
       await hooks?.onCommitting?.(
         tx,
@@ -805,6 +937,19 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
           if (rows.length > 0 && key !== null) {
             await files.confirmPublicCopy(tx, scope, key);
           }
+          if (rows.length > 0) {
+            // Publishing on time: this is the write that queues the bulletin's email.
+            await deps.announcer?.changed(tx, scope, {
+              type: "bulletin",
+              id: bulletin.id,
+              wasLive: false,
+              liveAt: at,
+              wasDueAt: null,
+              over: false,
+              actorUserId: null,
+              now: at,
+            });
+          }
           return rows;
         });
         if (updated.length === 0) {
@@ -829,7 +974,11 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     return promoted;
   }
 
-  /** The `engagement.bulletins` collection. Due scheduled bulletins are promoted first. */
+  /**
+   * The `engagement.bulletins` collection. Due scheduled bulletins are promoted first, and nothing
+   * here asks whether the community can write: a caller must make sure it can, because a suspended
+   * or read-only community's due bulletins wait.
+   */
   async function readPublic(scope: BulletinScope): Promise<PublicBulletin[]> {
     assertScope(scope);
     await promoteDue(scope);

@@ -47,6 +47,7 @@ export {
 } from "../infrastructure/groups.js";
 export { DEFAULT_GROUP_COLOUR, GROUP_COLOURS, type GroupColour } from "../domain/fields.js";
 export {
+  activeGroupMemberIds,
   activeGroupsForPersons,
   addMember,
   addMembers,

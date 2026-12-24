@@ -20,4 +20,5 @@ packages:
   - "modules/features/community-info"
   - "modules/features/mobile-home"
   - "modules/features/records"
+  - "modules/features/communications"
   - "modules/verticals/faith-church"

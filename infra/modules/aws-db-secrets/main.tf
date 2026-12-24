@@ -58,6 +58,8 @@ resource "aws_kms_key" "secrets" {
               "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-provision-owner-??????",
               "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-billing-??????",
               "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-giving-??????",
+              "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-rate-limit-??????",
+              "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-turnstile-??????",
             ]
           }
         }
@@ -80,6 +82,12 @@ ephemeral "random_password" "identity" {
 
 ephemeral "random_password" "platform" {
   length  = 32
+  special = false
+}
+
+# 64 letters and digits are 48 bytes once decoded as base64. The service needs at least 32.
+ephemeral "random_password" "rate_limit" {
+  length  = 64
   special = false
 }
 
@@ -118,6 +126,28 @@ resource "aws_secretsmanager_secret" "giving" {
   name       = "${var.name}-giving"
   kms_key_id = aws_kms_key.secrets.arn
   tags       = local.tags
+}
+
+resource "aws_secretsmanager_secret" "rate_limit" {
+  region     = var.aws_region
+  name       = "${var.name}-rate-limit"
+  kms_key_id = aws_kms_key.secrets.arn
+  tags       = local.tags
+}
+
+# Turnstile's secret key. It has no version here: the project owner puts the value in.
+resource "aws_secretsmanager_secret" "turnstile" {
+  region     = var.aws_region
+  name       = "${var.name}-turnstile"
+  kms_key_id = aws_kms_key.secrets.arn
+  tags       = local.tags
+}
+
+resource "aws_secretsmanager_secret_version" "rate_limit" {
+  region                   = var.aws_region
+  secret_id                = aws_secretsmanager_secret.rate_limit.id
+  secret_string_wo         = ephemeral.random_password.rate_limit.result
+  secret_string_wo_version = 1
 }
 
 resource "aws_secretsmanager_secret_version" "app" {

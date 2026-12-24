@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { announcementState, announcementWriteFields } from "./announcements.js";
+
 const uuid = z.string().uuid();
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const isoTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
@@ -267,6 +269,7 @@ const eventFields = {
   videoUrl: optionalLink,
   action: z.enum(EVENT_ACTIONS),
   publishAt: isoInstant.nullable().optional(),
+  ...announcementWriteFields,
 };
 
 type EventWriteShape = {
@@ -496,6 +499,8 @@ export const eventDetail = eventRow
     externalTicketingUrl: z.string().nullable(),
     videoUrl: z.string().nullable(),
     publishAt: z.string().nullable(),
+    /** On every answer that is one event, the RSVP report's included. */
+    announcement: announcementState.optional(),
   })
   .strict();
 export type EventDetail = z.infer<typeof eventDetail>;

@@ -111,6 +111,28 @@ run "happy" {
   }
 
   assert {
+    condition = (
+      aws_secretsmanager_secret.rate_limit.name == "ch-staging-rate-limit" &&
+      aws_secretsmanager_secret.turnstile.name == "ch-staging-turnstile" &&
+      aws_secretsmanager_secret.rate_limit.kms_key_id == aws_kms_key.secrets.arn &&
+      aws_secretsmanager_secret.turnstile.kms_key_id == aws_kms_key.secrets.arn &&
+      aws_secretsmanager_secret.rate_limit.region == "ap-southeast-2" &&
+      aws_secretsmanager_secret.turnstile.region == "ap-southeast-2" &&
+      aws_secretsmanager_secret_version.rate_limit.region == "ap-southeast-2" &&
+      aws_secretsmanager_secret_version.rate_limit.secret_string_wo_version == 1 &&
+      length(regexall("secret_string_wo\\s*=\\s*ephemeral\\.random_password\\.rate_limit\\.result", file("${path.module}/main.tf"))) == 1 &&
+      !strcontains(file("${path.module}/main.tf"), "\"aws_secretsmanager_secret_version\" \"turnstile\"") &&
+      !strcontains(file("${path.module}/main.tf"), "aws_secretsmanager_secret.turnstile.")
+    )
+    error_message = "the rate-limit key is generated and write-only, and the Turnstile secret has no version"
+  }
+
+  assert {
+    condition     = length(regexall("depends_on\\s*=\\s*\\[aws_secretsmanager_secret_version\\.rate_limit\\]", file("${path.module}/outputs.tf"))) == 1
+    error_message = "the rate-limit ARN is given out only once the key has its value"
+  }
+
+  assert {
     condition = one([
       for statement in jsondecode(aws_kms_key.secrets.policy).Statement : statement
       if statement.Sid == "SecretsManagerUse"
@@ -121,8 +143,10 @@ run "happy" {
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-provision-owner-??????",
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-??????",
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-??????",
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-rate-limit-??????",
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-turnstile-??????",
     ]
-    error_message = "secrets key policy must bind exactly the six secret ARN patterns"
+    error_message = "secrets key policy must bind exactly the eight secret ARN patterns"
   }
 }
 

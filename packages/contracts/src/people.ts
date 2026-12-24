@@ -20,6 +20,7 @@ export const PERSON_SOURCES = [
   "volunteer_application",
   "mobile_app",
   "mobile_app_family",
+  "newsletter",
   "auto",
 ] as const;
 
@@ -36,6 +37,7 @@ export const PERSON_SOURCE_LABELS: Record<PersonSource, string> = {
   volunteer_application: "Volunteer Application",
   mobile_app: "Mobile App",
   mobile_app_family: "Mobile App Family",
+  newsletter: "Newsletter",
   auto: "Auto",
 };
 

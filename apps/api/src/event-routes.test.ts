@@ -297,6 +297,7 @@ describe("event routes", () => {
       keyArn: "synthetic",
       now: () => CLOCK,
       apiHostname: API_HOSTNAME,
+      sendingEnabled: () => true,
       log: (message, fields) => {
         logged.push({ message, fields });
       },

@@ -38,6 +38,11 @@ function decodeEntity(whole: string, dec?: string, hex?: string, name?: string):
   return String.fromCodePoint(code);
 }
 
+/** Decodes named and numbered entities once. An unknown one stays as written. */
+export function decodeEntities(text: string): string {
+  return text.replace(ENTITY_RE, decodeEntity);
+}
+
 /**
  * One line of readable text from a description (Laravel's excerpt()).
  * Script and style blocks go with their content. Every tag becomes a space, so "</p><h3>" does
@@ -49,7 +54,7 @@ function decodeEntity(whole: string, dec?: string, hex?: string, name?: string):
 export function noticeExcerpt(html: string, max: number = NOTICE_EXCERPT_MAX): string {
   const noBlocks = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
   const noTags = noBlocks.replace(/<[^>]*>/g, " ");
-  const decoded = noTags.replace(ENTITY_RE, decodeEntity);
+  const decoded = decodeEntities(noTags);
   const collapsed = decoded.replace(/\s+/g, " ").trim();
   const text = collapsed.replace(/ +([,.;:!?])/g, "$1");
 

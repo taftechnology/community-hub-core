@@ -80,6 +80,12 @@ describe("permissionDescription", () => {
     expect(permissionDescription("enquiries.export")).toBe("Download enquiries as a file");
   });
 
+  it("describes the broadcasts.send permission in the role editor's words", () => {
+    expect(permissionDescription("broadcasts.send")).toBe(
+      "Send email to the community (Broadcast Messages)",
+    );
+  });
+
   it("describes the settings.manage permission in the role editor's words", () => {
     expect(permissionDescription("settings.manage")).toBe(
       "View and edit the community information",

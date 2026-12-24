@@ -893,6 +893,13 @@ describe("api boot wiring of the billing adapter and logger", () => {
         { method: "POST", pattern: "/v1/engagement/notices/reject", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/notices/pin", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/notices/unpin", billing: "write" },
+        { method: "POST", pattern: "/v1/broadcasts/list", billing: "read" },
+        { method: "POST", pattern: "/v1/broadcasts/read", billing: "read" },
+        { method: "POST", pattern: "/v1/broadcasts/audience-count", billing: "read" },
+        { method: "POST", pattern: "/v1/broadcasts/month-count", billing: "read" },
+        { method: "POST", pattern: "/v1/announcements/audience-count", billing: "read" },
+        { method: "POST", pattern: "/v1/broadcasts/create", billing: "write" },
+        { method: "POST", pattern: "/v1/broadcasts/delete", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/events/list", billing: "read" },
         { method: "POST", pattern: "/v1/engagement/events/get", billing: "read" },
         { method: "POST", pattern: "/v1/engagement/events/view", billing: "read" },
@@ -993,7 +1000,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(394);
+    expect(routes).toHaveLength(407);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1143,6 +1150,19 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/engagement/notices/reject", "write"],
         ["POST /v1/engagement/notices/pin", "write"],
         ["POST /v1/engagement/notices/unpin", "write"],
+        ["POST /v1/broadcasts/list", "read"],
+        ["POST /v1/broadcasts/read", "read"],
+        ["POST /v1/broadcasts/audience-count", "read"],
+        ["POST /v1/broadcasts/month-count", "read"],
+        ["POST /v1/announcements/audience-count", "read"],
+        ["POST /v1/broadcasts/create", "write"],
+        ["POST /v1/broadcasts/delete", "write"],
+        ["GET /v1/public/unsubscribe", "exempt"],
+        ["POST /v1/public/unsubscribe", "exempt"],
+        ["POST /v1/public/newsletter/sign-ups", "exempt"],
+        ["GET /v1/public/newsletter/confirm", "exempt"],
+        ["POST /v1/public/newsletter/confirm", "exempt"],
+        ["POST /v1/newsletter/contact-status", "read"],
         ["POST /v1/engagement/events/create", "write"],
         ["POST /v1/engagement/events/update", "write"],
         ["POST /v1/engagement/events/unpublish", "write"],
@@ -1409,6 +1429,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
       "POST /v1/engagement/bulletins/save": "bulletin",
       "POST /v1/engagement/notices/create": "notice",
       "POST /v1/engagement/notices/update": "notice",
+      "POST /v1/broadcasts/create": "broadcast",
       "POST /v1/engagement/events/create": "event",
       "POST /v1/engagement/events/update": "event",
       "POST /v1/giving/campaigns/create": "giving",
@@ -1432,6 +1453,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
             !["/v1/engagement/notices/create", "/v1/engagement/notices/update"].includes(
               r.pattern,
             ))) ||
+        (r.largeBody === "broadcast" &&
+          (r.method !== "POST" || r.pattern !== "/v1/broadcasts/create")) ||
         (r.largeBody === "event" &&
           (r.method !== "POST" ||
             !["/v1/engagement/events/create", "/v1/engagement/events/update"].includes(

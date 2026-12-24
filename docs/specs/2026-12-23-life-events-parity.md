@@ -74,7 +74,7 @@ Add life event on the tab has "Who is it about": the family (default) or one adu
 
 ## Data
 
-Migration `0062` (or the next free number per `docs/work-split.md`), one expand wave:
+Migration `0064` (the next free number per `docs/work-split.md`), one expand wave:
 
 - `app.life_events`:
   - `title bytea null`: encrypted, `restricted`, label `people.life_event_title`. Nullable for existing rows; the service requires it on every create and update.
@@ -89,7 +89,7 @@ Migration `0062` (or the next free number per `docs/work-split.md`), one expand 
 - Deletion paths, each in the same transaction as today:
   - `app.purge_deleted_persons` (already deletes a person's events) is unchanged in effect; pinned that it also removes that person's hidden events.
   - `app.purge_deleted_households` deletes the family's family events before the household and its key.
-  - `app.self_delete_member` (0058) deletes family events when it deletes an emptied household.
+  - `app.self_delete_member` (latest body, 0063) deletes family events when it deletes an emptied household.
   - New `app.purge_deleted_life_events(p_limit)`, a further definer purge with its siblings' `p_limit` bound of 1 to 50: `SECURITY DEFINER`, `SET search_path = pg_catalog, app`, owned by `migrator`, `REVOKE ALL … FROM PUBLIC`, `EXECUTE` to `app` only, fails closed without tenant scope; deletes events hidden for more than 720 hours. Called from the same sweep as `household-purge.ts`, no scheduler and no new cost.
   - Must-run tests for all four.
 - No blind index: nothing filters, sorts or aggregates on an encrypted field. `event_date` is encrypted, so the family list is sorted in the service after opening, as the person list is today; the count is `count(*)` on ids.

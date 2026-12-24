@@ -188,6 +188,37 @@ describe("startServer", () => {
     expect(await hangSettled).toBe("rejected");
   });
 
+  it("hands the gate the admin address even when billing is not set", async () => {
+    const env = { ...envFor(18474), ADMIN_ORIGIN: "https://admin.au.example.test" };
+    expect(env.BILLING_SECRET_ARN).toBeUndefined();
+    const server = startServer({
+      env,
+      routes: [
+        {
+          method: "POST",
+          pattern: "/v1/staff",
+          surface: "tenant",
+          billing: "write",
+          handle: () => new Response(null, { status: 204 }),
+        },
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = async (origin: string) =>
+      (
+        await fetch("http://127.0.0.1:18474/v1/staff", {
+          method: "POST",
+          headers: { "x-community-hub-hostname": "au.api.example.test", origin },
+        })
+      ).status;
+
+    expect(await post("https://admin.au.example.test")).toBe(204);
+    expect(await post("https://evil.example.org")).toBe(403);
+    expect(await post("")).toBe(403);
+  });
+
   it("answers TRACE and still serves the next health check", async () => {
     const env = envFor(18454);
     const server = startServer({ env, routes: [health] });
@@ -775,6 +806,42 @@ describe("startServer", () => {
     expect(calls).toBe(callsBeforeOffHost);
   });
 
+  it("only a broadcast create takes 65,536 bytes; 65,537 gets 413, and the other broadcast routes keep the 4 KiB cap", async () => {
+    const env = envFor(18770);
+    let calls = 0;
+    const route = (name: string, largeBody?: "broadcast"): GateRoute => ({
+      method: "POST",
+      pattern: `/v1/broadcasts/${name}`,
+      surface: "tenant",
+      billing: "read",
+      ...(largeBody === undefined ? {} : { largeBody }),
+      handle: () => {
+        calls += 1;
+        return new Response(null, { status: 204 });
+      },
+    });
+    const server = startServer({
+      env,
+      routes: [health, route("create", "broadcast"), route("delete")],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = (name: string, bytes: number, hostname = env.API_HOSTNAME) =>
+      fetch(`http://127.0.0.1:18770/v1/broadcasts/${name}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-community-hub-hostname": hostname },
+        body: "a".repeat(bytes),
+      });
+
+    expect((await post("create", 65_536)).status).toBe(204);
+    expect((await post("create", 65_537)).status).toBe(413);
+    expect((await post("delete", 4_097)).status).toBe(400);
+    expect((await post("delete", 4_096)).status).toBe(204);
+    expect((await post("create", 4_097, env.WEBHOOKS_HOSTNAME)).status).toBe(400);
+    expect(calls).toBe(2);
+  });
+
   it("pin 46: a public form submit takes 65,536 bytes, 65,537 gets 413, and other public paths keep the 4 KiB cap", async () => {
     expect(FORMS_BODY_MAX_BYTES).toBe(65_536);
     const env = envFor(18701);
@@ -889,6 +956,82 @@ describe("startServer", () => {
     const regional = await post("/api/forms/contact-us/submit", 4_097, env.API_HOSTNAME);
     expect(regional.status).toBe(400);
     expect(calls).toBe(2);
+  });
+
+  describe("the service's own work", () => {
+    function start(port: number, drainWait: (ms: number) => Promise<void>) {
+      const work = {
+        started: 0,
+        stopped: 0,
+        finish: () => {},
+        exits: [] as number[],
+        term: () => {},
+      };
+      const server = startServer({
+        env: envFor(port),
+        routes: [health],
+        acceptForMs: 5,
+        forceCloseMs: 20,
+        drainWait,
+        signals: {
+          on(_signal, listener) {
+            work.term = listener;
+          },
+        },
+        exit: (code) => {
+          work.exits.push(code);
+        },
+        background: () => {
+          work.started += 1;
+          return {
+            stop: () => {
+              work.stopped += 1;
+              return new Promise<void>((resolve) => {
+                work.finish = resolve;
+              });
+            },
+          };
+        },
+      });
+      return { server, work };
+    }
+    const never = () => new Promise<void>(() => undefined);
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+    it("starts once the server is listening, and stops at SIGTERM, before it exits", async () => {
+      const { server, work } = start(18501, never);
+      expect(work.started).toBe(0);
+      await listening(server);
+      expect(work.started).toBe(1);
+
+      work.term();
+      expect(work.stopped).toBe(1);
+      await pause();
+      expect(work.exits).toEqual([]);
+      work.finish();
+      await pause();
+      expect(work.exits).toEqual([0]);
+    });
+
+    it("doesn't wait past the drain deadline", async () => {
+      const waits: number[] = [];
+      const { server, work } = start(18502, async (ms) => {
+        waits.push(ms);
+      });
+      await listening(server);
+      work.term();
+      await pause();
+      expect(waits).toEqual([DRAIN_DEADLINE_AFTER_SIGTERM_MS]);
+      expect(work.exits).toEqual([0]);
+    });
+
+    it("never starts after a SIGTERM that came first", async () => {
+      const { server, work } = start(18503, never);
+      work.term();
+      await pause();
+      expect(work.started).toBe(0);
+      expect(server.listening).toBe(false);
+    });
   });
 
   describe("shutdown drain", () => {

@@ -221,7 +221,7 @@ export function peopleTables(
         check("persons_status_check", sql`${t.status} in ('active', 'inactive')`),
         check(
           "persons_source_check",
-          sql`${t.source} in ('manual', 'family_records', 'website', 'form', 'donation', 'event_rsvp', 'event_booking', 'volunteer_application', 'mobile_app', 'mobile_app_family', 'auto')`,
+          sql`${t.source} in ('manual', 'family_records', 'website', 'form', 'donation', 'event_rsvp', 'event_booking', 'volunteer_application', 'mobile_app', 'mobile_app_family', 'newsletter', 'auto')`,
         ),
         check(
           "persons_age_basis_dob",

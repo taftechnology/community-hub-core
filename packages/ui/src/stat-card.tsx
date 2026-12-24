@@ -7,7 +7,7 @@ import { TONE_CLASSES, type ToneKey } from "./tone.js";
 export interface StatCardProps {
   label: string;
   value: number | string;
-  hint?: string;
+  hint?: React.ReactNode;
   /** Colours the small icon tile only, never the card. */
   tone?: ToneKey;
   icon?: React.ReactNode;
