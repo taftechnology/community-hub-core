@@ -145,6 +145,7 @@ function parseHouseholdItem(item: unknown): HouseholdItem | null {
     label: typeof item.label === "string" ? item.label : null,
     adultCount: typeof item.adultCount === "number" ? item.adultCount : 0,
     status: readFamilyStatus(item.status),
+    ...(typeof item.lifeEventCount === "number" ? { lifeEventCount: item.lifeEventCount } : {}),
   };
 }
 

@@ -12,7 +12,14 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 
-import { createHousehold, createPerson, listHouseholds, PeopleError } from "../public/index.js";
+import {
+  createHousehold,
+  createLifeEvent,
+  createPerson,
+  hideLifeEvent,
+  listHouseholds,
+  PeopleError,
+} from "../public/index.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -436,5 +443,230 @@ describe("household list", () => {
         await directSql.end({ timeout: 1 });
       }
     }
+  });
+});
+
+type Scope = { orgId: string; communityId: string };
+
+type CountWorld = {
+  home: Scope;
+  // Another community of the same organisation, and another organisation.
+  sibling: Scope;
+  otherOrg: Scope;
+  household: (scope?: Scope) => Promise<string>;
+  adult: (householdId: string, scope?: Scope) => Promise<string>;
+  child: (householdId: string) => Promise<string>;
+  event: (
+    subject: { personId: string } | { householdId: string },
+    scope?: Scope,
+  ) => Promise<string>;
+  hideEvent: (eventId: string) => Promise<void>;
+  hidePerson: (personId: string) => Promise<void>;
+  // lifeEventCount of each listed family, by id.
+  counts: (scope?: Scope) => Promise<Record<string, number | undefined>>;
+  list: (includeLifeEventCount?: boolean) => ReturnType<typeof listHouseholds>;
+};
+
+async function withCountWorld(run: (world: CountWorld) => Promise<void>): Promise<void> {
+  const runtime = loadRuntime();
+  const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+  const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+  const directSql = createPlaintextDirectSql(runtime.productOnlyUrl);
+  const kms = createLocalKmsPort();
+  const home = await createScope(platform);
+  const sibling = {
+    orgId: home.orgId,
+    communityId: await createCommunityInOrg(platform, home.orgId),
+  };
+  const otherOrg = await createScope(platform);
+  const actor = newId();
+  const inScope = <T>(
+    scope: Scope,
+    work: Parameters<typeof withAppTransaction<T>>[2],
+  ): Promise<T> =>
+    withRequest({ requestId: REQUEST_ID }, () => withAppTransaction(app, scope, work));
+  const person = (householdId: string, dateOfBirth: string | null, scope: Scope) =>
+    inScope(scope, async (tx) => {
+      const created = await createPerson(tx, kms, KEY_ARN, {
+        now: NOW,
+        declaredAdult: false,
+        householdId,
+        dateOfBirth,
+        givenName: "Count",
+        familyName: "Subject",
+        email: null,
+        phone: null,
+        actorUserId: null,
+      });
+      return created.personId;
+    });
+  const list = (scope: Scope, includeLifeEventCount?: boolean) =>
+    inScope(scope, (tx) =>
+      listHouseholds(tx, kms, KEY_ARN, {
+        includeRestricted: false,
+        ...(includeLifeEventCount === undefined ? {} : { includeLifeEventCount }),
+        actorUserId: null,
+      }),
+    );
+
+  try {
+    await run({
+      home,
+      sibling,
+      otherOrg,
+      household: async (scope = home) => {
+        const created = await inScope(scope, (tx) =>
+          createHousehold(tx, kms, KEY_ARN, { now: NOW, label: null, actorUserId: null }),
+        );
+        return created.householdId;
+      },
+      adult: (householdId, scope = home) => person(householdId, "1990-05-15", scope),
+      child: (householdId) => person(householdId, null, home),
+      event: async (subject, scope = home) => {
+        const created = await inScope(scope, (tx) =>
+          createLifeEvent(tx, kms, KEY_ARN, {
+            ...subject,
+            title: "Parish record",
+            type: "other",
+            date: "2020-02-02",
+            actorUserId: null,
+            now: NOW,
+          }),
+        );
+        return created.eventId;
+      },
+      hideEvent: async (eventId) => {
+        await inScope(home, (tx) =>
+          hideLifeEvent(tx, {
+            eventId,
+            version: 1,
+            actorUserId: actor,
+            childView: "presence",
+            now: NOW,
+          }),
+        );
+      },
+      // With the table's user triggers off, as the plan preamble says.
+      hidePerson: async (personId) => {
+        await withRequest({ requestId: REQUEST_ID }, () =>
+          withAppTransaction(directSql, home, async (tx) => {
+            await tx.unsafe("ALTER TABLE app.persons DISABLE TRIGGER USER");
+            const rows = await tx`
+              update app.persons
+              set deleted_at = now() - interval '1 hour', deleted_by = ${actor}::uuid
+              where id = ${personId}::uuid
+              returning id
+            `;
+            expect(rows).toHaveLength(1);
+            await tx.unsafe("ALTER TABLE app.persons ENABLE TRIGGER USER");
+          }),
+        );
+      },
+      counts: async (scope = home) => {
+        const result = await list(scope, true);
+        return Object.fromEntries(result.items.map((i) => [i.householdId, i.lifeEventCount]));
+      },
+      list: (includeLifeEventCount) => list(home, includeLifeEventCount),
+    });
+  } finally {
+    try {
+      await cleanScope(directSql, home);
+      await cleanScope(directSql, otherOrg);
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+      await directSql.end({ timeout: 1 });
+    }
+  }
+}
+
+describe("household list: life event count", () => {
+  it("counts a family's own events and its adults' events, family by family", async () => {
+    await withCountWorld(async (world) => {
+      const householdId = await world.household();
+      const emptyId = await world.household();
+      const first = await world.adult(householdId);
+      const second = await world.adult(householdId);
+      await world.event({ householdId });
+      await world.event({ personId: first });
+      await world.event({ personId: first });
+      await world.event({ personId: second });
+      await world.adult(emptyId);
+
+      expect(await world.counts()).toEqual({ [householdId]: 4, [emptyId]: 0 });
+    });
+  });
+
+  it("leaves the field out unless it is asked for", async () => {
+    await withCountWorld(async (world) => {
+      const householdId = await world.household();
+      await world.event({ householdId });
+
+      for (const flag of [undefined, false]) {
+        const result = await world.list(flag);
+        expect(result.items).toHaveLength(1);
+        expect(result.items[0]).not.toHaveProperty("lifeEventCount");
+      }
+      expect((await world.list(true)).items[0]!.lifeEventCount).toBe(1);
+    });
+  });
+
+  it("never counts a child's events", async () => {
+    await withCountWorld(async (world) => {
+      const householdId = await world.household();
+      const childId = await world.child(householdId);
+      await world.event({ householdId });
+      await world.event({ personId: childId });
+      await world.event({ personId: childId });
+
+      expect(await world.counts()).toEqual({ [householdId]: 1 });
+    });
+  });
+
+  it("does not count a hidden event, a family's or an adult's", async () => {
+    await withCountWorld(async (world) => {
+      const householdId = await world.household();
+      const personId = await world.adult(householdId);
+      await world.event({ householdId });
+      await world.event({ personId });
+      await world.hideEvent(await world.event({ householdId }));
+      await world.hideEvent(await world.event({ personId }));
+
+      expect(await world.counts()).toEqual({ [householdId]: 2 });
+    });
+  });
+
+  it("does not count the events of a hidden adult", async () => {
+    await withCountWorld(async (world) => {
+      const householdId = await world.household();
+      const kept = await world.adult(householdId);
+      const gone = await world.adult(householdId);
+      await world.event({ personId: kept });
+      await world.event({ personId: gone });
+      await world.event({ personId: gone });
+      await world.hidePerson(gone);
+
+      expect(await world.counts()).toEqual({ [householdId]: 1 });
+    });
+  });
+
+  it("counts within its own community and organisation", async () => {
+    await withCountWorld(async (world) => {
+      const scopes = [world.home, world.sibling, world.otherOrg];
+      const families: string[] = [];
+      for (const [index, scope] of scopes.entries()) {
+        const householdId = await world.household(scope);
+        families.push(householdId);
+        const personId = await world.adult(householdId, scope);
+        await world.event({ householdId }, scope);
+        for (let i = 0; i < index; i += 1) {
+          await world.event({ personId }, scope);
+        }
+      }
+
+      for (const [index, scope] of scopes.entries()) {
+        expect(await world.counts(scope)).toEqual({ [families[index]!]: index + 1 });
+      }
+    });
   });
 });

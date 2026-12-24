@@ -27,6 +27,8 @@ export type HouseholdItem = {
   label: string | null;
   adultCount: number;
   status: FamilyStatus;
+  // Sent only to a caller holding people.restricted.read.
+  lifeEventCount?: number;
   // Only on the Deleted list.
   deletedAt?: string;
   purgeAfter?: string;

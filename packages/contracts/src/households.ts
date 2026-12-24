@@ -381,6 +381,8 @@ export const householdListItem = z
     label: name.nullable(),
     adultCount: z.number().int().min(0),
     status: householdStatus,
+    // Sent only to a caller holding people.restricted.read. A child's events are never counted.
+    lifeEventCount: z.number().int().min(0).optional(),
   })
   .strict();
 export type HouseholdListItem = z.infer<typeof householdListItem>;

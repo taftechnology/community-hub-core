@@ -16,6 +16,8 @@ export type ListHouseholdsInput = {
   cursor?: string | null;
   limit?: number;
   includeRestricted: boolean;
+  // Set by the route only for a caller holding people.restricted.read.
+  includeLifeEventCount?: boolean;
   actorUserId: string | null;
   status?: HouseholdStatus;
 };
@@ -26,6 +28,8 @@ export type HouseholdListItem = {
   label: string | null;
   adultCount: number;
   status: HouseholdStatus;
+  // The family's own events plus its adults'. Never a child's (ADR 0017).
+  lifeEventCount?: number;
 };
 
 export type ListHouseholdsResult = {
@@ -133,12 +137,37 @@ export async function listHouseholds(
     cursorClause = tx`and h.id > ${c.i}::uuid`;
   }
 
+  // A count of ids: no field is opened. Not selected at all unless it was asked for.
+  const lifeEventCountColumn =
+    input.includeLifeEventCount === true
+      ? tx`, (
+          select count(le.id)::int
+          from app.life_events le
+          where le.org_id = current_setting('app.org_id')::uuid
+            and le.community_id = current_setting('app.community_id')::uuid
+            and le.deleted_at is null
+            and (
+              le.household_id = h.id
+              or le.person_id = any(array(
+                select a.id
+                from app.persons a
+                where a.household_id = h.id
+                  and a.org_id = current_setting('app.org_id')::uuid
+                  and a.community_id = current_setting('app.community_id')::uuid
+                  and a.is_minor = false
+                  and a.deleted_at is null
+              ))
+            )
+        ) as life_event_count`
+      : tx``;
+
   const rows = await tx<
     {
       id: string;
       version: number;
       status: HouseholdStatus;
       adult_count: number;
+      life_event_count?: number;
     }[]
   >`
     select
@@ -146,6 +175,7 @@ export async function listHouseholds(
       h.version,
       h.status,
       count(p.id)::int as adult_count
+      ${lifeEventCountColumn}
     from app.households h
     left join app.persons p
       on p.household_id = h.id
@@ -192,6 +222,7 @@ export async function listHouseholds(
       label,
       adultCount: r.adult_count,
       status: r.status,
+      ...(r.life_event_count === undefined ? {} : { lifeEventCount: r.life_event_count }),
     });
   }
 
