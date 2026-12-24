@@ -1353,7 +1353,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       expect(await ids({ householdId }, orgAdmin)).toEqual(both);
     });
 
-    it("a child's event is a Community Admin's: anyone else gets 404 before any 409", async () => {
+    it("a child's event: a holder of both permissions gets 404 before any 409, anyone without them 403", async () => {
       const { householdId, childId } = await family();
       const eventId = await eventOf({ personId: childId });
       const missing = await answerOf(await change("delete", newId(), 1, orgAdmin));
@@ -1441,6 +1441,77 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       }
       expect(await stored(live)).toEqual({ version: 1, hidden: false });
       expect(await stored(hidden)).toEqual({ version: 2, hidden: true });
+    });
+
+    it("deleting an already hidden event answers 404", async () => {
+      const { householdId } = await family();
+      const eventId = await eventOf({ householdId });
+      await expectEmpty(await change("delete", eventId, 1, orgAdmin), 204);
+      for (const version of [1, 2]) {
+        await expectEmpty(await change("delete", eventId, version, orgAdmin), 404);
+      }
+      expect(await stored(eventId)).toEqual({ version: 2, hidden: true });
+    });
+
+    it("restoring an event hidden 721 hours ago answers 404", async () => {
+      const { householdId } = await family();
+      const eventId = await eventOf({ householdId });
+      await expectEmpty(await change("delete", eventId, 1, orgAdmin), 204);
+      // The trigger takes only now() or null, so it is off while the hide is back-dated.
+      await directSql.begin(async (tx) => {
+        await tx`alter table app.life_events disable trigger life_events_guard_deleted_update`;
+        await tx`
+          update app.life_events set deleted_at = now() - interval '721 hours'
+          where id = ${eventId}::uuid
+        `;
+        await tx`alter table app.life_events enable trigger life_events_guard_deleted_update`;
+      });
+
+      await expectEmpty(await change("restore", eventId, 2, orgAdmin), 404);
+      expect(await stored(eventId)).toEqual({ version: 2, hidden: true });
+    });
+
+    it("restoring when the family has 50 visible events answers 409 too_many", async () => {
+      const { householdId } = await family();
+      const eventId = await eventOf({ householdId });
+      await expectEmpty(await change("delete", eventId, 1, orgAdmin), 204);
+      const visible: string[] = [];
+      for (let index = 0; index < 50; index += 1) {
+        visible.push(await eventOf({ householdId }));
+      }
+
+      // too_many has no body; only subject_hidden answers a code.
+      await expectEmpty(await change("restore", eventId, 2, orgAdmin), 409);
+      expect(await stored(eventId)).toEqual({ version: 2, hidden: true });
+
+      // The same request passes with one place free, so the cap was the refusal.
+      await expectEmpty(await change("delete", visible[0]!, 1, orgAdmin), 204);
+      await expectEmpty(await change("restore", eventId, 2, orgAdmin), 204);
+    });
+
+    it("a person's deleted list never shows another community's or organisation's event", async () => {
+      const { adultId } = await family();
+      const eventId = await eventOf({ personId: adultId });
+      await expectEmpty(await change("delete", eventId, 1, allPermissionsToken), 204);
+      expect(await ids({ personId: adultId, deleted: true }, allPermissionsToken)).toEqual([
+        eventId,
+      ]);
+
+      for (const [slug, token, ownPerson] of [
+        [slugA2, allPermissionsToken, adultPersonA2.personId],
+        [slugB1, ownerB1Token, adultPersonB1.personId],
+      ] as const) {
+        const other = (personId: string) =>
+          postRoute(
+            "/v1/people/life-events/list",
+            { communitySlug: slug, personId, deleted: true },
+            token,
+          );
+        await expectEmpty(await other(adultId), 404);
+        const own = await other(ownPerson);
+        expect(own.status).toBe(200);
+        expect(await own.text()).not.toContain(eventId);
+      }
     });
 
     it("entitlement off refuses delete, restore, the family list and the deleted list", async () => {
