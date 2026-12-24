@@ -1169,6 +1169,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
     let orgAdmin: string;
     let deleteOnly: string;
     let manageAndRestricted: string;
+    let manageAndRestrictedUserId: string;
     let actorUserId: string;
 
     async function communityAdminUserId(): Promise<string> {
@@ -1192,6 +1193,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       const deleter = await signIn(`delete-only-${newId().slice(-8)}@users.example.test`);
       const writer = await signIn(`no-delete-${newId().slice(-8)}@users.example.test`);
       manageAndRestricted = writer.accessToken;
+      manageAndRestrictedUserId = writer.userId;
       communityAdminOnly = admin.accessToken;
       deleteOnly = deleter.accessToken;
       await withRequest({ requestId: REQUEST_ID }, () =>
@@ -1225,8 +1227,8 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
             now,
             key: `no_delete_${newId().slice(-8)}`,
             name: `No Delete ${newId().slice(-8)}`,
-            description: "People manage and restricted read",
-            permissions: ["people.manage", "people.restricted.read"],
+            description: "People view, manage and restricted read",
+            permissions: ["people.view", "people.manage", "people.restricted.read"],
             actorUserId,
           });
           await addMember(tx, writer.userId);
@@ -1313,12 +1315,29 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       expect(await res.text()).toBe("");
     }
 
+    // The empty 403, with one more denial row in the caller's name.
+    async function expectDenied(send: () => Promise<Response>): Promise<void> {
+      const denials = async () => {
+        const [row] = await directSql<{ count: number }[]>`
+          select count(*)::int from app.audit_events
+          where action = 'people.permission.denied' and purpose = 'people.permission.denied'
+            and actor_id = ${manageAndRestrictedUserId}::uuid
+        `;
+        return row?.count ?? 0;
+      };
+      const before = await denials();
+      await expectEmpty(await send(), 403);
+      expect(await denials()).toBe(before + 1);
+    }
+
     it("an adult's and a family's event are deleted, listed as deleted and restored by the pair alone", async () => {
       const { householdId, adultId } = await family();
       const personal = await eventOf({ personId: adultId });
       const shared = await eventOf({ householdId });
       const both = [personal, shared].sort();
       expect(await ids({ householdId }, orgAdmin)).toEqual(both);
+      // Reading and writing life events is not deleting them: that takes people.delete.
+      await expectDenied(() => change("delete", personal, 1, manageAndRestricted));
 
       for (const eventId of both) {
         // Each lacks one half of the pair, or both.
@@ -1343,6 +1362,10 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
         await expectEmpty(await list({ personId: adultId, deleted: true }, token), 403);
         await expectEmpty(await change("restore", personal, 2, token), 403);
       }
+
+      await expectDenied(() => list({ householdId, deleted: true }, manageAndRestricted));
+      await expectDenied(() => list({ personId: adultId, deleted: true }, manageAndRestricted));
+      await expectDenied(() => change("restore", personal, 2, manageAndRestricted));
 
       // A version that has moved on.
       await expectEmpty(await change("restore", personal, 1, orgAdmin), 409);

@@ -113,7 +113,7 @@ function hiddenOn(deletedAt: string | undefined): string {
 }
 
 // Only the id, the version and the hidden date are taken from a child's item, whatever it carries.
-function childRow(item: unknown): ChildRow[] {
+export function childRow(item: unknown): ChildRow[] {
   if (!isRecord(item) || typeof item.eventId !== "string") {
     return [];
   }

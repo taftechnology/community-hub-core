@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LifeEvent, LifeEventType } from "./api";
 import { ChildViewProvider } from "./child-view";
 import { CommunityProvider, useCommunity } from "./community";
-import { LifeEventsPanel } from "./life-events";
+import { childRow, LifeEventsPanel } from "./life-events";
 import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 
 function resultIds(
@@ -1560,6 +1560,28 @@ describe("LifeEventsPanel parity: title, delete, restore and the family mode", (
     fireEvent.click(screen.getByRole("button", { name: "Restore life event 1 for Child 1" }));
     expect(await screen.findByText("Life event restored")).toBeTruthy();
     expect(writes(calls, "restore")[0]?.body).toMatchObject({ version: 3 });
+  });
+
+  it("a child's Deleted list takes only the id, version and hidden date from an item", async () => {
+    const kept = { eventId: EVENT, version: 3, deletedAt: "2026-05-01T00:00:00.000Z" };
+    // None of these belongs in a child's list: they are what a mistaken answer might carry.
+    const extra = {
+      type: "baptism",
+      title: "Leaky title",
+      date: "1999-03-04",
+      place: "Leaky place",
+      notes: "Leaky notes",
+    };
+    expect(childRow({ ...kept, ...extra })).toStrictEqual([kept]);
+
+    install({ deleted: [{ ...kept, ...extra }] });
+    childPanel();
+    await screen.findByText("No life events recorded");
+    fireEvent.change(screen.getByLabelText(/^Show life events/), { target: { value: "deleted" } });
+    expect(await screen.findByText("Life event 1")).toBeTruthy();
+    for (const value of [...Object.values(extra), "Baptism", "4 Mar 1999"]) {
+      expect(document.body.innerHTML).not.toContain(value);
+    }
   });
 
   const TITLE_MESSAGE = "Enter a title of 1 to 200 characters.";
