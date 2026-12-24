@@ -14,6 +14,7 @@ import {
   type BroadcastSenderDeps,
   type ConfirmationLink,
   type NewsletterMail,
+  type SendBrake,
   type SignUpResult,
 } from "@community-hub/communications";
 import { getProfile } from "@community-hub/community-info";
@@ -72,14 +73,6 @@ export const NEWSLETTER_RATE_RULE: RateLimitRule = {
   limit: 10,
 };
 
-/** The daily brake (ADR 0047 point 6), in the shape the sender's brake has. */
-export type NewsletterBrake = {
-  /** True while confirmations must wait. */
-  holds(): Promise<boolean>;
-  /** Called once for each confirmation handed to the mail service. */
-  sent(): void;
-};
-
 type Sql = Parameters<typeof readSession>[0];
 type AppSql = Parameters<Parameters<BroadcastSenderDeps["app"]>[0]>[0];
 type Scope = { orgId: string; communityId: string };
@@ -94,7 +87,8 @@ export type NewsletterRouteDeps = {
   readonly verifyTurnstile: TurnstileVerifier;
   /** The operator's switch for bulk email: false takes no sign-up. */
   readonly enabled: () => boolean;
-  readonly brake: NewsletterBrake;
+  /** The daily brake (ADR 0047 point 6), shared with the sender. */
+  readonly brake: SendBrake;
   readonly mail: NewsletterMail;
   readonly deferred: DeferredTracker;
   readonly limiter: (sql: unknown) => FormsRateLimiter;

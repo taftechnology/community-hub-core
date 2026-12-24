@@ -74,16 +74,12 @@ import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { broadcastRoutes, type BroadcastRouteDeps } from "./broadcast-routes.js";
 import { unsubscribeRoutes, type UnsubscribeRouteDeps } from "./unsubscribe-routes.js";
-import {
-  newsletterRoutes,
-  type NewsletterBrake,
-  type NewsletterRouteDeps,
-} from "./newsletter-routes.js";
+import { newsletterRoutes, type NewsletterRouteDeps } from "./newsletter-routes.js";
 import { createSesNewsletterMail } from "./mail/ses-newsletter-mail.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { startBulletinTimer, type BulletinTimer } from "./bulletin-timer.js";
-import { createItemAnnouncer, savedZoneIn } from "./item-announcer.js";
+import { createAnnouncementItems, createItemAnnouncer, savedZoneIn } from "./item-announcer.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
 import {
@@ -157,7 +153,6 @@ import {
 } from "./broadcast-sender.js";
 import { createSesBulkMail } from "./mail/ses-bulk-mail.js";
 import { createSesSendBrake } from "./mail/ses-send-quota.js";
-import { unconnectedEvents, unconnectedItems } from "./unconnected-email-ports.js";
 import { createFormRecipients } from "./forms-recipients.js";
 import { createSesFormConfirmation } from "./mail/ses-form-confirmation.js";
 import { createSesFormNotice, FormMailUnavailable } from "./mail/ses-form-notice.js";
@@ -170,6 +165,8 @@ import {
   createBulletinsRepository,
   createEventsRepository,
   createNoticesRepository,
+  eventExists,
+  eventRsvpPersonIds,
 } from "@community-hub/engagement";
 import {
   createFilesService,
@@ -902,9 +899,8 @@ export function bindServices(
                   },
                 }),
                 brake: sendBrake,
-                // Not connected yet: see unconnected-email-ports.ts.
-                items: unconnectedItems,
-                events: unconnectedEvents,
+                items: createAnnouncementItems({ publicBaseUrl: filesEnv?.publicBaseUrl ?? "" }),
+                events: { rsvpPersonIds: eventRsvpPersonIds, eventExists },
                 now: shared.now,
                 unsubscribeBaseUrl: `https://${env.API_HOSTNAME}`,
                 mailPerSecond: env.BULK_MAIL_PER_SECOND,
@@ -931,8 +927,6 @@ export function bindServices(
         },
       })
     : { send: async () => {} };
-  // The daily brake (mail/ses-send-quota.ts) is wired here. Until it is, sign-ups wait.
-  const newsletterBrake: NewsletterBrake = { holds: async () => true, sent: () => {} };
 
   const bulletinTimer =
     bulletinPorts === undefined
@@ -961,7 +955,7 @@ export function bindServices(
       config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
       verifyTurnstile,
       enabled: () => newsletterEnabled,
-      brake: newsletterBrake,
+      brake: sendBrake,
       mail: newsletterMail,
       deferred,
       limiter: (sql) =>

@@ -1,6 +1,14 @@
-import { itemChanged, type AnnouncementSettingInput } from "@community-hub/communications";
+import {
+  itemChanged,
+  type AnnouncementItems,
+  type AnnouncementSettingInput,
+} from "@community-hub/communications";
 import { readCommunityFacts } from "@community-hub/community-info";
-import type { CommunityZoneReader, ItemAnnouncer } from "@community-hub/engagement";
+import {
+  readItemForEmail,
+  type CommunityZoneReader,
+  type ItemAnnouncer,
+} from "@community-hub/engagement";
 
 // Connects engagement's items to the communications module, inside the item's own transaction
 // (spec docs/specs/2026-12-23-announcement-email.md, "How it works"). Neither module imports the
@@ -61,3 +69,18 @@ export const savedZoneIn: CommunityZoneReader = async (tx, scope) => {
   const facts = await readCommunityFacts(tx, scope);
   return typeof facts.timeZone === "string" && facts.timeZone !== "" ? facts.timeZone : null;
 };
+
+/** Reads an item for the sender, in the sender's transaction. */
+export function createAnnouncementItems(options: {
+  /** The base address of the public files, for a PDF bulletin's link. */
+  readonly publicBaseUrl: string;
+}): AnnouncementItems {
+  return {
+    read: async (tx, scope, input) =>
+      readItemForEmail(tx, scope, {
+        ...input,
+        timeZone: await savedZoneIn(tx, scope),
+        publicBaseUrl: options.publicBaseUrl,
+      }),
+  };
+}
