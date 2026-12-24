@@ -971,7 +971,10 @@ export function bindServices(
               now: shared.now,
               events: { rsvpPersonIds: eventRsvpPersonIds, eventExists },
               keyRefused: (platform) => {
-                logger.info("push_key_refused", { errorCode: platform.toUpperCase() });
+                logger.info("push_key_refused", {
+                  outcome: "failed",
+                  errorCode: platform.toUpperCase(),
+                });
               },
             }),
             log: (message, fields) => {

@@ -14,7 +14,9 @@ import type { PushKeys } from "./push-settings.js";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const SEND_ORIGIN = "https://fcm.googleapis.com";
 const SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
-const ANSWER_MS = 10_000;
+// Longer than the 10 seconds Node's fetch allows for opening a connection, so that one which never
+// opened is reported as that, and as nothing sent. A token and a send stay well inside the lease.
+const ANSWER_MS = 15_000;
 const TOKEN_SECONDS = 3600;
 // Renewed a little before Google stops taking it.
 const TOKEN_MS = 55 * 60_000;

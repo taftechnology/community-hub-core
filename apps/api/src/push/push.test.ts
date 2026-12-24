@@ -11,7 +11,7 @@ import {
 import type { AddressInfo } from "node:net";
 
 import type { PushSend } from "@community-hub/communications";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createAppleProvider, type AppleProvider } from "./apple.js";
 import { createGoogleProvider } from "./google.js";
@@ -169,7 +169,7 @@ describe("Apple", () => {
     expect(stub.seen[0]!.headers[":path"]).toBe("/3/device/a%2F..%2Fb%3Fc");
   });
 
-  it("makes its token once in 30 minutes, on one connection", async () => {
+  it("makes its token once in 30 minutes, whatever the connection", async () => {
     let at = NOW.getTime();
     const stub = await apple(reply(200), { now: () => new Date(at) });
     await stub.provider.send(push);
@@ -180,7 +180,6 @@ describe("Apple", () => {
     const tokens = stub.seen.map((one) => one.headers.authorization);
     expect(tokens[1]).toBe(tokens[0]);
     expect(tokens[2]).not.toBe(tokens[0]);
-    expect(stub.sessions.size).toBe(1);
   });
 
   it("reads each answer", async () => {
@@ -239,6 +238,48 @@ describe("Apple", () => {
     expect(await provider.send(push)).toEqual({ kind: "not_sent" });
     expect(tries).toBe(2);
     provider.close();
+  });
+});
+
+describe("Apple's connection", () => {
+  const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it("is kept for a minute of quiet, and replaced after more", async () => {
+    let at = NOW.getTime();
+    const stub = await apple(reply(200), { now: () => new Date(at) });
+    await stub.provider.send(push);
+    at += 60_000;
+    await stub.provider.send(push);
+    expect(stub.sessions.size).toBe(1);
+    at += 60_001;
+    expect(await Promise.all([stub.provider.send(push), stub.provider.send(push)])).toEqual([
+      { kind: "sent" },
+      { kind: "sent" },
+    ]);
+    expect(stub.sessions.size).toBe(2);
+    expect([...stub.sessions][0]!.closed || [...stub.sessions][0]!.destroyed).toBe(true);
+  });
+
+  it("takes nothing new after a request times out, and lets the others finish", async () => {
+    let requests = 0;
+    const stub = await apple(
+      (stream) => {
+        requests += 1;
+        if (requests === 2) {
+          setTimeout(() => reply(200)(stream), 450);
+        } else if (requests === 3) {
+          reply(200)(stream);
+        }
+      },
+      { timeoutMs: 600 },
+    );
+    const silent = stub.provider.send(push);
+    await later(300);
+    const inFlight = stub.provider.send(push);
+    expect(await silent).toEqual({ kind: "unsure" });
+    expect(await stub.provider.send(push)).toEqual({ kind: "sent" });
+    expect(stub.sessions.size).toBe(2);
+    expect(await inFlight).toEqual({ kind: "sent" });
   });
 });
 
@@ -376,8 +417,21 @@ describe("Google", () => {
       });
     expect(await failing("ECONNREFUSED").provider.send(android)).toEqual({ kind: "not_sent" });
     expect(await failing("ENOTFOUND").provider.send(android)).toEqual({ kind: "not_sent" });
+    expect(await failing("UND_ERR_CONNECT_TIMEOUT").provider.send(android)).toEqual({
+      kind: "not_sent",
+    });
     expect(await failing("ECONNRESET").provider.send(android)).toEqual({ kind: "unsure" });
     expect(await failing().provider.send(android)).toEqual({ kind: "unsure" });
+  });
+
+  it("waits longer than Node takes to give up opening a connection", async () => {
+    // Node's fetch stops connecting after 10 seconds. An abort at the same moment would hide that
+    // nothing was sent.
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const stub = google(() => json(200, {}));
+    await stub.provider.send(android);
+    expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([15_000, 15_000]);
+    timeout.mockRestore();
   });
 
   it("sends nothing to a phone without a token", async () => {

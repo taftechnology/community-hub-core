@@ -17,6 +17,8 @@ const APPLE_ORIGIN = "https://api.push.apple.com";
 // Apple refuses a token over an hour old, and also one renewed more often than every 20 minutes.
 const TOKEN_MS = 30 * 60_000;
 const ANSWER_MS = 10_000;
+// A network can forget a quiet connection without a word, so an older one isn't trusted.
+const IDLE_MS = 60_000;
 const SERVER_WAIT_MS = 15 * 60_000;
 
 export interface AppleProvider extends PushProvider {
@@ -28,6 +30,8 @@ interface Connection {
   readonly open: Promise<void>;
   // The last stream Apple said it would take, once it says it is closing.
   lastStream: number;
+  inFlight: number;
+  usedAt: number;
 }
 
 function answerOf(status: number, body: string): PushOutcome {
@@ -87,8 +91,13 @@ export function createAppleProvider(options: {
   }
 
   function connection(): Connection {
+    const at = now().getTime();
     if (current !== null && !current.session.closed && !current.session.destroyed) {
-      return current;
+      if (current.inFlight > 0 || at - current.usedAt <= IDLE_MS) {
+        current.usedAt = at;
+        return current;
+      }
+      current.session.destroy();
     }
     const session = connect(APPLE_ORIGIN);
     const open = new Promise<void>((resolve, reject) => {
@@ -107,7 +116,13 @@ export function createAppleProvider(options: {
       });
     });
     open.catch(() => {});
-    const made: Connection = { session, open, lastStream: Number.POSITIVE_INFINITY };
+    const made: Connection = {
+      session,
+      open,
+      lastStream: Number.POSITIVE_INFINITY,
+      inFlight: 0,
+      usedAt: at,
+    };
     const drop = () => {
       if (current === made) {
         current = null;
@@ -143,6 +158,7 @@ export function createAppleProvider(options: {
         resolve({ kind: "not_sent" });
         return;
       }
+      on.inFlight += 1;
       let status: number | null = null;
       let body = "";
       // Never given a number, so never written to the connection.
@@ -150,6 +166,11 @@ export function createAppleProvider(options: {
       const timer = setTimeout(() => {
         waiting = stream.pending;
         stream.close(constants.NGHTTP2_CANCEL);
+        // The connection may be dead. It takes nothing new, and closes once the others end.
+        if (current === on) {
+          current = null;
+        }
+        on.session.close();
       }, timeoutMs);
       stream.setEncoding("utf8");
       stream.on("response", (headers) => {
@@ -161,6 +182,8 @@ export function createAppleProvider(options: {
       stream.on("error", () => {});
       stream.on("close", () => {
         clearTimeout(timer);
+        on.inFlight -= 1;
+        on.usedAt = now().getTime();
         if (status !== null) {
           resolve(answerOf(status, body));
           return;

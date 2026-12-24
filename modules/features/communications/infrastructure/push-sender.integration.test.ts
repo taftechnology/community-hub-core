@@ -435,6 +435,66 @@ describe("at most once", () => {
   });
 });
 
+describe("a connection that may be dead", () => {
+  const QUARTER = 15 * MINUTE;
+
+  it("holds a platform's other phones when nothing from it was answered", async () => {
+    for (const down of ["ios", "android"] as const) {
+      const scope = await h.newScope();
+      const other = down === "ios" ? "android" : "ios";
+      // Fifty of each in the first batch, and ten more of each waiting.
+      await phones(scope, 120, (n) => (n % 2 === 0 ? down : other));
+      const { id } = await notify(scope);
+      const w = world();
+      const { push } = w;
+      // Some requests left unanswered, the rest never left.
+      let asked = 0;
+      push.answer = async (request) => {
+        if (request.platform !== down) {
+          return { kind: "sent" };
+        }
+        asked += 1;
+        return asked % 2 === 0 ? { kind: "not_sent" } : { kind: "unsure" };
+      };
+      await drain(w);
+      // The other platform finished; the silent one was asked once.
+      expect(push.sent).toHaveLength(110);
+      const rows = await retries(id);
+      expect(rows.filter((row) => row.platform === other && row.status === "sent")).toHaveLength(
+        60,
+      );
+      const waiting = rows.filter((row) => row.platform === down && row.status === "pending");
+      expect(waiting).toHaveLength(35);
+      for (const row of waiting) {
+        expect(row.retry_at).toEqual(new Date(clockMs + QUARTER));
+      }
+      expect(rows.filter((row) => row.status === "unsure")).toHaveLength(25);
+      expect(await message(id)).toMatchObject({
+        status: "sending",
+        next_attempt_at: new Date(clockMs + QUARTER),
+      });
+      await h.directSql`update app.broadcasts set status = 'stopped' where id = ${id}`;
+    }
+  }, 90_000);
+
+  it("carries on at once when other phones of that platform were answered", async () => {
+    const scope = await h.newScope();
+    await phones(scope, 101);
+    const { id } = await notify(scope);
+    const { sender, push } = world();
+    let asked = 0;
+    push.answer = async () => {
+      asked += 1;
+      return asked === 1 ? { kind: "rejected" } : { kind: "unsure" };
+    };
+    await sender.pass();
+    expect((await message(id)).next_attempt_at).toEqual(new Date(clockMs));
+    expect((await retries(id))[100]).toMatchObject({ status: "pending", retry_at: null });
+    await sender.pass();
+    expect(push.sent).toHaveLength(101);
+  }, 60_000);
+});
+
 describe("what Apple and Google answer", () => {
   it("marks each answer, and waits as long as it says", async () => {
     const cases: [PushOutcome, string, number | null][] = [

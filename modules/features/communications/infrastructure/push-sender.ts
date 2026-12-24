@@ -49,6 +49,8 @@ const STARTS_PER_WINDOW = 4;
 // Waits the answers don't name a time for.
 const PHONE_WAIT_MS = 2 * MINUTE;
 const KEY_WAIT_MS = 15 * MINUTE;
+// A platform that answered nothing may be out of reach, as email waits after an unsure send.
+const SILENT_WAIT_MS = 15 * MINUTE;
 // Settings that are off, a request that wasn't sent and an item not yet public: look again soon.
 const RETRY_MS = MINUTE;
 const PURGE_SIZE = 10_000;
@@ -381,6 +383,22 @@ export function createPushSender(deps: PushSenderDeps): PushSender {
           where org_id = ${orgId}::uuid and broadcast_id = ${claim.id}::uuid
             and device_id = any(${ids}::uuid[]) and status = 'sending'
         `;
+      }
+      // Requests left and nothing came back from that platform: don't lose the next batch too.
+      const answered = new Set<PushPlatform>();
+      const unsure = new Set<PushPlatform>();
+      for (const [index, { kind }] of answers.entries()) {
+        const { platform } = batch.phones[index]!;
+        if (kind === "unsure") {
+          unsure.add(platform);
+        } else if (kind !== "not_sent") {
+          answered.add(platform);
+        }
+      }
+      for (const platform of unsure) {
+        if (!answered.has(platform)) {
+          platforms.set(platform, Math.max(SILENT_WAIT_MS, platforms.get(platform) ?? 0));
+        }
       }
       for (const [platform, ms] of platforms) {
         await tx`
