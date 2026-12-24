@@ -110,6 +110,10 @@
     "./ops-billing": {
       "types": "./dist/ops-billing.d.ts",
       "import": "./dist/ops-billing.js"
+    },
+    "./broadcasts": {
+      "types": "./dist/broadcasts.d.ts",
+      "import": "./dist/broadcasts.js"
     }
   },
   "scripts": {

@@ -6,6 +6,8 @@ defineAuditAction("communications.broadcast.deleted");
 defineAuditPurpose("communications.broadcast.deleted");
 defineAuditAction("communications.broadcast.stopped");
 defineAuditPurpose("communications.broadcast.stopped");
+defineAuditAction("communications.permission.denied");
+defineAuditPurpose("communications.permission.denied");
 
 export { BroadcastsError, type BroadcastsErrorCode } from "../domain/error.js";
 export {
@@ -14,6 +16,7 @@ export {
   parseSchedule,
   parseSubject,
   SCHEDULE_MIN_MS,
+  scheduleInZone,
   SUBJECT_MAX,
 } from "../domain/broadcast.js";
 export {

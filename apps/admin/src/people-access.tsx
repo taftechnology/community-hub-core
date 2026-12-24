@@ -52,6 +52,7 @@ export type PeopleAccess = {
     "module.giving"?: boolean;
     // Absent means the plan does not include Forms.
     "module.forms"?: boolean;
+    "communications.email"?: boolean;
   };
   // The caller's own user id, as the service answers it, so a list can tell which row is theirs.
   // Null when it is missing: whatever needs it then stays hidden. It is never written to the
@@ -107,6 +108,7 @@ export const defaultAccess: PeopleAccess = {
     "groups.basic": false,
     "module.giving": false,
     "module.forms": false,
+    "communications.email": false,
   },
   userId: null,
   roles: {

@@ -1168,6 +1168,7 @@ describe("access routes", () => {
           "groups.basic": true,
           "module.giving": true,
           "module.forms": true,
+          "communications.email": true,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
         suspended: false,
@@ -1390,6 +1391,7 @@ describe("access routes", () => {
         "groups.basic": true,
         "module.giving": true,
         "module.forms": true,
+        "communications.email": true,
       });
       expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
         expect.anything(),
@@ -1834,6 +1836,7 @@ describe("access routes", () => {
         "groups.basic": false,
         "module.giving": false,
         "module.forms": false,
+        "communications.email": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1856,6 +1859,7 @@ describe("access routes", () => {
         "groups.basic": false,
         "module.giving": false,
         "module.forms": false,
+        "communications.email": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1878,6 +1882,7 @@ describe("access routes", () => {
         "groups.basic": false,
         "module.giving": false,
         "module.forms": false,
+        "communications.email": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1900,6 +1905,7 @@ describe("access routes", () => {
         "groups.basic": true,
         "module.giving": false,
         "module.forms": false,
+        "communications.email": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1921,6 +1927,7 @@ describe("access routes", () => {
         "groups.basic": false,
         "module.giving": true,
         "module.forms": false,
+        "communications.email": false,
       });
       expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
         expect.anything(),

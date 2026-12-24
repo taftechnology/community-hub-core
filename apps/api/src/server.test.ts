@@ -806,6 +806,42 @@ describe("startServer", () => {
     expect(calls).toBe(callsBeforeOffHost);
   });
 
+  it("only a broadcast create takes 65,536 bytes; 65,537 gets 413, and the other broadcast routes keep the 4 KiB cap", async () => {
+    const env = envFor(18770);
+    let calls = 0;
+    const route = (name: string, largeBody?: "broadcast"): GateRoute => ({
+      method: "POST",
+      pattern: `/v1/broadcasts/${name}`,
+      surface: "tenant",
+      billing: "read",
+      ...(largeBody === undefined ? {} : { largeBody }),
+      handle: () => {
+        calls += 1;
+        return new Response(null, { status: 204 });
+      },
+    });
+    const server = startServer({
+      env,
+      routes: [health, route("create", "broadcast"), route("delete")],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = (name: string, bytes: number, hostname = env.API_HOSTNAME) =>
+      fetch(`http://127.0.0.1:18770/v1/broadcasts/${name}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-community-hub-hostname": hostname },
+        body: "a".repeat(bytes),
+      });
+
+    expect((await post("create", 65_536)).status).toBe(204);
+    expect((await post("create", 65_537)).status).toBe(413);
+    expect((await post("delete", 4_097)).status).toBe(400);
+    expect((await post("delete", 4_096)).status).toBe(204);
+    expect((await post("create", 4_097, env.WEBHOOKS_HOSTNAME)).status).toBe(400);
+    expect(calls).toBe(2);
+  });
+
   it("pin 46: a public form submit takes 65,536 bytes, 65,537 gets 413, and other public paths keep the 4 KiB cap", async () => {
     expect(FORMS_BODY_MAX_BYTES).toBe(65_536);
     const env = envFor(18701);

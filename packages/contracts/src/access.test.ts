@@ -145,6 +145,7 @@ describe("access bodies", () => {
         "groups.basic": false,
         "module.giving": false,
         "module.forms": false,
+        "communications.email": false,
       };
       const roles = { communityAdmin: false, orgOwner: false, orgAdmin: false };
       const userId = "00000000-0000-4000-8000-000000000002";
@@ -218,6 +219,7 @@ describe("access bodies", () => {
           "groups.basic": true,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
       };
@@ -271,6 +273,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -345,6 +348,7 @@ describe("access bodies", () => {
           "groups.basic": true,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -389,6 +393,7 @@ describe("access bodies", () => {
           "groups.basic",
           "module.giving",
           "module.forms",
+          "communications.email",
         ]),
       );
       expect([...CAPABILITIES_ALLOW_LIST.permissions]).toEqual([
@@ -422,6 +427,7 @@ describe("access bodies", () => {
         "groups.basic",
         "module.giving",
         "module.forms",
+        "communications.email",
       ]);
 
       // Verify schema shape matches allow-list
@@ -655,6 +661,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": true,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -715,6 +722,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": true,
+          "communications.email": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -774,6 +782,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -836,6 +845,7 @@ describe("access bodies", () => {
           "groups.basic": true,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -903,6 +913,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,

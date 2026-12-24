@@ -43,6 +43,8 @@ const EVENT_BODY_MAX_BYTES = 65_536;
 const GIVING_BODY_MAX_BYTES = 131_072;
 // A public form submission: up to 48 KiB of answers plus the envelope.
 export const FORMS_BODY_MAX_BYTES = 65_536;
+// A broadcast: a subject of up to 150 characters and a body of up to 10,000.
+const BROADCAST_BODY_MAX_BYTES = 65_536;
 
 function presentedHostnameFromReq(req: IncomingMessage): string | undefined {
   const raw = req.headers["x-community-hub-hostname"];
@@ -225,6 +227,12 @@ export function startServer(options: {
             presentedHost === options.env.API_HOSTNAME.toLowerCase()
           ) {
             maxBytes = FORMS_BODY_MAX_BYTES;
+            isLargeBody = true;
+          } else if (
+            matchingRoute?.largeBody === "broadcast" &&
+            presentedHost === options.env.API_HOSTNAME.toLowerCase()
+          ) {
+            maxBytes = BROADCAST_BODY_MAX_BYTES;
             isLargeBody = true;
           }
 

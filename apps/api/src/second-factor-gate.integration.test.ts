@@ -1174,6 +1174,29 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
     },
   ],
+  ["POST /v1/broadcasts/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/broadcasts/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/broadcasts/audience-count", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/broadcasts/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        clientKey: ZERO_UUID,
+        subject: "Synthetic",
+        body: "Synthetic",
+        schedule: null,
+      },
+    },
+  ],
+  [
+    "POST /v1/broadcasts/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
   [
     "POST /v1/engagement/events/list",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, timeZone: "Australia/Sydney" } },

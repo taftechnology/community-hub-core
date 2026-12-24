@@ -61,6 +61,8 @@ export interface BroadcastSummary {
 export interface BroadcastDetail extends BroadcastSummary {
   body: string | null;
   deletedAt: Date | null;
+  // How many people may already have it: sent, unsure, and anyone in hand.
+  mayHaveIt: number;
 }
 
 export interface BroadcastPage {
@@ -299,6 +301,16 @@ export async function readBroadcast(
   if (row === undefined) {
     throw new BroadcastsError("not_found");
   }
+  // Counted from the recipient rows, which are ahead of the stored counts while a message is
+  // sending. The stored counts stand once the rows are purged after a year.
+  const live = await tx<{ n: number }[]>`
+    select count(*)::int as n from app.broadcast_recipients
+    where org_id = ${ctx.orgId}::uuid
+      and community_id = ${ctx.communityId}::uuid
+      and broadcast_id = ${broadcastId}::uuid
+      and status in ('sending', 'sent', 'unsure')
+  `;
+  const mayHaveIt = Math.max(live[0]?.n ?? 0, row.sent_count + row.unsure_count);
   let subject: string | null = null;
   let body: string | null = null;
   if (row.deleted_at === null) {
@@ -306,7 +318,7 @@ export async function readBroadcast(
     subject = await open(session, SUBJECT_LABEL, row.id, row.subject);
     body = await open(session, BODY_LABEL, row.id, row.body);
   }
-  return { ...summary(row, subject), body, deletedAt: row.deleted_at };
+  return { ...summary(row, subject), body, deletedAt: row.deleted_at, mayHaveIt };
 }
 
 // Removes the text and the history entry. A scheduled message is thereby cancelled and a sending

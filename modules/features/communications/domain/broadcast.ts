@@ -56,3 +56,28 @@ export function parseSchedule(value: unknown, now: Date): Date {
   }
   return value;
 }
+
+// The wall clock of an instant in a zone, as the milliseconds the same clock reading has in UTC.
+function wallClock(instant: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(instant));
+  const part = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
+  return Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"));
+}
+
+// The instant at which the community's clock reads this date (YYYY-MM-DD) and time (HH:MM), read
+// as the event form reads a publish time: a time the clock skips moves forward by the hour it
+// skips, and a time it repeats is the second one.
+export function scheduleInZone(date: string, time: string, timeZone: string): Date {
+  const wall = Date.parse(`${date}T${time}:00.000Z`);
+  const offset = (instant: number): number => wallClock(instant, timeZone) - instant;
+  // The offset at the first guess may be the other side of a clock change: ask again.
+  return new Date(wall - offset(wall - offset(wall)));
+}

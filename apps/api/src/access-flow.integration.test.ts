@@ -369,6 +369,7 @@ describe("access flow", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
         suspended: false,
@@ -422,6 +423,7 @@ describe("access flow", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         // The same caller is the Community Admin of the first community, so this is the case of
         // a Community Admin elsewhere in the organisation, who reaches this one by an
@@ -478,6 +480,7 @@ describe("access flow", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "communications.email": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,

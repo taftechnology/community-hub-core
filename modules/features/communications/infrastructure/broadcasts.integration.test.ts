@@ -269,6 +269,38 @@ describe("listBroadcasts", () => {
   });
 });
 
+describe("how many may already have a message", () => {
+  async function recipients(scope: Scope, broadcastId: string, statuses: string[]) {
+    for (const status of statuses) {
+      await h.directSql`
+        insert into app.broadcast_recipients
+          (org_id, community_id, broadcast_id, person_id, status)
+        values (${scope.orgId}::uuid, ${scope.communityId}::uuid, ${broadcastId}::uuid,
+          ${newId()}::uuid, ${status})
+      `;
+    }
+  }
+
+  it("counts sent, unsure and anyone in hand, before the stored counts catch up", async () => {
+    const scope = await h.newScope();
+    const made = await create(scope);
+    expect((await read(scope, made.id)).mayHaveIt).toBe(0);
+    await recipients(scope, made.id, ["sent", "unsure", "sending", "pending", "failed", "skipped"]);
+    expect((await read(scope, made.id)).mayHaveIt).toBe(3);
+  });
+
+  it("keeps the stored counts once the recipient rows are purged", async () => {
+    const scope = await h.newScope();
+    const made = await create(scope);
+    await h.directSql`
+      update app.broadcasts set people_count = 5, sent_count = 3, unsure_count = 1,
+        failed_count = 1
+      where id = ${made.id}::uuid
+    `;
+    expect((await read(scope, made.id)).mayHaveIt).toBe(4);
+  });
+});
+
 describe("another community", () => {
   it("can't list, read or delete the message", async () => {
     const scope = await h.newScope();

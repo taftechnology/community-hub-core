@@ -72,6 +72,7 @@ import {
 } from "./member-routes.js";
 import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home-public-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
+import { broadcastRoutes, type BroadcastRouteDeps } from "./broadcast-routes.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
@@ -357,6 +358,7 @@ export type BoundServices = {
   communityInfo: CommunityInfoRouteDeps;
   mobileHome: MobileHomeRouteDeps;
   notices: NoticeRouteDeps;
+  staffBroadcasts: BroadcastRouteDeps;
   events: EventRouteDeps;
   giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
   givingCheckout: GivingCheckoutDeps;
@@ -1091,6 +1093,21 @@ export function bindServices(
         }),
       }),
     },
+    staffBroadcasts: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      // The same switch the sender's timer reads.
+      enabled: broadcasts.enabled,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+    },
     events: {
       checkout: shared.checkout,
       get kms() {
@@ -1621,6 +1638,7 @@ export function buildRoutes(
     ...communityInfoRoutes(bound.communityInfo),
     ...mobileHomeRoutes(bound.mobileHome),
     ...noticeRoutes(bound.notices),
+    ...broadcastRoutes(bound.staffBroadcasts),
     ...eventRoutes(bound.events),
     ...givingCampaignRoutes(bound.giving),
     ...givingDonationRoutes(bound.giving),

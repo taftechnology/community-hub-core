@@ -129,6 +129,11 @@ POST /v1/engagement/notices/approve tenant write
 POST /v1/engagement/notices/reject tenant write
 POST /v1/engagement/notices/pin tenant write
 POST /v1/engagement/notices/unpin tenant write
+POST /v1/broadcasts/list tenant read
+POST /v1/broadcasts/read tenant read
+POST /v1/broadcasts/audience-count tenant read
+POST /v1/broadcasts/create tenant write
+POST /v1/broadcasts/delete tenant write
 POST /v1/engagement/events/list tenant read
 POST /v1/engagement/events/recent tenant read
 POST /v1/engagement/events/get tenant read

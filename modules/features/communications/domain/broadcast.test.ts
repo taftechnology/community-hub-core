@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseBody, parseSchedule, parseSubject } from "./broadcast.js";
+import { parseBody, parseSchedule, parseSubject, scheduleInZone } from "./broadcast.js";
 import { BroadcastsError } from "./error.js";
 
 const NOW = new Date("2031-03-04T05:06:07.000Z");
@@ -63,5 +63,27 @@ describe("the schedule", () => {
     ]) {
       expect(() => parseSchedule(value, NOW)).toThrow(refused);
     }
+  });
+});
+
+describe("scheduleInZone", () => {
+  const at = (date: string, time: string, zone = "Australia/Sydney") =>
+    scheduleInZone(date, time, zone).toISOString();
+
+  it("reads the date and time on the community's clock", () => {
+    expect(at("2027-01-15", "09:30")).toBe("2027-01-14T22:30:00.000Z");
+    expect(at("2027-07-15", "09:30")).toBe("2027-07-14T23:30:00.000Z");
+    expect(at("2027-01-15", "09:30", "Australia/Perth")).toBe("2027-01-15T01:30:00.000Z");
+  });
+
+  it("moves a time the clock skips forward by the hour it skips", () => {
+    // Sydney goes from 02:00 to 03:00 on 3 October 2027: 02:30 is read as 03:30.
+    expect(at("2027-10-03", "02:30")).toBe("2027-10-02T16:30:00.000Z");
+    expect(at("2027-10-03", "03:30")).toBe("2027-10-02T16:30:00.000Z");
+  });
+
+  it("takes the second of a time the clock repeats", () => {
+    // Sydney goes from 03:00 back to 02:00 on 4 April 2027.
+    expect(at("2027-04-04", "02:30")).toBe("2027-04-03T16:30:00.000Z");
   });
 });
