@@ -1191,6 +1191,11 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
   ["POST /v1/broadcasts/audience-count", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/broadcasts/month-count", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/announcements/audience-count",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, audience: "everyone" } },
+  ],
   [
     "POST /v1/broadcasts/create",
     {

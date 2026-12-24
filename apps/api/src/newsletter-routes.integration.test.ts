@@ -97,6 +97,8 @@ beforeAll(async () => {
   platform = createPlaintextPlatformSql(url("platform"));
   identity = createPlaintextIdentitySql(url("identity"));
   appSql = createPlaintextAppSql(url("app"));
+  // An earlier file's sign-in key is wrapped by its own local KMS.
+  await identity`delete from identity.identity_keys`;
   const checkout = async <T>(role: string, run: (sql: never) => Promise<T>): Promise<T> =>
     run((role === "app" ? appSql : role === "identity" ? identity : platform) as never);
   server = startServer({
@@ -154,6 +156,13 @@ afterAll(async () => {
       server.close(() => resolve());
     });
   }
+  for (const uid of userIds) {
+    await identity`delete from identity.backup_codes where user_id = ${uid}::uuid`;
+    await identity`delete from identity.totp_credentials where user_id = ${uid}::uuid`;
+    await identity`delete from identity.sessions where user_id = ${uid}::uuid`;
+    await identity`delete from identity.users where id = ${uid}::uuid`;
+  }
+  await identity`delete from identity.identity_keys`;
   await Promise.all([platform?.end(), identity?.end(), appSql?.end(), direct?.end()]);
 });
 
