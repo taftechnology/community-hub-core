@@ -251,11 +251,13 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
   }
 
   // People an earlier lease had marked and never recorded may or may not have their email.
-  async function takeOver(claim: Claim): Promise<boolean> {
+  // Answers when the message was due, or null when it is no longer this sender's.
+  async function takeOver(claim: Claim): Promise<Date | null> {
     return scoped(claim, async (tx) => {
-      if ((await renew(tx, claim, ["scheduled", "sending"])) === null) {
+      const held = await renew(tx, claim, ["scheduled", "sending"]);
+      if (held === null) {
         await settle(tx, claim, deps.now(), null);
-        return false;
+        return null;
       }
       await tx`
         update app.broadcast_recipients set status = 'unsure'
@@ -263,7 +265,7 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
           and broadcast_id = ${claim.id}::uuid
           and status = 'sending'
       `;
-      return true;
+      return held.scheduled_at;
     });
   }
 
@@ -316,13 +318,16 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
     return { ...prepared, community: { ...community, name } };
   }
 
+  const expired = (scheduledAt: Date) =>
+    deps.now().getTime() - scheduledAt.getTime() > SEND_WINDOW_MS;
+
   // Why the message must not go on, asked before each person.
   async function reasonToStop(claim: Claim, scheduledAt: Date): Promise<StopReason | null> {
     const blocked = await deps.blocked(claim.scope);
     if (blocked !== null) {
       return blocked;
     }
-    return deps.now().getTime() - scheduledAt.getTime() > SEND_WINDOW_MS ? "expired" : null;
+    return expired(scheduledAt) ? "expired" : null;
   }
 
   const stop = (claim: Claim, reason: StopReason) =>
@@ -423,7 +428,8 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
   }
 
   async function work(claim: Claim, stopping: () => boolean): Promise<void> {
-    if (!(await takeOver(claim))) {
+    const scheduledAt = await takeOver(claim);
+    if (scheduledAt === null) {
       return;
     }
     const blocked = await deps.blocked(claim.scope);
@@ -431,7 +437,17 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
       await stop(claim, blocked);
       return;
     }
-    const prepared = await prepare(claim);
+    let prepared: Prepared | null;
+    try {
+      prepared = await prepare(claim);
+    } catch (error) {
+      // A message that can never be prepared would otherwise be tried for ever.
+      if (!expired(scheduledAt)) {
+        throw error;
+      }
+      await stop(claim, "expired");
+      return;
+    }
     if (prepared === null) {
       return;
     }

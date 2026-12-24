@@ -766,6 +766,63 @@ describe("48 hours after the time it was due", () => {
   });
 });
 
+describe("a message that can't be prepared", () => {
+  // The harness's key service, except that it opens no key while `down`.
+  function faultyKms() {
+    const fault = { down: true };
+    const kms = new Proxy(h.kms, {
+      get(target, property) {
+        const value: unknown = Reflect.get(target, property, target);
+        if (typeof value !== "function") {
+          return value;
+        }
+        return async (...args: unknown[]) => {
+          if (fault.down) {
+            throw new Error("synthetic key fault");
+          }
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    return { fault, kms };
+  }
+
+  it("stops as expired once more than 48 hours late", async () => {
+    const { scope } = await community(2);
+    const id = await queue(scope);
+    clockMs += 48 * HOUR + 1;
+    const mail = mailbox();
+    const s = sender(mail, { kms: faultyKms().kms });
+
+    expect(await s.pass()).toBe(true);
+    expect(mail.sent).toEqual([]);
+    expect(await message(id)).toMatchObject({
+      status: "stopped",
+      stop_reason: "expired",
+      finished: true,
+      leased: false,
+    });
+    expect(await stopAudits(scope)).toHaveLength(1);
+  });
+
+  it("is tried again inside the window, and sent once the key works", async () => {
+    const { scope } = await community(2);
+    const id = await queue(scope);
+    const mail = mailbox();
+    const { fault, kms } = faultyKms();
+    const s = sender(mail, { kms });
+
+    await expect(s.pass()).rejects.toThrow("synthetic key fault");
+    expect(mail.sent).toEqual([]);
+    expect(await message(id)).toMatchObject({ status: "scheduled", stop_reason: null });
+    fault.down = false;
+    await expireLease(id);
+    await s.pass();
+    expect(mail.to()).toEqual([address(1), address(2)]);
+    expect(await message(id)).toMatchObject({ status: "sent" });
+  });
+});
+
 describe("shutting down", () => {
   it("records the email in hand, sends no more and lets the message go", async () => {
     const { scope } = await community(3);

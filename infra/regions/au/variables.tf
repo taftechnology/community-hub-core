@@ -147,7 +147,7 @@ variable "enable_ses" {
 variable "broadcast_mail_enabled" {
   type        = bool
   default     = false
-  description = "Turns broadcast sending on for the service task (BROADCAST_MAIL_ENABLED). Set in staging.tfvars only."
+  description = "Turns broadcast sending on for the service task (BROADCAST_MAIL_ENABLED). Off in production until docs/runbooks/production-email.md is done."
 }
 
 variable "bulk_mail_per_second" {
