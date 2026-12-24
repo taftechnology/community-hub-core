@@ -300,6 +300,7 @@ export function ChildValue({
   fieldName,
   subject,
   format,
+  emptyText = "Not recorded",
 }: {
   target: ChildViewTarget;
   // What the field is called, in the words of a button name: "date of birth".
@@ -307,6 +308,8 @@ export function ChildValue({
   // Whose it is: "Child 1".
   subject: string;
   format?: (text: string) => string;
+  // What a field with nothing in it says, such as a life event's title from before titles.
+  emptyText?: string;
 }) {
   const view = useChildView();
   const key = viewKey(target);
@@ -317,7 +320,7 @@ export function ChildValue({
   if (mine?.phase === "shown") {
     content =
       mine.text === null ? (
-        <span className="text-muted-foreground">Not recorded</span>
+        <span className="text-muted-foreground">{emptyText}</span>
       ) : (
         <span>{format ? format(mine.text) : mine.text}</span>
       );

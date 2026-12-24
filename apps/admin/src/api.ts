@@ -92,10 +92,16 @@ export type LifeEventType =
 export type LifeEvent = {
   eventId: string;
   version: number;
+  // Null for an event saved before events had titles.
+  title: string | null;
   type: LifeEventType;
   date: string;
   place: string | null;
   notes: string | null;
+  // In a family's list: "family", or the id of the adult it is about.
+  subject?: string;
+  // In the deleted list only.
+  deletedAt?: string;
 };
 
 export type ListLifeEventsResponse = {
@@ -111,21 +117,31 @@ export type UpdateLifeEventResponse = {
   version: number;
 };
 
+// A life event is a person's or a family's.
+export type LifeEventSubject = { personId: string } | { householdId: string };
+
 export async function listLifeEvents(
   communitySlug: string,
-  personId: string,
+  subject: LifeEventSubject,
+  deleted = false,
 ): Promise<Response | "unavailable"> {
-  return post("/v1/people/life-events/list", { communitySlug, personId });
+  return post("/v1/people/life-events/list", {
+    communitySlug,
+    ...subject,
+    ...(deleted ? { deleted: true } : {}),
+  });
 }
 
-export async function createLifeEvent(body: {
-  communitySlug: string;
-  personId: string;
-  type: LifeEventType;
-  date: string;
-  place?: string | null;
-  notes?: string | null;
-}): Promise<Response | "unavailable"> {
+export async function createLifeEvent(
+  body: LifeEventSubject & {
+    communitySlug: string;
+    title: string;
+    type: LifeEventType;
+    date: string;
+    place?: string | null;
+    notes?: string | null;
+  },
+): Promise<Response | "unavailable"> {
   return post("/v1/people/life-events/create", body);
 }
 
@@ -133,6 +149,7 @@ export async function updateLifeEvent(body: {
   communitySlug: string;
   eventId: string;
   version: number;
+  title: string;
   type: LifeEventType;
   date: string;
   place?: string | null;
@@ -141,11 +158,21 @@ export async function updateLifeEvent(body: {
   return post("/v1/people/life-events/update", body);
 }
 
+type LifeEventVersion = { communitySlug: string; eventId: string; version: number };
+
+export async function deleteLifeEvent(body: LifeEventVersion): Promise<Response | "unavailable"> {
+  return post("/v1/people/life-events/delete", body);
+}
+
+export async function restoreLifeEvent(body: LifeEventVersion): Promise<Response | "unavailable"> {
+  return post("/v1/people/life-events/restore", body);
+}
+
 // The Community Admin's View of one field of one child (ADR 0017). Each View is a POST with the ids
 // in the body, never in the address, and is asked for as it is needed: it is not a query, and the
 // answer is not kept anywhere but in the component that shows it.
 export type PersonViewField = "name" | "dateOfBirth" | "email" | "phone" | "gender" | "address";
-export type LifeEventViewField = "type" | "date" | "place" | "notes";
+export type LifeEventViewField = "title" | "type" | "date" | "place" | "notes";
 
 export type ChildViewTarget =
   | { personId: string; field: PersonViewField }

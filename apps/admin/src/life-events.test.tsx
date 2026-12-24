@@ -1,5 +1,6 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LifeEvent, LifeEventType } from "./api";
@@ -79,6 +80,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       {
         eventId: "00000000-0000-4000-8000-000000000001",
         version: 1,
+        title: "Synthetic baptism title",
         type: "baptism",
         date: "2010-04-15",
         place: "St Stephen Parish",
@@ -87,6 +89,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       {
         eventId: "00000000-0000-4000-8000-000000000002",
         version: 1,
+        title: "Synthetic first communion title",
         type: "first_communion",
         date: "2018-05-20",
         place: null,
@@ -133,6 +136,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
               {
                 eventId: "00000000-0000-4000-8000-000000000001",
                 version: 1,
+                title: "Synthetic baptism title",
                 type: "baptism",
                 date: "2010-04-15",
                 place: null,
@@ -178,6 +182,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       if (url.includes("/v1/people/life-events/create")) {
         calls.push({ path: "create", body });
         const b = body as {
+          title: string;
           type: LifeEventType;
           date: string;
           place?: string;
@@ -187,6 +192,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
           {
             eventId: "00000000-0000-4000-8000-000000000099",
             version: 1,
+            title: b.title,
             type: b.type,
             date: b.date,
             place: b.place ?? null,
@@ -215,6 +221,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     const notesInput = screen.getByLabelText(/Notes/i);
 
     fireEvent.change(typeSelect, { target: { value: "marriage" } });
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Synthetic title" } });
     fireEvent.change(dateInput, { target: { value: "2015-08-20" } });
     fireEvent.change(placeInput, { target: { value: "St Mary Cathedral" } });
     fireEvent.change(notesInput, { target: { value: "Witnesses signed" } });
@@ -233,6 +240,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     expect(createCall?.body).toEqual({
       communitySlug: SLUG,
       personId: PERSON_ID,
+      title: "Synthetic title",
       type: "marriage",
       date: "2015-08-20",
       place: "St Mary Cathedral",
@@ -245,6 +253,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       {
         eventId: "00000000-0000-4000-8000-000000000001",
         version: 1,
+        title: "Synthetic baptism title",
         type: "baptism",
         date: "2010-04-15",
         place: "Old Church",
@@ -267,6 +276,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
         const b = body as {
           eventId: string;
           version: number;
+          title: string;
           type: LifeEventType;
           date: string;
           place?: string;
@@ -276,6 +286,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
           {
             eventId: b.eventId,
             version: b.version + 1,
+            title: b.title,
             type: b.type,
             date: b.date,
             place: b.place ?? null,
@@ -297,6 +308,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
 
     const placeInput = screen.getByLabelText(/Place/i);
     fireEvent.change(placeInput, { target: { value: "Corrected Church" } });
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  Corrected title  " } });
 
     const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(resultIds(results, "violations")).toEqual([]);
@@ -310,6 +322,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       communitySlug: SLUG,
       eventId: "00000000-0000-4000-8000-000000000001",
       version: 1,
+      title: "Corrected title",
       type: "baptism",
       date: "2010-04-15",
       place: "Corrected Church",
@@ -322,6 +335,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     const initialEvent: LifeEvent = {
       eventId: "00000000-0000-4000-8000-000000000001",
       version: 1,
+      title: "Synthetic baptism title",
       type: "baptism",
       date: "2010-04-15",
       place: "Old Church",
@@ -371,6 +385,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
   const existingEvent: LifeEvent = {
     eventId: "00000000-0000-4000-8000-000000000001",
     version: 1,
+    title: "Synthetic baptism title",
     type: "baptism",
     date: "2010-04-15",
     place: "Old Church",
@@ -400,6 +415,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       expect(await screen.findByText("No life events recorded")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: /Add life event/i }));
       fireEvent.change(screen.getByLabelText(/Event type/i), { target: { value: "baptism" } });
+      fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Synthetic title" } });
       fireEvent.change(screen.getByLabelText(/Date/i), { target: { value: "2020-01-01" } });
       fireEvent.click(screen.getByRole("button", { name: "Save life event" }));
     } else {
@@ -456,6 +472,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     fireEvent.click(screen.getByRole("button", { name: /Add life event/i }));
 
     fireEvent.change(screen.getByLabelText(/Event type/i), { target: { value: "baptism" } });
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Synthetic title" } });
     fireEvent.change(screen.getByLabelText(/Date/i), { target: { value: "2020-01-01" } });
     fireEvent.change(screen.getByLabelText(/Place/i), { target: { value: sensitivePlace } });
     fireEvent.change(screen.getByLabelText(/Notes/i), { target: { value: sensitiveNotes } });
@@ -488,6 +505,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
               {
                 eventId: "00000000-0000-4000-8000-000000000002",
                 version: 1,
+                title: "Synthetic funeral title",
                 type: "funeral",
                 date: "2021-03-01",
                 place: null,
@@ -539,6 +557,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
               {
                 eventId: "00000000-0000-4000-8000-000000000001",
                 version: 1,
+                title: "Synthetic baptism title",
                 type: "baptism",
                 date: "2010-01-01",
                 place: null,
@@ -603,6 +622,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       {
         eventId: "00000000-0000-4000-8000-000000000001",
         version: 1,
+        title: "Synthetic baptism title",
         type: "baptism",
         date: "2010-04-15",
         place: "St Timothy Chapel",
@@ -649,6 +669,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       {
         eventId: "00000000-0000-4000-8000-000000000001",
         version: 1,
+        title: "Synthetic baptism title",
         type: "baptism",
         date: "2010-04-15",
         place: null,
@@ -783,6 +804,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       {
         eventId: "00000000-0000-4000-8000-000000000001",
         version: 1,
+        title: "Synthetic baptism title",
         type: "baptism",
         date: "2010-04-15",
         place: "St Timothy Chapel",
@@ -807,7 +829,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     const cells = screen.getAllByRole("cell");
     expect(cells.length).toBeGreaterThan(0);
 
-    const allowedHeaders = ["Type", "Date", "Place", "Notes", "Actions"];
+    const allowedHeaders = ["Title", "Type", "Date", "Place", "Notes", "Actions"];
     for (const cell of cells) {
       const label = cell.getAttribute("data-label");
       expect(allowedHeaders).toContain(label);
@@ -821,6 +843,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     const sampleEvent: LifeEvent = {
       eventId: "e-1",
       version: 1,
+      title: "Synthetic baptism title",
       type: "baptism",
       date: "2024-05-12",
       place: "St Jude",
@@ -848,6 +871,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     const sampleEvent: LifeEvent = {
       eventId: "00000000-0000-4000-8000-000000000001",
       version: 1,
+      title: "Synthetic baptism title",
       type: "baptism",
       date: "2010-04-15",
       place: "St Timothy Chapel",
@@ -953,13 +977,13 @@ describe("LifeEventsPanel for a child (ADR 0017)", () => {
     const table = await screen.findByRole("table", { name: "Life events for Child 1" });
     expect(screen.getByRole("heading", { name: "Life events: Child 1", level: 5 })).toBeTruthy();
     expect(table.querySelectorAll("tbody tr")).toHaveLength(2);
-    expect(screen.getAllByText("Hidden")).toHaveLength(8);
+    expect(screen.getAllByText("Hidden")).toHaveLength(10);
     expect(document.body.textContent).not.toContain("Leaky");
     expect(document.body.textContent).not.toContain("Baptism");
     expect(document.body.textContent).not.toContain("2010-04-15");
 
     // A button for each field of each event, named for the field, the event and the child.
-    for (const field of ["type", "date", "place", "notes"]) {
+    for (const field of ["title", "type", "date", "place", "notes"]) {
       for (const n of [1, 2]) {
         expect(
           screen.getByRole("button", { name: `View ${field} of life event ${n} for Child 1` }),
@@ -1013,6 +1037,7 @@ describe("LifeEventsPanel for a child (ADR 0017)", () => {
     renderChild();
 
     fireEvent.click(await screen.findByRole("button", { name: "Add life event" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Synthetic title" } });
     fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2012-05-06" } });
     fireEvent.click(screen.getByRole("button", { name: "Save life event" }));
 
@@ -1029,7 +1054,444 @@ describe("LifeEventsPanel for a child (ADR 0017)", () => {
     renderChild({ withProvider: false });
 
     await screen.findByRole("table", { name: "Life events for Child 1" });
-    expect(screen.getAllByText("Hidden")).toHaveLength(8);
+    expect(screen.getAllByText("Hidden")).toHaveLength(10);
     expect(screen.queryByRole("button", { name: /^View / })).toBeNull();
+  });
+});
+
+describe("LifeEventsPanel parity: title, delete, restore and the family mode", () => {
+  const HOUSEHOLD = "00000000-0000-4000-8000-000000000051";
+  const ADULT = "00000000-0000-4000-8000-000000000052";
+  const CHILD = "00000000-0000-4000-8000-000000000053";
+  const EVENT = "00000000-0000-4000-8000-000000000061";
+  const BODY = "It is hidden now and can be restored for 30 days. After that it is erased.";
+  const WARNING = "Don't record a child's details here. Add them to the child's own record.";
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    sessionStorage.setItem("community-hub.community", SLUG);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  type Call = { path: string; body: Record<string, unknown> };
+
+  function json(status: number, value: unknown): Response {
+    return new Response(JSON.stringify(value), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  function event(over: Record<string, unknown> = {}) {
+    return {
+      eventId: EVENT,
+      version: 4,
+      title: "Silver jubilee",
+      type: "anniversary",
+      date: "2020-02-02",
+      place: null,
+      notes: null,
+      ...over,
+    };
+  }
+
+  function install(options: {
+    items?: unknown[];
+    deleted?: unknown[];
+    truncated?: boolean;
+    remove?: () => Response;
+    restore?: () => Response;
+    create?: () => Response;
+    views?: unknown[];
+  }) {
+    const calls: Call[] = [];
+    let items = options.items ?? [];
+    let deleted = options.deleted ?? [];
+    let viewed = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (info, init) => {
+      const path = String(info).replace(/^https?:\/\/[^/]+/, "");
+      const body =
+        typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      calls.push({ path, body });
+      if (path === "/v1/people/life-events/list") {
+        return json(200, {
+          items: body.deleted === true ? deleted : items,
+          ...(options.truncated === undefined ? {} : { truncated: options.truncated }),
+        });
+      }
+      if (path === "/v1/people/life-events/delete") {
+        const response = options.remove?.() ?? new Response(null, { status: 204 });
+        if (response.status === 204) items = [];
+        return response;
+      }
+      if (path === "/v1/people/life-events/restore") {
+        const response = options.restore?.() ?? new Response(null, { status: 204 });
+        if (response.status === 204) deleted = [];
+        return response;
+      }
+      if (path === "/v1/people/life-events/create") {
+        return options.create?.() ?? json(201, { eventId: EVENT, version: 1 });
+      }
+      if (path === "/v1/people/minors/life-events/view") {
+        const value = options.views?.[viewed];
+        viewed += 1;
+        return json(200, { value });
+      }
+      return new Response(null, { status: 404 });
+    });
+    return calls;
+  }
+
+  function renderWith(panel: ReactNode) {
+    installCommunitiesList([SLUG]);
+    return render(
+      <CommunityProvider>
+        <ChildViewProvider>{panel}</ChildViewProvider>
+      </CommunityProvider>,
+    );
+  }
+
+  const family = (props: { canManage?: boolean; canDelete?: boolean; isReadOnly?: boolean } = {}) =>
+    renderWith(
+      <LifeEventsPanel
+        householdId={HOUSEHOLD}
+        adults={[{ personId: ADULT, name: "Arthur Clarke" }]}
+        canManage={props.canManage ?? true}
+        canDelete={props.canDelete ?? true}
+        isReadOnly={props.isReadOnly ?? false}
+      />,
+    );
+
+  const childPanel = (props: { canDelete?: boolean } = {}) =>
+    renderWith(
+      <LifeEventsPanel
+        personId={CHILD}
+        personName="Child 1"
+        canManage
+        canDelete={props.canDelete ?? true}
+        child
+      />,
+    );
+
+  const writes = (calls: Call[], name: string) =>
+    calls.filter((call) => call.path === `/v1/people/life-events/${name}`);
+
+  it("lists a family's events with title, subject and 'Family' or the adult's name", async () => {
+    const calls = install({
+      items: [
+        event({ subject: "family" }),
+        event({ eventId: "e-2", title: "Retreat", subject: ADULT }),
+      ],
+      truncated: false,
+    });
+    family();
+
+    expect(await screen.findByText("Silver jubilee")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Life events" })).toBeTruthy();
+    expect(screen.getByText("Family")).toBeTruthy();
+    expect(screen.getByText("Arthur Clarke")).toBeTruthy();
+    expect(screen.queryByText("Showing the newest 200")).toBeNull();
+    expect(writes(calls, "list")[0]?.body).toEqual({
+      communitySlug: SLUG,
+      householdId: HOUSEHOLD,
+    });
+  });
+
+  it("an old event with no title shows its type label marked 'No title saved'", async () => {
+    install({ items: [event({ title: null, subject: "family" })] });
+    family();
+
+    expect(await screen.findByText("No title saved")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit Anniversary for Family" })).toBeTruthy();
+  });
+
+  it("says 'Showing the newest 200' when the list is truncated", async () => {
+    install({ items: [event({ subject: "family" })], truncated: true });
+    family();
+    expect(await screen.findByText("Showing the newest 200")).toBeTruthy();
+  });
+
+  it("shows the empty state with an Add life event button, and none to a reader", async () => {
+    install({});
+    family();
+    expect(await screen.findByText("No life events recorded")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add life event" })).toBeTruthy();
+    cleanup();
+
+    install({});
+    family({ canManage: false, canDelete: false });
+    expect(await screen.findByText("No life events recorded")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add life event" })).toBeNull();
+  });
+
+  it("offers no Delete and no Deleted filter without the delete permission", async () => {
+    install({ items: [event({ subject: "family" })] });
+    family({ canDelete: false });
+    await screen.findByText("Silver jubilee");
+    expect(screen.getByRole("button", { name: /^Edit/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
+    expect(screen.queryByLabelText(/^Show life events/)).toBeNull();
+  });
+
+  it("while writes are held back, the Deleted filter stays and Delete and Restore do not", async () => {
+    install({
+      items: [event({ subject: "family" })],
+      deleted: [event({ subject: "family", deletedAt: "2026-05-01T00:00:00.000Z" })],
+    });
+    family({ isReadOnly: true });
+    await screen.findByText("Silver jubilee");
+    expect(screen.queryByRole("button", { name: /^Delete/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/^Show life events/), { target: { value: "deleted" } });
+    expect(await screen.findByText("1 May 2026")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Restore/ })).toBeNull();
+  });
+
+  it("adds a family event by default, or an adult's, with a required trimmed title", async () => {
+    const calls = install({});
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: "Add life event" }));
+
+    const who = screen.getByLabelText("Who is it about") as HTMLSelectElement;
+    expect([...who.options].map((option) => option.textContent)).toEqual([
+      "Family",
+      "Arthur Clarke",
+    ]);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save life event" }));
+    expect(await screen.findByText("Enter a title of 1 to 200 characters.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "x".repeat(201) } });
+    fireEvent.click(screen.getByRole("button", { name: "Save life event" }));
+    expect(writes(calls, "create")).toHaveLength(0);
+
+    // 200 code points that are 400 UTF-16 units are accepted, as the server counts them.
+    const long = "\u{1F54A}".repeat(200);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: `  ${long}  ` } });
+    fireEvent.click(screen.getByRole("button", { name: "Save life event" }));
+    await vi.waitFor(() => expect(writes(calls, "create")).toHaveLength(1));
+    expect(writes(calls, "create")[0]?.body).toMatchObject({
+      householdId: HOUSEHOLD,
+      title: long,
+    });
+    expect(writes(calls, "create")[0]?.body).not.toHaveProperty("personId");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add life event" }));
+    fireEvent.change(screen.getByLabelText("Who is it about"), { target: { value: ADULT } });
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Retreat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save life event" }));
+    await vi.waitFor(() => expect(writes(calls, "create")).toHaveLength(2));
+    expect(writes(calls, "create")[1]?.body).toMatchObject({ personId: ADULT });
+    expect(writes(calls, "create")[1]?.body).not.toHaveProperty("householdId");
+  });
+
+  it("warns about children below notes for a family event only", async () => {
+    install({
+      items: [event({ eventId: "e-2", title: "Retreat", subject: ADULT })],
+    });
+    family();
+    await screen.findByText("Retreat");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add life event" }));
+    const warning = screen.getByText(WARNING);
+    const notes = screen.getByLabelText("Notes");
+    expect(Boolean(notes.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+      true,
+    );
+    expect(notes.getAttribute("aria-describedby")).toContain(warning.id);
+    fireEvent.change(screen.getByLabelText("Who is it about"), { target: { value: ADULT } });
+    expect(screen.queryByText(WARNING)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // An adult's event keeps its subject: no choice and no warning on edit.
+    fireEvent.click(screen.getByRole("button", { name: "Edit Retreat for Arthur Clarke" }));
+    expect(screen.queryByLabelText("Who is it about")).toBeNull();
+    expect(screen.queryByText(WARNING)).toBeNull();
+  });
+
+  it("warns when a family event is edited", async () => {
+    install({ items: [event({ subject: "family" })] });
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Silver jubilee for Family" }));
+    expect(screen.getByText(WARNING)).toBeTruthy();
+    expect(screen.queryByLabelText("Who is it about")).toBeNull();
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Silver jubilee");
+  });
+
+  it("says there are already 50 life events when a create answers 409", async () => {
+    install({ create: () => new Response(null, { status: 409 }) });
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: "Add life event" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Retreat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save life event" }));
+    expect(
+      await screen.findByText("There are already 50 life events. Delete one to add another."),
+    ).toBeTruthy();
+  });
+
+  it("defaults the add form to today in Sydney, not the UTC date", async () => {
+    // 20:00 UTC on 31 December is already 1 January in Sydney.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2025-12-31T20:00:00.000Z"));
+    install({});
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: "Add life event" }));
+    expect((screen.getByLabelText("Date") as HTMLInputElement).value).toBe("2026-01-01");
+  });
+
+  for (const [label, item, dialogTitle] of [
+    ["a titled family event", { subject: "family" }, "Delete Silver jubilee?"],
+    ["an adult's event", { subject: ADULT, title: "Retreat" }, "Delete Retreat?"],
+    ["an old row", { subject: "family", title: null }, "Delete Anniversary?"],
+  ] as const) {
+    it(`deletes ${label} after a dialog that names it`, async () => {
+      const calls = install({ items: [event(item)] });
+      family();
+      fireEvent.click(await screen.findByRole("button", { name: /^Delete/ }));
+
+      const dialog = await screen.findByRole("dialog", { name: dialogTitle });
+      expect(within(dialog).getByText(BODY)).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete life event" }));
+
+      expect(await screen.findByText("Life event deleted")).toBeTruthy();
+      const heading = screen.getByRole("heading", { name: "Life events" });
+      await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+      expect(heading.getAttribute("tabindex")).toBe("-1");
+      expect(screen.getByText("Life event deleted").getAttribute("aria-live")).toBe("polite");
+      expect(writes(calls, "delete")[0]?.body).toEqual({
+        communitySlug: SLUG,
+        eventId: EVENT,
+        version: 4,
+      });
+      expect(await screen.findByText("No life events recorded")).toBeTruthy();
+    });
+  }
+
+  it("shows the refresh-on-conflict state when a delete answers 409", async () => {
+    const calls = install({
+      items: [event({ subject: "family" })],
+      remove: () => new Response(null, { status: 409 }),
+    });
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete life event" }));
+
+    expect(await screen.findByText(/modified by someone else/)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await vi.waitFor(() => expect(writes(calls, "list")).toHaveLength(2));
+  });
+
+  it("restores from the Deleted filter and moves focus to the heading", async () => {
+    const calls = install({
+      deleted: [event({ subject: "family", deletedAt: "2026-05-01T00:00:00.000Z" })],
+    });
+    family();
+    await screen.findByText("No life events recorded");
+    fireEvent.change(screen.getByLabelText(/^Show life events/), { target: { value: "deleted" } });
+
+    expect(await screen.findByText("Silver jubilee")).toBeTruthy();
+    expect(screen.getByText("1 May 2026")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add life event" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Restore Silver jubilee for Family" }));
+
+    expect(await screen.findByText("Life event restored")).toBeTruthy();
+    const heading = screen.getByRole("heading", { name: "Life events" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(writes(calls, "restore")[0]?.body).toEqual({
+      communitySlug: SLUG,
+      eventId: EVENT,
+      version: 4,
+    });
+    expect(await screen.findByText("No deleted life events")).toBeTruthy();
+    expect(writes(calls, "list").at(-1)?.body).toMatchObject({ deleted: true });
+  });
+
+  for (const [label, response, message] of [
+    [
+      "subject_hidden",
+      () => json(409, { code: "subject_hidden" }),
+      "Restore the person or family first, then restore this life event.",
+    ],
+    [
+      "an empty 409",
+      () => new Response(null, { status: 409 }),
+      "This life event could not be restored. It has changed, or there are already 50 life events.",
+    ],
+    [
+      "404",
+      () => new Response(null, { status: 404 }),
+      "This life event can no longer be restored.",
+    ],
+  ] as const) {
+    it(`says why in plain words when a restore answers ${label}`, async () => {
+      install({
+        deleted: [event({ subject: "family", deletedAt: "2026-05-01T00:00:00.000Z" })],
+        restore: response,
+      });
+      family();
+      await screen.findByText("No life events recorded");
+      fireEvent.change(screen.getByLabelText(/^Show life events/), {
+        target: { value: "deleted" },
+      });
+      fireEvent.click(await screen.findByRole("button", { name: /^Restore/ }));
+      expect(await screen.findByText(message)).toBeTruthy();
+      expect(screen.queryByText("Life event restored")).toBeNull();
+    });
+  }
+
+  it("a child item carrying a type and a title shows neither without a View", async () => {
+    install({
+      items: [{ eventId: EVENT, version: 2, type: "baptism", title: "Leaky title" }],
+    });
+    childPanel();
+    await screen.findByRole("table", { name: "Life events for Child 1" });
+    expect(screen.getByText("Life event 1")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Leaky title");
+    expect(document.body.textContent).not.toContain("Baptism");
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+  });
+
+  it("an old child event's title View says 'No title saved'", async () => {
+    install({ items: [{ eventId: EVENT, version: 2 }], views: [null] });
+    childPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "View title of life event 1 for Child 1" }),
+    );
+    expect(await screen.findByText("No title saved")).toBeTruthy();
+  });
+
+  it("deletes a child's event by its number, sending the version from the list", async () => {
+    const calls = install({ items: [{ eventId: EVENT, version: 2 }] });
+    childPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete life event 1 for Child 1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete life event 1" });
+    expect(within(dialog).getByText(BODY)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete life event" }));
+
+    expect(await screen.findByText("Life event deleted")).toBeTruthy();
+    const heading = screen.getByRole("heading", { name: "Life events: Child 1" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(writes(calls, "delete")[0]?.body).toMatchObject({ eventId: EVENT, version: 2 });
+  });
+
+  it("a child's hidden event shows its number, the date and Restore, and no View", async () => {
+    const calls = install({
+      deleted: [{ eventId: EVENT, version: 3, deletedAt: "2026-05-01T00:00:00.000Z" }],
+    });
+    childPanel();
+    await screen.findByText("No life events recorded");
+    fireEvent.change(screen.getByLabelText(/^Show life events/), { target: { value: "deleted" } });
+    expect(await screen.findByText("Life event 1")).toBeTruthy();
+    expect(screen.getByText("1 May 2026")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^View/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Restore life event 1 for Child 1" }));
+    expect(await screen.findByText("Life event restored")).toBeTruthy();
+    expect(writes(calls, "restore")[0]?.body).toMatchObject({ version: 3 });
   });
 });

@@ -16,6 +16,7 @@ import {
   Select,
   Skeleton,
   StatusBadge,
+  Tabs,
 } from "@community-hub/ui";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -687,8 +688,12 @@ export function MinorsSection({
                   <LifeEventsPanel
                     personId={child.personId}
                     personName={child.label}
-                    isReadOnly={isReadOnly}
+                    // Delete and Restore are writes: held back while billing is loading too.
+                    isReadOnly={isReadOnly || hideWrites}
                     canManage={canManage}
+                    // Only a Community Admin reaches this section, and a child's events are
+                    // theirs to delete and restore.
+                    canDelete
                     child
                   />
                 ) : null}
@@ -745,6 +750,7 @@ export function FamilyRecordsPage() {
 
   const [view, setView] = useState<ViewMode>("list");
   const [selectedHouseholdId, setSelectedHouseholdId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState("overview");
 
   const [items, setItems] = useState<HouseholdItem[] | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -942,6 +948,9 @@ export function FamilyRecordsPage() {
     Boolean(access.permissions["people.delete"]) &&
     canRestricted;
   const canDeleteFamily = canFilterDeleted && !hideWrites;
+  // Life events are deleted and restored with these two keys (a child's: Community Admin).
+  const canDeleteLifeEvents = canRestricted && Boolean(access.permissions["people.delete"]);
+  const tab = canReadLifeEvents ? detailTab : "overview";
   const stored = listQuery.slug === slug ? listQuery : NO_QUERY;
   // Losing a key while on the Deleted filter goes back to All; deleted rows are never shown.
   const statusFilter: StatusFilter =
@@ -1247,6 +1256,7 @@ export function FamilyRecordsPage() {
     setListAlert(null);
     setChildFocus(null);
     setSelectedHouseholdId(householdId);
+    setDetailTab("overview");
     setView("detail");
     setDetailHousehold(null);
     setUnlinkingLinkId(null);
@@ -2719,7 +2729,45 @@ export function FamilyRecordsPage() {
         </Panel>
         {familyDelete.dialog}
 
-        {!detailLoading && !detailNotFound && !detailError && detailHousehold ? (
+        {!detailLoading &&
+        !detailNotFound &&
+        !detailError &&
+        detailHousehold &&
+        canReadLifeEvents ? (
+          <Tabs
+            label="Family details"
+            items={[
+              { value: "overview", label: "Overview" },
+              { value: "life-events", label: "Life Events" },
+            ]}
+            value={tab}
+            onValueChange={setDetailTab}
+          />
+        ) : null}
+
+        {!detailLoading &&
+        !detailNotFound &&
+        !detailError &&
+        detailHousehold &&
+        tab !== "overview" ? (
+          <LifeEventsPanel
+            key={detailHousehold.householdId}
+            householdId={detailHousehold.householdId}
+            adults={detailHousehold.adults.map((adult) => ({
+              personId: adult.personId,
+              name: `${adult.givenName} ${adult.familyName}`,
+            }))}
+            isReadOnly={hideWrites}
+            canManage={canManage}
+            canDelete={canDeleteLifeEvents}
+          />
+        ) : null}
+
+        {!detailLoading &&
+        !detailNotFound &&
+        !detailError &&
+        detailHousehold &&
+        tab === "overview" ? (
           <>
             <Panel
               title="Adults"
@@ -2742,18 +2790,6 @@ export function FamilyRecordsPage() {
                   columns={adultColumns}
                 />
               )}
-
-              {canReadLifeEvents
-                ? detailHousehold.adults.map((adult) => (
-                    <LifeEventsPanel
-                      key={adult.personId}
-                      personId={adult.personId}
-                      personName={`${adult.givenName} ${adult.familyName}`}
-                      isReadOnly={isReadOnly}
-                      canManage={canManage && !hideWrites}
-                    />
-                  ))
-                : null}
             </Panel>
 
             {detailHousehold.minors ? (
@@ -2829,6 +2865,17 @@ export function FamilyRecordsPage() {
       header: "Adults",
       render: (household) => household.adultCount,
     },
+    // The service sends the count only to someone who may read life events.
+    ...(rows?.some((household) => household.lifeEventCount !== undefined)
+      ? [
+          {
+            key: "lifeEvents",
+            header: "Life Events",
+            render: (household: HouseholdItem) =>
+              `${household.lifeEventCount ?? 0} ${household.lifeEventCount === 1 ? "event" : "events"}`,
+          },
+        ]
+      : []),
     statusColumn({
       canSwitch: canManage && !hideWrites,
       pending: familyActions.pending,
