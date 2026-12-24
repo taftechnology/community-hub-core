@@ -128,6 +128,17 @@ run "happy" {
   }
 
   assert {
+    condition = (
+      aws_secretsmanager_secret.push.name == "ch-staging-push" &&
+      aws_secretsmanager_secret.push.kms_key_id == aws_kms_key.secrets.arn &&
+      aws_secretsmanager_secret.push.region == "ap-southeast-2" &&
+      !strcontains(file("${path.module}/main.tf"), "\"aws_secretsmanager_secret_version\" \"push\"") &&
+      !strcontains(file("${path.module}/main.tf"), "aws_secretsmanager_secret.push.")
+    )
+    error_message = "the push secret is ch-staging-push under the secrets key, and has no version"
+  }
+
+  assert {
     condition     = length(regexall("depends_on\\s*=\\s*\\[aws_secretsmanager_secret_version\\.rate_limit\\]", file("${path.module}/outputs.tf"))) == 1
     error_message = "the rate-limit ARN is given out only once the key has its value"
   }
@@ -145,8 +156,9 @@ run "happy" {
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-??????",
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-rate-limit-??????",
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-turnstile-??????",
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-push-??????",
     ]
-    error_message = "secrets key policy must bind exactly the eight secret ARN patterns"
+    error_message = "secrets key policy must bind exactly the nine secret ARN patterns"
   }
 }
 

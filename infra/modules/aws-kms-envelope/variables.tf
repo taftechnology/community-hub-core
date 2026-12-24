@@ -97,5 +97,5 @@ variable "giving_secret_arn" {
 
 variable "public_route_secret_arns" {
   type        = list(string)
-  description = "ARNs of the rate-limit key and Turnstile secrets. The execution role reads them to start the task. The task role does not."
+  description = "ARNs of the rate-limit key, Turnstile and push keys secrets. The execution role reads them to start the task. The task role does not."
 }

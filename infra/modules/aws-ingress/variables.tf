@@ -270,6 +270,12 @@ variable "turnstile_secret_arn" {
   default = null
 }
 
+variable "push_secret_arn" {
+  type        = string
+  default     = null
+  description = "Secret holding PUSH_KEYS, Apple's and Google's push signing keys as JSON. It must hold a value before a task takes it. Null leaves push off."
+}
+
 variable "billing_secret_arn" {
   type    = string
   default = null

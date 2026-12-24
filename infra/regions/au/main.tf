@@ -176,6 +176,7 @@ module "envelope" {
   public_route_secret_arns = [
     module.db_secrets.rate_limit_secret_arn,
     module.db_secrets.turnstile_secret_arn,
+    module.db_secrets.push_secret_arn,
   ]
 }
 
@@ -246,6 +247,7 @@ module "ingress" {
   desired_count            = var.desired_count
   service_image            = var.service_image
   turnstile_secret_arn     = var.enable_turnstile ? module.db_secrets.turnstile_secret_arn : null
+  push_secret_arn          = var.enable_push ? module.db_secrets.push_secret_arn : null
   rate_limit_secret_arn    = module.db_secrets.rate_limit_secret_arn
   turnstile_site_key       = var.turnstile_site_key
   app_passkey              = var.app_passkey
