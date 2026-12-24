@@ -38,7 +38,7 @@ export default tseslint.config(
     languageOptions: {
       parserOptions: {
         projectService: {
-          allowDefaultProject: ["packages/db/src/plaintext.ts"],
+          allowDefaultProject: ["packages/db/src/plaintext.ts", "packages/db/test/run-lock.ts"],
         },
         tsconfigRootDir: import.meta.dirname,
       },
