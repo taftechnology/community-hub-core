@@ -15,6 +15,11 @@ import {
   createBroadcast,
   createBroadcastSender,
   deleteBroadcast,
+  itemChanged,
+  type AnnouncementItemNow,
+  type AnnouncementItems,
+  type AnnouncementSettingInput,
+  type AudienceMembers,
   type BroadcastSenderDeps,
   type BulkMailMessage,
   type BulkMailResult,
@@ -150,6 +155,59 @@ function database() {
   return db;
 }
 
+// The items as engagement would answer for them, by id. An id with nothing set is gone.
+function fakeItems() {
+  const now = new Map<string, AnnouncementItemNow>();
+  const asked: { type: string; id: string; website: string | null }[] = [];
+  const port: AnnouncementItems = {
+    async read(_tx, _scope, { type, id, website }) {
+      asked.push({ type, id, website });
+      return now.get(id) ?? { state: "gone" };
+    },
+  };
+  const live = (id: string, title = "Synthetic item", text = "Synthetic item text") => {
+    now.set(id, { state: "live", title, text });
+  };
+  return { now, asked, live, port };
+}
+
+// Groups and events held in memory.
+function fakeMembers() {
+  const groups = new Map<string, string[]>();
+  const events = new Map<string, string[]>();
+  const narrow = (ids: string[], personId?: string) =>
+    personId === undefined ? ids : ids.filter((id) => id === personId);
+  const port: AudienceMembers = {
+    async groupMemberIds(_tx, _scope, { groupIds, personId }) {
+      const chosen = groupIds ?? [...groups.keys()];
+      return narrow(
+        chosen.flatMap((id) => groups.get(id) ?? []),
+        personId,
+      );
+    },
+    async rsvpPersonIds(_tx, _scope, { eventId, personId }) {
+      return narrow(events.get(eventId) ?? [], personId);
+    },
+    async eventExists(_tx, _scope, { eventId }) {
+      return events.has(eventId);
+    },
+  };
+  return { groups, events, port };
+}
+
+// A brake that holds when told to, and counts what was handed to the mail port.
+function fakeBrake() {
+  const box = {
+    held: false,
+    count: 0,
+    holds: async () => box.held,
+    sent: () => {
+      box.count += 1;
+    },
+  };
+  return box;
+}
+
 function sender(mail: Mailbox, overrides: Partial<BroadcastSenderDeps> = {}) {
   return createBroadcastSender({
     app: database().run,
@@ -162,7 +220,11 @@ function sender(mail: Mailbox, overrides: Partial<BroadcastSenderDeps> = {}) {
       name: "Synthetic Parish",
       postalAddress: "PO Box 1",
       replyTo: "office@parish.example.test",
+      website: "https://parish.example.test",
     }),
+    items: fakeItems().port,
+    members: fakeMembers().port,
+    brake: fakeBrake(),
     unsubscribeBaseUrl: BASE,
     mailPerSecond: 50,
     now,
@@ -351,7 +413,7 @@ describe("a pass", () => {
 });
 
 describe("the name it sends from", () => {
-  const unnamed = async () => ({ name: null, postalAddress: null, replyTo: null });
+  const unnamed = async () => ({ name: null, postalAddress: null, replyTo: null, website: null });
 
   it("uses the community's own name before a Site Title is saved, read outside a transaction", async () => {
     const { scope } = await community(2);
@@ -844,6 +906,40 @@ describe("shutting down", () => {
 });
 
 describe("the hourly purge", () => {
+  async function oldSignUp(scope: Scope) {
+    await h.directSql`
+      insert into app.newsletter_sign_ups
+        (org_id, community_id, id, email, given_name, family_name, email_bidx, token_hash,
+         wording_version, created_at)
+      values (${scope.orgId}::uuid, ${scope.communityId}::uuid, ${newId()}::uuid,
+        ${Buffer.from("e")}, ${Buffer.from("g")}, ${Buffer.from("f")}, ${Buffer.from("b")},
+        ${Buffer.from(newId())}, 1, now() - interval '8 days')
+    `;
+  }
+
+  const signUps = async (scope: Scope) =>
+    (
+      await h.directSql`
+        select 1 from app.newsletter_sign_ups where org_id = ${scope.orgId}::uuid
+      `
+    ).length;
+
+  it("removes newsletter sign-ups never confirmed", async () => {
+    const scope = await h.newScope();
+    await oldSignUp(scope);
+    expect(await sender(mailbox()).purge()).toBeGreaterThanOrEqual(1);
+    expect(await signUps(scope)).toBe(0);
+  });
+
+  it("runs the second purge when the first fails, and says one failed", async () => {
+    const scope = await h.newScope();
+    await oldSignUp(scope);
+    const db = database();
+    db.failAt = 1;
+    await expect(sender(mailbox(), { app: db.run }).purge()).rejects.toThrow("synthetic stop");
+    expect(await signUps(scope)).toBe(0);
+  });
+
   it("removes recipient rows more than a year old", async () => {
     const { scope } = await community(1);
     const id = await queue(scope);
@@ -855,5 +951,391 @@ describe("the hourly purge", () => {
     `;
     expect(await s.purge()).toBeGreaterThanOrEqual(1);
     expect(await recipients(id)).toEqual([]);
+  });
+});
+
+// An item whose email is queued, as a publish would leave it.
+async function announce(
+  scope: Scope,
+  options: { setting?: AnnouncementSettingInput; type?: "bulletin" | "notice" | "event" } = {},
+): Promise<{ itemId: string; id: string }> {
+  const itemId = newId();
+  await h.inScope(scope, (tx) =>
+    itemChanged(tx, scope, {
+      type: options.type ?? "bulletin",
+      id: itemId,
+      wasLive: false,
+      liveAt: now(),
+      wasDueAt: null,
+      over: false,
+      actorUserId,
+      setting: options.setting ?? { email: true },
+      now: now(),
+    }),
+  );
+  const [row] = await h.directSql<{ id: string }[]>`
+    select id::text as id from app.broadcasts where item_id = ${itemId}::uuid
+  `;
+  return { itemId, id: row!.id };
+}
+
+async function times(broadcastId: string) {
+  const [row] = await h.directSql<{ scheduled_at: Date; next_attempt_at: Date }[]>`
+    select scheduled_at, next_attempt_at from app.broadcasts where id = ${broadcastId}::uuid
+  `;
+  return [new Date(row!.scheduled_at).getTime(), new Date(row!.next_attempt_at).getTime()];
+}
+
+async function announcementStops(scope: Scope) {
+  return h.directSql<{ targets: string[] }[]>`
+    select target_ids::text[] as targets from app.audit_events
+    where org_id = ${scope.orgId}::uuid and action = 'communications.announcement.stopped'
+  `;
+}
+
+describe("an announcement", () => {
+  it("takes its subject and text from the item, and says why it was sent", async () => {
+    const { scope } = await community(2);
+    const { itemId, id } = await announce(scope, { type: "notice" });
+    const items = fakeItems();
+    items.live(itemId, "Fete\non Sunday", "Fete on Sunday\n\nCome along.");
+    const mail = mailbox();
+    await sender(mail, { items: items.port }).pass();
+
+    expect(mail.to()).toEqual([address(1), address(2)]);
+    const [first] = mail.sent;
+    expect(first!.subject).toBe("Synthetic Parish: Fete on Sunday");
+    expect(first!.text).toBe(
+      `Fete on Sunday\n\nCome along.\n\n--\nYou received this because you are on Synthetic Parish's email list.\nPO Box 1\n\nUnsubscribe: ${first!.unsubscribeUrl}\n`,
+    );
+    expect(items.asked[0]).toEqual({
+      type: "notice",
+      id: itemId,
+      website: "https://parish.example.test",
+    });
+    expect(await message(id)).toMatchObject({ status: "sent" });
+  });
+
+  it("gives an edited text only to the people still waiting", async () => {
+    const { scope } = await community(3);
+    const { itemId } = await announce(scope);
+    const items = fakeItems();
+    items.live(itemId, "Title", "Old words");
+    const mail = mailbox();
+    mail.onSend = async () => {
+      items.live(itemId, "Title", "New words");
+      return "sent";
+    };
+    await sender(mail, { items: items.port }).pass();
+    expect(mail.sent.map((m) => m.text.split("\n")[0])).toEqual([
+      "Old words",
+      "New words",
+      "New words",
+    ]);
+  });
+
+  it("isn't sent for an item that is gone, and makes no list", async () => {
+    const { scope } = await community(2);
+    const { itemId, id } = await announce(scope);
+    const mail = mailbox();
+    await sender(mail).pass();
+    expect(mail.sent).toEqual([]);
+    expect(await recipients(id)).toEqual([]);
+    expect(await message(id)).toMatchObject({
+      status: "stopped",
+      stop_reason: "withdrawn",
+      finished: true,
+      leased: false,
+    });
+    expect(await announcementStops(scope)).toEqual([
+      { targets: [scope.orgId, scope.communityId, itemId, id] },
+    ]);
+  });
+
+  it("stops when the item is unpublished between two passes", async () => {
+    const { scope } = await community(3);
+    const { itemId, id } = await announce(scope);
+    const items = fakeItems();
+    items.live(itemId);
+    const mail = mailbox();
+    mail.onSend = async (_m, n) => (n === 1 ? "throttled" : "sent");
+    const s = sender(mail, { items: items.port });
+    await s.pass();
+    items.now.delete(itemId);
+    await expireLease(id);
+    await s.pass();
+    expect(mail.sent).toHaveLength(1);
+    expect(await message(id)).toMatchObject({ status: "stopped", stop_reason: "withdrawn" });
+  });
+
+  it("stops before the next person when the item is unpublished during a pass", async () => {
+    const { scope } = await community(3);
+    const { itemId, id } = await announce(scope);
+    const items = fakeItems();
+    items.live(itemId);
+    const mail = mailbox();
+    mail.onSend = async () => {
+      items.now.delete(itemId);
+      return "sent";
+    };
+    await sender(mail, { items: items.port }).pass();
+    expect(mail.sent).toHaveLength(1);
+    expect(await message(id)).toMatchObject({
+      status: "stopped",
+      stop_reason: "withdrawn",
+      leased: false,
+    });
+    expect(await counts(id)).toEqual({ people: 3, sent: 1, failed: 0, unsure: 0, notSent: 2 });
+  });
+
+  it("moves both times when the item is live later, and sends then", async () => {
+    const { scope } = await community(2);
+    const { itemId, id } = await announce(scope);
+    const items = fakeItems();
+    const at = new Date(Date.now() + HOUR);
+    items.now.set(itemId, { state: "later", at });
+    const mail = mailbox();
+    const s = sender(mail, { items: items.port });
+    await s.pass();
+    expect(mail.sent).toEqual([]);
+    expect(await recipients(id)).toEqual([]);
+    expect(await times(id)).toEqual([at.getTime(), at.getTime()]);
+    expect(await message(id)).toMatchObject({ status: "scheduled", leased: false });
+    expect(await s.pass()).toBe(false);
+  });
+
+  it("moves the message when the item becomes later during a pass", async () => {
+    const { scope } = await community(3);
+    const { itemId, id } = await announce(scope);
+    const items = fakeItems();
+    items.live(itemId);
+    const at = new Date(Date.now() + HOUR);
+    const mail = mailbox();
+    mail.onSend = async () => {
+      items.now.set(itemId, { state: "later", at });
+      return "sent";
+    };
+    await sender(mail, { items: items.port }).pass();
+    expect(mail.sent).toHaveLength(1);
+    expect(await times(id)).toEqual([at.getTime(), at.getTime()]);
+    expect(await message(id)).toMatchObject({ status: "sending", leased: false });
+    expect(await counts(id)).toEqual({ people: 3, sent: 1, failed: 0, unsure: 0, notSent: 2 });
+  });
+
+  it("asks whether the community may send engagement too", async () => {
+    const { scope } = await community(1);
+    const { itemId, id } = await announce(scope);
+    const items = fakeItems();
+    items.live(itemId);
+    const asked: boolean[] = [];
+    const mail = mailbox();
+    await sender(mail, {
+      items: items.port,
+      blocked: async (_scope, needs) => {
+        asked.push(needs.engagement);
+        return needs.engagement ? "no_plan" : null;
+      },
+    }).pass();
+    expect(asked).toEqual([true]);
+    expect(mail.sent).toEqual([]);
+    expect(await message(id)).toMatchObject({ status: "stopped", stop_reason: "no_plan" });
+
+    await queue(scope);
+    asked.length = 0;
+    await sender(mail, {
+      blocked: async (_scope, needs) => {
+        asked.push(needs.engagement);
+        return null;
+      },
+    }).pass();
+    expect(asked).toEqual([false, false]);
+    expect(mail.sent).toHaveLength(1);
+  });
+});
+
+describe("a chosen audience", () => {
+  async function live(scope: Scope, setting: AnnouncementSettingInput, items = fakeItems()) {
+    const made = await announce(scope, { setting });
+    items.live(made.itemId);
+    return { ...made, items };
+  }
+
+  it("sends only to the chosen contacts", async () => {
+    const { scope, people } = await community(3);
+    const { items } = await live(scope, {
+      email: true,
+      audience: "contacts",
+      ids: [people[1]!],
+    });
+    const mail = mailbox();
+    await sender(mail, { items: items.port }).pass();
+    expect(mail.to()).toEqual([address(2)]);
+  });
+
+  it("doesn't email a chosen contact who unsubscribed between two passes", async () => {
+    const { scope, people } = await community(3);
+    const { items, id } = await live(scope, { email: true, audience: "contacts", ids: people });
+    const mail = mailbox();
+    mail.onSend = async (_m, n) => (n === 1 ? "throttled" : "sent");
+    const s = sender(mail, { items: items.port });
+    await s.pass();
+    await h.directSql`
+      insert into app.email_unsubscribes
+        (org_id, community_id, email_bidx, person_id, created_at, source)
+      values (${scope.orgId}::uuid, ${scope.communityId}::uuid, null, ${people[1]!}::uuid, now(),
+        'link')
+    `;
+    await expireLease(id);
+    await s.pass();
+    expect(mail.to()).toEqual([address(1), address(1), address(3)]);
+    expect(await statuses(id)).toEqual(["sent", "skipped", "sent"]);
+  });
+
+  it("doesn't email a member removed from the group before their turn", async () => {
+    const { scope, people } = await community(3);
+    const groupId = newId();
+    const members = fakeMembers();
+    members.groups.set(groupId, [...people]);
+    const { items, id } = await live(scope, { email: true, audience: "groups", ids: [groupId] });
+    const mail = mailbox();
+    mail.onSend = async () => {
+      members.groups.set(groupId, [people[0]!, people[2]!]);
+      return "sent";
+    };
+    await sender(mail, { items: items.port, members: members.port }).pass();
+    expect(mail.to()).toEqual([address(1), address(3)]);
+    expect(await statuses(id)).toEqual(["sent", "skipped", "sent"]);
+  });
+});
+
+describe("a message to the people who RSVP'd", () => {
+  async function toEvent(scope: Scope, eventId: string) {
+    const made = await h.inScope(scope, (tx) =>
+      createBroadcast(
+        tx,
+        { ...scope, userId: actorUserId, kms: h.kms, keyArn: KEY_ARN, now: now() },
+        {
+          clientKey: newId(),
+          subject: "Synthetic subject",
+          body: "Synthetic body",
+          scheduledAt: null,
+          audience: { audience: "event_rsvps", ids: [eventId] },
+        },
+      ),
+    );
+    return made.id;
+  }
+
+  it("goes to them alone, with the text staff wrote", async () => {
+    const { scope, people } = await community(3);
+    const eventId = newId();
+    const members = fakeMembers();
+    members.events.set(eventId, [people[2]!]);
+    await toEvent(scope, eventId);
+    const mail = mailbox();
+    const asked: boolean[] = [];
+    await sender(mail, {
+      members: members.port,
+      blocked: async (_scope, needs) => {
+        asked.push(needs.engagement);
+        return null;
+      },
+    }).pass();
+    expect(mail.to()).toEqual([address(3)]);
+    expect(mail.sent[0]!.text).toContain("Synthetic body\n\n--\nSynthetic Parish\n");
+    expect(asked).toEqual([true, true]);
+  });
+
+  it("finishes with nobody when an event has no RSVPs", async () => {
+    const { scope } = await community(2);
+    const eventId = newId();
+    const members = fakeMembers();
+    members.events.set(eventId, []);
+    const id = await toEvent(scope, eventId);
+    await sender(mailbox(), { members: members.port }).pass();
+    expect(await message(id)).toMatchObject({ status: "sent", people: 0 });
+  });
+
+  it("stops when the event is deleted before the list is made", async () => {
+    const { scope } = await community(2);
+    const id = await toEvent(scope, newId());
+    const mail = mailbox();
+    await sender(mail).pass();
+    expect(mail.sent).toEqual([]);
+    expect(await recipients(id)).toEqual([]);
+    expect(await message(id)).toMatchObject({ status: "stopped", stop_reason: "event_deleted" });
+    expect(await stopAudits(scope)).toHaveLength(1);
+  });
+
+  it("stops before the next person when the event is deleted during a pass", async () => {
+    const { scope, people } = await community(3);
+    const eventId = newId();
+    const members = fakeMembers();
+    members.events.set(eventId, [...people]);
+    const id = await toEvent(scope, eventId);
+    const mail = mailbox();
+    mail.onSend = async () => {
+      members.events.delete(eventId);
+      return "sent";
+    };
+    await sender(mail, { members: members.port }).pass();
+    expect(mail.sent).toHaveLength(1);
+    expect(await message(id)).toMatchObject({ status: "stopped", stop_reason: "event_deleted" });
+    expect(await counts(id)).toEqual({ people: 3, sent: 1, failed: 0, unsure: 0, notSent: 2 });
+  });
+});
+
+describe("while the daily brake holds", () => {
+  it("claims nothing and sends nothing", async () => {
+    const { scope } = await community(2);
+    const id = await queue(scope);
+    const brake = fakeBrake();
+    brake.held = true;
+    const mail = mailbox();
+    const db = database();
+    expect(await sender(mail, { brake, app: db.run }).pass()).toBe(false);
+    expect(db.calls).toBe(0);
+    expect(mail.sent).toEqual([]);
+    expect(await message(id)).toMatchObject({ status: "scheduled", leased: false });
+  });
+
+  it("stops before the next email when it starts holding in a pass, and keeps its place", async () => {
+    const { scope } = await community(3);
+    const id = await queue(scope);
+    const brake = fakeBrake();
+    const mail = mailbox();
+    mail.onSend = async () => {
+      brake.held = true;
+      return "sent";
+    };
+    const s = sender(mail, { brake });
+    const before = (await times(id))[1];
+    await s.pass();
+    expect(mail.sent).toHaveLength(1);
+    expect(brake.count).toBe(1);
+    expect(await statuses(id)).toEqual(["sent", "pending", "pending"]);
+    expect(await message(id)).toMatchObject({ status: "sending", leased: false });
+    expect((await times(id))[1]).toBe(before);
+
+    brake.held = false;
+    mail.onSend = async () => "sent";
+    await s.pass();
+    expect(mail.to()).toEqual([1, 2, 3].map(address));
+    expect(brake.count).toBe(3);
+  });
+
+  it("stops a held message as expired once it lets go 48 hours on", async () => {
+    const { scope } = await community(1);
+    const id = await queue(scope);
+    const brake = fakeBrake();
+    brake.held = true;
+    const mail = mailbox();
+    const s = sender(mail, { brake });
+    await s.pass();
+    clockMs += 48 * HOUR + 1;
+    brake.held = false;
+    await s.pass();
+    expect(mail.sent).toEqual([]);
+    expect(await message(id)).toMatchObject({ status: "stopped", stop_reason: "expired" });
   });
 });

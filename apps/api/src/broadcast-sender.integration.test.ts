@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createBroadcast, type BulkMailMessage } from "@community-hub/communications";
+import {
+  createBroadcast,
+  itemChanged,
+  type AnnouncementSettingInput,
+  type BulkMailMessage,
+} from "@community-hub/communications";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -10,6 +15,7 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { addMember, archiveGroup, createGroup, removeMember } from "@community-hub/groups";
 import { withRequest } from "@community-hub/kernel";
 import { createPerson } from "@community-hub/people";
 import { createImplicitOrganisation } from "@community-hub/tenancy";
@@ -48,6 +54,7 @@ let platform: ReturnType<typeof createPlaintextPlatformSql>;
 let appSql: ReturnType<typeof createPlaintextAppSql>;
 let platformDown = false;
 const planKey = `broadcast_${newId().replaceAll("-", "").slice(-10)}`;
+const engagementPlanKey = `announce_${newId().replaceAll("-", "").slice(-10)}`;
 
 const checkout: Checkout<unknown> = async (role, run) => {
   if (role === "platform" && platformDown) {
@@ -68,6 +75,13 @@ beforeAll(async () => {
     key: planKey,
     entitlements: [{ key: "communications.email", limit: null }],
   });
+  await upsertPlan(platform, {
+    key: engagementPlanKey,
+    entitlements: [
+      { key: "communications.email", limit: null },
+      { key: "module.engagement", limit: null },
+    ],
+  });
 }, 120_000);
 
 afterAll(async () => {
@@ -82,7 +96,7 @@ beforeEach(async () => {
   `;
 });
 
-async function world(options: { plan?: boolean; profile?: boolean } = {}) {
+async function world(options: { plan?: boolean | string; profile?: boolean } = {}) {
   const slug = `broadcast-${newId().replaceAll("-", "").slice(-12)}`;
   const created = await createImplicitOrganisation(platform, {
     organisationSlug: slug,
@@ -91,7 +105,8 @@ async function world(options: { plan?: boolean; profile?: boolean } = {}) {
   const scope = { orgId: created.organisationId, communityId: created.communityId };
   const at = new Date(Date.now() - 3_600_000);
   if (options.plan !== false) {
-    await assignPlan(platform, { organisationId: scope.orgId, planKey, now: at });
+    const key = typeof options.plan === "string" ? options.plan : planKey;
+    await assignPlan(platform, { organisationId: scope.orgId, planKey: key, now: at });
   }
   const broadcastId = await withRequest({ requestId: newId() }, () =>
     withAppTransaction(appSql, scope, async (tx) => {
@@ -126,7 +141,7 @@ async function world(options: { plan?: boolean; profile?: boolean } = {}) {
   return { scope, broadcastId };
 }
 
-async function run() {
+async function run(overrides: { mail?: (message: BulkMailMessage) => Promise<void> } = {}) {
   const sent: BulkMailMessage[] = [];
   const sender = createApiBroadcastSender({
     checkout,
@@ -135,12 +150,18 @@ async function run() {
     mail: {
       async send(message) {
         sent.push(message);
+        await overrides.mail?.(message);
         return "sent";
       },
     },
     now: () => new Date(),
     unsubscribeBaseUrl: "https://api.example.test",
     mailPerSecond: 50,
+    brake: { holds: async () => false, sent: () => undefined },
+    items: {
+      read: async () => ({ state: "live", title: "Synthetic item", text: "Synthetic item text" }),
+    },
+    events: { rsvpPersonIds: async () => [], eventExists: async () => false },
   });
   await sender.pass();
   return sent;
@@ -216,5 +237,120 @@ describe("the service's sender", () => {
     platformDown = true;
     await expect(run()).rejects.toThrow("synthetic read failure");
     expect(await message(broadcastId)).toEqual({ status: "scheduled", stop_reason: null });
+  });
+});
+
+const inScope = <T>(scope: { orgId: string; communityId: string }, work: Scoped<T>) =>
+  withRequest({ requestId: newId() }, () => withAppTransaction(appSql, scope, work));
+
+type Scoped<T> = Parameters<typeof withAppTransaction<T>>[2];
+
+describe("an announcement from the service's sender", () => {
+  // The broadcast world() makes is stopped first, so only the announcement is due.
+  async function announced(plan: string, setting: (ids: Groups) => AnnouncementSettingInput) {
+    const made = await world({ plan });
+    const { scope } = made;
+    await direct`update app.broadcasts set status = 'stopped' where org_id = ${scope.orgId}`;
+    const groups = await inScope(scope, async (tx) => {
+      const at = new Date(Date.now() - 3_600_000);
+      const person = async (name: string) =>
+        (
+          await createPerson(tx, kms, KEY_ARN, {
+            now: at,
+            declaredAdult: true,
+            householdId: null,
+            dateOfBirth: null,
+            givenName: "Synthetic",
+            familyName: "Member",
+            email: `${name}@mail.example.test`,
+            phone: null,
+            actorUserId,
+          })
+        ).personId;
+      const group = async (name: string, members: string[]) => {
+        const created = await createGroup(tx, { name, kind: "group", now: at, actorUserId });
+        for (const personId of members) {
+          await addMember(tx, kms, KEY_ARN, {
+            groupId: created.id,
+            personId,
+            now: at,
+            actorUserId,
+            childView: "presence",
+          });
+        }
+        return created.id;
+      };
+      const first = await person("first");
+      const second = await person("second");
+      const old = await person("old");
+      const active = await group("Active", [first, second]);
+      const archived = await group("Archived", [old]);
+      await archiveGroup(tx, archived, { now: at, actorUserId });
+      return { active, archived, first, second };
+    });
+    const at = new Date(Date.now() - 60_000);
+    await inScope(scope, (tx) =>
+      itemChanged(tx, scope, {
+        type: "bulletin",
+        id: newId(),
+        wasLive: false,
+        liveAt: at,
+        wasDueAt: null,
+        over: false,
+        actorUserId,
+        setting: setting(groups),
+        now: at,
+      }),
+    );
+    const [row] = await direct<{ id: string }[]>`
+      select id::text as id from app.broadcasts
+      where org_id = ${scope.orgId} and kind = 'announcement'
+    `;
+    return { scope, groups, broadcastId: row!.id };
+  }
+
+  type Groups = { active: string; archived: string; first: string; second: string };
+
+  const addresses = (sent: BulkMailMessage[]) => sent.map((m) => m.to).sort();
+
+  it("needs the engagement module in the plan", async () => {
+    const { broadcastId } = await announced(planKey, () => ({ email: true }));
+    expect(await run()).toEqual([]);
+    expect(await message(broadcastId)).toEqual({ status: "stopped", stop_reason: "no_plan" });
+  });
+
+  it("reaches the members of active groups, and nobody through an archived one", async () => {
+    await announced(engagementPlanKey, () => ({ email: true, audience: "all_groups", ids: [] }));
+    expect(addresses(await run())).toEqual(["first@mail.example.test", "second@mail.example.test"]);
+
+    const chosen = await announced(engagementPlanKey, (groups) => ({
+      email: true,
+      audience: "groups",
+      ids: [groups.archived],
+    }));
+    expect(await run()).toEqual([]);
+    expect(await message(chosen.broadcastId)).toEqual({ status: "sent", stop_reason: null });
+  });
+
+  it("doesn't email a member removed from the group after the list was made", async () => {
+    const { scope, groups } = await announced(engagementPlanKey, (ids) => ({
+      email: true,
+      audience: "groups",
+      ids: [ids.active],
+    }));
+    const sent = await run({
+      mail: async () => {
+        await inScope(scope, (tx) =>
+          removeMember(tx, {
+            groupId: groups.active,
+            personId: groups.second,
+            now: new Date(),
+            actorUserId,
+            childView: "presence",
+          }),
+        );
+      },
+    });
+    expect(addresses(sent)).toEqual(["first@mail.example.test"]);
   });
 });

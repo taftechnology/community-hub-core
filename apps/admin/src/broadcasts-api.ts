@@ -35,6 +35,7 @@ export const STOP_REASONS: Readonly<Record<BroadcastStopReason, string>> = {
   read_only: "The subscription was read-only",
   no_plan: "The plan did not include email",
   expired: "Not finished within 48 hours",
+  event_deleted: "The event was deleted",
 };
 
 export const MESSAGES = {

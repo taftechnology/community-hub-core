@@ -263,6 +263,9 @@ async function send(scope: Scope): Promise<Map<string, string>> {
     now: () => new Date(),
     unsubscribeBaseUrl: `https://${API_HOSTNAME}`,
     mailPerSecond: 50,
+    brake: { holds: async () => false, sent: () => undefined },
+    items: { read: async () => ({ state: "gone" }) },
+    events: { rsvpPersonIds: async () => [], eventExists: async () => false },
   });
   while (await sender.pass()) {
     // Until nothing is due.

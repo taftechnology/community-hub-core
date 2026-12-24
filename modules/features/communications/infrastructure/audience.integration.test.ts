@@ -91,6 +91,9 @@ function fakeMembers(
     async rsvpPersonIds(_tx, _scope, { eventId, personId }) {
       return narrow(events[eventId] ?? [], personId);
     },
+    async eventExists(_tx, _scope, { eventId }) {
+      return eventId in events;
+    },
   };
 }
 

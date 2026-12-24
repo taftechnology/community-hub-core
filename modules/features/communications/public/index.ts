@@ -32,12 +32,15 @@ export {
   type BulkMail,
   type BulkMailMessage,
   type BulkMailResult,
+  type SendBrake,
 } from "../domain/bulk-mail.js";
 export {
   createBroadcastSender,
   hashUnsubscribeToken,
   resolveUnsubscribe,
   UNSUBSCRIBE_PATH,
+  type AnnouncementItemNow,
+  type AnnouncementItems,
   type BroadcastSender,
   type BroadcastSenderDeps,
   type CommunityBlock,

@@ -108,6 +108,7 @@ describe("the switch on", () => {
       expect.objectContaining({
         unsubscribeBaseUrl: "https://au.api.example.test",
         mailPerSecond: 7,
+        brake: expect.objectContaining({ holds: expect.any(Function) }),
       }),
     );
     // No client is handed in, so the adapter's own, without retries, is the one used.

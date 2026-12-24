@@ -1,5 +1,6 @@
 import {
   createBroadcastSender,
+  type AudienceMembers,
   type BroadcastSender,
   type BroadcastSenderDeps,
   type CommunityBlock,
@@ -7,6 +8,7 @@ import {
 import { getProfile } from "@community-hub/community-info";
 import { readSnapshot } from "@community-hub/entitlements";
 import { evaluate } from "@community-hub/entitlements-eval";
+import { activeGroupMemberIds } from "@community-hub/groups";
 import { readCommunityName } from "@community-hub/tenancy";
 
 import { assertCommunityWritable, type CommunityScope, writeRefusal } from "./billing-guard.js";
@@ -26,6 +28,7 @@ async function blockedReason(
   checkout: Checkout<unknown>,
   now: () => Date,
   scope: CommunityScope,
+  needs: { engagement: boolean },
 ): Promise<CommunityBlock | null> {
   try {
     await assertCommunityWritable({ checkout, now }, scope);
@@ -47,7 +50,8 @@ async function blockedReason(
       now: at,
     }),
   );
-  return evaluate(snapshot, "communications.email", at).ok ? null : "no_plan";
+  const keys = ["communications.email", ...(needs.engagement ? ["module.engagement"] : [])];
+  return keys.every((key) => evaluate(snapshot, key, at).ok) ? null : "no_plan";
 }
 
 // The community's own name, for one with no Site Title.
@@ -62,21 +66,32 @@ export async function recordedCommunityName(
 }
 
 export function createApiBroadcastSender(
-  options: Omit<BroadcastSenderDeps, "app" | "blocked" | "community" | "communityName"> & {
+  options: Omit<
+    BroadcastSenderDeps,
+    "app" | "blocked" | "community" | "communityName" | "members"
+  > & {
     readonly checkout: Checkout<unknown>;
+    // Engagement's half of the member ports. Groups' half is wired here.
+    readonly events: Pick<AudienceMembers, "rsvpPersonIds" | "eventExists">;
   },
 ): BroadcastSender {
-  const { checkout, ...deps } = options;
+  const { checkout, events, ...deps } = options;
   return createBroadcastSender({
     ...deps,
     app: (run) => checkout("app", (sql) => run(sql as AppSql)),
-    blocked: (scope) => blockedReason(checkout, deps.now, scope),
+    blocked: (scope, needs) => blockedReason(checkout, deps.now, scope, needs),
+    members: {
+      ...events,
+      // The transaction is already in the scope, so row security does the rest.
+      groupMemberIds: (tx, _scope, input) => activeGroupMemberIds(tx, input),
+    },
     async community(tx, scope) {
       const profile = await getProfile(tx, scope);
       return {
         name: profile?.siteTitle || null,
         postalAddress: profile?.mailingAddress ?? null,
         replyTo: profile?.generalEmail ?? null,
+        website: profile?.website ?? null,
       };
     },
     communityName: (scope) => recordedCommunityName(checkout, scope),

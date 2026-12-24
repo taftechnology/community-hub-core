@@ -12,7 +12,13 @@ export const BROADCAST_STATUSES = ["scheduled", "sending", "sent", "stopped"] as
 export type BroadcastStatus = (typeof BROADCAST_STATUSES)[number];
 
 /** Why the sender stopped a message. A message staff deleted is not answered at all. */
-export const BROADCAST_STOP_REASONS = ["suspended", "read_only", "no_plan", "expired"] as const;
+export const BROADCAST_STOP_REASONS = [
+  "suspended",
+  "read_only",
+  "no_plan",
+  "expired",
+  "event_deleted",
+] as const;
 export type BroadcastStopReason = (typeof BROADCAST_STOP_REASONS)[number];
 
 export const broadcastsListBody = z

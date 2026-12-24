@@ -148,6 +148,8 @@ import {
   type BroadcastTimer,
 } from "./broadcast-sender.js";
 import { createSesBulkMail } from "./mail/ses-bulk-mail.js";
+import { createSesSendBrake } from "./mail/ses-send-quota.js";
+import { unconnectedEvents, unconnectedItems } from "./unconnected-email-ports.js";
 import { createFormRecipients } from "./forms-recipients.js";
 import { createSesFormConfirmation } from "./mail/ses-form-confirmation.js";
 import { createSesFormNotice, FormMailUnavailable } from "./mail/ses-form-notice.js";
@@ -836,6 +838,19 @@ export function bindServices(
   // The broadcast sender (ADR 0046). Its mail adapter has a client of its own, and nothing for it
   // is built until the timer starts.
   const { BROADCAST_MAIL_ENABLED, MAIL_FROM_ADDRESS, SES_CONFIGURATION_SET } = env;
+  // One brake for every email to a list, so that they are all counted. Its client is built at its
+  // first reading.
+  let quotaClient: SESv2Client | undefined;
+  const sendBrake = createSesSendBrake({
+    client: () => {
+      quotaClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+      return quotaClient;
+    },
+    now: shared.now,
+    log: (message, fields) => {
+      logger.info(message, fields);
+    },
+  });
   const broadcasts: BroadcastService = {
     enabled: () => BROADCAST_MAIL_ENABLED,
     startTimer:
@@ -855,6 +870,10 @@ export function bindServices(
                     logger.info("mail", fields);
                   },
                 }),
+                brake: sendBrake,
+                // Not connected yet: see unconnected-email-ports.ts.
+                items: unconnectedItems,
+                events: unconnectedEvents,
                 now: shared.now,
                 unsubscribeBaseUrl: `https://${env.API_HOSTNAME}`,
                 mailPerSecond: env.BULK_MAIL_PER_SECOND,

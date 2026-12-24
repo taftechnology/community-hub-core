@@ -692,3 +692,35 @@ export async function activeGroupsForPersons(
 
   return result;
 }
+
+// Who email to groups goes to: the adult members of these active groups, or of every active group
+// when groupIds is null. Ids only. A child and a hidden contact are never in the answer. With
+// personId, the answer is about that person alone.
+export async function activeGroupMemberIds(
+  tx: AppTransaction,
+  input: { groupIds: readonly string[] | null; personId?: string },
+): Promise<string[]> {
+  const { groupIds, personId } = input;
+  const ids = [...(groupIds ?? []), ...(personId === undefined ? [] : [personId])];
+  if (ids.some((id) => typeof id !== "string" || !UUID_RE.test(id))) {
+    throw new GroupsError("invalid_input");
+  }
+  const rows = await tx<{ person_id: string }[]>`
+    select distinct gm.person_id::text as person_id
+    from app.group_members gm
+    inner join app.groups g
+      on g.id = gm.group_id
+      and g.org_id = gm.org_id
+      and g.community_id = gm.community_id
+    where gm.org_id = current_setting('app.org_id')::uuid
+      and gm.community_id = current_setting('app.community_id')::uuid
+      and g.status = 'active'
+      ${groupIds === null ? tx`` : tx`and g.id = any(${[...groupIds]}::uuid[])`}
+      ${personId === undefined ? tx`` : tx`and gm.person_id = ${personId}::uuid`}
+  `;
+  return visiblePersonIds(
+    tx,
+    rows.map((row) => row.person_id),
+    { childView: "presence" },
+  );
+}

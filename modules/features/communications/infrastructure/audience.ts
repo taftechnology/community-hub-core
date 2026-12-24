@@ -23,6 +23,12 @@ export interface AudienceMembers {
     scope: AudienceScope,
     input: { eventId: string; personId?: string },
   ): Promise<string[]>;
+  // False once the event is deleted, which rsvpPersonIds can't tell apart from no RSVPs.
+  eventExists(
+    tx: AppTransaction,
+    scope: AudienceScope,
+    input: { eventId: string },
+  ): Promise<boolean>;
 }
 
 // An audience with its members looked up, ready to query.

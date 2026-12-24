@@ -142,7 +142,8 @@ function sameTime(stored: Date, asked: unknown, now: Date): boolean {
 }
 
 // The message this key already made, or null. The same key with other text, another time or
-// another audience is refused, and so is the key of a deleted message, whose text can no longer be compared.
+// another audience is refused, and so is the key of a deleted message, whose text can no longer
+// be compared.
 async function alreadyMade(
   tx: AppTransaction,
   ctx: BroadcastContext,
@@ -267,8 +268,9 @@ function summary(row: StoredBroadcast, subject: string | null): BroadcastSummary
   };
 }
 
-// The history, newest first, 25 to a page. Announcements are not in it: they show on their item. Ids are UUIDv7, so their order is the order the
-// messages were written, and the cursor is the last id of the page.
+// The history, newest first, 25 to a page. Announcements are not in it: they show on their item.
+// Ids are UUIDv7, so their order is the order the messages were written, and the cursor is the
+// last id of the page.
 export async function listBroadcasts(
   tx: AppTransaction,
   ctx: BroadcastContext,
