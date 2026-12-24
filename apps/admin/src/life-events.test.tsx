@@ -1386,6 +1386,73 @@ describe("LifeEventsPanel parity: title, delete, restore and the family mode", (
     await vi.waitFor(() => expect(writes(calls, "list")).toHaveLength(2));
   });
 
+  it("says a life event is no longer there when a delete answers 404, and reloads", async () => {
+    const calls = install({
+      items: [event({ subject: "family" })],
+      remove: () => new Response(null, { status: 404 }),
+    });
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete life event" }));
+
+    expect(await screen.findByText("This life event is no longer there.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await vi.waitFor(() => expect(writes(calls, "list")).toHaveLength(2));
+  });
+
+  it("keeps the dialog open and says so when a delete fails", async () => {
+    install({
+      items: [event({ subject: "family" })],
+      remove: () => new Response(null, { status: 500 }),
+    });
+    family();
+    fireEvent.click(await screen.findByRole("button", { name: /^Delete/ }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete life event" }));
+
+    expect(await within(dialog).findByText("Failed to delete life event")).toBeTruthy();
+    expect(screen.queryByText("Life event deleted")).toBeNull();
+  });
+
+  it("reloads after a refused restore, so the next Restore sends the new version", async () => {
+    const hidden = { subject: "family", deletedAt: "2026-05-01T00:00:00.000Z" };
+    const deleted = [event(hidden)];
+    let attempts = 0;
+    const calls = install({
+      deleted,
+      restore: () => {
+        attempts += 1;
+        if (attempts > 1) return new Response(null, { status: 204 });
+        // Someone else changed the event: the next list carries its new version.
+        deleted[0] = event({ ...hidden, version: 5 });
+        return new Response(null, { status: 409 });
+      },
+    });
+    family();
+    await screen.findByText("No life events recorded");
+    fireEvent.change(screen.getByLabelText(/^Show life events/), { target: { value: "deleted" } });
+    fireEvent.click(await screen.findByRole("button", { name: /^Restore/ }));
+
+    const message =
+      "This life event could not be restored. It has changed, or there are already 50 life events.";
+    expect(await screen.findByText(message)).toBeTruthy();
+    await vi.waitFor(() => expect(writes(calls, "list")).toHaveLength(3));
+    expect(screen.getByText(message)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /^Restore/ }));
+
+    expect(await screen.findByText("Life event restored")).toBeTruthy();
+    expect(writes(calls, "restore").map((call) => call.body.version)).toEqual([4, 5]);
+  });
+
+  it("puts a child's form heading one level below the panel heading", async () => {
+    install({ items: [] });
+    childPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Add life event" }));
+
+    expect(screen.getByRole("heading", { name: "Life events: Child 1", level: 5 })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Add Life Event", level: 6 })).toBeTruthy();
+  });
+
   it("restores from the Deleted filter and moves focus to the heading", async () => {
     const calls = install({
       deleted: [event({ subject: "family", deletedAt: "2026-05-01T00:00:00.000Z" })],

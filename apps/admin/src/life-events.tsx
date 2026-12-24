@@ -450,6 +450,8 @@ export function LifeEventsPanel({
             ? "Restore the person or family first, then restore this life event."
             : "This life event could not be restored. It has changed, or there are already 50 life events.",
         );
+        // The next Restore needs the version the event has now.
+        void loadEvents();
         return;
       }
       if (response.status === 404) {
@@ -462,7 +464,7 @@ export function LifeEventsPanel({
   }
 
   // One level below the panel's own heading.
-  const FormHeading = family ? "h4" : "h5";
+  const FormHeading = child ? "h6" : family ? "h4" : "h5";
   const canWrite = canManage && !isReadOnly;
   const canRemove = canDelete && !isReadOnly;
   const shown = loaded !== null && loaded.deleted === deletedView ? loaded : null;
