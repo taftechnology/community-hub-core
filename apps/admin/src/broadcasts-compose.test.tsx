@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   COUNT,
@@ -216,12 +216,6 @@ describe("Broadcast Messages: compose", () => {
     );
   });
 
-  it("while sending is switched off shows the notice and offers no send", async () => {
-    await openCompose({ sendingEnabled: false });
-    expect(screen.getByText(/Sending is switched off/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
-  });
-
   it("a double click sends one request", async () => {
     const answer = deferred<Response>();
     const { api } = await openCompose({ create: () => answer.promise });
@@ -313,11 +307,42 @@ describe("Broadcast Messages: compose", () => {
     expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe("Fete");
   });
 
-  it("after sending_off, offers no send", async () => {
+  it("if sending goes off while composing, keeps the text, says so at the top and offers no send", async () => {
     await openCompose({ create: () => json(503, { error: "sending_off" }) });
     fill();
     await send();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Send message" })).toBeNull());
+    const notice = screen.getByText(/Messages can't be sent or scheduled/);
+    expect(
+      notice.compareDocumentPosition(screen.getByLabelText("Subject")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("Come along");
+  });
+
+  it("shows a failure between the message and the buttons, announces it and brings it into view", async () => {
+    const scrolled: Element[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = original;
+    });
+    await openCompose({ create: () => json(500) });
+    fill();
+    await send();
+    const alert = (await screen.findByText(/may have been queued/)).closest("[role=alert]")!;
+    expect(alert).toBeTruthy();
+    const after = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(screen.getByLabelText("Message").compareDocumentPosition(alert) & after).toBeTruthy();
+    for (const name of ["Send message", "Cancel"]) {
+      expect(
+        alert.compareDocumentPosition(screen.getByRole("button", { name })) & after,
+      ).toBeTruthy();
+    }
+    await waitFor(() => expect(scrolled.some((element) => element.contains(alert))).toBe(true));
+    await expectNoViolations();
   });
 
   it("leaves no subject, text or name in the address, storage or console", async () => {

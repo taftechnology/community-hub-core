@@ -421,18 +421,20 @@ function History({ communitySlug }: { communitySlug: string }) {
 
   const unfiltered = status === "" && cursor === null;
   const pristineEmpty = data !== null && rows.length === 0 && unfiltered;
-  const write = (
-    <Button
-      type="button"
-      onClick={() => {
-        setNotice(null);
-        setProblem(null);
-        setMode({ kind: "compose" });
-      }}
-    >
-      Write a message
-    </Button>
-  );
+  // With sending switched off there is nothing to write for: the notice says why.
+  const write =
+    data?.sendingEnabled === false ? null : (
+      <Button
+        type="button"
+        onClick={() => {
+          setNotice(null);
+          setProblem(null);
+          setMode({ kind: "compose" });
+        }}
+      >
+        Write a message
+      </Button>
+    );
 
   return (
     <div className="flex flex-col gap-4">
@@ -448,7 +450,9 @@ function History({ communitySlug }: { communitySlug: string }) {
       {data !== null && !data.sendingEnabled ? (
         <Alert variant="warning">{MESSAGES.sendingOff}</Alert>
       ) : null}
-      {data !== null && !pristineEmpty ? <div className="flex flex-wrap gap-2">{write}</div> : null}
+      {data !== null && !pristineEmpty && write !== null ? (
+        <div className="flex flex-wrap gap-2">{write}</div>
+      ) : null}
 
       <div role="status" aria-live="polite" className="text-sm font-medium text-primary-ink">
         {notice}

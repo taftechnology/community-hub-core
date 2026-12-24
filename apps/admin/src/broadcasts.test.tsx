@@ -180,10 +180,20 @@ describe("Broadcast Messages: history", () => {
     await screen.findByText("Page one");
   });
 
-  it("shows the switched-off notice", async () => {
-    installApi({ [LIST]: () => json(200, listBody([], { sendingEnabled: false })) });
+  it.each([
+    ["with messages", () => [makeRow()]],
+    ["when empty", () => []],
+  ])("offers Write a message only while sending is on, %s", async (_name, rows) => {
+    let sendingEnabled = false;
+    installApi({ [LIST]: () => json(200, listBody(rows(), { sendingEnabled })) });
     renderBroadcasts();
     expect(await screen.findByText(/Sending is switched off/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Write a message" })).toBeNull();
+    cleanup();
+    sendingEnabled = true;
+    renderBroadcasts();
+    expect(await screen.findAllByRole("button", { name: "Write a message" })).toHaveLength(1);
+    expect(screen.queryByText(/Sending is switched off/)).toBeNull();
   });
 
   it("refreshes quietly while a message is sending, and stops when nothing is or the page is hidden", async () => {

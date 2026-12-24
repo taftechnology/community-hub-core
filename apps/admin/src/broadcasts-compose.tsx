@@ -102,6 +102,7 @@ export function BroadcastCompose({
   const lastDraft = useRef<Draft | null>(null);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const problemRef = useRef<HTMLDivElement>(null);
 
   // One key for each content tried. The first is made when the page opens, so a double click or a
   // retry of the same content queues it once, and a changed message is a new one.
@@ -123,6 +124,20 @@ export function BroadcastCompose({
     headingRef.current?.focus();
     void count();
   }, [count]);
+
+  // The person is at the buttons, so a failure is brought into view beside them. It waits for the
+  // closing dialog, which puts the scroll position back as it unlocks the page.
+  useEffect(() => {
+    if (problem === null) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      problemRef.current?.scrollIntoView?.({ block: "nearest" });
+    }, 100);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [problem]);
 
   const schedule = when === "schedule" ? { date, time } : null;
   const at =
@@ -210,7 +225,6 @@ export function BroadcastCompose({
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
       {sendingEnabled ? null : <Alert variant="warning">{MESSAGES.sendingOff}</Alert>}
-      {problem !== null ? <Alert variant="destructive">{problem}</Alert> : null}
       <Panel title="Write a message" headingRef={headingRef} headingTabIndex={-1}>
         <Field
           label="Subject"
@@ -303,6 +317,11 @@ export function BroadcastCompose({
           </div>
         ) : null}
 
+        {problem !== null ? (
+          <div ref={problemRef}>
+            <Alert variant="destructive">{problem}</Alert>
+          </div>
+        ) : null}
         <div className="flex flex-wrap gap-2">
           {sendingEnabled && !nobody ? (
             <Button type="submit" disabled={audience.kind !== "ready" || sending}>
