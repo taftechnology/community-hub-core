@@ -8,11 +8,18 @@ import { type ChildView, isChildView } from "../domain/child-view.js";
 import { PeopleError } from "../domain/error.js";
 import { validateLifeEventInput, type LifeEventType } from "../domain/life-event.js";
 import { recordPersonActivity } from "./activity.js";
-import { derivePersonFieldKeys, householdFieldKeys, type PersonFieldKeys } from "./person-keys.js";
+import {
+  communityFieldKeys,
+  derivePersonFieldKeys,
+  householdFieldKeys,
+  type PersonFieldKeys,
+} from "./person-keys.js";
 
 const LIFE_EVENT_LISTED = "people.life_event.listed";
 const LIFE_EVENT_CREATED = "people.life_event.created";
 const LIFE_EVENT_UPDATED = "people.life_event.updated";
+
+const FAMILY_LIST_LIMIT = 200;
 
 export type ListLifeEventsInput = {
   personId: string;
@@ -34,6 +41,23 @@ export type LifeEventItem = {
 
 export type ListLifeEventsResult = {
   items: LifeEventItem[];
+};
+
+export type ListFamilyLifeEventsInput = {
+  householdId: string;
+  actorUserId: string | null;
+  childView: ChildView;
+};
+
+// The subject is the whole family, or the adult the event is about.
+export type FamilyLifeEventItem = LifeEventItem & {
+  subject: string;
+};
+
+export type ListFamilyLifeEventsResult = {
+  items: FamilyLifeEventItem[];
+  // True when older events were left out.
+  truncated: boolean;
 };
 
 // A child's life event as the Community Admin's list shows it: the id, and the version a write
@@ -164,6 +188,42 @@ async function openField(
   return new TextDecoder().decode(plain);
 }
 
+async function openItem(
+  row: StoredLifeEvent,
+  enc: webcrypto.CryptoKey,
+  communityId: string,
+): Promise<LifeEventItem> {
+  const title = await openField(row.title, enc, row.id, communityId, "people.life_event_title");
+  const typeStr = await openField(
+    row.event_type,
+    enc,
+    row.id,
+    communityId,
+    "people.life_event_type",
+  );
+  const dateStr = await openField(
+    row.event_date,
+    enc,
+    row.id,
+    communityId,
+    "people.life_event_date",
+  );
+  const place = await openField(row.place, enc, row.id, communityId, "people.life_event_place");
+  const notes = await openField(row.notes, enc, row.id, communityId, "people.life_event_notes");
+  if (typeStr === null || dateStr === null) {
+    throw new Error("life event field is missing");
+  }
+  return {
+    eventId: row.id,
+    version: row.version,
+    title,
+    type: typeStr as LifeEventType,
+    date: dateStr,
+    place,
+    notes,
+  };
+}
+
 // Under "presence" only an adult's events can be listed, so the rows are always LifeEventItem. A
 // child's events are refused as for a person that does not exist. Under "admin" a child's events
 // come back as ids and versions only.
@@ -259,53 +319,7 @@ export async function listLifeEvents(
 
   const items: LifeEventItem[] = [];
   for (const row of rows) {
-    const title = await openField(
-      row.title,
-      keys.enc,
-      row.id,
-      communityId,
-      "people.life_event_title",
-    );
-    const typeStr = await openField(
-      row.event_type,
-      keys.enc,
-      row.id,
-      communityId,
-      "people.life_event_type",
-    );
-    const dateStr = await openField(
-      row.event_date,
-      keys.enc,
-      row.id,
-      communityId,
-      "people.life_event_date",
-    );
-    const place = await openField(
-      row.place,
-      keys.enc,
-      row.id,
-      communityId,
-      "people.life_event_place",
-    );
-    const notes = await openField(
-      row.notes,
-      keys.enc,
-      row.id,
-      communityId,
-      "people.life_event_notes",
-    );
-    if (typeStr === null || dateStr === null) {
-      throw new Error("life event field is missing");
-    }
-    items.push({
-      eventId: row.id,
-      version: row.version,
-      title,
-      type: typeStr as LifeEventType,
-      date: dateStr,
-      place,
-      notes,
-    });
+    items.push(await openItem(row, keys.enc, communityId));
   }
 
   items.sort((a, b) => b.date.localeCompare(a.date));
@@ -320,6 +334,83 @@ export async function listLifeEvents(
   });
 
   return { items };
+}
+
+// A family's own events and its adults' events, newest first. A child's event is never here,
+// whatever the child view: it is read through the child's own list and View (ADR 0017).
+export async function listFamilyLifeEvents(
+  tx: AppTransaction,
+  kms: KmsPort,
+  keyArn: string,
+  input: ListFamilyLifeEventsInput,
+): Promise<ListFamilyLifeEventsResult> {
+  if (!isChildView(input.childView)) {
+    throw new PeopleError("invalid_input");
+  }
+  const households = await tx<{ id: string }[]>`
+    select id::text as id
+    from app.households
+    where id = ${input.householdId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
+  `;
+  const household = households[0];
+  if (household === undefined) {
+    throw new PeopleError("life_event_not_found");
+  }
+
+  // No SQL limit: the dates are encrypted, so every row is opened before the newest can be known.
+  const rows = await tx<(StoredLifeEvent & { person_id: string | null })[]>`
+    select
+      e.id::text as id,
+      e.version,
+      e.title,
+      e.event_type,
+      e.event_date,
+      e.place,
+      e.notes,
+      e.person_id::text as person_id
+    from app.life_events e
+    left join app.persons p
+      on p.id = e.person_id
+      and p.household_id = ${household.id}::uuid
+      and p.org_id = current_setting('app.org_id')::uuid
+      and p.community_id = current_setting('app.community_id')::uuid
+      and p.is_minor = false
+      and p.deleted_at is null
+    where e.org_id = current_setting('app.org_id')::uuid
+      and e.community_id = current_setting('app.community_id')::uuid
+      and e.deleted_at is null
+      and (e.household_id = ${household.id}::uuid or p.id is not null)
+  `;
+
+  const communityId = await setting(tx, "app.community_id");
+  let familyKeys: PersonFieldKeys | undefined;
+  let adultKeys: PersonFieldKeys | undefined;
+  const opened: FamilyLifeEventItem[] = [];
+  for (const row of rows) {
+    const keys =
+      row.person_id === null
+        ? (familyKeys ??= await householdFieldKeys(tx, kms, keyArn, household.id))
+        : (adultKeys ??= await communityFieldKeys(tx, kms, keyArn));
+    const item = await openItem(row, keys.enc, communityId);
+    opened.push({ ...item, subject: row.person_id ?? "family" });
+  }
+
+  opened.sort((a, b) => b.date.localeCompare(a.date) || b.eventId.localeCompare(a.eventId));
+  const items = opened.slice(0, FAMILY_LIST_LIMIT);
+
+  const recorded = actor(input.actorUserId);
+  await appendAuditEvent(tx, {
+    actorKind: recorded.actorKind,
+    actorId: recorded.actorId,
+    action: LIFE_EVENT_LISTED,
+    purpose: LIFE_EVENT_LISTED,
+    targetIds: items.length === 0 ? [household.id] : items.map((item) => item.eventId),
+  });
+
+  return { items, truncated: opened.length > FAMILY_LIST_LIMIT };
 }
 
 // What a new event is about, locked until the transaction ends so the cap cannot be passed by two

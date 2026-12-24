@@ -184,6 +184,7 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   createLifeEvent: ["writer", "returns an id and a version"],
   listLifeEvents: ["checked", "a minor's events are ids only, for a Community Admin only"],
   updateLifeEvent: ["writer", "returns a version only"],
+  listFamilyLifeEvents: ["checked", "the family's and its adults' events; never a minor's"],
   openMinorField: [
     "field-opener",
     "the one reader of a child's field; see minor-field.integration",
@@ -742,6 +743,13 @@ add("readLinkedContacts", true, "", async (x) => {
 addForEachChild("listLifeEvents", true, (x, child) =>
   people.listLifeEvents(x.tx, x.kms, KEY_ARN, {
     personId: child.id,
+    actorUserId: x.actor,
+    childView: x.view,
+  }),
+);
+add("listFamilyLifeEvents", true, "", (x) =>
+  people.listFamilyLifeEvents(x.tx, x.kms, KEY_ARN, {
+    householdId: x.t.householdId,
     actorUserId: x.actor,
     childView: x.view,
   }),

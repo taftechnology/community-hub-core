@@ -270,12 +270,16 @@ export {
 } from "../infrastructure/linked-contacts.js";
 export {
   createLifeEvent,
+  listFamilyLifeEvents,
   listLifeEvents,
   updateLifeEvent,
   type CreateLifeEventInput,
   type CreateLifeEventResult,
+  type FamilyLifeEventItem,
   type LifeEventItem,
   type LifeEventListing,
+  type ListFamilyLifeEventsInput,
+  type ListFamilyLifeEventsResult,
   type ListLifeEventsInput,
   type ListLifeEventsResult,
   type MinorLifeEventItem,

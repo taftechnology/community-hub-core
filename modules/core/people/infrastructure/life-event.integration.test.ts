@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { decrypt, type Ciphertext, type KmsPort } from "@community-hub/crypto";
+import { decrypt, encrypt, type Ciphertext, type KmsPort } from "@community-hub/crypto";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -18,6 +18,7 @@ import {
   createHousehold,
   createLifeEvent,
   createPerson,
+  listFamilyLifeEvents,
   listLifeEvents,
   PeopleError,
   updateLifeEvent,
@@ -2633,3 +2634,310 @@ async function hideEvent(tx: TitleTx, eventId: string): Promise<void> {
     where id = ${eventId}::uuid
   `;
 }
+
+describe("family list", () => {
+  const FIELDS = { type: "other", actorUserId: null, now: NOW } as const;
+
+  type Subject = { personId: string } | { householdId: string };
+
+  async function addEvent(
+    world: FamilyWorld,
+    subject: Subject,
+    title: string,
+    date: string,
+  ): Promise<string> {
+    const created = await world.run(world.home, (tx) =>
+      createLifeEvent(tx, world.kms, KEY_ARN, { ...FIELDS, ...subject, title, date }),
+    );
+    return created.eventId;
+  }
+
+  function addMember(world: FamilyWorld, householdId: string, dateOfBirth: string) {
+    return world.run(world.home, (tx) =>
+      createTitlePerson(tx, world.kms, householdId, dateOfBirth),
+    );
+  }
+
+  const addAdult = (world: FamilyWorld, householdId: string) =>
+    addMember(world, householdId, "1990-05-15");
+
+  function list(
+    world: FamilyWorld,
+    householdId: string,
+    scope: FamilyScope = world.home,
+    childView: "presence" | "admin" = "presence",
+  ) {
+    return world.run(scope, (tx) =>
+      listFamilyLifeEvents(tx, world.kms, KEY_ARN, { householdId, childView, actorUserId: null }),
+    );
+  }
+
+  // Hides one row with the table's user triggers off, as the plan preamble says.
+  async function hideRow(
+    world: FamilyWorld,
+    table: "households" | "persons" | "life_events",
+    id: string,
+  ): Promise<void> {
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(world.direct, world.home, async (tx) => {
+        await tx.unsafe(`ALTER TABLE app.${table} DISABLE TRIGGER USER`);
+        const hidden = await tx`
+          update ${tx(`app.${table}`)} set deleted_at = now(), deleted_by = ${newId()}::uuid
+          where id = ${id}::uuid
+          returning id
+        `;
+        expect(hidden).toHaveLength(1);
+        await tx.unsafe(`ALTER TABLE app.${table} ENABLE TRIGGER USER`);
+      }),
+    );
+  }
+
+  const idsOf = (result: { items: { eventId: string }[] }) =>
+    result.items.map((item) => item.eventId);
+
+  async function listAudits(world: FamilyWorld) {
+    return world.direct<Record<string, unknown>[]>`
+      select action, purpose, target_ids::text[] as target_ids, to_jsonb(a)::text as whole
+      from app.audit_events a
+      where org_id = ${world.home.orgId}::uuid and action = 'people.life_event.listed'
+      order by seq
+    `;
+  }
+
+  it("holds the family's and its adults' events, each with its subject", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const adultId = await addAdult(world, householdId);
+      const familyEvent = await world.run(world.home, (tx) =>
+        createLifeEvent(tx, world.kms, KEY_ARN, {
+          ...FIELDS,
+          householdId,
+          title: "House blessing",
+          date: "2021-04-04",
+          place: "12 Marchetti Street",
+          notes: "After the move",
+        }),
+      );
+      const adultEvent = await addEvent(world, { personId: adultId }, "Wedding", "2020-03-03");
+      // Another family's events are not part of this one.
+      const otherHouseholdId = await world.household(world.home);
+      const stranger = await addAdult(world, otherHouseholdId);
+      await addEvent(world, { householdId: otherHouseholdId }, "Elsewhere", "2022-01-01");
+      await addEvent(world, { personId: stranger }, "Elsewhere too", "2022-01-02");
+
+      expect(await list(world, householdId)).toEqual({
+        items: [
+          {
+            eventId: familyEvent.eventId,
+            version: 1,
+            title: "House blessing",
+            type: "other",
+            date: "2021-04-04",
+            place: "12 Marchetti Street",
+            notes: "After the move",
+            subject: "family",
+          },
+          {
+            eventId: adultEvent,
+            version: 1,
+            title: "Wedding",
+            type: "other",
+            date: "2020-03-03",
+            place: null,
+            notes: null,
+            subject: adultId,
+          },
+        ],
+        truncated: false,
+      });
+    });
+  });
+
+  it("orders by date, then by id for equal dates, newest first", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const personId = await addAdult(world, householdId);
+      const oldest = await addEvent(world, { householdId }, "a", "2001-01-01");
+      const sameDay: string[] = [];
+      for (const subject of [{ householdId }, { personId }, { householdId }, { personId }]) {
+        sameDay.push(await addEvent(world, subject, "b", "2010-10-10"));
+      }
+      const newest = await addEvent(world, { personId }, "c", "2019-09-09");
+
+      expect(idsOf(await list(world, householdId))).toEqual([
+        newest,
+        ...[...sameDay].sort().reverse(),
+        oldest,
+      ]);
+    });
+  });
+
+  it("never holds a child's event, whatever the child view", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const adultId = await addAdult(world, householdId);
+      const childId = await addMember(world, householdId, "2020-01-01");
+      const adultEvent = await addEvent(world, { personId: adultId }, "Wedding", "2020-03-03");
+      await addEvent(world, { personId: childId }, "Baptism", "2021-03-03");
+
+      for (const childView of ["presence", "admin"] as const) {
+        expect(idsOf(await list(world, householdId, world.home, childView))).toEqual([adultEvent]);
+      }
+    });
+  });
+
+  it("leaves out the events of a hidden adult", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const kept = await addAdult(world, householdId);
+      const hidden = await addAdult(world, householdId);
+      const familyEvent = await addEvent(world, { householdId }, "Blessing", "2018-01-01");
+      const keptEvent = await addEvent(world, { personId: kept }, "Kept", "2019-01-01");
+      await addEvent(world, { personId: hidden }, "Hidden", "2020-01-01");
+      await hideRow(world, "persons", hidden);
+
+      expect(idsOf(await list(world, householdId))).toEqual([keptEvent, familyEvent]);
+    });
+  });
+
+  it("leaves out a hidden event, the family's or an adult's", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const personId = await addAdult(world, householdId);
+      const familyKept = await addEvent(world, { householdId }, "Kept", "2018-01-01");
+      const adultKept = await addEvent(world, { personId }, "Kept", "2019-01-01");
+      const familyHidden = await addEvent(world, { householdId }, "Gone", "2020-01-01");
+      const adultHidden = await addEvent(world, { personId }, "Gone", "2021-01-01");
+      await hideRow(world, "life_events", familyHidden);
+      await hideRow(world, "life_events", adultHidden);
+
+      expect(idsOf(await list(world, householdId))).toEqual([adultKept, familyKept]);
+    });
+  });
+
+  it("answers missing for a hidden family", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const personId = await addAdult(world, householdId);
+      await addEvent(world, { householdId }, "Blessing", "2018-01-01");
+      await addEvent(world, { personId }, "Wedding", "2019-01-01");
+      await hideRow(world, "households", householdId);
+
+      await expect(list(world, householdId)).rejects.toEqual(
+        new PeopleError("life_event_not_found"),
+      );
+      expect(await listAudits(world)).toEqual([]);
+    });
+  });
+
+  it("answers missing for a family of another community or organisation", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      const personId = await addAdult(world, householdId);
+      await addEvent(world, { householdId }, "Blessing", "2018-01-01");
+      await addEvent(world, { personId }, "Wedding", "2019-01-01");
+
+      for (const scope of [world.sibling, world.otherOrg]) {
+        const own = await world.household(scope);
+        await expect(list(world, householdId, scope)).rejects.toEqual(
+          new PeopleError("life_event_not_found"),
+        );
+        expect(await list(world, own, scope)).toEqual({ items: [], truncated: false });
+      }
+      expect(idsOf(await list(world, householdId))).toHaveLength(2);
+    });
+  });
+
+  it("cuts to the newest 200 and says so at 201 events", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      // Five adults with 39 events each and six family events, inside both caps of 50.
+      const subjects: (string | null)[] = [];
+      for (let adult = 0; adult < 5; adult += 1) {
+        const personId = await addAdult(world, householdId);
+        for (let i = 0; i < 39; i += 1) {
+          subjects.push(personId);
+        }
+      }
+      for (let i = 0; i < 6; i += 1) {
+        subjects.push(null);
+      }
+      expect(subjects).toHaveLength(201);
+
+      // One insert, sealed as the service seals. No title: a row from before events had one.
+      const ids = await world.run(world.home, async (tx) => {
+        const community = await communityFieldKeys(tx, world.kms, KEY_ARN);
+        const family = await householdFieldKeys(tx, world.kms, KEY_ARN, householdId);
+        const rows = [];
+        for (const [index, personId] of subjects.entries()) {
+          const id = newId();
+          const keys = personId === null ? family : community;
+          const sealed = async (label: string, value: string) =>
+            Buffer.from(
+              await encrypt(keys.enc, new TextEncoder().encode(value), uuidToBytes(keys.keyId), {
+                tag: "chub/field/v1",
+                label,
+                rowId: uuidToBytes(id),
+                communityId: uuidToBytes(world.home.communityId),
+              }),
+            );
+          // Row 0 is the oldest, one day apart.
+          const date = new Date(Date.UTC(2000, 0, 1 + index)).toISOString().slice(0, 10);
+          rows.push({
+            id,
+            org_id: world.home.orgId,
+            community_id: world.home.communityId,
+            person_id: personId,
+            household_id: personId === null ? householdId : null,
+            version: 1,
+            event_type: await sealed("people.life_event_type", "other"),
+            event_date: await sealed("people.life_event_date", date),
+          });
+        }
+        await tx`insert into app.life_events ${tx(rows)}`;
+        return rows.map((row) => row.id);
+      });
+
+      const full = await list(world, householdId);
+      expect(full.truncated).toBe(true);
+      expect(idsOf(full)).toEqual(ids.slice(1).reverse());
+      expect(full.items[0]?.title).toBeNull();
+      const [audit] = await listAudits(world);
+      expect(audit?.["target_ids"]).toEqual(idsOf(full));
+
+      await hideRow(world, "life_events", ids[200]!);
+      const exact = await list(world, householdId);
+      expect(exact.truncated).toBe(false);
+      expect(idsOf(exact)).toEqual(ids.slice(0, 200).reverse());
+    });
+  });
+
+  it("writes one audit row holding ids only, the family's id when the list is empty", async () => {
+    await withFamilyWorld(async (world) => {
+      const householdId = await world.household(world.home);
+      await list(world, householdId);
+      const eventId = await world.run(world.home, async (tx) => {
+        const created = await createLifeEvent(tx, world.kms, KEY_ARN, {
+          ...FIELDS,
+          householdId,
+          title: "Quillfeather blessing",
+          date: "2017-07-17",
+          place: "Quillfeather Hall",
+          notes: "Quillfeather notes",
+        });
+        return created.eventId;
+      });
+      await list(world, householdId);
+
+      const audits = await listAudits(world);
+      expect(audits.map((row) => [row["action"], row["purpose"], row["target_ids"]])).toEqual([
+        ["people.life_event.listed", "people.life_event.listed", [householdId]],
+        ["people.life_event.listed", "people.life_event.listed", [eventId]],
+      ]);
+      for (const row of audits) {
+        expect(row["whole"]).not.toContain("Quillfeather");
+        expect(row["whole"]).not.toContain("2017-07-17");
+      }
+    });
+  });
+});

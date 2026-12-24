@@ -70,6 +70,13 @@ export const listLifeEventsBody = z
   })
   .strict();
 
+export const listFamilyLifeEventsBody = z
+  .object({
+    communitySlug: slug,
+    householdId: uuid,
+  })
+  .strict();
+
 const createLifeEventFields = {
   communitySlug: slug,
   title: lifeEventTitleSchema,
@@ -100,6 +107,7 @@ export const updateLifeEventBody = z
   .strict();
 
 export type ListLifeEventsBody = z.infer<typeof listLifeEventsBody>;
+export type ListFamilyLifeEventsBody = z.infer<typeof listFamilyLifeEventsBody>;
 export type CreateLifeEventBody = z.infer<typeof createLifeEventBody>;
 export type UpdateLifeEventBody = z.infer<typeof updateLifeEventBody>;
 
@@ -131,6 +139,19 @@ export const listLifeEventsResponse = z
   })
   .strict();
 
+// An event in a family's list: the whole family's, or one adult's by their id. A child's event is
+// never in this list. truncated says that older events were left out.
+export const familyLifeEventItemSchema = lifeEventItemSchema.extend({
+  subject: z.union([z.literal("family"), uuid]),
+});
+
+export const listFamilyLifeEventsResponse = z
+  .object({
+    items: z.array(familyLifeEventItemSchema).max(200),
+    truncated: z.boolean(),
+  })
+  .strict();
+
 export const createLifeEventResponse = z
   .object({
     eventId: uuid,
@@ -147,5 +168,7 @@ export const updateLifeEventResponse = z
 export type LifeEventItem = z.infer<typeof lifeEventItemSchema>;
 export type MinorLifeEventItem = z.infer<typeof minorLifeEventItemSchema>;
 export type ListLifeEventsResponse = z.infer<typeof listLifeEventsResponse>;
+export type FamilyLifeEventItem = z.infer<typeof familyLifeEventItemSchema>;
+export type ListFamilyLifeEventsResponse = z.infer<typeof listFamilyLifeEventsResponse>;
 export type CreateLifeEventResponse = z.infer<typeof createLifeEventResponse>;
 export type UpdateLifeEventResponse = z.infer<typeof updateLifeEventResponse>;

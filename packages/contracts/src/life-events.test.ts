@@ -4,6 +4,8 @@ import {
   createLifeEventBody,
   createLifeEventResponse,
   LIFE_EVENT_TYPES,
+  listFamilyLifeEventsBody,
+  listFamilyLifeEventsResponse,
   listLifeEventsBody,
   listLifeEventsResponse,
   updateLifeEventBody,
@@ -495,5 +497,50 @@ describe("life-events contract schemas (pins 12, 15)", () => {
       expect(listLifeEventsResponse.safeParse({ items: [{ ...item, title }] }).success).toBe(true);
     }
     expect(listLifeEventsResponse.safeParse({ items: [item] }).success).toBe(false);
+  });
+});
+
+describe("the family list", () => {
+  const item = {
+    eventId: VALID_UUID,
+    version: 1,
+    title: null,
+    type: "baptism",
+    date: "2020-01-01",
+    place: null,
+    notes: null,
+    subject: "family",
+  };
+
+  it("takes a community and a household, and nothing else", () => {
+    const body = { communitySlug: "parish-au", householdId: VALID_UUID };
+    expect(listFamilyLifeEventsBody.safeParse(body).success).toBe(true);
+    for (const bad of [
+      { communitySlug: "parish-au" },
+      { ...body, personId: VALID_UUID },
+      { ...body, orgId: VALID_UUID },
+    ]) {
+      expect(listFamilyLifeEventsBody.safeParse(bad).success).toBe(false);
+    }
+    // The person list takes no household.
+    expect(listLifeEventsBody.safeParse(body).success).toBe(false);
+  });
+
+  it("answers items with a subject, and truncated", () => {
+    for (const subject of ["family", VALID_UUID]) {
+      expect(
+        listFamilyLifeEventsResponse.safeParse({ items: [{ ...item, subject }], truncated: false })
+          .success,
+      ).toBe(true);
+    }
+    for (const bad of [
+      { items: [item] },
+      { items: [{ ...item, subject: "someone" }], truncated: false },
+      { items: [{ ...item, subject: undefined }], truncated: false },
+      { items: [{ eventId: VALID_UUID, version: 1 }], truncated: false },
+      { items: Array.from({ length: 201 }, () => item), truncated: true },
+    ]) {
+      expect(listFamilyLifeEventsResponse.safeParse(bad).success).toBe(false);
+    }
   });
 });
