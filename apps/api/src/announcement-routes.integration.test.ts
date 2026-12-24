@@ -1469,6 +1469,66 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
     expect(read.text).not.toContain(ada);
   });
 
+  it("never counts the phones of chosen people, whoever reads the item", async () => {
+    const { a, ada, choir, editor, picker } = world;
+    const without = await person(a, "Wren");
+    await phone(a, ada);
+    const published = async (push: Record<string, unknown>) =>
+      (
+        await saveBulletin(picker.accessToken, a.slug, {
+          status: "publish",
+          announcement: { email: false, push: { on: true, ...push } },
+          pushConfirmed: true,
+        })
+      ).id;
+    const reached = await published({ audience: "contacts", ids: [ada] });
+    const missed = await published({ audience: "contacts", ids: [without] });
+    const groups = await published({ audience: "groups", ids: [choir] });
+    const allGroups = await published({ audience: "all_groups" });
+    const everyone = await published({ audience: "everyone" });
+    // As the sender leaves a message: one phone for the first item, none for the others.
+    const left = async (status: "sending" | "sent" | "stopped") => {
+      for (const id of [reached, missed, groups, allGroups, everyone]) {
+        const n = id === missed ? 0 : 1;
+        await direct`
+          update app.broadcasts set status = ${status},
+            stop_reason = ${status === "stopped" ? "suspended" : null},
+            started_at = ${T0}, finished_at = ${status === "sending" ? null : T0},
+            people_count = ${n}, sent_count = ${n}
+          where item_id = ${id}::uuid and channel = 'push'
+        `;
+      }
+    };
+    const section = async (token: string, id: string) =>
+      (await getBulletin(token, a.slug, id)).announcement!.push;
+
+    for (const [status, chosen, counted] of [
+      ["sending", { state: "sending_uncounted" }, { state: "sending", sent: 1, people: 1 }],
+      [
+        "sent",
+        { state: "finished_uncounted" },
+        { state: "finished", sent: 1, failed: 0, unsure: 0, notSent: 0 },
+      ],
+      [
+        "stopped",
+        { state: "stopped_uncounted", reason: "suspended" },
+        { state: "stopped", reason: "suspended", sent: 1, people: 1 },
+      ],
+    ] as const) {
+      await left(status);
+      for (const token of [picker.accessToken, editor.accessToken]) {
+        for (const id of [reached, missed, groups, allGroups]) {
+          expect((await section(token, id)).progress).toEqual(chosen);
+        }
+        expect((await section(token, everyone)).progress).toEqual(counted);
+      }
+      // Without people.view nothing at all tells the two contacts' items apart.
+      expect(await section(editor.accessToken, reached)).toEqual(
+        await section(editor.accessToken, missed),
+      );
+    }
+  });
+
   it("asks for each confirmation on its own, and saves nothing without it", async () => {
     const { a, editor } = world;
     const token = editor.accessToken;

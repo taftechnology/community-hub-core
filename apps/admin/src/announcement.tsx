@@ -5,6 +5,7 @@ import type {
   AnnouncementChoice,
   AnnouncementItemType,
   AnnouncementProgress,
+  AnnouncementPushProgress,
   AnnouncementPushSetting,
   AnnouncementSetting,
   AnnouncementsAudienceCountBody,
@@ -112,8 +113,14 @@ function historyNote(progress: AnnouncementProgress | undefined): string | null 
 const number = (value: number) => value.toLocaleString("en-AU");
 
 /** The same for the notification, whose counts are of phones. */
-function pushHistoryNote(progress: AnnouncementProgress | undefined): string | null {
+function pushHistoryNote(progress: AnnouncementPushProgress | undefined): string | null {
   switch (progress?.state) {
+    case "sending_uncounted":
+      return "Sending to the people chosen.";
+    case "finished_uncounted":
+      return "Sent to the people chosen who had notifications on.";
+    case "stopped_uncounted":
+      return `Stopped before it finished: ${PUSH_STOPPED[progress.reason]}.`;
     case "sending":
       return `Sending: ${number(progress.sent)} of ${phones(progress.people)} so far.`;
     case "finished": {
@@ -330,7 +337,7 @@ export interface SaveEffect {
  */
 function needsAsking(
   channel: { on: boolean; canEdit: boolean; audienceChanged: boolean },
-  stored: { on: boolean; progress: AnnouncementProgress } | undefined,
+  stored: { on: boolean; progress: AnnouncementPushProgress } | undefined,
   { goesLive, wasDue, moved }: SaveEffect,
 ): boolean {
   if (!goesLive) {

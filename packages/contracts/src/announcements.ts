@@ -131,7 +131,7 @@ export type AnnouncementStopReason = (typeof ANNOUNCEMENT_STOP_REASONS)[number];
  * - sending, finished, stopped: what the sender did.
  * - never: the item went live without an email, and can't be emailed now.
  */
-export const announcementProgress = z.discriminatedUnion("state", [
+const progressStates = [
   z.object({ state: z.literal("off") }).strict(),
   z.object({ state: z.literal("on") }).strict(),
   z
@@ -160,8 +160,27 @@ export const announcementProgress = z.discriminatedUnion("state", [
     })
     .strict(),
   z.object({ state: z.literal("never") }).strict(),
-]);
+] as const;
+export const announcementProgress = z.discriminatedUnion("state", progressStates);
 export type AnnouncementProgress = z.infer<typeof announcementProgress>;
+
+/**
+ * A notification's progress. When people or groups were chosen it has no number for any caller: a
+ * count for one contact would tell staff whether that person uses the app. So "sending", "finished"
+ * and "stopped" are answered only for everyone, and the `_uncounted` states stand for them.
+ */
+export const announcementPushProgress = z.discriminatedUnion("state", [
+  ...progressStates,
+  z.object({ state: z.literal("sending_uncounted") }).strict(),
+  z.object({ state: z.literal("finished_uncounted") }).strict(),
+  z
+    .object({
+      state: z.literal("stopped_uncounted"),
+      reason: z.enum(ANNOUNCEMENT_STOP_REASONS),
+    })
+    .strict(),
+]);
+export type AnnouncementPushProgress = z.infer<typeof announcementPushProgress>;
 
 const sectionFields = {
   /** False once the item has been live, and always for a support session. */
@@ -178,6 +197,7 @@ export const announcementPushState = z
     /** Whether the switch is on. */
     on: z.boolean(),
     ...sectionFields,
+    progress: announcementPushProgress,
   })
   .strict();
 export type AnnouncementPushState = z.infer<typeof announcementPushState>;

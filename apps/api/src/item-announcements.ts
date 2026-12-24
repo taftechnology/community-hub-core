@@ -8,6 +8,7 @@ import type {
   AnnouncementItemType,
   AnnouncementListSwitch,
   AnnouncementProgress,
+  AnnouncementPushProgress,
   AnnouncementSetting,
   AnnouncementState as AnnouncementStateJson,
   AnnouncementStopReason,
@@ -298,6 +299,22 @@ function progressOf(
     : { state: "waiting", at: item.dueAt.toISOString(), timeZone };
 }
 
+// A notification to chosen people is never counted, for any caller: one contact's count would say
+// whether that person uses the app. The row's audience is the sent message's too: a message that has
+// started fixes the setting.
+function uncounted(progress: AnnouncementProgress): AnnouncementPushProgress {
+  switch (progress.state) {
+    case "sending":
+      return { state: "sending_uncounted" };
+    case "finished":
+      return { state: "finished_uncounted" };
+    case "stopped":
+      return { state: "stopped_uncounted", reason: progress.reason };
+    default:
+      return progress;
+  }
+}
+
 async function audienceOf(
   tx: AppTransaction,
   deps: { kms: KmsPort; keyArn: string },
@@ -365,7 +382,11 @@ export async function itemAnnouncementState(
       progress: progressOf(row, item, zone),
     });
     const email = await section({ ...stored, on: stored.email });
-    const push = await section(stored.push);
+    const counted = await section(stored.push);
+    const push =
+      stored.push.audience === "everyone"
+        ? counted
+        : { ...counted, progress: uncounted(counted.progress) };
     return {
       email: stored.email,
       sendingEnabled: deps.sendingEnabled(),

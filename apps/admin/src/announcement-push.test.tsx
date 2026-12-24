@@ -267,6 +267,17 @@ describe("the notification section of a stored item", () => {
       { state: "stopped", reason: "withdrawn", sent: 2000, people: 3150 },
       "Stopped after 2,000 of 3,150 phones: it was unpublished.",
     ],
+    ["sending to chosen people", { state: "sending_uncounted" }, "Sending to the people chosen."],
+    [
+      "finished to chosen people",
+      { state: "finished_uncounted" },
+      "Sent to the people chosen who had notifications on.",
+    ],
+    [
+      "stopped to chosen people",
+      { state: "stopped_uncounted", reason: "withdrawn" },
+      "Stopped before it finished: it was unpublished.",
+    ],
     [
       "never",
       { state: "never" },
