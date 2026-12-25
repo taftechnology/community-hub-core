@@ -16,7 +16,7 @@ import {
   PARISH_CERT_NAME,
   type RehearsalCerts,
 } from "./certs.js";
-import { GATEWAY_CAPS, GATEWAY_PUBLIC_PREFIXES, startProxy, type ProxyConfig } from "./proxy.js";
+import { GATEWAY_CAPS, GATEWAY_LOW_ROUTES, startProxy, type ProxyConfig } from "./proxy.js";
 
 const noCerts = {} as RehearsalCerts["servers"];
 const base = (over: Partial<ProxyConfig>): ProxyConfig => ({
@@ -413,9 +413,11 @@ describe.skipIf(!hasOpenssl())("parish addresses (needs openssl)", () => {
     return statuses;
   };
 
-  it("caps a write route at a burst of 20, refilled at 10 a second, across the tenant names", async () => {
+  const passed = (statuses: number[]) => statuses.filter((status) => status === 200).length;
+
+  it("caps an open write route at a burst of 20, refilled at 10 a second, across the tenant names", async () => {
     const first = await burst(21, "st-marys.proof.localhost", "POST", "/api/mobile/auth/send-otp");
-    expect(first.slice(0, 20).every((status) => status === 200)).toBe(true);
+    expect(passed(first.slice(0, 20))).toBe(20);
     expect(first[20]).toBe(429);
     expect(seen).toHaveLength(20);
     // One stage: another tenant name shares the route key's bucket, and a preflight costs nothing.
@@ -426,8 +428,35 @@ describe.skipIf(!hasOpenssl())("parish addresses (needs openssl)", () => {
     expect(await burst(1, "api.localhost", "GET", "/api/mobile-app/settings")).toEqual([200]);
     clock += 1_000;
     const later = await burst(11, "st-marys.proof.localhost", "POST", "/api/x");
-    expect(later.filter((status) => status === 200)).toHaveLength(10);
+    expect(passed(later)).toBe(10);
     expect(later[10]).toBe(429);
+  });
+
+  it("caps a staff write at a burst of 100, refilled at 50 a second", async () => {
+    const first = await burst(101, "api.localhost", "POST", "/v1/notices/list");
+    expect(passed(first.slice(0, 100))).toBe(100);
+    expect(first[100]).toBe(429);
+    clock += 1_000;
+    const later = await burst(51, "api.localhost", "POST", "/v1/people/list");
+    expect(passed(later)).toBe(50);
+    expect(later[50]).toBe(429);
+  });
+
+  it("keeps a flood of email codes away from staff writes and sign-out", async () => {
+    const flood = await burst(21, "api.localhost", "POST", "/v1/auth/email-otp/start");
+    expect(passed(flood)).toBe(20);
+    expect(flood[20]).toBe(429);
+    expect(await burst(1, "api.localhost", "POST", "/v1/notices/list")).toEqual([200]);
+    expect(await burst(1, "api.localhost", "POST", "/v1/auth/session/end")).toEqual([200]);
+  });
+
+  it("gives the app's deletes their own low bucket", async () => {
+    const deletes = await burst(21, "api.localhost", "DELETE", "/api/mobile/account");
+    expect(passed(deletes)).toBe(20);
+    expect(deletes[20]).toBe(429);
+    expect(await burst(1, "api.localhost", "POST", "/api/mobile/account")).toEqual([200]);
+    // A staff delete is another route key, at the staff cap.
+    expect(passed(await burst(21, "api.localhost", "DELETE", "/v1/notices/x"))).toBe(21);
   });
 
   it("caps the reads at a burst of 100", async () => {
@@ -441,11 +470,14 @@ describe.skipIf(!hasOpenssl())("parish addresses (needs openssl)", () => {
       new URL("../../../infra/modules/aws-ingress/main.tf", import.meta.url),
       "utf8",
     );
-    const local = (name: string) => Number(new RegExp(`${name}\\s*=\\s*(\\d+)`).exec(tf)?.[1]);
-    expect(GATEWAY_CAPS.write).toEqual({
-      rate: local("tenant_write_rate"),
-      burst: local("tenant_write_burst"),
-    });
+    const tier = (keys: string) => {
+      const found = new RegExp(
+        `local\\.${keys} : key => \\{ rate = (\\d+), burst = (\\d+) \\}`,
+      ).exec(tf);
+      return { rate: Number(found?.[1]), burst: Number(found?.[2]) };
+    };
+    expect(GATEWAY_CAPS.staff).toEqual(tier("tenant_staff_write_route_keys"));
+    expect(GATEWAY_CAPS.low).toEqual(tier("tenant_sign_in_and_public_route_keys"));
     const stage = tf.slice(tf.indexOf('resource "aws_apigatewayv2_stage" "tenant"'));
     const fallback =
       /default_route_settings \{[^}]*rate_limit\s*=\s*(\d+)[^}]*burst_limit\s*=\s*(\d+)/.exec(
@@ -455,9 +487,10 @@ describe.skipIf(!hasOpenssl())("parish addresses (needs openssl)", () => {
       rate: Number(fallback?.[1]),
       burst: Number(fallback?.[2]),
     });
-    const keys = /tenant_public_route_keys = \[([^\]]*)\]/.exec(tf)?.[1] ?? "";
-    expect([...keys.matchAll(/"POST (\/[^"{]*)\{proxy\+\}"/g)].map((match) => match[1])).toEqual(
-      GATEWAY_PUBLIC_PREFIXES,
-    );
+    const keys = /tenant_sign_in_and_public_route_keys = \[([^\]]*)\]/.exec(tf)?.[1] ?? "";
+    expect(
+      [...keys.matchAll(/"([A-Z]+) (\/[^"{]*)\{proxy\+\}"/g)].map((match) => [match[1], match[2]]),
+    ).toEqual(GATEWAY_LOW_ROUTES);
+    expect(keys.split('"').length - 1).toBe(GATEWAY_LOW_ROUTES.length * 2);
   });
 });

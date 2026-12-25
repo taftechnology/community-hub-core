@@ -350,6 +350,28 @@ describe("how each target calls the API", () => {
     }
   }, 30_000);
 
+  it("local: posts a raw path to the proxy without tidying it", async () => {
+    const certs = createRehearsalCerts();
+    const seen: unknown[] = [];
+    const server = createServer(certs.servers["admin.localhost"], (request, response) => {
+      seen.push([request.method, request.headers.host, request.url]);
+      response.statusCode = 404;
+      response.end();
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as AddressInfo;
+      const target = createLocalTarget({ sink: noSink, port });
+      await expect(
+        target.rawPostStatus("https://api.localhost", "/v1/x/../auth/email-otp/start"),
+      ).resolves.toBe(404);
+      expect(seen).toEqual([["POST", "api.localhost", "/v1/x/../auth/email-otp/start"]]);
+    } finally {
+      server.close();
+      certs.dispose();
+    }
+  }, 30_000);
+
   it("local: refuses a name that is not .localhost before it connects", async () => {
     const target = createLocalTarget({ sink: noSink, port: 1 });
     await expect(
@@ -417,6 +439,7 @@ describe("what a staging send reaches", () => {
 
   it.each([
     "https://au.api.staging.example.test/v1/x",
+    "https://auth.au.staging.example.test/v1/x",
     "https://proof-0a1b2c3d.staging.example.test/api/x",
     "https://files.staging.example.test/p/x.pdf",
     "https://staging.example.test/",
@@ -441,6 +464,8 @@ describe("what a staging send reaches", () => {
     "https://au.api.staging.example.test:8443/",
     "https://staging.example.test.example.org/",
     "https://notstaging.example.test/",
+    "https://auth.au.notstaging.example.test/",
+    "https://auth.au.staging.example.test.example.org/",
     "https://ch-staging-files-000.s3.ap-southeast-2.amazonaws.com/a",
     `https://${BUCKET}.s3.us-east-1.amazonaws.com/a`,
     `https://${BUCKET}.s3.amazonaws.com/a`,
@@ -454,6 +479,26 @@ describe("what a staging send reaches", () => {
     expect(w.fetched).toEqual([]);
   });
 
+  it("posts a raw path to the zone as written, and nowhere outside it", async () => {
+    const asked: unknown[] = [];
+    const request = ((options: unknown, respond: (response: unknown) => void) => {
+      asked.push(options);
+      return { on: () => undefined, end: () => respond({ statusCode: 404, resume: () => {} }) };
+    }) as never;
+    const target = createStagingTarget({}, { zone: () => "staging.example.test", request });
+    const path = "/v1/x/../auth/email-otp/start";
+    await expect(target.rawPostStatus("https://au.api.staging.example.test", path)).resolves.toBe(
+      404,
+    );
+    expect(asked).toMatchObject([
+      { host: "au.api.staging.example.test", port: 443, method: "POST", path },
+    ]);
+    await expect(target.rawPostStatus("http://au.api.staging.example.test", path)).rejects.toThrow(
+      "only to its own zone",
+    );
+    expect(asked).toHaveLength(1);
+  });
+
   it.each([[[]], [[BUCKET, "ch-staging-files-other"]]])(
     "refuses the bucket host when the account has not exactly one files bucket",
     async (buckets) => {
@@ -462,4 +507,14 @@ describe("what a staging send reaches", () => {
       expect(w.fetched).toEqual([]);
     },
   );
+});
+
+describe("the auth hostname", () => {
+  it("is the gateway's on staging and the proxy's locally", () => {
+    expect(stagingTarget.authOrigin("staging.example.test")).toBe(
+      "https://auth.au.staging.example.test",
+    );
+    const local = createLocalTarget({ sink: noSink });
+    expect(local.authOrigin("proof.localhost")).toBe("https://auth.localhost");
+  });
 });

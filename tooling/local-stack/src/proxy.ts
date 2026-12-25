@@ -29,10 +29,19 @@ const CORS_HEADERS = "authorization,content-type";
  */
 export const GATEWAY_CAPS = {
   default: { rate: 50, burst: 100 },
-  write: { rate: 10, burst: 20 },
+  staff: { rate: 50, burst: 100 },
+  /** Starting a sign-in, and app, member and public writes. */
+  low: { rate: 10, burst: 20 },
 } as const;
-/** The `POST {prefix}{proxy+}` route keys that have their own write bucket. */
-export const GATEWAY_PUBLIC_PREFIXES = ["/api/", "/v1/member/", "/v1/public/"];
+/** The `{method} {prefix}{proxy+}` route keys that have the low cap, each its own bucket. */
+export const GATEWAY_LOW_ROUTES: readonly (readonly [method: string, prefix: string])[] = [
+  ["POST", "/api/"],
+  ["DELETE", "/api/"],
+  ["POST", "/v1/auth/email-otp/"],
+  ["POST", "/v1/auth/passkey/authenticate/"],
+  ["POST", "/v1/member/"],
+  ["POST", "/v1/public/"],
+];
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /** One DNS label. */
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -164,13 +173,15 @@ function createThrottle(now: () => number): Throttle {
   const buckets = new Map<string, { tokens: number; at: number }>();
   return (method, path) => {
     let key = "$default";
+    let cap: { rate: number; burst: number } = GATEWAY_CAPS.default;
     if (WRITE_METHODS.has(method)) {
-      const prefix = GATEWAY_PUBLIC_PREFIXES.find(
-        (candidate) => path.startsWith(candidate) && path.length > candidate.length,
+      const low = GATEWAY_LOW_ROUTES.find(
+        ([lowMethod, prefix]) =>
+          lowMethod === method && path.startsWith(prefix) && path.length > prefix.length,
       );
-      key = `${method} ${method === "POST" && prefix ? prefix : path === "/" ? "/" : "/{proxy+}"}`;
+      key = `${method} ${low ? `${low[1]}{proxy+}` : path === "/" ? "/" : "/{proxy+}"}`;
+      cap = low ? GATEWAY_CAPS.low : GATEWAY_CAPS.staff;
     }
-    const cap = key === "$default" ? GATEWAY_CAPS.default : GATEWAY_CAPS.write;
     const at = now();
     const bucket = buckets.get(key) ?? { tokens: cap.burst, at };
     bucket.tokens = Math.min(cap.burst, bucket.tokens + ((at - bucket.at) / 1000) * cap.rate);

@@ -82,8 +82,15 @@ export interface ProofTarget {
   acceptsName(name: string): boolean;
   /** The API's own origin for the run's zone. */
   apiOrigin(zone: string): string;
+  /** The hostname sign-in is served on. Its routes answer 404 on any other. */
+  authOrigin(zone: string): string;
   /** Sends one request and follows no redirect. */
   send(request: SendRequest): Promise<SendResponse>;
+  /**
+   * Posts an empty JSON object to `path` exactly as it is written, and gives the status. `fetch`
+   * and `URL` resolve `..` before sending, so they cannot ask for such a path.
+   */
+  rawPostStatus(origin: string, path: string): Promise<number>;
   /** Fetches a published file from the files address, with no session. */
   publicFile(url: string): Promise<SendResponse>;
   readonly checkout: CheckoutRules;
@@ -129,7 +136,15 @@ export class OutsideStaging extends Error {
 export interface StagingOptions {
   /** The run's zone. Preflight refuses any run whose zone is not the committed staging one. */
   zone?: () => string;
+  /** How a raw request is made. A test gives a fake. */
+  request?: typeof httpsRequest;
 }
+
+const RAW_BODY = "{}";
+const RAW_HEADERS = {
+  "content-type": "application/json",
+  "content-length": String(Buffer.byteLength(RAW_BODY)),
+};
 
 /** Staging: A1's S3 reader with its checks, Stripe's own test Checkout and the published test card. */
 export function createStagingTarget(
@@ -169,6 +184,7 @@ export function createStagingTarget(
     name: "staging",
     acceptsName: (name) => !isLocalName(name) && name.toLowerCase() !== "localhost",
     apiOrigin: (zone) => `https://au.api.${zone}`,
+    authOrigin: (zone) => `https://auth.au.${zone}`,
     async send({ url, method, headers, body }) {
       await assertAllowed(url);
       const response = await fetch(url, {
@@ -179,6 +195,28 @@ export function createStagingTarget(
         signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       });
       return { status: response.status, text: await response.text() };
+    },
+    async rawPostStatus(origin, path) {
+      await assertAllowed(origin);
+      const request = options.request ?? httpsRequest;
+      return new Promise((resolve, reject) => {
+        const sending = request(
+          {
+            host: new URL(origin).hostname,
+            port: 443,
+            method: "POST",
+            path,
+            headers: RAW_HEADERS,
+            signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+          },
+          (response) => {
+            response.resume();
+            resolve(response.statusCode ?? 0);
+          },
+        );
+        sending.on("error", reject);
+        sending.end(RAW_BODY);
+      });
     },
     async publicFile(url) {
       if (!url.startsWith("https://")) {
@@ -247,6 +285,7 @@ export interface LocalTargetOptions {
 function sendToLocalProxy(
   { url, method, headers, body }: SendRequest,
   port: number,
+  rawPath?: string,
 ): Promise<SendResponse> {
   const address = new URL(url);
   if (address.protocol !== "https:" || !isLocalName(address.hostname)) {
@@ -259,7 +298,7 @@ function sendToLocalProxy(
         port,
         servername: address.hostname,
         method,
-        path: `${address.pathname}${address.search}`,
+        path: rawPath ?? `${address.pathname}${address.search}`,
         headers: {
           ...headers,
           host: address.hostname,
@@ -319,8 +358,18 @@ export function createLocalTarget(options: LocalTargetOptions): ProofTarget {
     name: "local",
     acceptsName: isLocalName,
     apiOrigin: () => "https://api.localhost",
+    authOrigin: () => "https://auth.localhost",
     async send(request) {
       return sendToLocalProxy(request, port);
+    },
+    async rawPostStatus(origin, path) {
+      const request = {
+        url: origin,
+        method: "POST" as const,
+        headers: RAW_HEADERS,
+        body: RAW_BODY,
+      };
+      return (await sendToLocalProxy(request, port, path)).status;
     },
     async publicFile(url) {
       const address = new URL(url);
