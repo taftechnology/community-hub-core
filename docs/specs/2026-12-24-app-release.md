@@ -49,6 +49,7 @@ On core:
 - "Is this person under 18?" is required, with no answer chosen in advance.
 - **Yes:** the year of birth is required and the full date is optional. A full date fills the year. The app sends the date, or the year when there is no date.
 - **No:** the date is optional, as today. A date that makes them under 18 shows "This date of birth is under 18. Choose Yes, or check the date." and sends nothing.
+- **For a child,** the email, phone and address fields are hidden and not sent. Core never keeps them for a child added in the app (A10d3b), so asking for them would mislead a parent. (Added while building.)
 - `first_name` and `last_name` are sent beside `name`.
 - After a child is added: "Added. Children aren't shown in this list." and, when My children is available, "You can see them in My children."
 
