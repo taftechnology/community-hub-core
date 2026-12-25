@@ -67,7 +67,7 @@ Ten tasks, in order. Tasks 1 to 8 are code, one commit each, by an implementer w
 
 ### Task 4: `settings` and `engagement-public`
 
-- As the spec's table says. This task also adds the setup-fee check to `billing-checkout`. The PDF is generated in memory. The public copy is fetched from the files address without a session, and must be refused after unpublishing. The files address is cached, so the check waits up to the time the product promises and records how long it took.
+- As the spec's table says. This task also adds the setup-fee check to `billing-checkout`. It folds `billing` into `billing-readonly` with every check kept, because the owner may start only four email codes an hour and `settings` needs one of them. The PDF is generated in memory. The public copy is fetched from the files address without a session, and must be refused after unpublishing. The files address is cached, so the check waits up to the time the product promises and records how long it took.
 - The local stack has no public files address, so locally the journey checks the stand-in bucket, and the report says so.
 - **Must see refused:** the deactivated user's next request; an unpublished PDF.
 
@@ -99,7 +99,7 @@ Ten tasks, in order. Tasks 1 to 8 are code, one commit each, by an implementer w
 
 ### Task 9: runbook, full rehearsal and the parked apply (assistant, with the owner)
 
-1. Rewrite "Milestone proof (harness)": the 16 journeys, the order below, the sitting's steps, the email count, `--without giving`. Fold the four "once only" sections into one checklist, and correct the push section: without keys the switch is stored off, so the switch, the question and the inbox are proved with the phones. The section stays under about 170 lines.
+1. Rewrite "Milestone proof (harness)": the 15 journeys, the order below, the sitting's steps, the email count, `--without giving`. Fold the four "once only" sections into one checklist, and correct the push section: without keys the switch is stored off, so the switch, the question and the inbox are proved with the phones. The section stays under about 170 lines.
 2. `pnpm proof rehearse` green twice in a row, then `pnpm gate`.
 3. The independent check of the code, before anything is applied.
 4. The image for `main` is published and scanned (Pre-checks). The product code proved is `main`'s; this branch changes only tooling, docs and, if task 1 needed it, an unused override.

@@ -34,7 +34,7 @@ The automated proof covers nine journeys from before those chunks. The local reh
 In:
 
 1. **The local rehearsal gains what staging has**: parish app addresses, the member's sign-in email, list email into the local mail sink, a parish website address, and a stand-in for GivingJar and its Connect webhook.
-2. **Seven new journeys**, listed under Behaviour, and one more check in `billing-checkout`: a sign-up that carries the setup fee (A6a). They run in `pnpm proof rehearse` and `pnpm proof go`.
+2. **Seven new journeys**, listed under Behaviour, and one more check in `billing-checkout`: a sign-up that carries the setup fee (A6a). They run in `pnpm proof rehearse` and `pnpm proof go`. The old `billing` journey is folded into `billing-readonly`, which opens the same screens as the same person, so 15 journeys run in all.
 3. **The test plan** gains `mobile.listing` and `communications.push`, in the local seed and in the runbook's command.
 4. **One unpark**: the parked apply, the values the owner puts in, the unpark, the one-offs, `go`, the ops console sitting, and the park.
 5. **The runbook's milestone section** for all of this, and the evidence in the pull request.
@@ -93,7 +93,7 @@ Nothing here costs money by the hour, and staging isn't up yet.
 
 | Step                                                                                                                                                                                                                         | Who                                               |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `pnpm proof rehearse` passes with all 16 journeys                                                                                                                                                                            | Assistant                                         |
+| `pnpm proof rehearse` passes with all 15 journeys                                                                                                                                                                            | Assistant                                         |
 | The parked apply (`docs/runbooks/apply-staging-au.md`, "Before the next unpark"): the new secrets, the browser access rules, the rate caps, the permissions                                                                  | Assistant in the owner's terminal; owner approves |
 | Cloudflare's published Turnstile test secret                                                                                                                                                                                 | Assistant prepares the command; owner approves    |
 | GivingJar's test service: deployed, one test client, core's API address on its allowed list, the Connect webhook in the Stripe sandbox with exactly the events in `STRIPE_CONNECT_EVENTS` (`apps/api/src/giving-webhook.ts`) | Assistant prepares; owner puts in every key       |
