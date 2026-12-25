@@ -21,7 +21,7 @@ type ListRecord =
   | { kind: "list_email"; to: string; subject: string; unsubscribeUrl: string }
   | { kind: "newsletter_confirmation"; to: string; link: string | undefined }
   | { kind: "member_account"; to: string }
-  | { kind: "giving_receipt"; to: string; subject: string }
+  | { kind: "giving_receipt"; to: string; subject: string; text: string }
   | { kind: "support_receipt"; to: string };
 
 export type MailKind = MailRecord["kind"] | ListRecord["kind"];
@@ -65,6 +65,8 @@ export type MailSink = {
   newestNewsletterLink(to: string): string | undefined;
   /** The newest giving receipt sent to this address, or undefined. */
   newestGivingReceipt(to: string): { subject: string } | undefined;
+  /** Every giving receipt sent to this address, oldest first, with its text. */
+  givingReceipts(to: string): { subject: string; text: string }[];
   /** How many emails of each kind have been sent. `clear` takes none off. */
   counts(): Partial<Record<MailKind, number>>;
   /** Every email sent since the sink was made. */
@@ -187,7 +189,13 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
       sendPasskeyReset: (input) => keepOther({ kind: "member_account", to: input.to }),
     },
     givingReceipt: {
-      send: (input) => keepOther({ kind: "giving_receipt", to: input.to, subject: input.subject }),
+      send: (input) =>
+        keepOther({
+          kind: "giving_receipt",
+          to: input.to,
+          subject: input.subject,
+          text: input.text,
+        }),
     },
     supportReceipt: {
       send: (input) => keepOther({ kind: "support_receipt", to: input.to }),
@@ -204,6 +212,12 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
       const found = newestOther("giving_receipt", to);
       return found === undefined ? undefined : { subject: found.subject };
     },
+    givingReceipts: (to) =>
+      others.flatMap((item) =>
+        item.kind === "giving_receipt" && same(item.to, to)
+          ? [{ subject: item.subject, text: item.text }]
+          : [],
+      ),
     counts: () => ({ ...sent }),
     total: () => Object.values(sent).reduce((sum, n) => sum + n, 0),
     newestCode: (to) => newest("otp", to)?.code,

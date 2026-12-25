@@ -306,8 +306,12 @@ describe("planResume", () => {
     const plan = planResume(state, JOURNEYS, "people-family");
     expect(plan.journeys.map((journey) => journey.name)).toEqual([
       "people-family",
+      "people-children",
       "engagement-mass-times",
       "engagement-public",
+      "forms-public",
+      "app-member",
+      "giving",
     ]);
     expect(plan.priorFinished).toContain("billing-checkout");
     expect(plan.priorFinished).toContain("auth-owner");

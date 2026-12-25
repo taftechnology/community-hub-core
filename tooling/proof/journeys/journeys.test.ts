@@ -13,11 +13,16 @@ describe("the registered journeys", () => {
       "auth-backup",
       "billing-readonly",
       "billing-checkout",
+      "list-email",
       "settings",
       "people-contacts",
       "people-family",
+      "people-children",
       "engagement-mass-times",
       "engagement-public",
+      "forms-public",
+      "app-member",
+      "giving",
     ]);
     expect(new Set(JOURNEYS.map((journey) => journey.name)).size).toBe(JOURNEYS.length);
   });
@@ -51,7 +56,9 @@ describe("the registered journeys", () => {
   });
 
   it("order the journeys by their order number, starting at 1 with no gaps", () => {
-    expect(JOURNEYS.map((journey) => journey.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(JOURNEYS.map((journey) => journey.order)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    ]);
   });
 
   const byName = (name: string) => JOURNEYS.find((journey) => journey.name === name);
@@ -60,11 +67,16 @@ describe("the registered journeys", () => {
     // Family Records: only a guardian or the Community Admin may view a minor (ADR 0017). All
     // Contacts add and delete, and Mass Times, need permissions that Staff does not hold.
     for (const name of [
+      "list-email",
+      "settings",
       "people-contacts",
       "people-family",
+      "people-children",
       "engagement-mass-times",
       "engagement-public",
-      "settings",
+      "forms-public",
+      "app-member",
+      "giving",
     ]) {
       expect(byName(name)?.role).toBe("community_admin");
     }
@@ -85,11 +97,16 @@ describe("the registered journeys", () => {
     const checkout = names.indexOf("billing-checkout");
     expect(names.indexOf("billing-readonly")).toBeLessThan(checkout);
     for (const name of [
+      "list-email",
+      "settings",
       "people-contacts",
       "people-family",
+      "people-children",
       "engagement-mass-times",
       "engagement-public",
-      "settings",
+      "forms-public",
+      "app-member",
+      "giving",
     ]) {
       expect(names.indexOf(name)).toBeGreaterThan(checkout);
       expect(byName(name)?.needs).toBe("billing-checkout");
@@ -123,12 +140,19 @@ describe("the registered journeys", () => {
 
   it("give each invitee journey one email-code start, because it signs in once", () => {
     for (const name of [
+      "list-email",
       "people-contacts",
       "people-family",
       "engagement-mass-times",
       "engagement-public",
     ]) {
       expect(byName(name)?.emailCodeBudget).toBe(1);
+    }
+  });
+
+  it("give two email-code starts to the journeys in which a second person signs in", () => {
+    for (const name of ["people-children", "forms-public", "app-member", "giving"]) {
+      expect(byName(name)?.emailCodeBudget).toBe(2);
     }
   });
 
@@ -155,9 +179,32 @@ describe("the registered journeys", () => {
       { path: "/logo.png", status: 0, method: "GET", screen: "/g/pay/:id" },
     ]);
     expect(checkout?.console).toEqual([]);
+    // Each refusal these journeys set out to see, and nothing beside it.
+    const refusals = (paths: readonly string[]) => ({
+      console: paths.map((path) => ({ path, status: 403 })),
+      requests: paths.map((path) => ({ path, status: 403, method: "POST" })),
+    });
+    expect(byName("people-children")?.allow).toEqual(refusals(["/v1/people/minors/view"]));
+    expect(byName("forms-public")?.allow).toEqual(refusals(["/v1/enquiries/child-field/view"]));
+    expect(byName("giving")?.allow).toEqual(
+      refusals([
+        "/v1/giving/settings/onboarding-link",
+        "/v1/giving/recurring/cancel",
+        "/v1/giving/donations/refund",
+        "/v1/giving/donations/export",
+      ]),
+    );
     // No other journey allows anything.
+    const allowing = [
+      "people-family",
+      "people-children",
+      "billing-checkout",
+      "settings",
+      "forms-public",
+      "giving",
+    ];
     for (const journey of JOURNEYS) {
-      if (!["people-family", "billing-checkout", "settings"].includes(journey.name)) {
+      if (!allowing.includes(journey.name)) {
         expect(journey.allow).toEqual({ console: [], requests: [] });
       }
     }

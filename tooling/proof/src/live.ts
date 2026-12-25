@@ -1,16 +1,30 @@
 import { join } from "node:path";
 
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, BrowserContext, Page } from "@playwright/test";
 
 import { cleanupAtExit, createEvidence, reportMarkdown, type ExitSource } from "./evidence.js";
 import { printReportTable } from "./report.js";
-import { addressFor, createJourneyContext, type Invitee, type Journey } from "./journey.js";
+import {
+  addressFor,
+  createJourneyContext,
+  type Invitee,
+  type Journey,
+  type JourneyContext,
+} from "./journey.js";
 import { createLimiter, waitForEmailStarts, MAX_STARTS_PER_HOUR } from "./limits.js";
 import type { Out } from "./out.js";
 import type { ProofInputs } from "./preflight.js";
 import { createWatch, failureScreenshot } from "./screens.js";
 import { SecretStore } from "./secrets.js";
 import { newTargetContext, stagingTarget, type ProofTarget } from "./target.js";
+import {
+  secondParishSlug,
+  waitForOwner,
+  type MissingPart,
+  type OwnerGiving,
+} from "./owner-pause.js";
+import { ownerGiving, secondParishAnswers, type OpenOwnerWindow } from "./owner-steps.js";
+import type { GivingRun, GivingStandIn } from "../journeys/lib/giving.js";
 import { createTotpSource } from "./totp.js";
 import { runJourneys, selectJourneys } from "./runner.js";
 import {
@@ -47,6 +61,7 @@ export function parseRunArgs(args: readonly string[]): { only: string | undefine
 
 export interface GoArgs {
   only: string | undefined;
+  without?: "giving";
   keep: boolean;
   resume: string | undefined;
   out: string | undefined;
@@ -57,9 +72,16 @@ export function parseGoArgs(args: readonly string[]): GoArgs {
   const rest: string[] = [];
   let resume: string | undefined;
   let out: string | undefined;
+  let without: "giving" | undefined;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
-    if (arg === "--resume" || arg === "--out") {
+    if (arg === "--without") {
+      if (args[i + 1] !== "giving") {
+        throw new Error("--without takes giving only");
+      }
+      without = "giving";
+      i += 1;
+    } else if (arg === "--resume" || arg === "--out") {
       const value = args[i + 1];
       if (value === undefined || value.startsWith("--")) {
         throw new Error(`${arg} needs a value`);
@@ -80,7 +102,11 @@ export function parseGoArgs(args: readonly string[]): GoArgs {
   if (out !== undefined && resume === undefined) {
     throw new Error("--out needs --resume <journey>");
   }
-  return { ...parseRunArgs(rest), resume, out };
+  const run = parseRunArgs(rest);
+  if (without !== undefined && run.only === without) {
+    throw new Error("--only and --without name the same journey");
+  }
+  return { ...run, resume, out, ...(without === undefined ? {} : { without }) };
 }
 
 /** The owner's address is `proof-owner-<run>@inbox.<zone>`, made by provision-owner. */
@@ -156,6 +182,18 @@ export interface LiveRun {
   out: Out;
   /** Prints a step for the owner and waits for them to confirm it is done. */
   pause(message: string): Promise<void>;
+  /** `go` only: the owner's pause, with what it needs from outside the run. */
+  owner?: {
+    openWindow: OpenOwnerWindow;
+    /** A line to the terminal only, past the output filter (see `OwnerPauseDeps.tell`). */
+    tell(line: string): void;
+  };
+  /** `go --without giving`. */
+  without?: "giving" | undefined;
+  /** A rehearsal's second parish, which its stack added. */
+  secondParish?: string | undefined;
+  /** A rehearsal's stand-in for the owner's and Stripe's part of giving. */
+  giving?: GivingStandIn | undefined;
 }
 
 /** The email codes the journeys of a resume will send, added up by address. */
@@ -196,6 +234,7 @@ export async function runLive(run: LiveRun): Promise<number> {
   });
   cleanupAtExit(evidence, run.exitSource);
 
+  const sleep = run.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const store = new SecretStore();
   const limiter = createLimiter();
   if (run.setupCode !== undefined) {
@@ -259,10 +298,52 @@ export async function runLive(run: LiveRun): Promise<number> {
     await waitForEmailStarts({
       limiter,
       needs: resumeStartNeeds(selected, { emailOf, ownerEmail: run.ownerEmail, store }),
-      sleep: run.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+      sleep,
       log: (line) => run.out.log(line),
     });
   }
+
+  let secondParish = run.secondParish;
+  // The page `go` signed the giving staff user in on. The journey carries on from it.
+  let held: { name: string; context: BrowserContext; page: Page; ctx: JourneyContext } | undefined;
+  const owner = run.owner;
+
+  const ownerPause = async (
+    wanted: { secondParish: boolean; giving: boolean },
+    tools: NonNullable<LiveRun["owner"]>,
+  ): Promise<MissingPart[]> => {
+    const slug = secondParishSlug(run.communitySlug);
+    let giving: OwnerGiving | undefined;
+    const journey = selected.find((item) => item.name === "giving");
+    if (wanted.giving && journey !== undefined) {
+      let context: BrowserContext | undefined;
+      try {
+        context = (await newTargetContext(target, browser, "light")) as BrowserContext;
+        const page = await context.newPage();
+        const ctx = createJourneyContext(base, journey, emailOf(journey));
+        giving = await ownerGiving(page, ctx, tools.openWindow);
+        held = { name: journey.name, context, page, ctx };
+      } catch (error) {
+        run.out.error(error, "owner-pause");
+        await context?.close().catch(() => undefined);
+      }
+    }
+    const missing = await waitForOwner({
+      now: () => Date.now(),
+      sleep,
+      log: (line) => run.out.log(line),
+      tell: (line) => tools.tell(line),
+      communitySlug: run.communitySlug,
+      ...(wanted.secondParish
+        ? { secondParish: { answers: () => secondParishAnswers(target, zone, slug) } }
+        : {}),
+      ...(giving === undefined ? {} : { giving }),
+    });
+    if (wanted.secondParish && !missing.includes("second parish")) {
+      secondParish = slug;
+    }
+    return missing;
+  };
 
   const { results, exitCode } = await runJourneys(
     selected,
@@ -270,8 +351,11 @@ export async function runLive(run: LiveRun): Promise<number> {
       out: run.out,
       now: () => Date.now(),
       async openPage(journey) {
-        const context = await newTargetContext(target, browser, "light");
-        const page = await context.newPage();
+        const reused = held?.name === journey.name ? held : undefined;
+        const context =
+          reused?.context ?? ((await newTargetContext(target, browser, "light")) as BrowserContext);
+        const page = reused?.page ?? (await context.newPage());
+        // Attached now, so that only the journey's own requests are watched.
         const watch = createWatch(journey.allow);
         watch.attach(page);
         return {
@@ -288,18 +372,38 @@ export async function runLive(run: LiveRun): Promise<number> {
           communitySlug: run.communitySlug,
         });
       },
-      makeContext: (journey) => createJourneyContext(base, journey, emailOf(journey)),
+      makeContext(journey) {
+        const reused = held?.name === journey.name ? held : undefined;
+        const ctx = reused?.ctx ?? createJourneyContext(base, journey, emailOf(journey));
+        const extras: GivingRun & { secondParish?: string } = {
+          ...(secondParish === undefined ? {} : { secondParish }),
+          ...(run.giving === undefined ? {} : { giving: run.giving }),
+          ...(reused === undefined ? {} : { signedIn: true }),
+        };
+        return Object.assign(ctx, extras);
+      },
       pause: run.pause,
+      ...(owner === undefined ? {} : { ownerPause: (wanted) => ownerPause(wanted, owner) }),
     },
     {
       priorFinished: run.resume?.plan.priorFinished ?? [],
       skipSelfServe: run.resume?.plan.skipSelfServe ?? false,
+      without: run.without,
       onJourney(result, finished) {
-        records.push({ name: result.name, status: result.status, finished });
+        // The saved state knows three words; neither of the other two is a pass.
+        const status =
+          result.status === "needs set-up"
+            ? "failed"
+            : result.status === "left out"
+              ? "skipped"
+              : result.status;
+        records.push({ name: result.name, status, finished });
         persist();
       },
     },
   );
+  // Not closed yet if the journey never ran.
+  await held?.context.close().catch(() => undefined);
   // The folder is deleted at exit only after a run in which every journey finished.
   if (exitCode === 0 && records.every((record) => record.status === "passed")) {
     evidence.markClean();

@@ -21,10 +21,23 @@ vi.mock("../src/capture.js", () => ({
 
 import { billingReadonly } from "./billing.js";
 import { engagementMassTimes } from "./engagement-mass-times.js";
+import { addChild, contactShowsGroupsAndActivity, createGroup } from "./lib/children.js";
+import { publishEvent } from "./lib/events.js";
 import { fakeContext } from "./lib/fake-context.js";
 import { fakePage } from "./lib/fake-page.js";
+import {
+  buildForm,
+  deleteEnquiry,
+  deleteForm,
+  inviteReader,
+  openChildAsAdmin,
+  readCommunityId,
+  saveWebsiteAddress,
+} from "./lib/forms.js";
+import { formData } from "./lib/forms-data.js";
 import { peopleContacts } from "./people-contacts.js";
 import { MINOR_VIEW_PATH, peopleFamily } from "./people-family.js";
+import { eventDetails } from "./lib/synthetic.js";
 
 function withInvitation() {
   const ctx = fakeContext();
@@ -181,5 +194,135 @@ describe("the People journeys on a second try", () => {
     ctx.tryId = TRY;
     await journey.run(page, ctx);
     expect(log.join("\n")).toContain(name);
+  });
+});
+
+describe("publishing an event", () => {
+  const RSVP = 'check label("Require RSVP",exact)';
+
+  it("switches Require RSVP on at the capacity step, only when asked", async () => {
+    const asked = fakePage();
+    await publishEvent(asked.page, eventDetails("abcdefgh"), { requireRsvp: true });
+    const capacity = asked.log.indexOf('waitFor role(heading,"Capacity & RSVP",exact)');
+    const publish = asked.log.indexOf('waitFor role(heading,"Publish Settings",exact)');
+    expect(capacity).toBeGreaterThan(-1);
+    expect(asked.log.indexOf(RSVP)).toBeGreaterThan(capacity);
+    expect(asked.log.indexOf(RSVP)).toBeLessThan(publish);
+
+    const plain = fakePage();
+    await publishEvent(plain.page, eventDetails("abcdefgh"));
+    expect(plain.log).not.toContain(RSVP);
+  });
+});
+
+describe("names that are on a screen more than once", () => {
+  it("opens Create group from the page and saves it in the dialog", async () => {
+    const { page, log } = fakePage();
+    await createGroup(page, "Proof group");
+    expect(log).toContain('click role(button,"Create group",exact) > first');
+    expect(log).toContain('click role(dialog) > role(button,"Create group",exact)');
+  });
+
+  it("keeps Add and the activity entries to their own region of Contact Details", async () => {
+    const { page, log } = fakePage();
+    await contactShowsGroupsAndActivity(
+      page,
+      withInvitation(),
+      { full: "Proofmover ProofAbcdefgh", family: "ProofAbcdefgh" },
+      "Proof group",
+    );
+    const groups = 'role(region,"Groups & Ministries",exact) > first';
+    const activity = 'role(region,"Activity Logs",exact) > first';
+    expect(log).toContain(`click ${groups} > role(button,"Add",exact)`);
+    expect(log).toContain(
+      `waitFor ${activity} > text("Added to group: Proof group",exact) > first`,
+    );
+  });
+
+  it("waits for a new custom role by its key, as its name is also a hidden option", async () => {
+    const { page, log } = fakePage();
+    const form = formData("abcdefgh");
+    await inviteReader(page, withInvitation(), "reader@inbox.staging.example.test", form);
+    const created = log.indexOf('click role(button,"Create custom role",exact)');
+    const after = log.slice(created + 1);
+    expect(created).toBeGreaterThan(-1);
+    expect(after).toContain(`waitFor text("${form.reader.key}",exact) > first`);
+    expect(after).not.toContain(`waitFor text("${form.reader.name}",exact) > first`);
+  });
+
+  it("confirms a delete with the dialog's own Delete", async () => {
+    const enquiry = fakePage();
+    await deleteEnquiry(enquiry.page, "ENQ-0001");
+    const form = fakePage();
+    await deleteForm(form.page, withInvitation(), formData("abcdefgh"));
+    for (const { log } of [enquiry, form]) {
+      expect(log).toContain('click role(alertdialog) > or > role(button,"Delete",exact)');
+    }
+  });
+
+  it("fills the form's Label and the Website address by their exact labels", async () => {
+    const address = fakePage();
+    await saveWebsiteAddress(address.page, "https://parish.example.test");
+    expect(address.log).toContain('fill label("Website address",exact)');
+
+    const builder = fakePage();
+    // The fake answers no list of forms, so the steps end after Publish.
+    await buildForm(builder.page, withInvitation(), formData("abcdefgh")).catch(() => undefined);
+    expect(builder.log).toContain('fill label("Label",exact)');
+  });
+});
+
+describe("the gateway's write cap, which admin reads share", () => {
+  const PAUSE = ["waitForLoadState", "waitForTimeout 2000"];
+
+  it("lets the admin finish and the cap refill before and after the reload that reads the community", async () => {
+    const { page, log } = fakePage();
+    const ctx = withInvitation();
+    const list = { communities: [{ id: "community-1", slug: ctx.communitySlug }] };
+    page.waitForResponse = (async () => ({ json: async () => list })) as never;
+    await expect(readCommunityId(page, ctx)).resolves.toBe("community-1");
+    const reload = log.indexOf("goto");
+    expect(log.slice(reload - 2, reload)).toEqual(PAUSE);
+    expect(log.slice(-2)).toEqual(PAUSE);
+  });
+
+  it("does the same before it opens Users & Roles", async () => {
+    const { page, log } = fakePage();
+    await inviteReader(
+      page,
+      withInvitation(),
+      "reader@inbox.staging.example.test",
+      formData("abcdefgh"),
+    );
+    expect(log.slice(0, 2)).toEqual(PAUSE);
+  });
+});
+
+describe("the enquiries screen", () => {
+  it("leaves the open enquiry by its own button, as the nav keeps a detail open", async () => {
+    const { page, log } = fakePage();
+    // The fake shows the child's details, so the steps end at their own check.
+    await openChildAsAdmin(page, withInvitation(), "ENQ-0001", formData("abcdefgh")).catch(
+      () => undefined,
+    );
+    expect(log.slice(0, 2)).toEqual([
+      'click role(button,"Back to enquiries",exact)',
+      'waitFor role(heading,"Enquiries",exact)',
+    ]);
+  });
+});
+
+describe("adding a child", () => {
+  it("listens for the family's read only once the form is filled, so no earlier read is taken", async () => {
+    const { page, log } = fakePage();
+    const family = { minors: { children: [{ personId: "person-1" }] } };
+    page.waitForResponse = (async () => {
+      log.push("waitForResponse");
+      return { json: async () => family };
+    }) as never;
+    await expect(addChild(page, "abcdefgh")).resolves.toBe("person-1");
+    const save = log.indexOf('click role(button,"Save minor",exact)');
+    expect(save).toBeGreaterThan(-1);
+    expect(log[save - 1]).toBe("waitForResponse");
   });
 });

@@ -165,6 +165,8 @@ export const LOCAL_NAMES: readonly string[] = [
   "webhooks.localhost",
   "ops.localhost",
   "checkout.localhost",
+  // The GivingJar stand-in's pages.
+  "giving.localhost",
 ];
 
 export const LOCAL_PROXY_PORT = 8443;

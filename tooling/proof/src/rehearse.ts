@@ -7,6 +7,8 @@ import { generateRunIdentity, GoFailure, type RunIdentity } from "./go.js";
 import type { Out } from "./out.js";
 import type { ProofInputs } from "./preflight.js";
 import { runIdFromOwner } from "./live.js";
+import { secondParishSlug } from "./owner-pause.js";
+import type { GivingStandIn } from "../journeys/lib/giving.js";
 import type { ResumePlan, RunState } from "./state.js";
 import type { ProofTarget } from "./target.js";
 
@@ -18,6 +20,9 @@ import type { ProofTarget } from "./target.js";
 
 /** The journey the self-check of resume starts from. */
 export const RESUME_SELF_CHECK = "people-family";
+
+/** The most email a full rehearsal may send, the resume check included. */
+export const EMAIL_LIMIT = 90;
 
 /**
  * Things to stop, last added first, once. A step that fails does not stop the others. A step added
@@ -71,6 +76,12 @@ export interface RehearsalStack {
   provision(identity: RunIdentity): Promise<string>;
   /** Billing's `setMode` to `self_serve`, in this process. Returns the billing state word. */
   setSelfServe(organisationSlug: string): Promise<string>;
+  /** Adds the second parish that `app-member` needs, under the given slug. */
+  addSecondParish(organisationSlug: string, communitySlug: string): Promise<void>;
+  /** The owner's and Stripe's part of giving, done by the stand-ins. */
+  giving: GivingStandIn;
+  /** Every email the mail sink has had, by kind. */
+  emailCounts(): Readonly<Record<string, number | undefined>>;
 }
 
 export interface ResumeData {
@@ -88,6 +99,8 @@ export interface RehearseRun {
   ownerEmail: string;
   communitySlug: string;
   organisationSlug: string;
+  secondParish: string;
+  giving: GivingStandIn;
   /** Absent on the resume: the code was spent in the first pass. */
   setupCode: string | undefined;
   resume: ResumeData | undefined;
@@ -113,6 +126,22 @@ export interface RehearseDeps {
   loadResume(dir: string, from: string): ResumeData | undefined;
   env: NodeJS.ProcessEnv;
   proc: ExitSource;
+}
+
+/** Prints the total by kind, which names no address. False past the limit. */
+function emailsWithinLimit(
+  counts: Readonly<Record<string, number | undefined>>,
+  out: Out,
+): boolean {
+  const kinds = Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
+  const total = kinds.reduce((sum, [, count]) => sum + (count ?? 0), 0);
+  const detail = kinds.map(([kind, count]) => `${kind} ${String(count ?? 0)}`).join(", ");
+  out.log(`emails: ${String(total)} (${detail})`);
+  if (total > EMAIL_LIMIT) {
+    out.log(`emails: over the limit of ${String(EMAIL_LIMIT)}`);
+    return false;
+  }
+  return true;
 }
 
 /** The one word a missing tool or a busy port is reported as. */
@@ -163,6 +192,9 @@ export async function rehearseCommand(
       return 1;
     }
     out.log("provision: created");
+    const secondParish = secondParishSlug(identity.communitySlug);
+    await stack.addSecondParish(identity.organisationSlug, secondParish);
+    out.log("second parish: added");
 
     // As `go` does on staging: the mode step must find the state `none`, or the run says why.
     const pause = async (): Promise<void> => {
@@ -180,6 +212,8 @@ export async function rehearseCommand(
       ownerEmail: identity.ownerEmail,
       communitySlug: identity.communitySlug,
       organisationSlug: identity.organisationSlug,
+      secondParish,
+      giving: stack.giving,
       only: options.only,
       keep: options.keep,
       out,
@@ -214,7 +248,7 @@ export async function rehearseCommand(
         });
         code = code === 0 && again === 0 ? 0 : 1;
       }
-      return code;
+      return emailsWithinLimit(stack.emailCounts(), out) ? code : 1;
     } finally {
       await closeBrowser();
     }

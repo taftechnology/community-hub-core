@@ -14,6 +14,7 @@ import { parseCommunitySlug, parseGoArgs, parseRunArgs, runLive } from "./live.j
 import { reportFromKeptRun } from "./report.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
 import { LOCAL_ZONE } from "./local-names.js";
+import { openOwnerWindow } from "./owner-steps.js";
 import { launchBrowser, stagingTarget, type ProofTarget } from "./target.js";
 import { loadState, planResume } from "./state.js";
 import { readZones } from "./zones.js";
@@ -195,9 +196,21 @@ function realGoDeps(): GoDeps {
         saveState: true,
         ...(run.resume === undefined ? {} : { resume: run.resume }),
         only: run.only,
+        without: run.without,
         keep: run.keep,
         out: run.out,
         pause: run.pause,
+        owner: {
+          openWindow: (url, adminOrigin) =>
+            openOwnerWindow(url, adminOrigin, async () => {
+              const { chromium } = await import("@playwright/test");
+              return chromium.launch({ headless: false });
+            }),
+          // Past the filter on purpose: the owner has to read the run's own community slugs.
+          tell: (line) => {
+            process.stdout.write(`${line}\n`);
+          },
+        },
       }),
   };
 }
@@ -228,6 +241,8 @@ export function realRehearseDeps(
         keep: run.keep,
         out: run.out,
         pause: run.pause,
+        secondParish: run.secondParish,
+        giving: run.giving,
         exitSource: run.exitSource,
       }),
     loadResume: (dir, from) => {
@@ -405,7 +420,7 @@ export async function main(argv: readonly string[], hooks: MainHooks = {}): Prom
     command !== "selftest"
   ) {
     out.log(
-      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--keep] | go --resume name --out folder [--keep] | rehearse [--only name] [--keep] | dev | report",
+      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--without giving] [--keep] | go --resume name --out folder [--without giving] [--keep] | rehearse [--only name] [--keep] | dev | report",
     );
     return 2;
   }

@@ -56,22 +56,23 @@ describe("planInvitees", () => {
     expect(invitees.map((i) => i.journey)).toEqual([
       "auth-invite-passkey",
       "auth-backup",
+      "list-email",
       "settings",
       "people-contacts",
       "people-family",
+      "people-children",
       "engagement-mass-times",
       "engagement-public",
+      "forms-public",
+      "app-member",
+      "giving",
     ]);
     expect(invitees.map((i) => i.role)).toEqual([
       "staff",
       "staff",
-      "community_admin",
-      "community_admin",
-      "community_admin",
-      "community_admin",
-      "community_admin",
+      ...Array.from({ length: 10 }, () => "community_admin"),
     ]);
-    expect(new Set(invitees.map((i) => i.email)).size).toBe(7);
+    expect(new Set(invitees.map((i) => i.email)).size).toBe(12);
     expect(invitees.every((i) => i.email.endsWith(`@inbox.${ZONE}`))).toBe(true);
   });
 
@@ -174,5 +175,19 @@ describe("the email codes a resume waits for", () => {
     expect(needs([owner, owner, owner, owner, owner])).toEqual([
       { address: "owner@inbox.example.test", starts: 4 },
     ]);
+  });
+});
+
+describe("go --without", () => {
+  it("takes giving, and nothing else", () => {
+    expect(parseGoArgs(["--without", "giving"]).without).toBe("giving");
+    expect(parseGoArgs([]).without).toBeUndefined();
+    expect(() => parseGoArgs(["--without", "forms-public"])).toThrow();
+    expect(() => parseGoArgs(["--without"])).toThrow();
+    expect(() => parseGoArgs(["--only", "giving", "--without", "giving"])).toThrow();
+  });
+
+  it("is not an option of run or rehearse", () => {
+    expect(() => parseRunArgs(["--without", "giving"])).toThrow();
   });
 });

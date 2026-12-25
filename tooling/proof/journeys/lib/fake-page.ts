@@ -122,6 +122,7 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       return {};
     },
     waitForLoadState: async () => void log.push("waitForLoadState"),
+    waitForTimeout: async (ms: number) => void log.push(`waitForTimeout ${ms}`),
     waitForURL: async (matches: (url: URL) => boolean) => {
       log.push("waitForURL");
       if (!matches(new URL(currentUrl))) {
