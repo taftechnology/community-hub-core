@@ -281,3 +281,52 @@ describe("the image stays free of tooling", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+// The gateway has a low cap for the two sign-in prefixes (infra/modules/aws-ingress), so a flood of
+// sign-ins cannot use up the staff's. A new /v1/auth/ route goes on one of these two lists.
+describe("sign-in routes and the gateway's low cap", () => {
+  const LOW = ["/v1/auth/email-otp/", "/v1/auth/passkey/authenticate/"];
+  const auth = () =>
+    productionRoutes(serviceEnv(), pem).filter((r) => r.pattern.startsWith("/v1/auth/"));
+  const isLow = (pattern: string) => LOW.some((prefix) => pattern.startsWith(prefix));
+
+  it("has every route that starts a sign-in under a low prefix", () => {
+    expect(
+      auth()
+        .filter((r) => isLow(r.pattern))
+        .map((r) => `${r.method} ${r.pattern}`),
+    ).toEqual([
+      "POST /v1/auth/email-otp/start",
+      "POST /v1/auth/email-otp/verify",
+      "POST /v1/auth/passkey/authenticate/options",
+      "POST /v1/auth/passkey/authenticate/verify",
+    ]);
+  });
+
+  it("has only routes that need a token or a one-use code outside them", () => {
+    expect(
+      auth()
+        .filter((r) => !isLow(r.pattern))
+        .map((r) => r.pattern),
+    ).toEqual([
+      "/v1/auth/passkey/register/options",
+      "/v1/auth/passkey/register/verify",
+      "/v1/auth/session/refresh",
+      "/v1/auth/session/end",
+      "/v1/auth/support-session/claim",
+      "/v1/auth/second-factor/verify",
+      "/v1/auth/second-factor/passkey/options",
+      "/v1/auth/second-factor/passkey/verify",
+      "/v1/auth/second-factor/setup-code",
+      "/v1/auth/second-factor/totp/start",
+      "/v1/auth/second-factor/totp/confirm",
+      "/v1/auth/second-factor/fresh",
+      "/v1/auth/second-factor/fresh/passkey/options",
+      "/v1/auth/second-factor/fresh/passkey/verify",
+      "/v1/auth/second-factor",
+      "/v1/auth/second-factor/totp/remove",
+      "/v1/auth/second-factor/passkeys/remove",
+      "/v1/auth/second-factor/backup-codes",
+    ]);
+  });
+});
