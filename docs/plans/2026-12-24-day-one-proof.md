@@ -31,7 +31,7 @@ Ten tasks, in order. Tasks 1 to 8 are code, one commit each, by an implementer w
 ## Rules for every journey (tasks 4 to 8)
 
 - It follows `engagement-mass-times.ts`: its own invited staff user, `ctx.checkScreens` on each screen it opens, waits on what the page shows and never on a fixed time.
-- It uses the names and roles a person sees, and adds its selectors to `selectors.test.ts`, which renders the real admin components.
+- It uses the names and roles a person sees, and adds the ones that could match the wrong thing to `selectors.test.ts`. That test uses the fake page, so each label is copied from the admin's source, and only the rehearsal proves it.
 - **Test first:** the journey is written against the fake page in `journeys/lib/fake-page.ts` before it exists. One test shows it passing. One test for each refusal in its row flips the answer (the product lets the thing through) and shows the journey failing. Then it is run in the rehearsal.
 - It has at least one refusal it must see. A refusal it expects goes in `allow` with a fixed path pattern.
 - It makes up its data in `lib/synthetic.ts` from the run id. A child's name is never written to the output or a diagnostic.
