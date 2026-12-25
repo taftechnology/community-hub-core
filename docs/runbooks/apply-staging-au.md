@@ -5257,7 +5257,7 @@ Shell variables and placeholders only, as above. Never print the account id, zon
 ### Order of a proof
 
 1. `pnpm proof rehearse`, a local rehearsal that needs no staging and no AWS. It must pass twice in a row.
-2. Pre-checks (read-only), then **Once only, while staging is parked** if any of it is still open.
+2. Pre-checks (read-only).
 3. The unpark apply, then the one-offs on the empty database.
 4. `pnpm proof go`, the staging proof. While it runs, start **The ops console sitting**. `go` stops once and waits for the owner. If a journey fails, resume it. If `go` itself is broken, `pnpm proof run` is the manual fallback.
 5. Finish the sitting. Park, and record the evidence.
@@ -5279,23 +5279,12 @@ The rehearsal is not a proof. It finds harness bugs before the unpark. The stagi
 
    aws s3api list-objects-v2 --profile ${AWS_PROFILE} --region ap-southeast-2 --bucket ${PROOF_INBOX_BUCKET} --prefix mail/ --query 'length(Contents || `[]`)' --output text
 
-### Once only, while staging is parked
+### Still to set up, for the phone proof
 
-The next unpark's service task can't start until the Turnstile secret has a value, and list email waits until the service may read the account's email limits. So one parked apply comes first. Tick each line, and delete this subsection in the pull request that records it.
+- **Push.** Leave `enable_push` out of the variable file: a task can't start with the empty secret. The switch is then stored off. The switch, the question before publishing, the inbox and real sending are proved with the phones, after [`push-setup.md`](push-setup.md).
+- **Giving.** GivingJar's test service is deployed by its own runbook, with one test client and core's staging API address on that client's allowed list. The Stripe sandbox has a Connect endpoint with exactly the events in `STRIPE_CONNECT_EVENTS` (`apps/api/src/giving-webhook.ts`). The owner types the values of `ch-staging-giving` at hidden prompts. Until then run `go --without giving`.
 
-1. **The parked apply.** Run **Before each apply** against the `main` SHA, with the committed, parked `env/staging.tfvars` and no `service_image` in the gitignored file. Plan and apply with the commands under **Unpark apply**. Read the plan address by address first.
-   - Created: four secrets (rate limit, Turnstile, push, giving), the rate limit's value, two mail alarms, six gateway routes with the low cap, and the parish web addresses of [ADR 0041](../adr/0041-community-hostnames.md) (the wildcard and the apex: two custom domains, two mappings, two alias records and one validation record).
-   - Changed in place: the gateway's browser access and rate caps, the files bucket's CORS rule, the secrets key's policy, the service's and execution roles, the task's mail policy, and the four existing custom domains, which move to the new certificate.
-   - Replaced: the regional certificate, because it gains the two parish names, with its validation and its four validation records. The new certificate is made before the old one goes. ACM gives the same name the same validation record, so the records come back as they were.
-   - Expected on 2026-12-25: 26 to add, 11 to change, 6 to destroy.
-   - Stop if a mail identity, the proof inbox, or any DNS record other than those four validation records would be destroyed or replaced, or if anything else is not explained.
-   - The cost is USD 1.60 a month for the secrets and USD 0.20 for the alarms, also while staging is parked.
-2. **Turnstile.** Put Cloudflare's test secret key in and check it, as in [`turnstile-setup.md`](turnstile-setup.md) step 4.
-3. **Push.** Leave `enable_push` out of the variable file: a task can't start with the empty secret. The switch is then stored off. The switch, the question before publishing, the inbox and real sending are proved with the phones, after [`push-setup.md`](push-setup.md).
-4. **Giving.** GivingJar's test service is deployed by its own runbook, with one test client and core's staging API address on that client's allowed list. The Stripe sandbox has a Connect endpoint with exactly the events in `STRIPE_CONNECT_EVENTS` (`apps/api/src/giving-webhook.ts`). The owner types the values of `ch-staging-giving` at hidden prompts. If this isn't finished, decide on `--without giving` now, before the unpark.
-5. A second plan shows no changes.
-
-After the unpark, the service's log must not show `send_brake_on` with an error class.
+After the first unpark since the parked apply of 2026-12-25, the service's log must not show `send_brake_on` with an error class.
 
 ### Unpark apply
 
@@ -5416,6 +5405,10 @@ Then park: commit `enable_database = false` and `desired_count = 0`, with no `se
 - Unpark (task 7) at `07448273`, completed 2026-12-07 at about 00:15Z (the evening of 2026-12-06 local time). The follow-up plan showed no changes.
 - Park (task 8) at `41d2794c`, 2026-12-07 from 06:21Z to 06:25Z. The Plan line was 0 to add, 0 to change, 18 to destroy: the eight resources under `module.rds[0]`, the four db-ops resources and the six ECS ingress resources. The follow-up plan showed no changes (detailed exit code 0). A live read-only check found 0 RDS instances and 0 ECS services in `ch-staging`.
 - The cost clock ran about 6 hours 6 minutes (target 4, hard stop 24).
+- Parked apply at `1343225e`, 2026-12-25 from 18:01Z to 18:22Z. The Plan line was 26 to add, 11 to change, 6 to destroy: the giving, push, rate limit and Turnstile secrets, two mail alarms, the low-cap gateway routes, the parish web addresses of [ADR 0041](../adr/0041-community-hostnames.md) and the certificate that names them.
+  - The assistant's app closed partway and stopped Terraform. What was left was a stale state lock, the wildcard address made in AWS but not in the state, and the old certificate. The owner approved finishing it: `force-unlock` after checking that no Terraform was running and the lock was that run's own, an import of the address after checking its target, and an apply whose plan held only the old certificate.
+  - The follow-up plan showed no changes (detailed exit code 0). So run an apply where it survives the assistant's app closing, such as with `nohup`.
+- The Turnstile secret got Cloudflare's published always-pass test key on 2026-12-25 (values before 0, after 1).
 
 ## Restore drill
 
