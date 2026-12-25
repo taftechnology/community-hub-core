@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 
 import { realInboxDeps, type AwsOptions } from "./aws.js";
 import type { InboxSource, SinkInbox } from "./inbox.js";
-import { isLocalName } from "./local-names.js";
+import { isLocalName, LOCAL_ZONE } from "./local-names.js";
 import { contextOptions, type Scheme } from "./screens.js";
 import type { Target } from "./state.js";
 import {
@@ -254,7 +254,10 @@ export function createLocalTarget(options: LocalTargetOptions): ProofTarget {
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error("the local proxy port must be a port number");
   }
-  const rules = names.map((name) => `MAP ${name}:443 127.0.0.1:${port}`).join(",");
+  // The parish addresses are any one name under the local zone, so they get one wildcard rule.
+  const rules = [...names, `*.${LOCAL_ZONE}`]
+    .map((name) => `MAP ${name}:443 127.0.0.1:${port}`)
+    .join(",");
   const now = options.now ?? ((): number => Date.now());
   const sleep =
     options.sleep ?? ((ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)));

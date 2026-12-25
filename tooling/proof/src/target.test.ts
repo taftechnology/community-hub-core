@@ -219,7 +219,9 @@ describe("the local target", () => {
     });
     expect(launched?.args).toHaveLength(1);
     const rules = (launched?.args?.[0] ?? "").replace("--host-resolver-rules=", "").split(",");
-    expect(rules).toEqual(LOCAL_NAMES.map((name) => `MAP ${name}:443 127.0.0.1:8443`));
+    expect(rules).toEqual(
+      [...LOCAL_NAMES, "*.proof.localhost"].map((name) => `MAP ${name}:443 127.0.0.1:8443`),
+    );
     for (const rule of rules) {
       const host = /^MAP (\S+):443 127\.0\.0\.1:8443$/.exec(rule)?.[1] ?? "";
       expect(host.endsWith(".localhost")).toBe(true);

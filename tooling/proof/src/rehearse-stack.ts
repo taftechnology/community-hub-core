@@ -94,7 +94,11 @@ export async function startRealStack(cleanup: Cleanup, out: Out): Promise<Rehear
   const identitySql = stack.openSql("identity");
 
   return {
-    target: createLocalTarget({ sink: stack.sink }),
+    target: createLocalTarget({
+      sink: stack.sink,
+      publicObjects: stack.bucket.store.publicObjects,
+      checkoutLineItems: (id) => stack.stripe.port.checkoutSessionLineItems(id),
+    }),
     inputs: {
       accountId: "",
       zone: LOCAL_ZONE,

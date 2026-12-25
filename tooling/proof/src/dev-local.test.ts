@@ -584,7 +584,9 @@ describe("dev: the browser", () => {
     const rules = (flag ?? "").slice("--host-resolver-rules=".length).split(",");
     expect(rules.length).toBeGreaterThan(0);
     for (const rule of rules) {
-      expect(rule).toMatch(/^MAP [a-z0-9-]+(\.[a-z0-9-]+)*\.localhost:443 127\.0\.0\.1:8443$/);
+      expect(rule).toMatch(
+        /^MAP (\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.localhost:443 127\.0\.0\.1:8443$/,
+      );
     }
     expect(options.args?.some((arg) => arg.startsWith("--ignore-certificate-errors"))).toBe(true);
     expect(w.browser.contextOptions).toMatchObject({ viewport: null });
