@@ -236,6 +236,33 @@ describe("inbox reader: timeout", () => {
   });
 });
 
+describe("the code that proves a new sign-in address", () => {
+  const changeMail = () =>
+    mime({
+      subject: "Confirm your new Community Hub email",
+      text: "Your code to confirm this address is 87654321. It expires in 10 minutes.",
+    });
+
+  it("is read under its own subject, and not as a sign-in code", () => {
+    expect(readAccepted(changeMail(), ZONE, TO, "email-change")).toBe("87654321");
+    expect(readAccepted(changeMail(), ZONE, TO, "sign-in")).toBeUndefined();
+    expect(readAccepted(mime({}), ZONE, TO, "email-change")).toBeUndefined();
+  });
+
+  it("is the sink's eight-digit code locally", async () => {
+    const sink = {
+      records: () => [{ kind: "otp" as const, to: TO, code: "87654321", at: new Date(0) }],
+    };
+    let now = 0;
+    await expect(
+      readMessage(
+        { sink, now: () => now, sleep: async (ms) => void (now += ms) },
+        { recipient: TO, kind: "email-change" },
+      ),
+    ).resolves.toBe("87654321");
+  });
+});
+
 describe("a member's sign-in code", () => {
   const code = "135790";
   const memberMail = (subject = "Your Parish Hub sign-in code") =>

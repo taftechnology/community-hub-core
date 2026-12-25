@@ -161,6 +161,7 @@ describe("selectJourneys", () => {
 
   it("adds the journey a named journey needs: billing-checkout for People and Mass Times", () => {
     for (const name of [
+      "settings",
       "people-contacts",
       "people-family",
       "engagement-mass-times",
@@ -341,6 +342,22 @@ describe("a self-serve step that fails", () => {
 });
 
 describe("createJourneyContext", () => {
+  it("gives each try its own id for row names, short enough for a notice title", () => {
+    const j = JOURNEYS[0] as Journey;
+    const shared = base();
+    const ids = Array.from(
+      { length: 40 },
+      () => createJourneyContext(shared, j, "x@y.invalid").tryId,
+    );
+    expect(new Set(ids).size).toBeGreaterThan(35);
+    for (const id of ids) {
+      // Letters only: All Contacts reads a search holding a digit as a telephone number.
+      expect(id).toMatch(/^[a-z]+$/);
+      expect(id.startsWith(shared.runId)).toBe(true);
+      expect(`Proof notice ${id}`.length).toBeLessThanOrEqual(30);
+    }
+  });
+
   function base() {
     return {
       runId: "abcdefgh",

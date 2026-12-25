@@ -148,4 +148,24 @@ describe("engagement-public", () => {
     const { page, ctx } = setup({ options: { values: {} } });
     await expect(engagementPublic.run(page, ctx)).rejects.toThrow("banner title");
   });
+
+  it("names its rows by the try, so a resume never meets what an earlier try left", async () => {
+    const id = "abcdefghz9z";
+    const fake = setup({ options: { values: { [BANNER]: `Proof home ${id}` } } });
+    fake.ctx.tryId = id;
+    fake.ctx.target.send = async () => ({
+      status: 200,
+      text: JSON.stringify({ data: [{ title: `Proof bulletin ${id}`, pdf_url: PDF_URL }] }),
+    });
+    await engagementPublic.run(fake.page, fake.ctx);
+    for (const name of [
+      `Published Proof bulletin ${id}`,
+      `Delete Proof bulletin ${id}`,
+      `Actions for Proof notice ${id}`,
+      `View Proofadult ProofAbcdefghz9z`,
+      `RSVP report for Proof event ${id}`,
+    ]) {
+      expect(fake.log.join("\n")).toContain(`"${name}"`);
+    }
+  });
 });

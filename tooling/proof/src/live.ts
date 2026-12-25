@@ -5,7 +5,7 @@ import type { Browser, Page } from "@playwright/test";
 import { cleanupAtExit, createEvidence, reportMarkdown, type ExitSource } from "./evidence.js";
 import { printReportTable } from "./report.js";
 import { addressFor, createJourneyContext, type Invitee, type Journey } from "./journey.js";
-import { createLimiter, waitForEmailStarts } from "./limits.js";
+import { createLimiter, waitForEmailStarts, MAX_STARTS_PER_HOUR } from "./limits.js";
 import type { Out } from "./out.js";
 import type { ProofInputs } from "./preflight.js";
 import { createWatch, failureScreenshot } from "./screens.js";
@@ -158,6 +158,27 @@ export interface LiveRun {
   pause(message: string): Promise<void>;
 }
 
+/** The email codes the journeys of a resume will send, added up by address. */
+export function resumeStartNeeds(
+  selected: readonly Journey[],
+  run: { emailOf(journey: Journey): string; ownerEmail: string; store: SecretStore },
+): { address: string; starts: number }[] {
+  const total = new Map<string, number>();
+  for (const journey of selected) {
+    const email = run.emailOf(journey);
+    const needs = journey.resumeStarts?.({
+      email,
+      ownerEmail: run.ownerEmail,
+      store: run.store,
+    }) ?? [{ address: email, starts: journey.emailCodeBudget }];
+    for (const { address, starts } of needs) {
+      // More than the hour holds cannot be waited for. The limiter still stops the fifth start.
+      total.set(address, Math.min(MAX_STARTS_PER_HOUR, (total.get(address) ?? 0) + starts));
+    }
+  }
+  return [...total].map(([address, starts]) => ({ address, starts }));
+}
+
 /** Runs the selected journeys, writes the report, and returns the process exit code. */
 export async function runLive(run: LiveRun): Promise<number> {
   const browser = run.browser as Browser;
@@ -237,10 +258,7 @@ export async function runLive(run: LiveRun): Promise<number> {
     run.out.log(`resume: from ${run.resume.plan.journeys[0]?.name ?? "?"}`);
     await waitForEmailStarts({
       limiter,
-      needs: selected.map((journey) => ({
-        address: emailOf(journey),
-        starts: journey.emailCodeBudget,
-      })),
+      needs: resumeStartNeeds(selected, { emailOf, ownerEmail: run.ownerEmail, store }),
       sleep: run.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
       log: (line) => run.out.log(line),
     });

@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+
 import type { Page } from "@playwright/test";
 
 import { createCollector, type DiagnosticsCollector } from "./diagnostics.js";
@@ -38,6 +40,17 @@ export interface Journey {
    * was set. Invitations are writes, so the mode is switched only after they were sent and taken.
    */
   needsSelfServe?: boolean;
+  /** Email-code starts, within the budget, that this journey makes for the owner's address. */
+  ownerStarts?: number;
+  /**
+   * What a resume still has to send, when that is not the whole budget to the journey's own
+   * address. The resume waits for that much room under the hourly limit.
+   */
+  resumeStarts?(run: {
+    email: string;
+    ownerEmail: string;
+    store: SecretStore;
+  }): { address: string; starts: number }[];
   run(page: Page, ctx: JourneyContext): Promise<void>;
 }
 
@@ -71,6 +84,11 @@ export interface RunBase {
 }
 
 export interface JourneyContext extends RunBase {
+  /**
+   * The run id and three letters that are new for each try of a journey. Rows are named by it,
+   * so that a resume never meets the rows an earlier try left behind.
+   */
+  tryId: string;
   /** The run's target, which holds the Stripe guard and payment step. */
   target: ProofTarget;
   journey: Journey;
@@ -102,6 +120,11 @@ export function addressFor(journey: Journey, runId: string, inboxDomain: string)
 
 const DESKTOP = { width: 1280, height: 800 } as const;
 const PHONE = { width: 375, height: 812 } as const;
+
+/** Letters only: All Contacts reads a search that holds a digit as a telephone number. */
+function tryLetters(): string {
+  return Array.from({ length: 3 }, () => String.fromCharCode(97 + randomInt(26))).join("");
+}
 
 export function createJourneyContext(
   base: RunBase,
@@ -136,6 +159,7 @@ export function createJourneyContext(
     target: base.target ?? stagingTarget,
     journey,
     email,
+    tryId: `${base.runId}${tryLetters()}`,
     checks,
     diagnostics,
     startEmailCode(address = email) {

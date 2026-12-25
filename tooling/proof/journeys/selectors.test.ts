@@ -19,7 +19,7 @@ vi.mock("../src/capture.js", () => ({
   ) => act(),
 }));
 
-import { billing } from "./billing.js";
+import { billingReadonly } from "./billing.js";
 import { engagementMassTimes } from "./engagement-mass-times.js";
 import { fakeContext } from "./lib/fake-context.js";
 import { fakePage } from "./lib/fake-page.js";
@@ -115,12 +115,31 @@ describe("people-contacts, opened directly", () => {
   });
 });
 
-describe("billing", () => {
-  it("accepts the State row or the invoice sentence, since a community with no billing account is on invoice", async () => {
-    const { page, log } = fakePage();
-    await billing.run(page, withInvitation());
-    const wait = log.find((entry) => entry.startsWith('waitFor text("State",exact)'));
-    expect(wait).toBe('waitFor text("State",exact) > or > first');
+describe("billing-readonly", () => {
+  const STATE = 'text("State",exact)';
+  const NO_WRITES = { 'role(button,"Send invitation",exact)': 0, "role(switch)": 0 };
+
+  it("checks the Billing heading, the State row and General Settings before the other screens", async () => {
+    const { page, log } = fakePage({ counts: NO_WRITES });
+    const ctx = withInvitation();
+    ctx.checkScreens = async () => void log.push("check screens");
+    await billingReadonly.run(page, ctx);
+    const heading = log.findIndex((entry) => entry.startsWith('waitFor role(heading,"Billing"'));
+    const state = log.indexOf(`waitFor ${STATE} > first`);
+    const checked = log.indexOf("check screens");
+    expect(heading).toBeGreaterThanOrEqual(0);
+    expect(state).toBeGreaterThan(heading);
+    expect(checked).toBeGreaterThan(state);
+    expect(log.filter((entry) => entry === "check screens")).toHaveLength(3);
+    expect(log.some((entry) => entry.includes("handled by invoice"))).toBe(false);
+  });
+
+  it("fails when General Settings shows no State row", async () => {
+    const { page } = fakePage({
+      counts: NO_WRITES,
+      rejectWaitFor: (target) => target.startsWith(STATE),
+    });
+    await expect(billingReadonly.run(page, withInvitation())).rejects.toThrow("timed out");
   });
 });
 
@@ -148,5 +167,19 @@ describe("the People and Mass Times journeys wait for the plan", () => {
     );
     expect(waited).toBeGreaterThanOrEqual(0);
     expect(clicked).toBeGreaterThan(waited);
+  });
+});
+
+describe("the People journeys on a second try", () => {
+  const TRY = "abcdefghz9z";
+  it.each([
+    [peopleContacts, "View Proofadult ProofAbcdefghz9z"],
+    [peopleFamily, "Restore Proof spare household abcdefghz9z"],
+  ])("%#: names its rows by the try", async (journey, name) => {
+    const { page, log } = fakePage();
+    const ctx = withInvitation();
+    ctx.tryId = TRY;
+    await journey.run(page, ctx);
+    expect(log.join("\n")).toContain(name);
   });
 });

@@ -57,6 +57,23 @@ describe("confirmFreshSecondFactor", () => {
     expect(slept).toEqual([30_000, 30_000]);
   });
 
+  it("answers with another identity's authenticator when given its address", async () => {
+    const { ctx, start } = setUp();
+    ctx.store.setSecret("owner@inbox.example.invalid", "totpSecret", SECRET);
+    const asked: string[] = [];
+    const next = ctx.totp.next.bind(ctx.totp);
+    ctx.totp = {
+      next: (address, secret) => {
+        asked.push(address);
+        return next(address, secret);
+      },
+    };
+    const { page } = fakePage();
+    await confirmFreshSecondFactor(page, ctx, "owner@inbox.example.invalid");
+    expect(asked).toEqual(["owner@inbox.example.invalid"]);
+    expect(start).toBeGreaterThan(0);
+  });
+
   it("stops when the identity has no authenticator", async () => {
     const { page, log } = fakePage();
     await expect(confirmFreshSecondFactor(page, fakeContext())).rejects.toThrow(

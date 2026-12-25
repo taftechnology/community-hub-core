@@ -131,6 +131,31 @@ describe("console and request watch", () => {
     expect(watch.counts()).toEqual({ console: 1, requests: 2 });
   });
 
+  // The admin does not read the body of every 2xx answer. When the page then loads afresh, as on
+  // signing out, the browser drops the unread body and reports the answered request as aborted.
+  it("does not count a request that was answered and then only had its body dropped", () => {
+    const run = (status: number, errorText: string) => {
+      const { page, fire } = pageWithHandlers();
+      const watch = createWatch({ console: [], requests: [] });
+      watch.attach(page);
+      const request = {
+        ...failedRequest("/v1/account/email/start", "POST"),
+        failure: () => ({ errorText }),
+      };
+      fire("response", {
+        status: () => status,
+        url: () => request.url(),
+        request: () => request,
+      });
+      fire("requestfailed", request);
+      return watch.counts().requests;
+    };
+    expect(run(202, "net::ERR_ABORTED")).toBe(0);
+    // Any other way of failing still counts, and a refusal is counted by its status as before.
+    expect(run(202, "net::ERR_CONNECTION_RESET")).toBe(1);
+    expect(run(403, "net::ERR_ABORTED")).toBe(2);
+  });
+
   it("records the page path at the moment of each problem", () => {
     let current = "/people";
     const handlers = new Map<string, (arg: unknown) => void>();

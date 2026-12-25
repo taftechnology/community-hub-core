@@ -31,7 +31,7 @@ export const peopleContacts: Journey = {
   allow: { console: [], requests: [] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
-    const { given, family } = contactNames(ctx.runId);
+    const { given, family } = contactNames(ctx.tryId);
     const full = `${given} ${family}`;
     await startAsInvitee(page, ctx);
     await waitForPlan(page, ctx, { group: "Contacts & Members", label: "All Contacts" });

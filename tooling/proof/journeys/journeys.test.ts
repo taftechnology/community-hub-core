@@ -11,9 +11,9 @@ describe("the registered journeys", () => {
       "auth-owner",
       "auth-invite-passkey",
       "auth-backup",
-      "billing",
       "billing-readonly",
       "billing-checkout",
+      "settings",
       "people-contacts",
       "people-family",
       "engagement-mass-times",
@@ -64,13 +64,14 @@ describe("the registered journeys", () => {
       "people-family",
       "engagement-mass-times",
       "engagement-public",
+      "settings",
     ]) {
       expect(byName(name)?.role).toBe("community_admin");
     }
   });
 
   it("run the billing journeys as the owner, because invites and accepts are refused when read-only", () => {
-    for (const name of ["billing", "billing-readonly", "billing-checkout"]) {
+    for (const name of ["billing-readonly", "billing-checkout"]) {
       expect(byName(name)?.role).toBe("owner");
     }
   });
@@ -82,13 +83,13 @@ describe("the registered journeys", () => {
   it("run the billing chain before the People and Mass Times journeys, which need billing-checkout", () => {
     const names = JOURNEYS.map((journey) => journey.name);
     const checkout = names.indexOf("billing-checkout");
-    expect(names.indexOf("billing")).toBeLessThan(names.indexOf("billing-readonly"));
     expect(names.indexOf("billing-readonly")).toBeLessThan(checkout);
     for (const name of [
       "people-contacts",
       "people-family",
       "engagement-mass-times",
       "engagement-public",
+      "settings",
     ]) {
       expect(names.indexOf(name)).toBeGreaterThan(checkout);
       expect(byName(name)?.needs).toBe("billing-checkout");
@@ -100,27 +101,24 @@ describe("the registered journeys", () => {
     const flagged = JOURNEYS.filter((journey) => journey.needsSelfServe === true).map(
       (journey) => journey.name,
     );
-    expect(flagged).toEqual(["billing", "billing-readonly", "billing-checkout"]);
+    expect(flagged).toEqual(["billing-readonly", "billing-checkout"]);
     // Invitations and acceptances are writes, so the steps before the first flagged journey must
     // all run while the organisation can still write.
-    expect(JOURNEYS[3]?.name).toBe("billing");
+    expect(JOURNEYS[3]?.name).toBe("billing-readonly");
   });
 
   it("keep the owner at exactly the four email-code starts the server allows in an hour", () => {
-    const owner = JOURNEYS.filter((journey) => journey.role === "owner");
-    expect(owner.map((journey) => [journey.name, journey.emailCodeBudget])).toEqual([
+    const starts = JOURNEYS.flatMap((journey) => {
+      const count = journey.role === "owner" ? journey.emailCodeBudget : (journey.ownerStarts ?? 0);
+      return count === 0 ? [] : [[journey.name, count] as const];
+    });
+    expect(starts).toEqual([
       ["auth-owner", 1],
-      ["billing", 1],
       ["billing-readonly", 1],
       ["billing-checkout", 1],
+      ["settings", 1],
     ]);
-    expect(owner.reduce((total, journey) => total + journey.emailCodeBudget, 0)).toBe(
-      MAX_STARTS_PER_HOUR,
-    );
-    // Every other journey signs in as its own invitee address, never as the owner.
-    for (const journey of JOURNEYS.filter((j) => j.role !== "owner")) {
-      expect(journey.role).not.toBe("owner");
-    }
+    expect(starts.reduce((total, [, count]) => total + count, 0)).toBe(MAX_STARTS_PER_HOUR);
   });
 
   it("give each invitee journey one email-code start, because it signs in once", () => {
@@ -159,7 +157,7 @@ describe("the registered journeys", () => {
     expect(checkout?.console).toEqual([]);
     // No other journey allows anything.
     for (const journey of JOURNEYS) {
-      if (!["people-family", "billing-checkout"].includes(journey.name)) {
+      if (!["people-family", "billing-checkout", "settings"].includes(journey.name)) {
         expect(journey.allow).toEqual({ console: [], requests: [] });
       }
     }

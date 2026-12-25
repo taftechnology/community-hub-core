@@ -50,6 +50,8 @@ export interface IdentityState {
   memberSession?: string;
   /** The invitation, while the identity has not set up two-step sign-in with it yet. */
   inviteLink?: string;
+  /** The owner changed this identity's role. Its journey cannot be resumed. */
+  roleChanged?: true;
 }
 
 export interface RunState {
@@ -95,6 +97,9 @@ export function buildState(input: {
   }
   for (const [who, passkeys] of Object.entries(input.store.exportPasskeys())) {
     identity(who).passkeys = passkeys;
+  }
+  for (const who of input.store.exportRoleChanged()) {
+    identity(who).roleChanged = true;
   }
   for (const saved of Object.values(identities)) {
     // An identity with a TOTP secret has used its invitation.
@@ -153,7 +158,8 @@ function isRunState(value: unknown): value is RunState {
         Array.isArray(entry.passkeys) &&
         (entry.totpSecret === undefined || typeof entry.totpSecret === "string") &&
         (entry.memberSession === undefined || typeof entry.memberSession === "string") &&
-        (entry.inviteLink === undefined || typeof entry.inviteLink === "string"),
+        (entry.inviteLink === undefined || typeof entry.inviteLink === "string") &&
+        (entry.roleChanged === undefined || entry.roleChanged === true),
     ) &&
     typeof starts === "object" &&
     starts !== null &&
@@ -228,6 +234,9 @@ export function restoreState(state: RunState, store: SecretStore, limiter: Limit
     }
     store.setBackupCodes(who, saved.backupCodes);
     store.setPasskeys(who, saved.passkeys);
+    if (saved.roleChanged === true) {
+      store.markRoleChanged(who);
+    }
   }
   limiter.load(state.emailStarts);
 }

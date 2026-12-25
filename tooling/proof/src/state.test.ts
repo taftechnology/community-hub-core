@@ -118,6 +118,29 @@ describe("state file", () => {
     expect(text.toLowerCase()).not.toContain("setupcode");
   });
 
+  it("carries the new address secret and the role mark to the resumed run", () => {
+    const { store, limiter } = fixture();
+    const changed = STAFF.replace("@", "-new@");
+    store.setSecret(changed, "totpSecret", "NEWADDRESSSECRET");
+    store.markRoleChanged(STAFF);
+    const state = buildState({
+      target: "staging",
+      zone: ZONE,
+      runId: "abcdefgh",
+      ownerEmail: OWNER,
+      organisationSlug: "proof-11112222",
+      communitySlug: "proof-33334444",
+      store,
+      limiter,
+      journeys: [],
+    });
+    const next = new SecretStore();
+    restoreState(state, next, createLimiter());
+    expect(next.getSecret(changed, "totpSecret")).toBe("NEWADDRESSSECRET");
+    expect(next.roleChanged(STAFF)).toBe(true);
+    expect(next.roleChanged(changed)).toBe(false);
+  });
+
   it("keeps an invitation link only for an identity that has not set up sign-in yet", () => {
     const { store, limiter } = fixture();
     store.setSecret(OWNER, "inviteLink", "#invite=ownertoken");

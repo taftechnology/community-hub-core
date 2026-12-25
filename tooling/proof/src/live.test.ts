@@ -6,10 +6,13 @@ import {
   parseGoArgs,
   parseRunArgs,
   planInvitees,
+  resumeStartNeeds,
   runIdFromOwner,
 } from "./live.js";
 import { JOURNEYS } from "../journeys/index.js";
+import type { Journey } from "./journey.js";
 import { selectJourneys } from "./runner.js";
+import { SecretStore } from "./secrets.js";
 
 const ZONE = "staging.example.invalid";
 
@@ -53,6 +56,7 @@ describe("planInvitees", () => {
     expect(invitees.map((i) => i.journey)).toEqual([
       "auth-invite-passkey",
       "auth-backup",
+      "settings",
       "people-contacts",
       "people-family",
       "engagement-mass-times",
@@ -65,8 +69,9 @@ describe("planInvitees", () => {
       "community_admin",
       "community_admin",
       "community_admin",
+      "community_admin",
     ]);
-    expect(new Set(invitees.map((i) => i.email)).size).toBe(6);
+    expect(new Set(invitees.map((i) => i.email)).size).toBe(7);
     expect(invitees.every((i) => i.email.endsWith(`@inbox.${ZONE}`))).toBe(true);
   });
 
@@ -144,5 +149,30 @@ describe("parseGoArgs", () => {
 
   it("is not accepted by the run command's own parser", () => {
     expect(() => parseRunArgs(["--resume", "people-family"])).toThrow();
+  });
+});
+
+describe("the email codes a resume waits for", () => {
+  const store = new SecretStore();
+  const emailOf = (journey: Journey) =>
+    journey.role === "owner"
+      ? "owner@inbox.example.test"
+      : `${journey.identity}@inbox.example.test`;
+  const named = (...names: string[]) => JOURNEYS.filter((journey) => names.includes(journey.name));
+  const needs = (selected: readonly Journey[]) =>
+    resumeStartNeeds(selected, { emailOf, ownerEmail: "owner@inbox.example.test", store });
+
+  it("adds up one address across journeys, the owner sign-in of settings included", () => {
+    expect(needs(named("billing-readonly", "billing-checkout", "settings"))).toContainEqual({
+      address: "owner@inbox.example.test",
+      starts: 3,
+    });
+  });
+
+  it("never asks for more than the hour holds, which would wait for nothing", () => {
+    const owner = named("billing-checkout")[0] as Journey;
+    expect(needs([owner, owner, owner, owner, owner])).toEqual([
+      { address: "owner@inbox.example.test", starts: 4 },
+    ]);
   });
 });

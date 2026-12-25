@@ -1,5 +1,5 @@
 // Made-up people for the journeys. Nothing here is a real person, a real address or a real
-// number. Every name carries the run id, so a re-run never meets the last run's rows.
+// number. Every name carries the run id, or the journey's try id, so a re-run never meets an earlier try's rows.
 
 function capital(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -96,4 +96,21 @@ export function eventDetails(runId: string, now: Date = new Date()) {
 
 export function appHomeTitle(runId: string): string {
   return `Proof home ${runId}`;
+}
+
+/** The second address of an identity that changes its sign-in email. */
+export function newAddress(email: string): string {
+  return email.replace("@", "-new@");
+}
+
+/** What the settings journey types. The new sign-in address is on the same inbox domain. */
+export function settingsDetails(runId: string, email: string) {
+  return {
+    siteTitle: `Proof parish ${runId}`,
+    address: `1 Proof Street, Proofville ${runId}`,
+    // Unlikely to be the machine's own zone, so the screens say which zone their times are in.
+    timeZone: "Australia/Darwin",
+    accountName: `Proof Staff ${capital(runId)}`,
+    newEmail: newAddress(email),
+  };
 }

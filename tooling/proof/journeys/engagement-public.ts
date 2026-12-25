@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 
 import type { Journey, JourneyContext } from "../src/journey.js";
 import { startAsInvitee } from "./lib/invitee.js";
+import { publishEvent } from "./lib/events.js";
 import { openNavScreen } from "./lib/nav.js";
 import { waitForPlan } from "./lib/plan.js";
 import {
@@ -39,7 +40,7 @@ async function openScreen(page: Page, group: string, label: string): Promise<voi
 
 /** Create, reject, approve, pin. A Community Admin's own notice starts as approved. */
 async function notice(page: Page, ctx: JourneyContext): Promise<void> {
-  const { title, body, rejectReason } = noticeText(ctx.runId);
+  const { title, body, rejectReason } = noticeText(ctx.tryId);
   await openScreen(page, "Engagement", "Notice Board");
   await button(page, "Create notice").first().click();
   await fill(page, "Title", title);
@@ -110,7 +111,7 @@ async function deleteBulletin(page: Page, title: string): Promise<void> {
 }
 
 async function bulletin(page: Page, ctx: JourneyContext): Promise<void> {
-  const file = bulletinFile(ctx.runId);
+  const file = bulletinFile(ctx.tryId);
   await openScreen(page, "Engagement", "Bulletins");
   await button(page, "Create bulletin").first().click();
   await fill(page, "Title", file.title);
@@ -159,7 +160,7 @@ async function bulletin(page: Page, ctx: JourneyContext): Promise<void> {
 
 /** A staff RSVP is for a contact, so one is added first. */
 async function eventWithRsvp(page: Page, ctx: JourneyContext): Promise<void> {
-  const { given, family } = contactNames(ctx.runId);
+  const { given, family } = contactNames(ctx.tryId);
   const person = `${given} ${family}`;
   await openScreen(page, "Contacts & Members", "All Contacts");
   await button(page, "Add contact").click();
@@ -170,31 +171,9 @@ async function eventWithRsvp(page: Page, ctx: JourneyContext): Promise<void> {
   await button(page, "Search").click();
   await button(page, `View ${person}`).waitFor({ timeout: STEP_MS });
 
-  const event = eventDetails(ctx.runId);
-  const nextStep = async (heading: string) => {
-    await button(page, "Next").click();
-    await page.getByRole("heading", { name: heading, exact: true }).waitFor({ timeout: STEP_MS });
-  };
+  const event = eventDetails(ctx.tryId);
   await openScreen(page, "Engagement", "Events");
-  await button(page, "Create event").first().click();
-  await fill(page, "Event title", event.title);
-  await fill(page, "Description", event.description);
-  await fill(page, "Categories", event.category);
-  await page.getByLabel("Categories", { exact: true }).press("Enter");
-  await nextStep("Date & Time");
-  await fill(page, "Start date", event.date);
-  await fill(page, "Start time", event.startTime);
-  await fill(page, "End date", event.date);
-  await fill(page, "End time", event.endTime);
-  await nextStep("Location & Links");
-  await fill(page, "Address", event.address);
-  await fill(page, "City", event.city);
-  await fill(page, "State", event.state);
-  await fill(page, "Postcode", event.postcode);
-  await nextStep("Capacity & RSVP");
-  await nextStep("Publish Settings");
-  await button(page, "Publish event").click();
-  await status(page, "Event published.");
+  await publishEvent(page, event);
 
   await button(page, `RSVP report for ${event.title}`).click();
   await button(page, "Add RSVP").first().click();
@@ -208,7 +187,7 @@ async function eventWithRsvp(page: Page, ctx: JourneyContext): Promise<void> {
 }
 
 async function appHome(page: Page, ctx: JourneyContext): Promise<void> {
-  const title = appHomeTitle(ctx.runId);
+  const title = appHomeTitle(ctx.tryId);
   await openScreen(page, "Settings", "Mobile app");
   await fill(page, "Banner title", title);
   await button(page, "Save settings").click();
