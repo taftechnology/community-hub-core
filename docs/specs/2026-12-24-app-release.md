@@ -40,7 +40,7 @@ Core always sends `phone_notifications`, true or false, in `mobile-app/settings`
 
 - **A parish on the old site sees the app as it is in 1.2.1,** apart from the fixes marked "both" below.
 - While the settings are loading or can't be read, a screen that differs between the two shows its loading or error state. It never guesses.
-- A parish that moves while the app is open is picked up the next time the settings are read, within 5 minutes. When the answer changes, the app drops everything it had stored in its cache for that parish and reads it again, because campaigns and events have new ids on core. An open gift or RSVP form closes with "Your parish's app was updated. Please start again." Nothing is sent with an old id.
+- A parish that moves while the app is open is picked up the next time the settings are read, within 5 minutes. When the answer changes, the app drops everything it had stored in its cache for that parish and reads it again, because campaigns and events have new ids on core. An open gift or RSVP form closes with "Your parish's app was updated. Please start again." A gift or RSVP sent in the minutes before the app has noticed carries an old id. Core doesn't know it, so it refuses, and no money is taken. The app then reads the settings again and closes the form with the same words.
 
 ### Adding a family member
 
@@ -126,7 +126,7 @@ On core:
 - The yes is sent again each time the parish is opened, and after signing in or out. If the token has changed, the last one that parish accepted goes with it as `previous_token`.
 - A no is sent with the last token the parish accepted. If it can't be sent, the switch stays on and says so.
 - **A parish that moves from the old site keeps its yes.** The next time it is opened the app registers the phone with core. If the check is needed, the app asks once, "Keep getting notifications from St Mary's?", with **Keep them on** and **Turn off**. Closing it counts as off, and the menu then offers to turn them on, as it does today.
-- **The switch shows on only when core has accepted the yes.** Until then it is off, also for a yes carried over from the old site. A refused yes leaves it off and shows the server's message: too many phones (409), too many tries (429), or not available right now (503). A carried-over yes that couldn't be sent for a passing reason (429, 503 or no connection) is tried again the next time the parish is opened, with no message.
+- **The switch turns on only when core has accepted the yes.** Until then it is off, also for a yes carried over from the old site. A refused yes leaves it off and shows the server's message: too many phones (409), too many tries (429), or not available right now (503). A carried-over yes that couldn't be sent for a passing reason (429, 503 or no connection) is tried again the next time the parish is opened, with no message. Once core has accepted a yes, the switch stays on when a later repeat fails for a passing reason, because core still has it.
 - One Android channel, `community`, named "Parish notifications".
 - **A tap** opens that kind of item's list when the notification is from the open parish. Otherwise it says which parish it is from, as today. It works when the app was closed, in the background or open.
 - With the app open, a notification shows once, as a banner.
@@ -140,7 +140,7 @@ The old site must stop sending for a parish when it moves, or a phone could get 
 
 ### A sign-in that has ended (both)
 
-A core sign-in lasts 30 days, and an old site's sign-in stops working when the parish moves. Today the app still looks signed in and every signed-in screen fails. When the server answers 401 with "Unauthenticated.", the app signs the person out, stays in the same parish as a guest, and says "Please sign in again." **Delete my account** does the same on any 401, because core words that one answer differently. Every other 401 shows its message and signs nobody out.
+A core sign-in lasts 30 days, and an old site's sign-in stops working when the parish moves. Today the app still looks signed in and every signed-in screen fails. When the server answers 401 with "Unauthenticated.", the app signs the person out, stays in the same parish as a guest, and says "Please sign in again." **Delete my account** does the same on any 401 from the parish that is open, because core words that one answer differently. Every other 401 shows its message and signs nobody out.
 
 ## Data
 
@@ -197,7 +197,7 @@ If the release goes wrong, pause the phased release and submit a corrected versi
 
 ## Cost
 
-No new paid service and nothing billed by the hour or month. Google's Firebase project is free and is already needed by ADR 0048. Builds use the existing Expo account. GitHub's checks run in the free allowance for private repositories. This chunk does not unpark staging. The milestone proof does, and its own record names the cost, the hours and the re-park.
+No new paid service and nothing billed by the hour or month. Google's Firebase project is free and is already needed by ADR 0048. Builds use the existing Expo account. GitHub's checks run in the free allowance for private repositories. This chunk does not unpark staging. The milestone proof does. It is a chunk of its own, and its approved spec names the reason, the monthly cost, the hours and the re-park (AGENTS §6). Step 2 waits for that spec.
 
 ## Risks
 
@@ -237,5 +237,5 @@ The app replaces no Laravel screen. For a parish on core, against today's app on
 - **From the project owner, for the phone proof, not for building:** access to the app's Google Firebase project, or a new one; the app signing fingerprint in the Play Console; one iPhone and one Android phone with a screen lock. The Apple team id can be read from this Mac.
 - **Store answers.** The privacy answers change a little: the phone's token goes to our own service, OneSignal only for some parishes, and Supabase is gone. The drafts are part of this chunk and the project owner enters them.
 - **Privacy notice.** It names Apple and Google for notifications, which is already on the list from A3c.
-- **Two pull requests for one spec** (AGENTS §9), because the app has its own repository. Both say so. The old site's two files are a third, small one, with no spec of its own.
+- **Two pull requests for one spec** (AGENTS §9), because the app has its own repository. Both say so. The old site's two files are a separate small change in that repository, prepared as a no-spec chore and checked by opening both addresses after the deploy.
 - No ADR. ADR 0044, 0045 and 0048 already hold the decisions. The choice of library is the chunk owner's.
