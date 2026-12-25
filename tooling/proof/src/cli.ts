@@ -546,10 +546,14 @@ export function guardCrashes(proc: CrashSource, out: Out): void {
   proc.on("uncaughtException", stop);
 }
 
+/** A crash has already set a failing code, which a later success must not replace. */
+export function settleExitCode(proc: Pick<CrashSource, "exitCode">, code: number): void {
+  proc.exitCode ||= code;
+}
+
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
   guardCrashes(process as unknown as CrashSource, createOut());
   const code = await main(process.argv.slice(2));
-  // A crash has already set a failing code, which a later success must not replace.
-  process.exitCode ||= code;
+  settleExitCode(process, code);
 }

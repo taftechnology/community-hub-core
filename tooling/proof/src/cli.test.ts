@@ -18,6 +18,7 @@ import {
   type DevEntry,
   type RehearseEntry,
   guardCrashes,
+  settleExitCode,
 } from "./cli.js";
 import type { RawWriter } from "./dev-local.js";
 import { clearKnownValues, refusedKinds } from "./filter.js";
@@ -466,6 +467,17 @@ describe("an error nothing caught", () => {
     const { proc, exits } = crashing();
     proc.emit("uncaughtException", new Error("x"));
     expect(exits).toEqual([1]);
+  });
+
+  it("keeps its failing code when main then succeeds", () => {
+    const { proc } = crashing();
+    proc.emit("uncaughtException", new Error("x"));
+    settleExitCode(proc, 0);
+    expect(proc.exitCode).toBe(1);
+
+    const clean: { exitCode?: number } = {};
+    settleExitCode(clean, 130);
+    expect(clean.exitCode).toBe(130);
   });
 
   it("prints no address and no stack", () => {
