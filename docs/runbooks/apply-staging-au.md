@@ -5250,17 +5250,17 @@ Counts, statuses, HTTP codes, booleans, SHAs, digests, resource addresses, cost 
 
 ## Milestone proof (harness)
 
-This section runs `tooling/proof` against the staging hostname (AGENTS.md section 6, `docs/specs/2026-12-06-staging-proof-harness.md`, `docs/specs/2026-12-07-proof-run-automation.md`). The owner's assistant may run staging steps in the owner's terminal, and the owner approves each apply and each one-off before it runs. Production applies and one-offs stay owner-only, and this section never touches production. The runbook records only the applies and their dates. Run evidence goes in the pull request body.
+This section runs `tooling/proof` against the staging hostname (AGENTS.md section 6, `docs/specs/2026-12-06-staging-proof-harness.md`, `docs/specs/2026-12-07-proof-run-automation.md`, `docs/specs/2026-12-24-day-one-proof.md`). The owner's assistant may run staging steps in the owner's terminal, and the owner approves each apply and each one-off before it runs. Production applies and one-offs stay owner-only, and this section never touches production. The runbook records only the applies and their dates. Run evidence goes in the pull request body.
 
 Shell variables and placeholders only, as above. Never print the account id, zone, URLs or inbox bucket name: print lengths instead. In zsh write `${VAR}:text`, not `$VAR:text`. Start with `setopt pipefail`. Do not put an inline `#` comment inside a command string.
 
 ### Order of a proof
 
-1. Pre-checks (read-only), then the unpark apply.
-2. Once per unpark, the one-offs on the empty database.
-3. `pnpm proof rehearse`, a local rehearsal that needs no staging.
-4. `pnpm proof go`, the staging proof. If `go` fails, fix the cause and resume it. If `go` itself is broken, `pnpm proof run` is the manual fallback.
-5. Park, and record the evidence.
+1. `pnpm proof rehearse`, a local rehearsal that needs no staging and no AWS. It must pass twice in a row.
+2. Pre-checks (read-only), then **Once only, while staging is parked** if any of it is still open.
+3. The unpark apply, then the one-offs on the empty database.
+4. `pnpm proof go`, the staging proof. While it runs, start **The ops console sitting**. `go` stops once and waits for the owner. If a journey fails, resume it. If `go` itself is broken, `pnpm proof run` is the manual fallback.
+5. Finish the sitting. Park, and record the evidence.
 
 The rehearsal is not a proof. It finds harness bugs before the unpark. The staging run is the milestone proof.
 
@@ -5279,25 +5279,21 @@ The rehearsal is not a proof. It finds harness bugs before the unpark. The stagi
 
    aws s3api list-objects-v2 --profile ${AWS_PROFILE} --region ap-southeast-2 --bucket ${PROOF_INBOX_BUCKET} --prefix mail/ --query 'length(Contents || `[]`)' --output text
 
-### Before the next unpark: the public route settings
+### Once only, while staging is parked
 
-Once only, for `docs/specs/2026-12-23-public-route-settings.md`. The next unpark's service task can't start until the Turnstile secret has a value, so do this first, while staging is parked:
+The next unpark's service task can't start until the Turnstile secret has a value, and list email waits until the service may read the account's email limits. So one parked apply comes first. Tick each line, and delete this subsection in the pull request that records it.
 
-1. Run **Before each apply** against the `main` SHA, with the committed, parked `env/staging.tfvars` and no `service_image` in the gitignored file. Then plan and apply with the four commands under **Unpark apply** below. This creates the two secrets (and the empty push secret below), the gateway's browser access and rate caps, and the files bucket's CORS rule, and starts no task.
-2. Put Cloudflare's test secret key in and check it, as in [`turnstile-setup.md`](turnstile-setup.md) step 4.
-3. Then the unpark apply below. The two secrets cost USD 0.80 a month together, also while staging is parked. The push secret below adds USD 0.40.
+1. **The parked apply.** Run **Before each apply** against the `main` SHA, with the committed, parked `env/staging.tfvars` and no `service_image` in the gitignored file. Plan and apply with the commands under **Unpark apply**. Read the plan address by address first.
+   - Created: four secrets (rate limit, Turnstile, push, giving), the rate limit's value, two mail alarms, the admin's page-routing function.
+   - Changed: the gateway's browser access and rate caps, the files bucket's CORS rule, the admin distribution, the secrets key's policy, and the service's and execution roles.
+   - Stop if a mail identity, a DNS record or the proof inbox would be destroyed or replaced, or if anything else is not explained.
+   - The cost is USD 1.60 a month for the secrets and USD 0.20 for the alarms, also while staging is parked.
+2. **Turnstile.** Put Cloudflare's test secret key in and check it, as in [`turnstile-setup.md`](turnstile-setup.md) step 4.
+3. **Push.** Leave `enable_push` out of the variable file: a task can't start with the empty secret. The switch is then stored off. The switch, the question before publishing, the inbox and real sending are proved with the phones, after [`push-setup.md`](push-setup.md).
+4. **Giving.** GivingJar's test service is deployed by its own runbook, with one test client and core's staging API address on that client's allowed list. The Stripe sandbox has a Connect endpoint with exactly the events in `STRIPE_CONNECT_EVENTS` (`apps/api/src/giving-webhook.ts`). The owner types the values of `ch-staging-giving` at hidden prompts. If this isn't finished, decide on `--without giving` now, before the unpark.
+5. A second plan shows no changes.
 
-### At the next unpark: broadcast email
-
-Once only, for `docs/specs/2026-12-23-broadcast-messages.md`. Any apply from this version, parked or not, adds the two mail alarms and changes no other mail resource: `enable_ses` keeps in staging what was there. Stop if the plan shows a mail identity, a DNS record or the proof inbox being destroyed or replaced. Broadcast sending is on in staging at one email a second. Staging's SES is in the sandbox, so it sends only to verified addresses, 200 a day, and anyone else counts as failed.
-
-### At the next unpark: announcement email
-
-Once only, for `docs/specs/2026-12-23-announcement-email.md`. The apply must come before the new version runs, because the service now reads the account's email limits first: without `ses:GetAccount`, every broadcast and announcement waits and newsletter sign-ups are refused. The parked apply under **Before the next unpark: the public route settings** adds the permission too, as one change to the service's role. After the unpark, the service's log must not show `send_brake_on` with an error class. Staging's sandbox allows 200 emails a day, so list email waits once 100 have been sent in 24 hours, by the proof's own sign-in codes included.
-
-### At the next unpark: push notifications
-
-Once only, for `docs/specs/2026-12-24-push-and-inbox.md`. The parked apply under **Before the next unpark: the public route settings** also creates the empty secret `ch-staging-push` (USD 0.40 a month, also while parked) and lets the execution role read it. Leave `enable_push` out of the variable file: a task can't start with an empty secret. The milestone proof then covers the staff switch, the audiences, the question before publishing, the inbox, and the app's route with its check. Sending to real phones is proved with A10d3f, after [`push-setup.md`](push-setup.md).
+After the unpark, the service's log must not show `send_brake_on` with an error class.
 
 ### Unpark apply
 
@@ -5321,7 +5317,7 @@ The chunk's approved spec must say why staging is unparked, the extra cost and h
 
 ### One-offs, once per unpark
 
-A database that was just unparked is empty. Run these once, in this order, each checked as in its own procedure. `go` needs nothing else: it makes the owner itself, so no operator grant, no ops console and no passkey step is needed for a proof run.
+A database that was just unparked is empty. Run these once, in this order, each checked as in its own procedure. `go` makes the owner itself. The operator grant for the ops console sitting is separate (**Ops console proof → One-offs**), and the project owner runs it.
 
 1. `db-bootstrap`, then `db-migrate`, as in **Ops console proof → One-offs**. Check the exit codes there.
 2. The billing one-offs, from **Stripe billing → billing-admin commands**:
@@ -5335,7 +5331,9 @@ The Stripe test-mode webhook must also be configured for staging, as in **Stripe
 
     pnpm proof rehearse [--only <journey>] [--keep]
 
-It needs Docker, `openssl` and the repository's dependencies, and no AWS or staging. It builds the API and its packages first (turbo, cached) and prints `build` if that fails. `go`, `run` and the other commands need no build. It starts a local stack (TLS Postgres, the real API and admin build, a mail sink and a fake Stripe Checkout, all on `.localhost` names), seeds billing, provisions an owner, runs every journey, then resumes from `people-family` against the state it just wrote, and tears the stack down. Its report is marked `target: local`. Fix every harness failure here before the unpark. Product findings (axe, console, requests) are recorded, not fixed here.
+It needs Docker, `openssl` and the repository's dependencies, and no AWS or staging. It builds the API and its packages first (turbo, cached) and prints `build` if that fails. `go`, `run` and the other commands need no build. It starts a local stack (TLS Postgres, the real API and admin build, a mail sink and a fake Stripe Checkout, all on `.localhost` names), seeds billing, provisions an owner, adds the second parish, does the owner's part of giving with the stand-ins, runs every journey, then resumes from `people-family` against the state it just wrote, and tears the stack down. Its report is marked `target: local`. Fix every harness failure here before the unpark. A product finding (axe, console, requests) gets its own `fix/` pull request.
+
+It prints `emails: <total>` by kind and fails above 90. Staging's SES sandbox sends 200 emails a day, and list email waits once 100 have gone out in 24 hours. So don't start a second full `go` on the same day: use `--resume`. A full rehearsal with its resume sent 79 on 25 December 2026.
 
 | Word printed       | Meaning and what to do                                                    |
 | ------------------ | ------------------------------------------------------------------------- |
@@ -5346,11 +5344,19 @@ It needs Docker, `openssl` and the repository's dependencies, and no AWS or stag
 
 ### Go
 
-    pnpm proof go [--keep] [--only <journey>]
+    pnpm proof go [--keep] [--only <journey>] [--without giving]
 
 `go` takes no typed values. It needs only the owner's AWS profile (ap-southeast-2). It derives the account, zone, URLs and inbox bucket, runs the pre-flight checks, makes the owner with a one-off, runs the journeys and sets the self-serve billing mode itself at the billing step. It prints only lengths, booleans and result words, for example `provision: created`, `secret deleted=true` and `mode: none`, then the journey table. The set-up code is made in memory, travels only in a short-lived encrypted secret, and is never printed or saved. The secret is force-deleted afterwards, on failure and on Ctrl-C too.
 
-The default journeys, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `billing`, `billing-readonly`, `billing-checkout`, `people-contacts`, `people-family`, `engagement-mass-times`. A failed journey is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed. `--only <name>` runs the owner journey, the named journey and the journey it needs.
+The 15 journeys, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `billing-readonly`, `billing-checkout`, `list-email`, `settings`, `people-contacts`, `people-family`, `people-children`, `engagement-mass-times`, `engagement-public`, `forms-public`, `app-member`, `giving`. A failed journey is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed. `--only <name>` runs the owner journey, the named journey and the journey it needs.
+
+**The owner's part.** Before `app-member`, `go` prints `waiting for the owner:` with what is still missing, and how to add it. It checks every 15 seconds for at most 30 minutes.
+
+- `second parish`: add a community to the run's organisation in the ops console, with exactly the slug `go` prints.
+- `giving set-up`: `go` opens Stripe's test set-up page in a window. The owner fills it in with Stripe's published test values. The window closes by itself, and opens again if the set-up is not finished.
+- `Stripe emails off`: the owner switches off Stripe's emails to donors for that account in Stripe, then an operator confirms it in the ops console.
+
+What is still missing after 30 minutes is reported as `needs set-up`, and the process exits non-zero. Add it, then resume from that journey. `--without giving` reports `giving` as `left out`, which is not a failure.
 
 If a journey fails, or the run is interrupted, the evidence folder is kept, with its `state.json`. Resume from the failed journey without making a new owner:
 
@@ -5368,6 +5374,7 @@ If a journey fails, or the run is interrupted, the evidence folder is kept, with
 | `provision-failed <word>`     | `provision-owner` printed another word. Read that word's meaning in **Provision the first owner**.                                 |
 | `secret-not-deleted`          | The provision secret is still there after 60 s. Delete it and stop. Do not continue until it is gone.                              |
 | `mode-failed <word>`          | The self-serve step did not print `none`. The billing journeys and their dependants are skipped. Check the organisation.           |
+| `needs set-up`                | The owner's part was not there. Add it, then `--resume` from that journey.                                                         |
 | `resume-only`                 | `--resume` was given with `--only`. Use one or the other.                                                                          |
 | `resume-owner`                | `auth-owner` cannot be resumed. A failed owner journey needs a fresh `go`.                                                         |
 | `resume-unknown`              | The journey name is not in the default list.                                                                                       |
@@ -5375,6 +5382,14 @@ If a journey fails, or the run is interrupted, the evidence folder is kept, with
 | `state-mode`                  | `state.json` is not mode 0600. Do not loosen it: start a fresh `go`.                                                               |
 | `state-repo`                  | The folder is not mode 0700, or is inside the repository. Use the original folder.                                                 |
 | `state-zone`                  | The state was written for another zone or target. Use the folder from this staging run.                                            |
+
+### The ops console sitting
+
+Ten steps, in the owner's Chrome, listed in `docs/specs/2026-12-24-day-one-proof.md` under **The ops console sitting**. The assistant fills in and clicks. The owner approves each passkey prompt. Write each step down as passed or failed in the pull request.
+
+- Step 1 (operators) can start as soon as staging is up.
+- Step 2 (the second parish, and Stripe's emails) comes after `billing-checkout` has passed, so that `go` finds both when it waits.
+- Step 10 (a refund made in Stripe) comes after `giving`.
 
 ### Run (manual fallback)
 
