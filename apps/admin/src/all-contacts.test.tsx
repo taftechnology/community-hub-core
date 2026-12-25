@@ -5402,6 +5402,85 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       });
     });
 
+    async function saveNewContact() {
+      fireEvent.click(await screen.findByRole("button", { name: "Add contact" }));
+      fireEvent.change(await screen.findByLabelText("Given name"), { target: { value: "Grace" } });
+      fireEvent.change(screen.getByLabelText("Family name"), { target: { value: "Hopper" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save contact" }));
+    }
+
+    function cardValue(title: string): string | null | undefined {
+      const cards = screen.queryByText("Total contacts")?.closest("div.grid") as HTMLElement | null;
+      return cards ? within(cards).queryByText(title)?.nextElementSibling?.textContent : undefined;
+    }
+
+    it("All Contacts: a successful add asks for the counts again and shows them", async () => {
+      let created = false;
+      const { calls } = mockParityApi({
+        summaryResult: () =>
+          new Response(
+            JSON.stringify(
+              created
+                ? { total: 11, active: 9, inactive: 2, addedSince: 4 }
+                : { total: 10, active: 8, inactive: 2, addedSince: 3 },
+            ),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        onPost: (path) => {
+          if (path === "/v1/people/create") {
+            created = true;
+          }
+        },
+      });
+
+      await openAllContactsPage();
+      await waitFor(() => expect(cardValue("Total contacts")).toBe("10"));
+      await saveNewContact();
+
+      await waitFor(() => expect(cardValue("Total contacts")).toBe("11"));
+      expect(cardValue("Active")).toBe("9");
+      expect(cardValue("Inactive")).toBe("2");
+      expect(cardValue("Added this month")).toBe("4");
+      expect(calls.filter((c) => c.path === "/v1/people/summary")).toHaveLength(2);
+    });
+
+    it("All Contacts: a refused add does not ask for the counts again", async () => {
+      const { calls } = mockParityApi({ createResult: 500 });
+
+      await openAllContactsPage();
+      await waitFor(() => expect(cardValue("Total contacts")).toBe("0"));
+      await saveNewContact();
+
+      expect(await screen.findByText("Unable to save contact")).toBeTruthy();
+      expect(calls.filter((c) => c.path === "/v1/people/summary")).toHaveLength(1);
+    });
+
+    it("All Contacts: counts that fail after an add leave the add a success", async () => {
+      let summaryCount = 0;
+      mockParityApi({
+        summaryResult: () => {
+          summaryCount += 1;
+          return summaryCount === 1
+            ? new Response(JSON.stringify({ total: 1, active: 1, inactive: 0, addedSince: 1 }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+              })
+            : new Response(null, { status: 500 });
+        },
+      });
+
+      await openAllContactsPage();
+      await waitFor(() => expect(cardValue("Total contacts")).toBe("1"));
+      await saveNewContact();
+
+      expect(await screen.findByText("Counts unavailable")).toBeTruthy();
+      const heading = await screen.findByRole("heading", { name: "All Contacts", level: 1 });
+      await waitFor(() => expect(document.activeElement).toBe(heading));
+      expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+      expect(screen.queryByText("Unable to save contact")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
     it("All Contacts: the summary asks for the browser's month start with its offset", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       const offsetSpy = vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-600);
@@ -6768,6 +6847,30 @@ describe("Contact delete on All Contacts (Task 9)", () => {
     expect(screen.queryByText(MSG_PURGED)).toBeNull();
     expect(screen.queryByText(MSG_CHANGED)).toBeNull();
   }
+
+  it("an add answer that arrives after the community changed asks for no counts", async () => {
+    let release: (response: Response) => void = () => {};
+    const { calls } = await openScreen({
+      create: () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    });
+    installCommunitiesList([OTHER_SLUG]);
+    fireEvent.click(await screen.findByRole("button", { name: "Add contact" }));
+    fireEvent.change(await screen.findByLabelText("Given name"), { target: { value: "Grace" } });
+    fireEvent.change(screen.getByLabelText("Family name"), { target: { value: "Hopper" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save contact" }));
+    await waitFor(() => expect(callsTo(calls, "/v1/people/create")).toHaveLength(1));
+
+    const before = await switchCommunity(calls);
+    await act(async () => {
+      release(jsonResponse(201, { personId: ADA_ID }));
+    });
+    await flushPending();
+
+    expect(callsTo(calls, "/v1/people/summary")).toHaveLength(before.summary);
+  });
 
   it("a delete answer that arrives after the community changed is ignored", async () => {
     for (const late of LATE_ANSWERS) {

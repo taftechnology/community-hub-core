@@ -1791,6 +1791,10 @@ export function AllContactsPage() {
 
       if (response.status === 201) {
         backToList();
+        // After a community switch these counts would be the old community's.
+        if (previousSlugRef.current === body.communitySlug) {
+          refreshSummary();
+        }
         return;
       }
 
