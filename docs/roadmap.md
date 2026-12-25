@@ -23,7 +23,7 @@ A current Laravel parish leaves self-hosted Community Hub in **one window**: ten
 |              |                                                                   |
 | ------------ | ----------------------------------------------------------------- |
 | Phase        | 2 — Engagement and mobile (Phase 1 complete)                      |
-| Last shipped | `app-release` (A10d3f), not yet in the stores                     |
+| Last shipped | `app-release` (A10d3f): code merged, app not yet in the stores    |
 | Next chunk   | each lane's next row in [`work-split.md`](work-split.md)          |
 | Phase 0      | 26 rows: 25 done, 1 superseded (`api-au-hostname`), 0 not started |
 | Later phases | not started                                                       |

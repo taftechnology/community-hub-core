@@ -140,7 +140,7 @@ The old site must stop sending for a parish when it moves, or a phone could get 
 
 ### A sign-in that has ended (both)
 
-A core sign-in lasts 30 days, and an old site's sign-in stops working when the parish moves. Today the app still looks signed in and every signed-in screen fails. When the server answers 401 with "Unauthenticated.", the app signs the person out, stays in the same parish as a guest, and says "Please sign in again." **Delete my account** does the same on any 401 from the parish that is open, because core words that one answer differently. Every other 401 shows its message and signs nobody out. An answer that came back from another address, after a redirect, signs nobody out either.
+A core sign-in lasts 30 days, and an old site's sign-in stops working when the parish moves. Today the app still looks signed in and every signed-in screen fails. When the server answers 401 with "Unauthenticated.", the app signs the person out, stays in the same parish as a guest, and says "Please sign in again." **Delete my account** does the same on any 401 from the parish that is open, because core words that one answer differently. Every other 401 shows its message and signs nobody out. An answer that came back from another address, after a redirect, signs nobody out either. Nor does it sign anybody in: a sign-in counts only when the parish's own address gives it.
 
 ### A shared phone (both)
 
