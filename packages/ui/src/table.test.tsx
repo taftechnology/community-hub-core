@@ -11,7 +11,7 @@ import {
 } from "./table";
 
 describe("Table classes and styling", () => {
-  it("renders TableRow with row height and hover:bg-secondary-hover", () => {
+  it("renders TableRow with row height and a hover that links stay readable on", () => {
     const { container } = render(
       <table>
         <tbody>
@@ -23,7 +23,8 @@ describe("Table classes and styling", () => {
     );
     const row = container.querySelector("tr")!;
     expect(row.className).toContain("h-(--ch-size-row)");
-    expect(row.className).toContain("hover:bg-secondary-hover");
+    expect(row.className.split(" ")).toContain("hover:bg-muted");
+    expect(row.className).not.toContain("hover:bg-secondary-hover");
     expect(row.className).not.toContain("hover:bg-muted/50");
   });
 
