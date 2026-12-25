@@ -8,7 +8,7 @@ Sensitive: yes (children's data; authentication), so it has the full plan and a 
 
 ## Problem
 
-Five finished chunks wait for a new version of the Parish Hub app: family members (A10d3b), RSVP without signing in (A10d3d), My children (A10d3e), giving (A10d4) and notifications (A3c). Until it is out, a parent can't see their children in the app, a visitor can't RSVP, a refused gift shows nothing at all, and nobody whose parish is on core gets a notification.
+Five finished chunks wait for a new version of the Parish Hub app: family members (A10d3b), RSVP without signing in (A10d3d), My children (A10d3e), giving (A10d4) and notifications (A3c). Until it is out, a parent can't see their children in the app, a visitor can't RSVP, the reason a gift was refused disappears after a few seconds, and nobody whose parish is on core gets a notification.
 
 Every parish is still on the old Laravel site today. They move one at a time, so one version of the app has to work with both systems for months.
 
@@ -101,7 +101,7 @@ On core:
 
 Both systems:
 
-- **A refused gift shows the server's reason.** Core answers a refusal with a normal 200. Today the app shows nothing.
+- **A refused gift shows the server's reason, and it stays on the screen.** Core answers a refusal with a normal 200. Today the app shows the reason in a small message that disappears after a few seconds. (Corrected while building: the approved text said the app shows nothing.)
 - The campaign list has a loading state, an error state with **Try again**, and an empty state.
 - **When the donor closes the payment page,** the app says: "You closed the payment page. If you finished paying, your gift went through and a receipt is on its way. If you didn't, you haven't been charged." with **Back to Give**. It can't know which, so it says neither "thank you" nor "failed".
 - The call to Supabase is removed, and the Supabase library with it. The call never runs, because neither system returns the gift it needs, and sign-in already uses the parish's own server.
