@@ -46,6 +46,8 @@ export interface IdentityState {
   /** Backup codes not yet used. */
   backupCodes: string[];
   passkeys: PasskeyCredential[];
+  /** The parish app session of a member address. */
+  memberSession?: string;
   /** The invitation, while the identity has not set up two-step sign-in with it yet. */
   inviteLink?: string;
 }
@@ -83,6 +85,8 @@ export function buildState(input: {
       identity(who).totpSecret = value;
     } else if (kind === "inviteLink") {
       identity(who).inviteLink = value;
+    } else if (kind === "memberSession") {
+      identity(who).memberSession = value;
     }
     // Any other kind, the set-up code above all, is not saved.
   }
@@ -148,6 +152,7 @@ function isRunState(value: unknown): value is RunState {
         isStringArray(entry.backupCodes) &&
         Array.isArray(entry.passkeys) &&
         (entry.totpSecret === undefined || typeof entry.totpSecret === "string") &&
+        (entry.memberSession === undefined || typeof entry.memberSession === "string") &&
         (entry.inviteLink === undefined || typeof entry.inviteLink === "string"),
     ) &&
     typeof starts === "object" &&
@@ -195,7 +200,8 @@ export function loadState(dir: string, expected: { zone: string; target: Target 
     throw new StateRefusal("state-zone");
   }
   for (const saved of Object.values(state.identities)) {
-    for (const secret of [saved.totpSecret, saved.inviteLink, ...saved.backupCodes]) {
+    const secrets = [saved.totpSecret, saved.inviteLink, saved.memberSession, ...saved.backupCodes];
+    for (const secret of secrets) {
       if (secret !== undefined) {
         registerSecretValue(secret);
         registerSecretValue(secret.replace(/^#invite=/, ""));
@@ -216,6 +222,9 @@ export function restoreState(state: RunState, store: SecretStore, limiter: Limit
     }
     if (saved.inviteLink !== undefined) {
       store.setSecret(who, "inviteLink", saved.inviteLink);
+    }
+    if (saved.memberSession !== undefined) {
+      store.setSecret(who, "memberSession", saved.memberSession);
     }
     store.setBackupCodes(who, saved.backupCodes);
     store.setPasskeys(who, saved.passkeys);

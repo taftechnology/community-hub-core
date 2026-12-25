@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { fakeContext } from "../journeys/lib/fake-context.js";
+import { memberClient } from "../journeys/lib/member.js";
+import type { SinkRecord } from "./inbox.js";
+import { stagingTarget } from "./target.js";
+
 import {
   assertSafe,
   assertSafeValue,
@@ -150,5 +155,31 @@ describe("secret values registered when the harness learns them", () => {
   it("ignores an empty value", () => {
     registerSecretValue("");
     expect(refusedKinds("anything at all")).toEqual([]);
+  });
+});
+
+describe("a member's session token", () => {
+  // Plain enough that no pattern of the filter matches it: only its registration refuses it.
+  const token = "made.up-member~session_1";
+  const member = "proof-member-abcdefgh@inbox.staging.example.test";
+
+  it("never reaches the output once the member helper has read it", async () => {
+    expect(refusedKinds(`answer ${token}`)).toEqual([]);
+    const records: SinkRecord[] = [{ kind: "otp", to: member, code: "135790", at: new Date() }];
+    let clock = 0;
+    const ctx = fakeContext({
+      target: {
+        ...stagingTarget,
+        send: async () => ({ status: 200, text: JSON.stringify({ token }) }),
+      },
+      inbox: {
+        sink: { records: () => records },
+        now: () => (clock += 1_000),
+        sleep: async () => undefined,
+      },
+    });
+    await memberClient(ctx, { parish: "proof-0a1b2c3d", email: member }).signIn();
+    expect(refusedKinds(`answer ${token}`)).toEqual(["secret-value"]);
+    expect(() => assertSafe(`Bearer ${token}`)).toThrow(FilterRefusal);
   });
 });

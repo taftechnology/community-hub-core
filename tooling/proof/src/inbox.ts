@@ -14,7 +14,8 @@ export interface InboxDeps {
   remove(key: string): Promise<void>;
 }
 
-export type MessageKind = "sign-in" | "invitation";
+/** `member-sign-in` is the parish app's six-digit code; `sign-in` is staff's eight-digit one. */
+export type MessageKind = "sign-in" | "member-sign-in" | "invitation";
 
 /** What the local mail sink keeps. Only the fields the reader needs; the sink's own type fits. */
 export type SinkRecord =
@@ -187,6 +188,13 @@ function extract(kind: MessageKind, part: Part): string | undefined {
     }
     return /(?<!\d)(\d{8})(?!\d)/.exec(text)?.[1];
   }
+  if (kind === "member-sign-in") {
+    if (subject !== "Your Parish Hub sign-in code") {
+      return undefined;
+    }
+    // The parish's name comes before the code and may hold digits, so the code follows "is".
+    return / is (\d{6})\./.exec(text)?.[1];
+  }
   if (!subject.startsWith("You're invited to")) {
     return undefined;
   }
@@ -276,6 +284,11 @@ async function readFromSink(
         continue;
       }
       if (want.kind === "sign-in" && record.kind === "otp") {
+        seen.add(key);
+        return record.code;
+      }
+      // The sink keeps no purpose: a member's code is the six-digit one.
+      if (want.kind === "member-sign-in" && record.kind === "otp" && /^\d{6}$/.test(record.code)) {
         seen.add(key);
         return record.code;
       }

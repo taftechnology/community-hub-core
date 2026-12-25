@@ -1,3 +1,7 @@
+import { createServer } from "node:https";
+import type { AddressInfo } from "node:net";
+
+import { createRehearsalCerts } from "@community-hub/local-stack/certs";
 import { describe, expect, it } from "vitest";
 
 import type { S3Like } from "./aws.js";
@@ -289,5 +293,64 @@ describe("the local target", () => {
         readMessage(inbox, { recipient: ADDRESS, kind: "sign-in" }),
       ).rejects.toBeInstanceOf(InboxTimeout);
     });
+  });
+});
+
+describe("how each target calls the API", () => {
+  it("names the API origin of its own run", () => {
+    expect(stagingTarget.apiOrigin("staging.example.test")).toBe(
+      "https://au.api.staging.example.test",
+    );
+    expect(createLocalTarget({ sink: noSink }).apiOrigin("proof.localhost")).toBe(
+      "https://api.localhost",
+    );
+  });
+
+  it("local: sends to the proxy on loopback under the address's own name, and follows nothing", async () => {
+    const certs = createRehearsalCerts();
+    const seen: { host: string | undefined; url: string | undefined; body: string }[] = [];
+    const server = createServer(certs.servers["api.localhost"], (request, response) => {
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        seen.push({
+          host: request.headers.host,
+          url: request.url,
+          body: Buffer.concat(chunks).toString("utf8"),
+        });
+        response.writeHead(302, { location: "https://elsewhere.test/" });
+        response.end("moved");
+      });
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as AddressInfo;
+      const target = createLocalTarget({ sink: noSink, port });
+      await expect(
+        target.send({
+          url: "https://proof-0a1b2c3d.proof.localhost/api/mobile/auth/send-otp?x=1",
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: '{"a":1}',
+        }),
+      ).resolves.toEqual({ status: 302, text: "moved" });
+      expect(seen).toEqual([
+        {
+          host: "proof-0a1b2c3d.proof.localhost",
+          url: "/api/mobile/auth/send-otp?x=1",
+          body: '{"a":1}',
+        },
+      ]);
+    } finally {
+      server.close();
+      certs.dispose();
+    }
+  }, 30_000);
+
+  it("local: refuses a name that is not .localhost before it connects", async () => {
+    const target = createLocalTarget({ sink: noSink, port: 1 });
+    await expect(
+      target.send({ url: "https://elsewhere.test/api/x", method: "GET", headers: {} }),
+    ).rejects.toThrow(NotALocalName);
   });
 });

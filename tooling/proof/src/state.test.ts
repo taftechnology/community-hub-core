@@ -223,6 +223,53 @@ describe("loaded secrets and the output filter", () => {
   });
 });
 
+describe("the member's session in state.json", () => {
+  const MEMBER = `proof-member-abcdefgh@inbox.${ZONE}`;
+  const SESSION = "made.up-member~session_1";
+
+  function withSession() {
+    const { store, limiter } = fixture();
+    store.setSecret(MEMBER, "memberSession", SESSION);
+    return buildState({
+      target: "staging",
+      zone: ZONE,
+      runId: "abcdefgh",
+      ownerEmail: OWNER,
+      organisationSlug: "proof-11112222",
+      communitySlug: "proof-33334444",
+      store,
+      limiter,
+      journeys: [],
+    });
+  }
+
+  it("is saved in a 0600 file, registered again on load, and restored", () => {
+    writeState(dir, withSession());
+    expect(statSync(join(dir, STATE_FILE)).mode & 0o777).toBe(0o600);
+    clearKnownValues();
+    expect(refusedKinds(`x ${SESSION} y`)).not.toContain("secret-value");
+    const loaded = loadState(dir, EXPECT);
+    expect(loaded.identities[MEMBER]?.memberSession).toBe(SESSION);
+    expect(refusedKinds(`x ${SESSION} y`)).toContain("secret-value");
+    const store = new SecretStore();
+    restoreState(loaded, store, createLimiter());
+    expect(store.getSecret(MEMBER, "memberSession")).toBe(SESSION);
+  });
+
+  it("is not read from a file that is not 0600", () => {
+    writeState(dir, withSession());
+    chmodSync(join(dir, STATE_FILE), 0o644);
+    expect(() => loadState(dir, EXPECT)).toThrow(/state-mode/);
+  });
+
+  it("is refused when it is not text", () => {
+    const state = withSession();
+    (state.identities[MEMBER] as unknown as Record<string, unknown>).memberSession = 7;
+    writeState(dir, state);
+    expect(() => loadState(dir, EXPECT)).toThrow(/state-missing/);
+  });
+});
+
 describe("planResume", () => {
   const records = (names: string[]): RunState["journeys"] =>
     names.map((name) => ({ name, status: "passed", finished: true }));

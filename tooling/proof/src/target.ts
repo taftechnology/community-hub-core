@@ -1,3 +1,5 @@
+import { request as httpsRequest } from "node:https";
+
 import type { Page } from "@playwright/test";
 
 import { realInboxDeps, type AwsOptions } from "./aws.js";
@@ -52,10 +54,30 @@ export interface TargetContextOptions {
   ignoreHTTPSErrors?: true;
 }
 
+/** A request the harness sends itself, as the parish app does: no browser, no `Origin`. */
+export interface SendRequest {
+  url: string;
+  method: "GET" | "POST" | "DELETE";
+  headers: Record<string, string>;
+  body?: string;
+}
+
+export interface SendResponse {
+  status: number;
+  text: string;
+}
+
+/** The longest one of the harness's own requests waits. */
+export const SEND_TIMEOUT_MS = 30_000;
+
 export interface ProofTarget {
   readonly name: Target;
   /** True if a run on this target may reach this host name. */
   acceptsName(name: string): boolean;
+  /** The API's own origin for the run's zone. */
+  apiOrigin(zone: string): string;
+  /** Sends one request and follows no redirect. */
+  send(request: SendRequest): Promise<SendResponse>;
   readonly checkout: CheckoutRules;
   inbox(inputs: InboxInputs): InboxSource;
   /** What is passed to `chromium.launch`. */
@@ -93,6 +115,17 @@ export function createStagingTarget(aws: AwsOptions = {}): ProofTarget {
   return {
     name: "staging",
     acceptsName: (name) => !isLocalName(name) && name.toLowerCase() !== "localhost",
+    apiOrigin: (zone) => `https://au.api.${zone}`,
+    async send({ url, method, headers, body }) {
+      const response = await fetch(url, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+      return { status: response.status, text: await response.text() };
+    },
     checkout: {
       isCheckoutUrl: isStripeTestCheckoutUrl,
       assertCheckoutUrl: assertStripeTestCheckoutUrl,
@@ -140,6 +173,51 @@ export interface LocalTargetOptions {
 }
 
 /**
+ * Node does not read the browser's host rules, so this connects to the proxy on loopback itself,
+ * under the address's own name, and accepts the rehearsal's certificate. `.localhost` names only.
+ */
+function sendToLocalProxy(
+  { url, method, headers, body }: SendRequest,
+  port: number,
+): Promise<SendResponse> {
+  const address = new URL(url);
+  if (address.protocol !== "https:" || !isLocalName(address.hostname)) {
+    throw new NotALocalName();
+  }
+  return new Promise((resolve, reject) => {
+    const sending = httpsRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        servername: address.hostname,
+        method,
+        path: `${address.pathname}${address.search}`,
+        headers: {
+          ...headers,
+          host: address.hostname,
+          ...(body === undefined ? {} : { "content-length": String(Buffer.byteLength(body)) }),
+        },
+        rejectUnauthorized: false,
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("error", reject);
+        response.on("end", () => {
+          resolve({
+            status: response.statusCode ?? 0,
+            text: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
+    sending.on("error", reject);
+    sending.end(body);
+  });
+}
+
+/**
  * Local: the sink for mail, the fake Checkout on `checkout.localhost`, and a browser that maps each
  * `.localhost` name's port 443 to the proxy and accepts its local certificate. Only here.
  */
@@ -161,6 +239,10 @@ export function createLocalTarget(options: LocalTargetOptions): ProofTarget {
   return {
     name: "local",
     acceptsName: isLocalName,
+    apiOrigin: () => "https://api.localhost",
+    async send(request) {
+      return sendToLocalProxy(request, port);
+    },
     checkout: {
       isCheckoutUrl: isLocalCheckoutUrl,
       assertCheckoutUrl: assertLocalCheckoutUrl,

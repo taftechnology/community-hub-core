@@ -3,7 +3,7 @@ import { inspect } from "node:util";
 import { registerSecretValue } from "./filter.js";
 import type { PasskeyCredential } from "./passkey.js";
 
-export type SecretKind = "totpSecret" | "setupCode" | "inviteLink";
+export type SecretKind = "totpSecret" | "setupCode" | "inviteLink" | "memberSession";
 
 const HIDDEN = "[secret store: nothing shown]";
 

@@ -80,8 +80,12 @@ export interface JourneyContext extends RunBase {
   checks: Record<string, number>;
   /** What the problems were, for the kept report: rule ids, methods, id-free paths, statuses. */
   diagnostics: DiagnosticsCollector;
-  /** Call before every "Send code" click. Throws past the journey's budget or the hourly limit. */
-  startEmailCode(): void;
+  /**
+   * Call before every "Send code" click. Throws past the journey's budget or the hourly limit.
+   * `address` is for a code sent to another address than the journey's own, such as a member's:
+   * the budget is the journey's, the hourly limit is that address's.
+   */
+  startEmailCode(address?: string): void;
   /** Axe and sideways scroll at 1280 px light, then at 375 px dark, on the page as it is now. */
   checkScreens(page: Page): Promise<void>;
 }
@@ -134,11 +138,11 @@ export function createJourneyContext(
     email,
     checks,
     diagnostics,
-    startEmailCode() {
+    startEmailCode(address = email) {
       if (starts >= journey.emailCodeBudget) {
         throw new Error("email-code budget for this journey is used up");
       }
-      base.limiter.recordStart(email);
+      base.limiter.recordStart(address);
       starts += 1;
     },
     async checkScreens(page) {
