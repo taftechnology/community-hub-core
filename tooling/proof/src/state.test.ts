@@ -284,6 +284,7 @@ describe("planResume", () => {
     expect(plan.journeys.map((journey) => journey.name)).toEqual([
       "people-family",
       "engagement-mass-times",
+      "engagement-public",
     ]);
     expect(plan.priorFinished).toContain("billing-checkout");
     expect(plan.priorFinished).toContain("auth-owner");

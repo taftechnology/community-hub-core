@@ -76,6 +76,8 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       fill: async () => void log.push(`fill ${target}`),
       check: async () => void log.push(`check ${target}`),
       selectOption: async () => void log.push(`select ${target}`),
+      press: async (key: string) => void log.push(`press ${key} ${target}`),
+      setInputFiles: async () => void log.push(`setInputFiles ${target}`),
       waitFor: async () => {
         log.push(`waitFor ${target}`);
         if (options.rejectWaitFor?.(target) === true) {
@@ -124,6 +126,7 @@ export function fakePage(options: FakeOptions = {}): FakePage {
         throw new Error("the page never reached the awaited address");
       }
     },
+    frameLocator: (selector: string) => locator(`frame(${selector})`),
     locator: root.locator,
     getByRole: root.getByRole,
     getByLabel: root.getByLabel,

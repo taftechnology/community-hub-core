@@ -354,3 +354,34 @@ describe("how each target calls the API", () => {
     ).rejects.toThrow(NotALocalName);
   });
 });
+
+describe("a published file, fetched with no session", () => {
+  const PDF = "https://files.invalid/p/00000000-0000-4000-8000-000000000000.pdf";
+  const stored = new Map([
+    ["p/00000000-0000-4000-8000-000000000000.pdf", { bytes: Buffer.from("%PDF-1.4") }],
+  ]);
+
+  it("locally answers from the stand-in bucket: there, then 404 once removed", async () => {
+    const publicObjects = new Map(stored);
+    const target = createLocalTarget({ sink: noSink, publicObjects });
+    expect(await target.publicFile(PDF)).toEqual({ status: 200, text: "%PDF-1.4" });
+    publicObjects.clear();
+    expect(await target.publicFile(PDF)).toEqual({ status: 404, text: "" });
+  });
+
+  it("locally refuses another files address, and a run that was given no bucket", async () => {
+    const target = createLocalTarget({ sink: noSink, publicObjects: stored });
+    await expect(target.publicFile("https://files.example.invalid/p/x.pdf")).rejects.toThrow(
+      "files address",
+    );
+    await expect(createLocalTarget({ sink: noSink }).publicFile(PDF)).rejects.toThrow(
+      "stand-in bucket",
+    );
+  });
+
+  it("on staging fetches https only", async () => {
+    await expect(
+      createStagingTarget().publicFile("http://files.example.invalid/a"),
+    ).rejects.toThrow("https");
+  });
+});

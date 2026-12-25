@@ -160,7 +160,12 @@ describe("selectJourneys", () => {
   });
 
   it("adds the journey a named journey needs: billing-checkout for People and Mass Times", () => {
-    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+    for (const name of [
+      "people-contacts",
+      "people-family",
+      "engagement-mass-times",
+      "engagement-public",
+    ]) {
       expect(selectJourneys(JOURNEYS, name).map((j) => j.name)).toEqual([
         "auth-owner",
         "billing-checkout",
@@ -497,6 +502,7 @@ describe("selectFrom", () => {
     expect(selectFrom(JOURNEYS, "people-family").map((j) => j.name)).toEqual([
       "people-family",
       "engagement-mass-times",
+      "engagement-public",
     ]);
   });
   it("refuses an unknown name", () => {

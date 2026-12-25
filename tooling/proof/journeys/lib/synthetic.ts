@@ -46,3 +46,54 @@ export function emergencyContacts(): [EmergencyContact, EmergencyContact] {
     { name: "Proof Neighbour Two", relationship: "Neighbour", phone: "0491 570 157" },
   ];
 }
+
+/** A notice title holds 30 characters at most. */
+export function noticeText(runId: string): { title: string; body: string; rejectReason: string } {
+  return {
+    title: `Proof notice ${runId}`,
+    body: `Proof notice body ${runId}.`,
+    rejectReason: "Proof rejection, approved next.",
+  };
+}
+
+/** A one-page PDF made in memory, and the bulletin it goes up as. */
+export function bulletinFile(runId: string): {
+  title: string;
+  name: string;
+  bytes: Buffer;
+} {
+  const pdf = [
+    "%PDF-1.4",
+    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >> endobj",
+    "trailer << /Root 1 0 R >>",
+    "%%EOF",
+  ].join("\n");
+  return {
+    title: `Proof bulletin ${runId}`,
+    name: `proof-${runId}.pdf`,
+    bytes: Buffer.from(pdf),
+  };
+}
+
+/** A made-up one-day event thirty days after `now`, at a made-up place. */
+export function eventDetails(runId: string, now: Date = new Date()) {
+  const day = new Date(now.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
+  return {
+    title: `Proof event ${runId}`,
+    description: `Proof event description ${runId}.`,
+    category: "Proof",
+    date: day,
+    startTime: "10:00",
+    endTime: "11:00",
+    address: "1 Proof Street",
+    city: "Proofville",
+    state: "NSW",
+    postcode: "2000",
+  };
+}
+
+export function appHomeTitle(runId: string): string {
+  return `Proof home ${runId}`;
+}

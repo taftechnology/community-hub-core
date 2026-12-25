@@ -47,7 +47,11 @@ describe("the local checkout route guard", () => {
 
 describe("billing-checkout on the local target", () => {
   const sink = { records: () => [] };
-  const ctx = () => fakeContext({ target: createLocalTarget({ sink }) });
+  const fee = [{ planKeyTag: "starter" }, { planKeyTag: "setup_fee" }];
+  const ctx = (lines: readonly { planKeyTag: string | null }[] = fee) =>
+    fakeContext({
+      target: createLocalTarget({ sink, checkoutLineItems: async () => lines }),
+    });
 
   it("guards the route, then pays by clicking Pay on the local session", async () => {
     const { page, log, setUrl } = fakePage({ onClick: { [START]: () => setUrl(LOCAL_URL) } });
@@ -73,5 +77,14 @@ describe("billing-checkout on the local target", () => {
     page.waitForURL = async () => undefined;
     await expect(billingCheckout.run(page, ctx())).rejects.toThrow("not the local rehearsal");
     expect(log).not.toContain('click role(button,"Pay",exact)');
+  });
+
+  it("does not click Pay when the fake's session does not carry the setup fee once", async () => {
+    for (const lines of [[{ planKeyTag: "starter" }], [...fee, { planKeyTag: "setup_fee" }]]) {
+      const { page, log, setUrl } = fakePage({ onClick: { [START]: () => setUrl(LOCAL_URL) } });
+      page.waitForURL = async () => undefined;
+      await expect(billingCheckout.run(page, ctx(lines))).rejects.toThrow("setup fee");
+      expect(log).not.toContain('click role(button,"Pay",exact)');
+    }
   });
 });

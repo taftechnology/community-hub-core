@@ -81,3 +81,27 @@ export async function payLocally(page: Page): Promise<void> {
   assertLocalCheckoutUrl(page.url());
   await page.getByRole("button", { name: "Pay", exact: true }).click();
 }
+
+/** The lines of one of the fake's Checkout sessions, read in the rehearsal's own process. */
+export type LocalLineItems = (
+  sessionId: string,
+) => Promise<readonly { planKeyTag: string | null }[]>;
+
+/**
+ * The fake's Checkout page shows no lines, so the session it was made from is read. Fails unless
+ * exactly one line is the setup fee.
+ */
+export async function assertLocalSetupFee(
+  page: Page,
+  lineItems: LocalLineItems | undefined,
+): Promise<void> {
+  assertLocalCheckoutUrl(page.url());
+  if (lineItems === undefined) {
+    throw new Error("the local target was not given the fake's line items for the setup fee");
+  }
+  const session = new URL(page.url()).pathname.slice("/pay/".length);
+  const lines = await lineItems(session);
+  if (lines.filter((line) => line.planKeyTag === "setup_fee").length !== 1) {
+    throw new Error("the sign-up does not carry the setup fee once");
+  }
+}

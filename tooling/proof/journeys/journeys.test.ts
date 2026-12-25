@@ -17,6 +17,7 @@ describe("the registered journeys", () => {
       "people-contacts",
       "people-family",
       "engagement-mass-times",
+      "engagement-public",
     ]);
     expect(new Set(JOURNEYS.map((journey) => journey.name)).size).toBe(JOURNEYS.length);
   });
@@ -50,7 +51,7 @@ describe("the registered journeys", () => {
   });
 
   it("order the journeys by their order number, starting at 1 with no gaps", () => {
-    expect(JOURNEYS.map((journey) => journey.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(JOURNEYS.map((journey) => journey.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
 
   const byName = (name: string) => JOURNEYS.find((journey) => journey.name === name);
@@ -58,7 +59,12 @@ describe("the registered journeys", () => {
   it("give the people and Mass Times journeys a Community Admin, who alone holds their permissions", () => {
     // Family Records: only a guardian or the Community Admin may view a minor (ADR 0017). All
     // Contacts add and delete, and Mass Times, need permissions that Staff does not hold.
-    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+    for (const name of [
+      "people-contacts",
+      "people-family",
+      "engagement-mass-times",
+      "engagement-public",
+    ]) {
       expect(byName(name)?.role).toBe("community_admin");
     }
   });
@@ -78,7 +84,12 @@ describe("the registered journeys", () => {
     const checkout = names.indexOf("billing-checkout");
     expect(names.indexOf("billing")).toBeLessThan(names.indexOf("billing-readonly"));
     expect(names.indexOf("billing-readonly")).toBeLessThan(checkout);
-    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+    for (const name of [
+      "people-contacts",
+      "people-family",
+      "engagement-mass-times",
+      "engagement-public",
+    ]) {
       expect(names.indexOf(name)).toBeGreaterThan(checkout);
       expect(byName(name)?.needs).toBe("billing-checkout");
     }
@@ -113,7 +124,12 @@ describe("the registered journeys", () => {
   });
 
   it("give each invitee journey one email-code start, because it signs in once", () => {
-    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+    for (const name of [
+      "people-contacts",
+      "people-family",
+      "engagement-mass-times",
+      "engagement-public",
+    ]) {
       expect(byName(name)?.emailCodeBudget).toBe(1);
     }
   });

@@ -8,6 +8,7 @@ import { isLocalName } from "./local-names.js";
 import { contextOptions, type Scheme } from "./screens.js";
 import type { Target } from "./state.js";
 import {
+  assertStripeSetupFee,
   assertStripeTestCheckoutUrl,
   guardCheckoutRoute,
   isStripeTestCheckoutUrl,
@@ -15,9 +16,11 @@ import {
 } from "../journeys/lib/stripe.js";
 import {
   assertLocalCheckoutUrl,
+  assertLocalSetupFee,
   guardLocalCheckoutRoute,
   isLocalCheckoutUrl,
   payLocally,
+  type LocalLineItems,
 } from "../journeys/lib/stripe-local.js";
 
 // What differs between a staging run and a local rehearsal, in one place: which names a run may
@@ -33,6 +36,8 @@ export interface CheckoutRules {
   /** Throws, without quoting the address, unless the address is this target's own test Checkout. */
   assertCheckoutUrl(raw: string): void;
   guardCheckoutRoute(page: Page): Promise<void>;
+  /** On the Checkout page, before paying: fails unless the sign-up carries the setup fee, once. */
+  assertSetupFee(page: Page): Promise<void>;
   pay(page: Page, email: string): Promise<void>;
 }
 
@@ -78,6 +83,8 @@ export interface ProofTarget {
   apiOrigin(zone: string): string;
   /** Sends one request and follows no redirect. */
   send(request: SendRequest): Promise<SendResponse>;
+  /** Fetches a published file from the files address, with no session. */
+  publicFile(url: string): Promise<SendResponse>;
   readonly checkout: CheckoutRules;
   inbox(inputs: InboxInputs): InboxSource;
   /** What is passed to `chromium.launch`. */
@@ -112,7 +119,7 @@ export function newTargetContext<C>(
 
 /** Staging: A1's S3 reader with its checks, Stripe's own test Checkout and the published test card. */
 export function createStagingTarget(aws: AwsOptions = {}): ProofTarget {
-  return {
+  const target: ProofTarget = {
     name: "staging",
     acceptsName: (name) => !isLocalName(name) && name.toLowerCase() !== "localhost",
     apiOrigin: (zone) => `https://au.api.${zone}`,
@@ -126,16 +133,24 @@ export function createStagingTarget(aws: AwsOptions = {}): ProofTarget {
       });
       return { status: response.status, text: await response.text() };
     },
+    async publicFile(url) {
+      if (!url.startsWith("https://")) {
+        throw new Error("a published file's address must be https");
+      }
+      return target.send({ url, method: "GET", headers: {} });
+    },
     checkout: {
       isCheckoutUrl: isStripeTestCheckoutUrl,
       assertCheckoutUrl: assertStripeTestCheckoutUrl,
       guardCheckoutRoute,
+      assertSetupFee: assertStripeSetupFee,
       pay: payWithTestCard,
     },
     inbox: (inputs) => realInboxDeps(inputs.zone, inputs.inboxBucket, inputs.accountId, aws),
     launchOptions: {},
     contextOptions: (scheme) => contextOptions(scheme),
   };
+  return target;
 }
 
 export const stagingTarget: ProofTarget = createStagingTarget();
@@ -170,6 +185,10 @@ export interface LocalTargetOptions {
   names?: readonly string[];
   /** Where the proxy listens. Defaults to 8443. */
   port?: number;
+  /** The stand-in's public bucket, read in the same process: the local stack has no files address. */
+  publicObjects?: ReadonlyMap<string, { readonly bytes: Uint8Array }>;
+  /** The fake Stripe's session lines, read in the same process. */
+  checkoutLineItems?: LocalLineItems;
 }
 
 /**
@@ -217,6 +236,9 @@ function sendToLocalProxy(
   });
 }
 
+/** The files address the local stack's API is given. It resolves nowhere. */
+const LOCAL_FILES_ORIGIN = "https://files.invalid";
+
 /**
  * Local: the sink for mail, the fake Checkout on `checkout.localhost`, and a browser that maps each
  * `.localhost` name's port 443 to the proxy and accepts its local certificate. Only here.
@@ -243,10 +265,24 @@ export function createLocalTarget(options: LocalTargetOptions): ProofTarget {
     async send(request) {
       return sendToLocalProxy(request, port);
     },
+    async publicFile(url) {
+      const address = new URL(url);
+      if (address.origin !== LOCAL_FILES_ORIGIN) {
+        throw new Error("not the local stack's files address");
+      }
+      if (options.publicObjects === undefined) {
+        throw new Error("the local target was not given the stand-in bucket");
+      }
+      const object = options.publicObjects.get(address.pathname.slice(1));
+      return object === undefined
+        ? { status: 404, text: "" }
+        : { status: 200, text: Buffer.from(object.bytes).toString("utf8") };
+    },
     checkout: {
       isCheckoutUrl: isLocalCheckoutUrl,
       assertCheckoutUrl: assertLocalCheckoutUrl,
       guardCheckoutRoute: guardLocalCheckoutRoute,
+      assertSetupFee: (page) => assertLocalSetupFee(page, options.checkoutLineItems),
       pay: (page) => payLocally(page),
     },
     inbox: () => ({ sink: options.sink, now, sleep }),

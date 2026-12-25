@@ -38,6 +38,7 @@ export const billingCheckout: Journey = {
       timeout: CHECKOUT_MS,
     });
     checkout.assertCheckoutUrl(page.url());
+    await checkout.assertSetupFee(page);
     await checkout.pay(page, ctx.email);
     // Back on the admin: the webhook, a moment later, makes the state Active and assigns the plan.
     const origin = new URL(ctx.adminUrl).origin;

@@ -5,6 +5,7 @@ import { authOwner } from "./auth-owner.js";
 import { billing, billingReadonly } from "./billing.js";
 import { billingCheckout } from "./billing-checkout.js";
 import { engagementMassTimes } from "./engagement-mass-times.js";
+import { engagementPublic } from "./engagement-public.js";
 import { peopleContacts } from "./people-contacts.js";
 import { peopleFamily } from "./people-family.js";
 
@@ -23,4 +24,5 @@ export const JOURNEYS: readonly Journey[] = [
   peopleContacts,
   peopleFamily,
   engagementMassTimes,
+  engagementPublic,
 ];

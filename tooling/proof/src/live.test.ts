@@ -56,6 +56,7 @@ describe("planInvitees", () => {
       "people-contacts",
       "people-family",
       "engagement-mass-times",
+      "engagement-public",
     ]);
     expect(invitees.map((i) => i.role)).toEqual([
       "staff",
@@ -63,8 +64,9 @@ describe("planInvitees", () => {
       "community_admin",
       "community_admin",
       "community_admin",
+      "community_admin",
     ]);
-    expect(new Set(invitees.map((i) => i.email)).size).toBe(5);
+    expect(new Set(invitees.map((i) => i.email)).size).toBe(6);
     expect(invitees.every((i) => i.email.endsWith(`@inbox.${ZONE}`))).toBe(true);
   });
 
