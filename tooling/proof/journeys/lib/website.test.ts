@@ -160,3 +160,87 @@ describe("the parish website page", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 });
+
+describe("the upload from the parish website", () => {
+  const api = stagingTarget.apiOrigin(ZONE);
+  const UPLOADS = `${api}/v1/public/forms/uploads`;
+  const BUCKET = "https://bucket.example.invalid/";
+  const file = { name: "a.pdf", type: "application/pdf", bytes: new TextEncoder().encode("%PDF") };
+  const target = { url: BUCKET, fields: { key: "k" } };
+
+  /** The API hands out `BUCKET`; the bucket answers 204. */
+  function stubFetch(status = 200) {
+    const calls: [string, RequestInit][] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push([url, init]);
+      if (url === BUCKET) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({ upload: "u", post: target }), { status });
+    });
+    return calls;
+  }
+
+  it("sends the file as multipart to the handed-out address, the file last", async () => {
+    const calls = stubFetch();
+    const site = await openWebsite(sitePage().page, fakeContext());
+    await site.post(UPLOADS, {});
+    await expect(site.upload(target, file)).resolves.toMatchObject({ blocked: false, status: 204 });
+    const [url, init] = calls[1] ?? ["", {}];
+    expect(url).toBe(BUCKET);
+    expect(init).toMatchObject({ method: "POST", redirect: "error", credentials: "omit" });
+    const form = init.body as FormData;
+    expect([...form.keys()]).toEqual(["key", "file"]);
+    expect((form.get("file") as File).name).toBe("a.pdf");
+    expect(await (form.get("file") as File).text()).toBe("%PDF");
+  });
+
+  it("allows the handed-out address once", async () => {
+    stubFetch();
+    const site = await openWebsite(sitePage().page, fakeContext());
+    await site.post(UPLOADS, {});
+    await site.upload(target, file);
+    await expect(site.upload(target, file)).rejects.toThrow("outside the run's zone");
+  });
+
+  it.each(["https://bucket.example.invalid/x", "https://other.example.invalid/"])(
+    "refuses %s, which is not exactly the address handed out",
+    async (url) => {
+      const calls = stubFetch();
+      const site = await openWebsite(sitePage().page, fakeContext());
+      await site.post(UPLOADS, {});
+      await expect(site.upload({ ...target, url }, file)).rejects.toThrow("outside the run's zone");
+      expect(calls).toHaveLength(1);
+    },
+  );
+
+  it("refuses an address handed out by anything but a successful upload answer", async () => {
+    stubFetch(403);
+    const site = await openWebsite(sitePage().page, fakeContext());
+    await site.post(UPLOADS, {});
+    await expect(site.upload(target, file)).rejects.toThrow("outside the run's zone");
+    stubFetch(200);
+    await site.post(`${api}/v1/public/forms/submissions`, {});
+    await expect(site.upload(target, file)).rejects.toThrow("outside the run's zone");
+  });
+
+  it("forgets the address when the page posts something else first", async () => {
+    stubFetch();
+    const site = await openWebsite(sitePage().page, fakeContext());
+    await site.post(UPLOADS, {});
+    await site.post(`${api}/v1/public/forms/submissions`, {});
+    await expect(site.upload(target, file)).rejects.toThrow("outside the run's zone");
+  });
+
+  it("lets a rehearsal's page reach loopback, and staging's page asks for nothing", async () => {
+    const granted: unknown[] = [];
+    const fake = sitePage();
+    const context = { grantPermissions: async (...args: unknown[]) => void granted.push(args) };
+    const page = Object.assign(fake.page, { context: () => context });
+    await openWebsite(page, fakeContext());
+    expect(granted).toEqual([]);
+    const local = fakeContext({ target: { ...stagingTarget, name: "local" } });
+    await openWebsite(page, local);
+    expect(granted).toEqual([[["local-network-access"], { origin: SITE }]]);
+  });
+});

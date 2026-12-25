@@ -4,10 +4,14 @@ import type { eventDetails } from "./synthetic.js";
 
 const STEP_MS = 30_000;
 
-/** From the Events screen: the five steps of "Create event", to "Event published.". */
+/**
+ * From the Events screen: the five steps of "Create event", to "Event published.". A public RSVP
+ * needs `requireRsvp`.
+ */
 export async function publishEvent(
   page: Page,
   event: ReturnType<typeof eventDetails>,
+  options: { requireRsvp?: boolean } = {},
 ): Promise<void> {
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const fill = (label: string, value: string) =>
@@ -32,6 +36,9 @@ export async function publishEvent(
   await fill("State", event.state);
   await fill("Postcode", event.postcode);
   await nextStep("Capacity & RSVP");
+  if (options.requireRsvp === true) {
+    await page.getByLabel("Require RSVP", { exact: true }).check();
+  }
   await nextStep("Publish Settings");
   await button("Publish event").click();
   await page
