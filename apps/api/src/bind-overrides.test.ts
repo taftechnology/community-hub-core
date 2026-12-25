@@ -18,6 +18,11 @@ const spies = vi.hoisted(() => ({
   s3Store: vi.fn(),
   cdn: vi.fn(),
   filesService: vi.fn(),
+  sesBulk: vi.fn(),
+  sesNewsletter: vi.fn(),
+  sesBrake: vi.fn(),
+  sender: vi.fn<(options: unknown) => object>(),
+  timer: vi.fn<(options: unknown) => object>(),
 }));
 
 vi.mock("@aws-sdk/client-secrets-manager", async () => {
@@ -47,6 +52,19 @@ vi.mock("./mail/ses-billing-notice-mail.js", () => ({
   createSesBillingNoticeMail: spies.sesBillingNotice,
 }));
 vi.mock("./mail/ses-giving-receipt.js", () => ({ createSesGivingReceipt: spies.sesGiving }));
+vi.mock("./mail/ses-bulk-mail.js", async () => ({
+  ...(await vi.importActual<typeof import("./mail/ses-bulk-mail.js")>("./mail/ses-bulk-mail.js")),
+  createSesBulkMail: spies.sesBulk,
+}));
+vi.mock("./mail/ses-newsletter-mail.js", () => ({
+  createSesNewsletterMail: spies.sesNewsletter,
+}));
+vi.mock("./mail/ses-send-quota.js", () => ({ createSesSendBrake: spies.sesBrake }));
+vi.mock("./broadcast-sender.js", async () => ({
+  ...(await vi.importActual<typeof import("./broadcast-sender.js")>("./broadcast-sender.js")),
+  createApiBroadcastSender: spies.sender,
+  startBroadcastTimer: spies.timer,
+}));
 vi.mock("./billing/stripe-adapter.js", async () => {
   const actual = await vi.importActual<typeof import("./billing/stripe-adapter.js")>(
     "./billing/stripe-adapter.js",
@@ -69,6 +87,7 @@ vi.mock("@community-hub/files", async () => {
 
 import type { InvitationMail } from "@community-hub/access";
 import type { BillingNoticeMail, StripeBilling } from "@community-hub/billing";
+import type { BulkMail, NewsletterMail, SendBrake } from "@community-hub/communications";
 import type { KmsPort } from "@community-hub/crypto";
 import type { ObjectStore, PublicFileCdn } from "@community-hub/files";
 import type {
@@ -224,6 +243,9 @@ describe("bindServices overrides", () => {
       supportReceiptMail: sentinel("support-receipt-override") as SupportReceiptMail,
       billingNoticeMail: sentinel("billing-notice-override") as BillingNoticeMail,
       givingReceiptMail: sentinel("giving-receipt-override") as ReceiptMail,
+      bulkMail: sentinel("bulk-override") as BulkMail,
+      newsletterMail: sentinel("newsletter-override") as NewsletterMail,
+      sendBrake: sentinel("brake-override") as SendBrake,
       formNoticeMail: sentinel("form-notice-override") as Pick<FormMailPort, "sendNotice">,
       formConfirmationMail: sentinel("form-confirmation-override") as Pick<
         FormMailPort,
@@ -295,6 +317,101 @@ describe("bindServices overrides", () => {
     const bound = bindServices(fullEnv(), pem, undefined, { readSecret });
     expect(spies.secretsClient).not.toHaveBeenCalled();
     expect(bound.billing.adminOrigin).toBe("https://admin.example.test");
+  });
+});
+
+// The three list email ports. With none given, the service is built exactly as production builds it.
+describe("bindServices list email", () => {
+  const listEnv = (env: ServiceEnv): ServiceEnv => ({ ...env, BROADCAST_MAIL_ENABLED: true });
+  const without = (key: "MAIL_FROM_ADDRESS" | "SES_CONFIGURATION_SET"): ServiceEnv => {
+    const env = listEnv(fullEnv());
+    delete env[key];
+    return env;
+  };
+  const bulkMail = sentinel("bulk-override") as BulkMail;
+  const newsletterMail = sentinel("newsletter-override") as NewsletterMail;
+  const sendBrake = sentinel("brake-override") as SendBrake;
+
+  // What the sender would be built with once the server listens.
+  function started(bound: ReturnType<typeof bindServices>) {
+    bound.broadcasts.startTimer?.();
+    return spies.sender.mock.calls[0]?.[0] as { mail: unknown; brake: unknown } | undefined;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    spies.sesBulk.mockReturnValue(sentinel("ses-bulk"));
+    spies.sesNewsletter.mockReturnValue(sentinel("ses-newsletter"));
+    spies.sesBrake.mockReturnValue(sentinel("ses-brake"));
+    spies.sender.mockReturnValue(sentinel("sender"));
+    spies.timer.mockReturnValue(sentinel("timer"));
+  });
+
+  it("with no override builds the same SES adapters as before", () => {
+    const bound = bindServices(listEnv(fullEnv()), pem);
+    const configured = expect.objectContaining({
+      from: "noreply@example.test",
+      configurationSet: "config-set",
+    });
+    expect(spies.sesBrake).toHaveBeenCalledTimes(1);
+    expect(bound.newsletter.enabled()).toBe(true);
+    expect(spies.sesNewsletter).toHaveBeenCalledWith(configured);
+    expect(bound.newsletter.mail).toBe(spies.sesNewsletter.mock.results[0]?.value);
+    expect(bound.newsletter.brake).toBe(spies.sesBrake.mock.results[0]?.value);
+    // Nothing is built for the sender until its timer starts.
+    expect(spies.sesBulk).not.toHaveBeenCalled();
+    const sender = started(bound);
+    expect(spies.sesBulk).toHaveBeenCalledWith(configured);
+    expect(sender?.mail).toBe(spies.sesBulk.mock.results[0]?.value);
+    expect(sender?.brake).toBe(spies.sesBrake.mock.results[0]?.value);
+  });
+
+  it.each(["MAIL_FROM_ADDRESS", "SES_CONFIGURATION_SET"] as const)(
+    "with no override and no %s leaves the sender off and newsletter sign-ups refused",
+    (key) => {
+      const bound = bindServices(without(key), pem);
+      expect(bound.broadcasts.startTimer).toBeUndefined();
+      expect(bound.newsletter.enabled()).toBe(false);
+      expect(spies.sesBulk).not.toHaveBeenCalled();
+      expect(spies.sesNewsletter).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends a broadcast and a confirmation through the overrides, not SES, with no SES settings", () => {
+    const bound = bindServices(listEnv(baseEnv()), pem, undefined, {
+      bulkMail,
+      newsletterMail,
+      sendBrake,
+    });
+    const sender = started(bound);
+    expect(sender?.mail).toBe(bulkMail);
+    expect(sender?.brake).toBe(sendBrake);
+    expect(bound.newsletter.enabled()).toBe(true);
+    expect(bound.newsletter.mail).toBe(newsletterMail);
+    expect(bound.newsletter.brake).toBe(sendBrake);
+    expect(spies.sesBulk).not.toHaveBeenCalled();
+    expect(spies.sesNewsletter).not.toHaveBeenCalled();
+    expect(spies.sesBrake).not.toHaveBeenCalled();
+  });
+
+  it("lets each override replace only its own adapter", () => {
+    const sender = bindServices(listEnv(baseEnv()), pem, undefined, { bulkMail });
+    expect(sender.broadcasts.startTimer).toBeDefined();
+    expect(sender.newsletter.enabled()).toBe(false);
+
+    const newsletter = bindServices(listEnv(baseEnv()), pem, undefined, { newsletterMail });
+    expect(newsletter.broadcasts.startTimer).toBeUndefined();
+    expect(newsletter.newsletter.enabled()).toBe(true);
+
+    const brake = bindServices(listEnv(baseEnv()), pem, undefined, { sendBrake });
+    expect(brake.broadcasts.startTimer).toBeUndefined();
+    expect(brake.newsletter.enabled()).toBe(false);
+  });
+
+  it("keeps the switch: overrides start nothing with BROADCAST_MAIL_ENABLED off", () => {
+    const bound = bindServices(fullEnv(), pem, undefined, { bulkMail, newsletterMail, sendBrake });
+    expect(bound.broadcasts.startTimer).toBeUndefined();
+    expect(bound.newsletter.enabled()).toBe(false);
   });
 });
 

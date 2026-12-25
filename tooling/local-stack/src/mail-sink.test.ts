@@ -88,3 +88,69 @@ describe("mail sink", () => {
     expect(sink.records()).toHaveLength(0);
   });
 });
+
+describe("mail sink, list and account mail", () => {
+  const fixed = new Date("2026-12-25T00:00:00Z");
+  const list = (to: string, unsubscribeUrl: string) => ({
+    to,
+    fromName: "St Test",
+    replyTo: null,
+    subject: "News",
+    text: `Hello\n\nUnsubscribe: ${unsubscribeUrl}\n`,
+    unsubscribeUrl,
+  });
+
+  it("takes a list email and keeps the newest recipient's unsubscribe link", async () => {
+    const sink = createMailSink({ now: () => fixed });
+    await expect(
+      sink.bulk.send(list("A@Example.test", "https://api.localhost/u?t=1")),
+    ).resolves.toBe("sent");
+    await sink.bulk.send(list("a@example.test", "https://api.localhost/u?t=2"));
+    expect(sink.newestListEmail("a@example.test")).toEqual({
+      subject: "News",
+      unsubscribeUrl: "https://api.localhost/u?t=2",
+    });
+    expect(sink.newestListEmail("b@example.test")).toBeUndefined();
+  });
+
+  it("keeps the newsletter's confirmation link", async () => {
+    const sink = createMailSink({ now: () => fixed });
+    await sink.newsletter.send({
+      to: "new@example.test",
+      fromName: "St Test",
+      replyTo: null,
+      subject: "Confirm your email for St Test",
+      text: "Press the button here:\nhttps://api.localhost/v1/public/confirm?t=abc\n\nThank you.\n",
+    });
+    expect(sink.newestNewsletterLink("new@example.test")).toBe(
+      "https://api.localhost/v1/public/confirm?t=abc",
+    );
+  });
+
+  it("counts every email by kind, and a clear does not take any off the count", async () => {
+    const sink = createMailSink({ now: () => fixed });
+    await sink.otp.send({ to: "a@example.test", code: "111111", purpose: "sign_in" });
+    await sink.bulk.send(list("a@example.test", "https://api.localhost/u?t=1"));
+    await sink.memberAccount.sendDeleted({ to: "a@example.test", siteTitle: "St Test" });
+    await sink.memberAccount.sendPasskeyAdded({ to: "a@example.test" });
+    await sink.memberAccount.sendPasskeyReset({ to: "a@example.test" });
+    await sink.givingReceipt.send({ to: "a@example.test", subject: "Receipt", text: "Thank you" });
+    await sink.supportReceipt.send({ to: "a@example.test", reference: "R1", kind: "received" });
+    sink.clear();
+    expect(sink.newestListEmail("a@example.test")).toBeUndefined();
+    expect(sink.counts()).toEqual({
+      otp: 1,
+      list_email: 1,
+      member_account: 3,
+      giving_receipt: 1,
+      support_receipt: 1,
+    });
+    expect(sink.total()).toBe(7);
+  });
+
+  it("finds a giving receipt for an address", async () => {
+    const sink = createMailSink({ now: () => fixed });
+    await sink.givingReceipt.send({ to: "a@example.test", subject: "Receipt", text: "Thank you" });
+    expect(sink.newestGivingReceipt("A@example.test")).toEqual({ subject: "Receipt" });
+  });
+});

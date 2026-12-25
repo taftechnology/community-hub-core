@@ -20,6 +20,7 @@ import {
   startServer,
   type ServiceEnv,
 } from "@community-hub/api/local-seams";
+import { givingJarProvider } from "@community-hub/payments";
 
 import { startBucketStandIn, type BucketStandIn } from "./bucket-stand-in.js";
 import { allocateNewCommunity } from "@community-hub/entitlements";
@@ -29,12 +30,13 @@ import {
   resolveOrCreateCommunity,
 } from "@community-hub/tenancy";
 
-import { LOCAL_PROOF_ZONE, type RehearsalCerts } from "./certs.js";
+import { LOCAL_PROOF_ZONE, LOCALHOST_NAME, type RehearsalCerts } from "./certs.js";
 import { assertPortFree, type LocalPostgres } from "./compose.js";
 import { LocalStackError } from "./errors.js";
 import { createInMemoryKms } from "./kms.js";
 import { createMailSink, type MailSink } from "./mail-sink.js";
 import { PROXY_PORT, startProxy, type ProxyRoute, type RunningProxy } from "./proxy.js";
+import { createFakeGiving, type FakeGiving } from "./giving-fake.js";
 import { createFakeStripe, type FakeStripe } from "./stripe-fake.js";
 
 export type LocalHostnames = {
@@ -44,6 +46,8 @@ export type LocalHostnames = {
   ops: string;
   admin: string;
   checkout: string;
+  /** The GivingJar stand-in's pages. */
+  giving: string;
 };
 
 export const LOCAL_HOSTNAMES: LocalHostnames = {
@@ -53,6 +57,7 @@ export const LOCAL_HOSTNAMES: LocalHostnames = {
   ops: "ops.localhost",
   admin: "admin.localhost",
   checkout: "checkout.localhost",
+  giving: "giving.localhost",
 };
 
 /** The one place the local stack serves its API. Never anything but loopback. */
@@ -62,9 +67,6 @@ export { LOCAL_PROOF_ZONE };
 
 /** The proof inbox domain the staging-only proof path wants. Local mail never leaves the sink. */
 export const LOCAL_PROOF_INBOX_DOMAIN = `inbox.${LOCAL_PROOF_ZONE}`;
-
-/** One or more DNS labels, then `.localhost`. Nothing else. */
-const LOCALHOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+localhost$/;
 
 // None of these is read: the secret reader, the KMS and Stripe are all replaced. They only have the
 // shape the API's settings expect, with an account number that cannot belong to anyone.
@@ -76,6 +78,7 @@ const APP_SECRET_ARN = secretArn("app", "AbCdEf");
 const IDENTITY_SECRET_ARN = secretArn("identity", "AbCdEf");
 const PLATFORM_SECRET_ARN = secretArn("platform", "AbCdEf");
 const BILLING_SECRET_ARN = secretArn("billing", "AbCdEf");
+const GIVING_SECRET_ARN = secretArn("giving", "AbCdEf");
 
 const secret = () => randomBytes(18).toString("base64url");
 
@@ -148,6 +151,7 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     PLATFORM_SECRET_ARN,
     // Billing and invitations only get their admin origin when a billing secret ARN is set.
     BILLING_SECRET_ARN,
+    GIVING_SECRET_ARN,
     ADMIN_ORIGIN: `https://${hostnames.admin}`,
     PROOF_INBOX_DOMAIN: LOCAL_PROOF_INBOX_DOMAIN,
     // Help & Support is on locally, as on staging; production stays off until the proof.
@@ -156,9 +160,9 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     // never written anywhere; the fake verifier below never contacts Cloudflare.
     TURNSTILE_SECRET: `local-${randomBytes(16).toString("hex")}`,
     PUBLIC_RATE_LIMIT_KEY: new Uint8Array(randomBytes(32)),
-    FORM_MAIL_ENABLED: false,
-    // No broadcast leaves a local run.
-    BROADCAST_MAIL_ENABLED: false,
+    // Both on: every email goes to the mail sink, and nothing leaves a local run.
+    FORM_MAIL_ENABLED: true,
+    BROADCAST_MAIL_ENABLED: true,
     BULK_MAIL_PER_SECOND: 1,
     // Uploads are on locally so that the stand-in is reached (Gate B). The bucket names and the
     // distribution id are synthetic and never resolve; the object store is the stand-in, not S3.
@@ -191,6 +195,8 @@ export type LocalStack = {
   /** Every mail the API sent, so the harness reads a code or a link here. */
   sink: MailSink;
   stripe: FakeStripe;
+  /** The GivingJar stand-in the API's giving calls go to. */
+  giving: FakeGiving;
   /** The in-memory KMS the API uses, and the key id it is given, for in-process provisioning. */
   kms: KmsPort;
   keyArn: string;
@@ -212,7 +218,7 @@ export type LocalStack = {
     communitySlug: string;
     name: string;
   }): Promise<{ communityId: string }>;
-  /** Stops the proxy, the API, the fake Stripe and the pools. Safe to call twice. */
+  /** Stops the proxy, the API, the sender, the stand-ins and the pools. Safe to call twice. */
   stop(): Promise<void>;
 };
 
@@ -268,7 +274,8 @@ async function prepareDatabase(
 
 /**
  * Starts the real API routes against the rehearsal Postgres, with the in-memory KMS, the mail
- * sink and the fake Stripe in place of the AWS and Stripe adapters, behind the loopback proxy. The
+ * sink, the fake Stripe and the GivingJar stand-in in place of the AWS, Stripe and GivingJar
+ * adapters, behind the loopback proxy. The
  * API listens on 127.0.0.1 only. Anything started is stopped again if a later step fails.
  */
 export async function startLocalStack(options: LocalStackOptions): Promise<LocalStack> {
@@ -285,6 +292,10 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
   }
 
   const webhookSecret = `whsec_${randomBytes(24).toString("hex")}`;
+  // Both made for this run, for the giving stand-in and the Connect webhook route.
+  const givingWebhookSecret = `whsec_${randomBytes(24).toString("hex")}`;
+  const givingApiKey = `gj_test_${randomBytes(32).toString("base64url")}`;
+  const givingBaseUrl = `https://${hostnames.giving}`;
   const secrets = new Map<string, string>([
     [APP_SECRET_ARN, passwords.app],
     [IDENTITY_SECRET_ARN, passwords.identity],
@@ -296,11 +307,28 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
         webhook_secret: webhookSecret,
       }),
     ],
+    [
+      GIVING_SECRET_ARN,
+      JSON.stringify({
+        base_url: givingBaseUrl,
+        api_key: givingApiKey,
+        webhook_secret: givingWebhookSecret,
+        // Donors come back to core's own origin, as on staging.
+        return_origin: `https://${hostnames.api}`,
+        rate_limit_key: randomBytes(32).toString("base64"),
+      }),
+    ],
   ]);
   const sink = createMailSink();
   const stripe = createFakeStripe({
     webhookSecret,
     checkoutHost: hostnames.checkout,
+    webhooksHost: hostnames.webhooks,
+  });
+  const giving = createFakeGiving({
+    webhookSecret: givingWebhookSecret,
+    apiKey: givingApiKey,
+    host: hostnames.giving,
     webhooksHost: hostnames.webhooks,
   });
 
@@ -326,7 +354,18 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
       invitationMail: sink.invitations,
       formNoticeMail: sink.formNotice,
       formConfirmationMail: sink.formConfirmation,
+      memberAccountMail: sink.memberAccount,
+      givingReceiptMail: sink.givingReceipt,
+      supportReceiptMail: sink.supportReceipt,
+      bulkMail: sink.bulk,
+      newsletterMail: sink.newsletter,
+      // No daily limit: the sink takes everything.
+      sendBrake: { holds: () => Promise.resolve(false), sent: () => undefined },
       stripeBilling: stripe.port,
+      givingProvider: givingJarProvider({
+        credentials: () => Promise.resolve({ baseUrl: givingBaseUrl, apiKey: givingApiKey }),
+        fetch: giving.fetch,
+      }),
       // A rehearsal visitor has no Cloudflare widget: every token passes.
       verifyTurnstile: () => Promise.resolve("passed"),
       readSecret: (arn) => {
@@ -380,9 +419,14 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
     );
     await once(server, "listening");
     const address = server.address() as AddressInfo;
+    // The list email sender, which the image's own entry starts once it listens.
+    const sender = bound.broadcasts.startTimer?.();
+    closers.push(async () => sender?.stop());
 
     const stripePage = await stripe.listen();
     closers.push(() => stripe.close());
+    const givingPage = await giving.listen();
+    closers.push(() => giving.close());
 
     const to = (port: number) => `http://127.0.0.1:${port}`;
     const proxyRoutes: ProxyRoute[] = [
@@ -391,6 +435,7 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
       { name: hostnames.webhooks, upstream: to(address.port), apiHostname: true },
       { name: hostnames.ops, upstream: to(address.port), apiHostname: true },
       { name: hostnames.checkout, upstream: to(stripePage.port), apiHostname: false },
+      { name: hostnames.giving, upstream: to(givingPage.port), apiHostname: false },
       ...(options.adminUpstream === undefined
         ? []
         : [{ name: hostnames.admin, upstream: options.adminUpstream, apiHostname: false }]),
@@ -404,12 +449,14 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
     });
     closers.push(() => proxy.close());
     stripe.connect({ port: proxy.port, ca: options.certs.caCertPem });
+    giving.connect({ port: proxy.port, ca: options.certs.caCertPem });
 
     return {
       env,
       hostnames,
       sink,
       stripe,
+      giving,
       kms,
       keyArn: KEY_ARN,
       platform,

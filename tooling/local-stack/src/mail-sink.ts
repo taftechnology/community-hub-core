@@ -1,4 +1,5 @@
 import type { InvitationMail } from "@community-hub/access";
+import type { ServiceOverrides } from "@community-hub/api/local-seams";
 import type { OtpMail, SecondFactorNotice, SecondFactorNoticeKind } from "@community-hub/identity";
 
 export type MailRecord =
@@ -14,6 +15,18 @@ export type MailRecord =
   | { kind: "notice"; to: string; noticeKind: SecondFactorNoticeKind; at: Date }
   | { kind: "form_notice"; to: string; formTitle: string; at: Date }
   | { kind: "form_confirmation"; to: string; communityName: string; at: Date };
+
+// Kept apart from `records()`, whose kinds the proof tool's reader and printer know.
+type ListRecord =
+  | { kind: "list_email"; to: string; subject: string; unsubscribeUrl: string }
+  | { kind: "newsletter_confirmation"; to: string; link: string | undefined }
+  | { kind: "member_account"; to: string }
+  | { kind: "giving_receipt"; to: string; subject: string }
+  | { kind: "support_receipt"; to: string };
+
+export type MailKind = MailRecord["kind"] | ListRecord["kind"];
+
+type Port<K extends keyof ServiceOverrides> = NonNullable<ServiceOverrides[K]>;
 
 export type MailSink = {
   otp: OtpMail;
@@ -35,8 +48,27 @@ export type MailSink = {
       readonly communityId: string;
     }): Promise<void>;
   };
-  /** A copy of everything captured, oldest first. */
+  /** Broadcasts and announcements. */
+  bulk: Port<"bulkMail">;
+  newsletter: Port<"newsletterMail">;
+  memberAccount: Port<"memberAccountMail">;
+  givingReceipt: Port<"givingReceiptMail">;
+  supportReceipt: Port<"supportReceiptMail">;
+  /**
+   * A copy of the sign-in, invitation, notice and form mail captured, oldest first. The others are
+   * read with the `newest...` methods below.
+   */
   records(): MailRecord[];
+  /** The newest list email sent to this address, with its unsubscribe link, or undefined. */
+  newestListEmail(to: string): { subject: string; unsubscribeUrl: string } | undefined;
+  /** The link in the newest newsletter confirmation sent to this address, or undefined. */
+  newestNewsletterLink(to: string): string | undefined;
+  /** The newest giving receipt sent to this address, or undefined. */
+  newestGivingReceipt(to: string): { subject: string } | undefined;
+  /** How many emails of each kind have been sent. `clear` takes none off. */
+  counts(): Partial<Record<MailKind, number>>;
+  /** Every email sent since the sink was made. */
+  total(): number;
   /** The newest sign-in code sent to this address, or undefined. */
   newestCode(to: string): string | undefined;
   /** The newest invitation link sent to this address, or undefined. */
@@ -51,13 +83,33 @@ export type MailSink = {
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
- * The local rehearsal's outbox. It implements the three mail ports and keeps
+ * The local rehearsal's outbox. It implements the API's mail ports and keeps
  * what was sent in memory, so the harness reads a code or a link from here
  * instead of an inbox. Nothing leaves the process.
  */
 export function createMailSink(options: { now?: () => Date } = {}): MailSink {
   const now = options.now ?? (() => new Date());
   let items: MailRecord[] = [];
+  let others: ListRecord[] = [];
+  const sent: Partial<Record<MailKind, number>> = {};
+  const count = (kind: MailKind) => {
+    sent[kind] = (sent[kind] ?? 0) + 1;
+  };
+  const keep = (record: MailRecord) => {
+    count(record.kind);
+    items.push(record);
+  };
+  const keepOther = (record: ListRecord) => {
+    count(record.kind);
+    others.push(record);
+    return Promise.resolve();
+  };
+  const newestOther = <T extends ListRecord["kind"]>(kind: T, to: string) =>
+    [...others]
+      .reverse()
+      .find(
+        (item): item is Extract<ListRecord, { kind: T }> => item.kind === kind && same(item.to, to),
+      );
 
   const newest = <T extends MailRecord["kind"]>(kind: T, to: string) => {
     for (let i = items.length - 1; i >= 0; i--) {
@@ -72,13 +124,13 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
   return {
     otp: {
       send(input) {
-        items.push({ kind: "otp", to: input.to, code: input.code, at: now() });
+        keep({ kind: "otp", to: input.to, code: input.code, at: now() });
         return Promise.resolve();
       },
     },
     invitations: {
       send(input) {
-        items.push({
+        keep({
           kind: "invitation",
           to: input.to,
           link: input.link,
@@ -91,19 +143,19 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
     },
     notices: {
       send(input) {
-        items.push({ kind: "notice", to: input.to, noticeKind: input.kind, at: now() });
+        keep({ kind: "notice", to: input.to, noticeKind: input.kind, at: now() });
         return Promise.resolve();
       },
     },
     formNotice: {
       sendNotice(input) {
-        items.push({ kind: "form_notice", to: input.to, formTitle: input.formTitle, at: now() });
+        keep({ kind: "form_notice", to: input.to, formTitle: input.formTitle, at: now() });
         return Promise.resolve();
       },
     },
     formConfirmation: {
       sendConfirmation(input) {
-        items.push({
+        keep({
           kind: "form_confirmation",
           to: input.to,
           communityName: input.communityName,
@@ -112,7 +164,48 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
         return Promise.resolve();
       },
     },
+    bulk: {
+      send(message) {
+        return keepOther({
+          kind: "list_email",
+          to: message.to,
+          subject: message.subject,
+          unsubscribeUrl: message.unsubscribeUrl,
+        }).then(() => "sent" as const);
+      },
+    },
+    newsletter: {
+      send(message) {
+        // The confirmation's one link is in its text.
+        const link = /https:\/\/\S+/.exec(message.text)?.[0];
+        return keepOther({ kind: "newsletter_confirmation", to: message.to, link });
+      },
+    },
+    memberAccount: {
+      sendDeleted: (input) => keepOther({ kind: "member_account", to: input.to }),
+      sendPasskeyAdded: (input) => keepOther({ kind: "member_account", to: input.to }),
+      sendPasskeyReset: (input) => keepOther({ kind: "member_account", to: input.to }),
+    },
+    givingReceipt: {
+      send: (input) => keepOther({ kind: "giving_receipt", to: input.to, subject: input.subject }),
+    },
+    supportReceipt: {
+      send: (input) => keepOther({ kind: "support_receipt", to: input.to }),
+    },
     records: () => items.map((item) => ({ ...item })),
+    newestListEmail: (to) => {
+      const found = newestOther("list_email", to);
+      return found === undefined
+        ? undefined
+        : { subject: found.subject, unsubscribeUrl: found.unsubscribeUrl };
+    },
+    newestNewsletterLink: (to) => newestOther("newsletter_confirmation", to)?.link,
+    newestGivingReceipt: (to) => {
+      const found = newestOther("giving_receipt", to);
+      return found === undefined ? undefined : { subject: found.subject };
+    },
+    counts: () => ({ ...sent }),
+    total: () => Object.values(sent).reduce((sum, n) => sum + n, 0),
     newestCode: (to) => newest("otp", to)?.code,
     newestLink: (to) => newest("invitation", to)?.link,
     newestFormNotice: (to) => {
@@ -125,6 +218,7 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
     },
     clear() {
       items = [];
+      others = [];
     },
   };
 }

@@ -30,7 +30,7 @@ describe("certificates", () => {
     );
   });
 
-  it("names the six host names", () => {
+  it("names the seven host names", () => {
     expect(PROXY_NAMES).toEqual([
       "admin.localhost",
       "api.localhost",
@@ -38,6 +38,7 @@ describe("certificates", () => {
       "webhooks.localhost",
       "ops.localhost",
       "checkout.localhost",
+      "giving.localhost",
     ]);
   });
 

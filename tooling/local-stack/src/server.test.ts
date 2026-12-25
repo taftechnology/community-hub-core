@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
@@ -9,7 +9,7 @@ import { setMode } from "@community-hub/billing";
 import { withAppTransaction, newId } from "@community-hub/db";
 import { allocateNewCommunity, assignPlan } from "@community-hub/entitlements";
 import { withRequest } from "@community-hub/kernel";
-import { resolveOrCreateCommunity } from "@community-hub/tenancy";
+import { recordStripeEmailsOff, resolveOrCreateCommunity } from "@community-hub/tenancy";
 import {
   isProofInboxDomain,
   SEED_CATALOGUE_ITEMS,
@@ -39,6 +39,7 @@ describe("the stack refuses names that are not .localhost", () => {
     { ops: "localhost" },
     { admin: "admin.example.org" },
     { checkout: "checkout.stripe.com" },
+    { giving: "giving.example.com" },
   ])("buildLocalEnv refuses %j", (hostnames) => {
     expect(() =>
       buildLocalEnv({ hostnames, postgresPort: POSTGRES_PORT, database: "hub", passwords }),
@@ -89,11 +90,20 @@ describe("the stack refuses names that are not .localhost", () => {
     });
   });
 
-  it("gives the public routes a limiter key of 32 bytes, a secret and the mail switch off", () => {
+  it("turns both mail switches on, with a giving secret for the stand-in", () => {
+    const { env } = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
+    expect(env.FORM_MAIL_ENABLED).toBe(true);
+    expect(env.BROADCAST_MAIL_ENABLED).toBe(true);
+    // No SES address or configuration set: the sink's adapters stand in for both.
+    expect(env.MAIL_FROM_ADDRESS).toBeUndefined();
+    expect(env.SES_CONFIGURATION_SET).toBeUndefined();
+    expect(env.GIVING_SECRET_ARN).toMatch(/:000000000000:secret:.+-giving-[A-Za-z0-9]{6}$/);
+  });
+
+  it("gives the public routes a limiter key of 32 bytes and a secret", () => {
     const { env } = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
     expect(env.PUBLIC_RATE_LIMIT_KEY).toHaveLength(32);
     expect(env.TURNSTILE_SECRET?.length ?? 0).toBeGreaterThan(8);
-    expect(env.FORM_MAIL_ENABLED).toBe(false);
     const again = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
     expect(
       Buffer.from(again.env.PUBLIC_RATE_LIMIT_KEY ?? []).equals(
@@ -448,6 +458,198 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
       })),
     );
   });
+
+  // An owner with a second factor in a new community on the starter plan.
+  async function ownerOfNewCommunity(prefix: string) {
+    await seedBilling(stack.platform, stack.stripe.port);
+    const stamp = newId().slice(-8);
+    const slug = `${prefix}-${stamp}`;
+    const made = await resolveOrCreateCommunity(stack.platform, {
+      organisation: { new: { id: newId(), name: "Mail Group", slug, several: false } },
+      community: { id: newId(), name: "Sink Parish", slug, typeKey: "church" },
+    });
+    if (!made.ok) throw new Error(made.error);
+    const { organisationId: orgId, communityId } = made;
+    await assignPlan(stack.platform, {
+      organisationId: orgId,
+      planKey: STARTER_PLAN.key,
+      now: new Date(),
+    });
+    await allocateNewCommunity(stack.platform, {
+      organisationId: orgId,
+      communityId,
+      now: new Date(),
+    });
+
+    const email = `owner-${stamp}@example.test`;
+    await via("auth.localhost", "POST", "/v1/auth/email-otp/start", { body: { email } });
+    const verified = await via("auth.localhost", "POST", "/v1/auth/email-otp/verify", {
+      body: { email, code: stack.sink.newestCode(email) },
+    });
+    const pre = JSON.parse(verified.text) as { accessToken: string };
+    const setup = await via("auth.localhost", "POST", "/v1/auth/second-factor/totp/start", {
+      body: {},
+      token: pre.accessToken,
+    });
+    const enrolled = await via("auth.localhost", "POST", "/v1/auth/second-factor/totp/confirm", {
+      body: { code: totp((JSON.parse(setup.text) as { secret: string }).secret, new Date()) },
+      token: pre.accessToken,
+    });
+    // Payments set-up wants a second step in the last five minutes, which enrolling is not: sign
+    // in again and give the next time step's code, since a code works once.
+    await via("auth.localhost", "POST", "/v1/auth/email-otp/start", { body: { email } });
+    const again = await via("auth.localhost", "POST", "/v1/auth/email-otp/verify", {
+      body: { email, code: stack.sink.newestCode(email) },
+    });
+    const stepped = await via("auth.localhost", "POST", "/v1/auth/second-factor/verify", {
+      body: {
+        method: "totp",
+        code: totp(
+          (JSON.parse(setup.text) as { secret: string }).secret,
+          new Date(Date.now() + 30_000),
+        ),
+      },
+      token: (JSON.parse(again.text) as { accessToken: string }).accessToken,
+    });
+    expect(enrolled.status).toBe(200);
+    expect(stepped.status, stepped.text).toBe(200);
+    const session = {
+      ...(JSON.parse(enrolled.text) as { userId: string }),
+      accessToken: (JSON.parse(stepped.text) as { accessToken: string }).accessToken,
+    };
+    const app = stack.openSql("app");
+    await withRequest({ requestId: newId() }, () =>
+      withAppTransaction(app, { orgId, communityId }, (tx) =>
+        bootstrapOwner(tx, {
+          now: new Date(),
+          userId: session.userId,
+          actorUserId: session.userId,
+        }),
+      ),
+    );
+
+    const call = async (path: string, body: Record<string, unknown> = {}) => {
+      const answer = await via("api.localhost", "POST", path, {
+        body: { communitySlug: slug, ...body },
+        token: session.accessToken,
+      });
+      expect(answer.status, `${path} ${answer.text}`).toBeLessThan(300);
+      return JSON.parse(answer.text) as Record<string, unknown>;
+    };
+    return { slug, orgId, communityId, userId: session.userId, call };
+  }
+
+  const until = async <T>(read: () => T | undefined | Promise<T | undefined>): Promise<T> => {
+    for (let tries = 0; tries < 100; tries += 1) {
+      const found = await read();
+      if (found !== undefined) return found;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new Error("nothing arrived");
+  };
+
+  it(
+    "sends a broadcast and a newsletter confirmation to the sink",
+    { timeout: 60_000 },
+    async () => {
+      const { communityId, call } = await ownerOfNewCommunity("list");
+      const to = `reader-${newId().slice(-8)}@example.test`;
+      await call("/v1/people/create", { givenName: "Robin", familyName: "Reader", email: to });
+      await call("/v1/broadcasts/create", {
+        clientKey: randomUUID(),
+        subject: "Local news",
+        body: "Hello from the local stack.",
+        schedule: null,
+      });
+      const listed = await until(() => stack.sink.newestListEmail(to));
+      expect(listed.subject).toContain("Local news");
+      expect(listed.unsubscribeUrl).toMatch(/^https:\/\/api\.localhost\//);
+
+      const visitor = `visitor-${newId().slice(-8)}@example.test`;
+      const signedUp = await via("api.localhost", "POST", "/v1/public/newsletter/sign-ups", {
+        body: {
+          community: communityId,
+          first_name: "Vic",
+          last_name: "Visitor",
+          email: visitor,
+          under_18: false,
+          turnstile_token: "local",
+        },
+      });
+      expect(signedUp.status, signedUp.text).toBe(200);
+      const link = await until(() => stack.sink.newestNewsletterLink(visitor));
+      expect(link).toMatch(/^https:\/\/api\.localhost\//);
+      expect(stack.sink.counts()).toMatchObject({ list_email: 1, newsletter_confirmation: 1 });
+    },
+  );
+
+  it(
+    "onboards, takes a gift and refunds it through the giving stand-in and core's webhook",
+    { timeout: 60_000 },
+    async () => {
+      const { communityId, userId, call } = await ownerOfNewCommunity("give");
+      const { url: setupUrl } = (await call("/v1/giving/settings/onboarding-link")) as {
+        url: string;
+      };
+      const setup = new URL(setupUrl);
+      expect(setup.hostname).toBe("giving.localhost");
+      const done = await via("giving.localhost", "POST", `${setup.pathname}${setup.search}`, {
+        raw: "",
+      });
+      expect(done).toMatchObject({
+        status: 303,
+        location: "https://admin.localhost/giving/settings",
+      });
+      expect(await call("/v1/giving/settings/refresh-status")).toMatchObject({
+        accountStatus: "ready",
+      });
+      // The operator's step, which the ops console records with a passkey.
+      await recordStripeEmailsOff(stack.platform, {
+        communityId,
+        operatorUserId: userId,
+        now: new Date(),
+      });
+      const campaign = (await call("/v1/giving/campaigns/create", {
+        title: "Roof appeal",
+        description: "A new roof.",
+        status: "active",
+        presetAmountsCents: [2500],
+        allowRecurring: true,
+        showGoal: false,
+        showRaised: false,
+        splits: [],
+      })) as { slug: string };
+
+      const started = await via("api.localhost", "POST", "/v1/public/giving/checkouts", {
+        body: {
+          community: communityId,
+          campaign: campaign.slug,
+          amount_cents: 2500,
+          frequency: "once",
+          anonymous: false,
+          turnstile_token: "local",
+          return_path: "/thanks",
+        },
+      });
+      expect(started.status, started.text).toBe(201);
+      const checkoutUrl = new URL((JSON.parse(started.text) as { url: string }).url);
+      expect(checkoutUrl.hostname).toBe("giving.localhost");
+      const donor = `donor-${newId().slice(-8)}@example.test`;
+      const paid = await via("giving.localhost", "POST", checkoutUrl.pathname, {
+        raw: new URLSearchParams({ name: "Dee Donor", email: donor }).toString(),
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+      });
+      expect(paid.status, paid.text).toBe(303);
+      await until(() => stack.sink.newestGivingReceipt(donor));
+
+      const gifts = async () =>
+        ((await call("/v1/giving/donations/list")) as { donations: Record<string, unknown>[] })
+          .donations;
+      expect(await gifts()).toEqual([expect.objectContaining({ amountCents: 2500 })]);
+      await stack.giving.refundInStripe(checkoutUrl.pathname.split("/").pop()!, 500);
+      expect(await gifts()).toEqual([expect.objectContaining({ refundedCents: 500 })]);
+    },
+  );
 
   describe("the webhook route", () => {
     const event = JSON.stringify({

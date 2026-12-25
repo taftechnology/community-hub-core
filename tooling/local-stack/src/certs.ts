@@ -13,9 +13,13 @@ export const PROXY_NAMES = [
   "webhooks.localhost",
   "ops.localhost",
   "checkout.localhost",
+  "giving.localhost",
 ] as const;
 
 export type ProxyName = (typeof PROXY_NAMES)[number];
+
+/** One or more DNS labels, then `.localhost`. Nothing else. */
+export const LOCALHOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+localhost$/;
 
 /**
  * The zone the local rehearsal runs in. Two labels before `.localhost`, so that the inbox domain
