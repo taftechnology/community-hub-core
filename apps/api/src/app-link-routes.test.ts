@@ -36,7 +36,10 @@ const BODIES: Record<string, unknown> = {
   [APPLE_APP_SITE_ASSOCIATION]: { webcredentials: { apps: [APP_PASSKEY.iosAppId] } },
   [ASSET_LINKS]: [
     {
-      relation: ["delegate_permission/common.get_login_creds"],
+      relation: [
+        "delegate_permission/common.handle_all_urls",
+        "delegate_permission/common.get_login_creds",
+      ],
       target: {
         namespace: "android_app",
         package_name: APP_PASSKEY.androidPackage,

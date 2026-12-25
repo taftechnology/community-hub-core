@@ -6,8 +6,8 @@ Core sends straight to Apple and Google. One secret, `<name>-push`, holds both k
 
 ## Before you start
 
-- The app version that knows core's notifications is released (A10d3f). The installed one only knows OneSignal, so nobody would get anything.
-- For production: that version was proved on staging with a real iPhone and a real Android phone, and the client terms name Apple and Google.
+- The app version that knows core's notifications, 1.3.0, is released ([`app-release.md`](app-release.md)). Older ones only know OneSignal, so nobody would get anything.
+- For production: that version passed the proof in [`app-release.md`](app-release.md) on a real iPhone and a real Android phone, and the client terms name Apple and Google.
 - An apply from this version has run, which creates the secret empty. It costs USD 0.40 a month.
 
 ## Steps, for each environment
