@@ -1790,11 +1790,12 @@ export function AllContactsPage() {
       }
 
       if (response.status === 201) {
-        backToList();
-        // After a community switch these counts would be the old community's.
-        if (previousSlugRef.current === body.communitySlug) {
-          refreshSummary();
+        // The community was switched while this was in flight: this screen is the new one's.
+        if (previousSlugRef.current !== body.communitySlug) {
+          return;
         }
+        backToList();
+        refreshSummary();
         return;
       }
 

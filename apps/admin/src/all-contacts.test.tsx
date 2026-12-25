@@ -6848,28 +6848,45 @@ describe("Contact delete on All Contacts (Task 9)", () => {
     expect(screen.queryByText(MSG_CHANGED)).toBeNull();
   }
 
-  it("an add answer that arrives after the community changed asks for no counts", async () => {
-    let release: (response: Response) => void = () => {};
+  it("an add answer that arrives after the community changed leaves the new community's Add form alone", async () => {
+    const releases: ((response: Response) => void)[] = [];
     const { calls } = await openScreen({
       create: () =>
         new Promise<Response>((resolve) => {
-          release = resolve;
+          releases.push(resolve);
         }),
     });
     installCommunitiesList([OTHER_SLUG]);
-    fireEvent.click(await screen.findByRole("button", { name: "Add contact" }));
-    fireEvent.change(await screen.findByLabelText("Given name"), { target: { value: "Grace" } });
-    fireEvent.change(screen.getByLabelText("Family name"), { target: { value: "Hopper" } });
+
+    async function typeNewContact(givenName: string) {
+      fireEvent.click(await screen.findByRole("button", { name: "Add contact" }));
+      fireEvent.change(await screen.findByLabelText("Given name"), {
+        target: { value: givenName },
+      });
+      fireEvent.change(screen.getByLabelText("Family name"), { target: { value: "Hopper" } });
+    }
+
+    await typeNewContact("Grace");
     fireEvent.click(screen.getByRole("button", { name: "Save contact" }));
-    await waitFor(() => expect(callsTo(calls, "/v1/people/create")).toHaveLength(1));
+    await waitFor(() => expect(releases).toHaveLength(1));
 
     const before = await switchCommunity(calls);
+    await typeNewContact("Edsger");
     await act(async () => {
-      release(jsonResponse(201, { personId: ADA_ID }));
+      releases[0]?.(jsonResponse(201, { personId: ADA_ID }));
     });
     await flushPending();
 
+    expect(screen.getByRole("heading", { name: "Add Contact" })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Given name").value).toBe("Edsger");
+    expect(screen.getByLabelText<HTMLInputElement>("Family name").value).toBe("Hopper");
+    expect(callsTo(calls, "/v1/people/list")).toHaveLength(before.list);
     expect(callsTo(calls, "/v1/people/summary")).toHaveLength(before.summary);
+
+    // The first add does not leave the form busy: the second one is sent, for the new community.
+    fireEvent.click(screen.getByRole("button", { name: "Save contact" }));
+    await waitFor(() => expect(releases).toHaveLength(2));
+    expect(callsTo(calls, "/v1/people/create")[1]?.body?.communitySlug).toBe(OTHER_SLUG);
   });
 
   it("a delete answer that arrives after the community changed is ignored", async () => {
