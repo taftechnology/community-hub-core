@@ -159,6 +159,8 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     // The public routes fail closed without these. The values exist only for this run and are
     // never written anywhere; the fake verifier below never contacts Cloudflare.
     TURNSTILE_SECRET: `local-${randomBytes(16).toString("hex")}`,
+    // Cloudflare's published test site key, as on staging. Without one the app's guest RSVP is off.
+    TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
     PUBLIC_RATE_LIMIT_KEY: new Uint8Array(randomBytes(32)),
     // Both on: every email goes to the mail sink, and nothing leaves a local run.
     FORM_MAIL_ENABLED: true,
