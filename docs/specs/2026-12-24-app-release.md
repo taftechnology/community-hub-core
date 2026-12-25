@@ -57,6 +57,7 @@ Both systems:
 
 - The date is sent as the day that was picked. Today it is turned into UTC first, so in Australia it can be saved one day early.
 - A refused add shows the server's own message: the first field error, or its message. Today it shows "Request failed with status code 422".
+- A successful add says "Family member added." Today it says "Family member added effectively". (Added while building.)
 
 ### My children (core only)
 
@@ -139,7 +140,7 @@ The old site must stop sending for a parish when it moves, or a phone could get 
 
 ### A sign-in that has ended (both)
 
-A core sign-in lasts 30 days, and an old site's sign-in stops working when the parish moves. Today the app still looks signed in and every signed-in screen fails. When the server answers 401 with "Unauthenticated.", the app signs the person out, stays in the same parish as a guest, and says "Please sign in again." **Delete my account** does the same on any 401 from the parish that is open, because core words that one answer differently. Every other 401 shows its message and signs nobody out.
+A core sign-in lasts 30 days, and an old site's sign-in stops working when the parish moves. Today the app still looks signed in and every signed-in screen fails. When the server answers 401 with "Unauthenticated.", the app signs the person out, stays in the same parish as a guest, and says "Please sign in again." **Delete my account** does the same on any 401 from the parish that is open, because core words that one answer differently. Every other 401 shows its message and signs nobody out. An answer that came back from another address, after a redirect, signs nobody out either.
 
 ### A shared phone (both)
 
