@@ -76,6 +76,38 @@ function requestFrom(req: IncomingMessage, body?: Uint8Array): Request {
   });
 }
 
+/**
+ * Whether the path was sent as the service reads it. `new URL` resolves `.` and `..`, their `%2e`
+ * forms and backslashes, so the gateway could count a path under one route and we serve another.
+ */
+function isPlainPath(target: string): boolean {
+  if (!target.startsWith("/")) {
+    return false;
+  }
+  try {
+    return new URL(`http://127.0.0.1${target}`).pathname === target.split("?", 1)[0];
+  } catch {
+    return false;
+  }
+}
+
+/** A request the gate answers as an unknown route, in place of one whose path is not plain. */
+function unknownRouteRequest(req: IncomingMessage): Request {
+  const headers = new Headers();
+  for (const name of ["x-community-hub-hostname", "x-community-hub-request-id"]) {
+    const value = req.headers[name];
+    if (typeof value === "string") {
+      headers.set(name, value);
+    }
+  }
+  const method = req.method ?? "GET";
+  // The gate answers a preflight with 204, and `Request` refuses TRACE.
+  return new Request("http://127.0.0.1/_unknown", {
+    method: method === "OPTIONS" || method === "TRACE" ? "GET" : method,
+    headers,
+  });
+}
+
 async function readPostBody(req: IncomingMessage, maxBytes: number): Promise<Uint8Array | "over"> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -88,6 +120,15 @@ async function readPostBody(req: IncomingMessage, maxBytes: number): Promise<Uin
     chunks.push(buf);
   }
   return Buffer.concat(chunks);
+}
+
+/** Answers a body over its limit, and reads no more of it. */
+function refuseOverLimit(req: IncomingMessage, res: ServerResponse, status: 400 | 413): void {
+  if (!res.headersSent && !res.writableEnded && !res.socket?.destroyed) {
+    res.writeHead(status, { "Content-Length": "0", "Cache-Control": "no-store" });
+    res.end();
+  }
+  req.destroy();
 }
 
 async function writeResponse(res: ServerResponse, response: Response): Promise<void> {
@@ -156,6 +197,19 @@ export function startServer(options: {
     }
     void (async () => {
       try {
+        const remoteAddress = req.socket.remoteAddress ?? "";
+        if (!isPlainPath(req.url ?? "/")) {
+          // Read no more of a body than an unknown route does.
+          if ((await readPostBody(req, POST_BODY_MAX_BYTES)) === "over") {
+            refuseOverLimit(req, res, 400);
+            return;
+          }
+          await writeResponse(
+            res,
+            await gate({ request: unknownRouteRequest(req), remoteAddress }),
+          );
+          return;
+        }
         let body: Uint8Array | undefined;
         if (req.method === "POST") {
           const pathname = new URL(`http://127.0.0.1${req.url ?? "/"}`).pathname;
@@ -238,17 +292,11 @@ export function startServer(options: {
 
           const read = await readPostBody(req, maxBytes);
           if (read === "over") {
-            const status = isLargeBody ? 413 : 400;
-            if (!res.headersSent && !res.writableEnded && !res.socket?.destroyed) {
-              res.writeHead(status, { "Content-Length": "0", "Cache-Control": "no-store" });
-              res.end();
-            }
-            req.destroy();
+            refuseOverLimit(req, res, isLargeBody ? 413 : 400);
             return;
           }
           body = read;
         }
-        const remoteAddress = req.socket.remoteAddress ?? "";
         const response = await gate({ request: requestFrom(req, body), remoteAddress });
         if (!res.writableEnded) {
           await writeResponse(res, response);
