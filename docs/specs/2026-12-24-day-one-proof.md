@@ -70,14 +70,14 @@ After paying, a donor is sent to one return address for each environment (`retur
 
 `list-email` runs early. Staging can send 200 emails a day, and list email waits once 100 have gone out in 24 hours. The rehearsal counts every email a full run sends, and the runbook records that number before the unpark. If it is above 90, the run is trimmed first. A second full run on the same day isn't started without reading the count; `--resume` is used instead.
 
-`go` stops once, before the last two journeys, because they need the owner: a second parish for `app-member`, and for `giving` Stripe's test set-up page and the operator's confirmation that Stripe's own emails are off. If either isn't there after 30 minutes, the run carries on and reports that part as `needs set-up`, never as passed.
+`go` stops once, before the last two journeys, because they need the owner: a second parish for `app-member`, and for `giving` Stripe's test set-up page and the operator's confirmation that Stripe's own emails are off. The second parish is found by its address, which `go` prints: the run's own community slug with `-two` after it. For Stripe's page, `go` signs in the giving journey's staff user, starts the set-up and opens the page in a visible browser window, only at `connect.stripe.com`. If the set-up is left unfinished, the window opens again. If a part isn't there after 30 minutes, the run carries on and reports that part as `needs set-up`, never as passed.
 
 ### The ops console sitting (D3)
 
 In the owner's Chrome. The assistant fills in and clicks, the owner approves each passkey prompt, and staging holds only made-up people:
 
 1. **Operators (A4, A18).** The owner's operator is granted `platform_admin` and `platform_security` by the existing one-off, which the owner runs, and enrols two passkeys. A second, made-up operator is granted `platform_support` from the console, sent a new enrolment link, enrolled, changed to `platform_admin`, and revoked.
-2. **A second parish (A5).** Add a second community to the run's own organisation, after `billing-checkout` has put that organisation on its plan. A new community gets the features its organisation's plan has, so the plan must already hold `mobile.listing`. This is the parish `app-member` waits for. List it in the App Registry (A10b). On the run's own parish, confirm that Stripe's own emails are off (A11): core refuses gifts until an operator has. Sign in as the run's owner and change between the two with the community switcher (B2).
+2. **A second parish (A5).** Add a second community to the run's own organisation, with the slug that `go` asks for, after `billing-checkout` has put that organisation on its plan. A new community gets the features its organisation's plan has, so the plan must already hold `mobile.listing`. This is the parish `app-member` waits for. List it in the App Registry (A10b). On the run's own parish, confirm that Stripe's own emails are off (A11): core refuses gifts until an operator has. Sign in as the run's owner and change between the two with the community switcher (B2).
 3. **A new client (A5).** Create an organisation, its first community and its first owner. Issue the owner's set-up code, and sign in as that owner with it (ADR 0024 O5, ADR 0027).
 4. **Modules (A5b).** Turn one off, see the admin hide it, turn it on.
 5. **Prices (A6a, A6b), Stripe test mode.** Sync, Tag current Prices, and a special price for the new organisation.
@@ -99,7 +99,7 @@ Nothing here costs money by the hour, and staging isn't up yet.
 | GivingJar's test service: deployed, one test client, core's API address on its allowed list, the Connect webhook in the Stripe sandbox with exactly the events in `STRIPE_CONNECT_EVENTS` (`apps/api/src/giving-webhook.ts`) | Assistant prepares; owner puts in every key       |
 | The `ch-staging-giving` secret                                                                                                                                                                                               | Owner types the values at hidden prompts          |
 
-After the unpark, the owner completes Stripe's test set-up page for the made-up parish. Stripe asks for identity and bank details there, and its published test values are used.
+After the unpark, the owner completes Stripe's test set-up page for the made-up parish, in the window that `go` opens. Stripe asks for identity and bank details there, and its published test values are used.
 
 ### When a check fails
 

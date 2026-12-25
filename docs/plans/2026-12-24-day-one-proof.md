@@ -91,7 +91,7 @@ Ten tasks, in order. Tasks 1 to 8 are code, one commit each, by an implementer w
 ### Task 8: `giving`, and leaving it out
 
 - One-time gift from the parish website, monthly gift from the app's give page. Payment uses the target's existing guard, extended to Connect checkouts: staging accepts only Stripe's own test checkout address, and local only the stand-in's.
-- The one pause: before `app-member`, `go` prints `waiting for the owner` with the parts still missing (`second parish`, `giving set-up`, `Stripe emails off`), checks every 15 seconds, and continues when all are there. After 30 minutes it goes on and reports the missing part as `needs set-up`. `rehearse` never waits.
+- The one pause: before `app-member`, `go` prints `waiting for the owner` with the parts still missing (`second parish`, `giving set-up`, `Stripe emails off`), checks every 15 seconds, and continues when all are there. It looks for the second parish at the run's community slug with `-two` after it, and prints that slug. It signs in the giving staff user, starts Stripe's set-up and opens it in a visible window that accepts only `https://connect.stripe.com`; the owner fills it in, because the owner's four email codes are already used. An unfinished set-up opens again. After 30 minutes it goes on and reports the missing part as `needs set-up`. `rehearse` never waits.
 - The return address is core's API origin on both targets. The one-time gift's result is read from the public status route.
 - The refund made in Stripe itself is step 10 of the sitting on staging, and a refund event from the stand-in locally. The check for Stripe's own receipt reads the proof inbox after the gifts are in the ledger.
 - `go --without giving` reports it as `left out`. The process then still exits non-zero if anything else failed.
@@ -111,7 +111,7 @@ Ten tasks, in order. Tasks 1 to 8 are code, one commit each, by an implementer w
 
 1. Commit `enable_database = true` and `desired_count = 1`. Plan: the 18 resources of the earlier unparks plus only what has been added since and is explained. Apply. Note the time: the cost clock starts.
 2. One-offs: `db-bootstrap`, `db-migrate`, billing settings, the plan with its two new features, the test catalogue. Check the service's log for `send_brake_on`.
-3. `pnpm proof go`. While it runs, prepare the sitting. The owner finishes Stripe's test set-up page when `go` waits for it.
+3. `pnpm proof go`. While it runs, prepare the sitting. The owner finishes Stripe's test set-up page in the window that `go` opens.
 4. The ops console sitting, ten steps, each written down as passed or failed. Step 1 can start as soon as staging is up, and step 2 once `billing-checkout` has passed, so that the second parish is ready when `go` waits for it.
 5. At 8 hours, decide with the owner whether to park. At 24 hours, park.
 6. Before the park: cancel the test subscriptions, wait for their webhooks, delete leftover test files. Commit the parked values, apply, and check that a second plan shows no changes and that no database and no service is left.
