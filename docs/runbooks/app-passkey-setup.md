@@ -6,7 +6,7 @@ Only the project owner runs the applies here. The values are public identifiers,
 
 ## Do not switch it on until
 
-1. An app build exists that carries the passkey library and the associated domain `webcredentials:<apex>`. The apex is the environment's community host zone.
+1. An app build exists that carries the passkey library (`react-native-passkey`) and the associated domain `webcredentials:<apex>`. That is version 1.3.0 ([`app-release.md`](app-release.md)). The apex is the environment's community host zone.
 2. The apex serves no content written by users. A script on the apex website could ask a parent's phone for the passkey.
 3. For production: the staging proof below has passed on one iPhone and one Android phone.
 
@@ -28,7 +28,7 @@ Only the project owner runs the applies here. The values are public identifiers,
 
 ## Production before the cutover
 
-The old site still serves the production apex, so core's two files cannot be reached there yet. Until the cutover, put the same two files on the old site at the same paths, with the same bodies core serves. Check them as in step 3. After the cutover core serves them, and nothing else changes: a passkey belongs to the domain, not to the server.
+The old site still serves the production apex, so core's two files cannot be reached there yet. Until the cutover, put the same two files on the old site at the same paths, with the same bodies core serves. They go there before 1.3.0 is submitted: [`app-release.md`](app-release.md) has the steps. Check them as in step 3. After the cutover core serves them, and nothing else changes: a passkey belongs to the domain, not to the server.
 
 ## Proof on real phones
 
