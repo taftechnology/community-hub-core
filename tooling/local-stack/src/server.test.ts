@@ -7,8 +7,9 @@ import path from "node:path";
 import { bootstrapOwner } from "@community-hub/access";
 import { setMode } from "@community-hub/billing";
 import { withAppTransaction, newId } from "@community-hub/db";
-import { assignPlan } from "@community-hub/entitlements";
+import { allocateNewCommunity, assignPlan } from "@community-hub/entitlements";
 import { withRequest } from "@community-hub/kernel";
+import { resolveOrCreateCommunity } from "@community-hub/tenancy";
 import {
   isProofInboxDomain,
   SEED_CATALOGUE_ITEMS,
@@ -70,6 +71,11 @@ describe("the stack refuses names that are not .localhost", () => {
       PGHOST: "localhost",
     });
     expect(env.BILLING_SECRET_ARN).toMatch(/:000000000000:secret:.+-billing-[A-Za-z0-9]{6}$/);
+  });
+
+  it("gives the API the local zone that parish addresses sit under", () => {
+    const { env } = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
+    expect(env.COMMUNITY_HOST_ZONE).toBe("proof.localhost");
   });
 
   it("turns on the files service and uploads, with synthetic bucket names, so the stand-in is reached", () => {
@@ -221,6 +227,74 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
     });
     expect(new URL(post.url).origin).toBe(stack.bucket.origin);
     expect(new URL(post.url).hostname).toBe("127.0.0.1");
+  });
+
+  describe("parish addresses", () => {
+    const stamp = newId().slice(-8);
+    const organisationSlug = `parish-org-${stamp}`;
+    const first = `parish-a-${stamp}`;
+    const second = `parish-b-${stamp}`;
+    const home = (slug: string) =>
+      via(`${slug}.proof.localhost`, "GET", "/api/mobile-app/settings");
+    const unavailable = { success: false, message: "This parish is not available in the app." };
+
+    beforeAll(async () => {
+      await seedBilling(stack.platform, stack.stripe.port);
+      const made = await resolveOrCreateCommunity(stack.platform, {
+        organisation: {
+          new: { id: newId(), name: "Parish Group", slug: organisationSlug, several: false },
+        },
+        community: { id: newId(), name: "First Parish", slug: first, typeKey: "church" },
+      });
+      if (!made.ok) throw new Error(made.error);
+      await assignPlan(stack.platform, {
+        organisationId: made.organisationId,
+        planKey: STARTER_PLAN.key,
+        now: new Date(),
+      });
+      await allocateNewCommunity(stack.platform, {
+        organisationId: made.organisationId,
+        communityId: made.communityId,
+        now: new Date(),
+      });
+    });
+
+    it("answers the app home on a parish address", async () => {
+      const res = await home(first);
+      expect(res.status).toBe(200);
+      expect(JSON.parse(res.text)).toMatchObject({
+        success: true,
+        data: { cards: expect.any(Array) },
+      });
+    });
+
+    it("answers an unknown parish as production does", async () => {
+      const res = await home("no-such-parish");
+      expect(res.status).toBe(404);
+      expect(JSON.parse(res.text)).toEqual(unavailable);
+    });
+
+    it("refuses a two-label name", async () => {
+      await expect(home(`x.${first}`)).rejects.toThrow();
+    });
+
+    it("adds a second community to the same organisation, with its plan's features", async () => {
+      expect((await home(second)).status).toBe(404);
+      await stack.addCommunity({ organisationSlug, communitySlug: second, name: "Second Parish" });
+      expect((await home(second)).status).toBe(200);
+      const [organisation] = await stack.platform<{ kind: string }[]>`
+        select kind from platform.organisations where slug = ${organisationSlug}`;
+      expect(organisation?.kind).toBe("explicit");
+    });
+
+    it("refuses a second community the product would refuse", async () => {
+      await expect(
+        stack.addCommunity({ organisationSlug, communitySlug: "Not A Slug", name: "Bad" }),
+      ).rejects.toThrow(/slug_invalid/);
+      await expect(
+        stack.addCommunity({ organisationSlug: "nobody", communitySlug: second, name: "Bad" }),
+      ).rejects.toThrow(/not_found/);
+    });
   });
 
   it("serves nothing at the ops hostname's root when no ops build is given", async () => {

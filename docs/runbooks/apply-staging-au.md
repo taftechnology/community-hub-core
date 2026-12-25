@@ -5326,7 +5326,7 @@ A database that was just unparked is empty. Run these once, in this order, each 
 1. `db-bootstrap`, then `db-migrate`, as in **Ops console proof → One-offs**. Check the exit codes there.
 2. The billing one-offs, from **Stripe billing → billing-admin commands**:
    - `settings` (tax rate and trial days, as in **Stripe billing proof**);
-   - `plan starter --lookup-key starter_monthly --trial-eligible true --entitlements module.engagement,module.forms,module.content,module.giving,people.directory,people.households,groups.basic,communications.email,giving.one_off`;
+   - `plan starter --lookup-key starter_monthly --trial-eligible true --entitlements module.engagement,module.forms,module.content,module.giving,people.directory,people.households,groups.basic,communications.email,giving.one_off,mobile.listing,communications.push`;
    - `seed-test-catalogue`.
 
 The Stripe test-mode webhook must also be configured for staging, as in **Stripe billing proof** (an endpoint on the webhooks hostname at `/v1/stripe/webhook`, with its `whsec_` signing secret on the billing secret). Without it `billing-checkout` fails after the checkout, because the subscription never shows as Active.

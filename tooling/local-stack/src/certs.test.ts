@@ -1,11 +1,18 @@
 import { execFileSync } from "node:child_process";
+import { X509Certificate } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { createRehearsalCerts, hasOpenssl, PROXY_NAMES, type OpensslRunner } from "./certs.js";
+import {
+  createRehearsalCerts,
+  hasOpenssl,
+  PARISH_CERT_NAME,
+  PROXY_NAMES,
+  type OpensslRunner,
+} from "./certs.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const openssl = hasOpenssl();
@@ -80,6 +87,20 @@ describe("certificates", () => {
         });
         expect(text).toContain(name === "postgres" ? "DNS:localhost" : `DNS:${name}`);
       }
+    } finally {
+      certs.dispose();
+    }
+  });
+
+  it.skipIf(!openssl)("makes a wildcard certificate for the parish addresses of the zone", () => {
+    const certs = createRehearsalCerts();
+    try {
+      const certPath = path.join(certs.dir, "parish.crt");
+      execFileSync("openssl", ["verify", "-CAfile", certs.caCertPath, certPath], { stdio: "pipe" });
+      const served = new X509Certificate(certs.servers[PARISH_CERT_NAME].cert);
+      expect(served.subjectAltName).toBe("DNS:*.proof.localhost");
+      expect(served.checkHost("st-marys.proof.localhost")).toBeDefined();
+      expect(served.checkHost("a.st-marys.proof.localhost")).toBeUndefined();
     } finally {
       certs.dispose();
     }

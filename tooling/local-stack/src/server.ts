@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -22,7 +22,14 @@ import {
 } from "@community-hub/api/local-seams";
 
 import { startBucketStandIn, type BucketStandIn } from "./bucket-stand-in.js";
-import type { RehearsalCerts } from "./certs.js";
+import { allocateNewCommunity } from "@community-hub/entitlements";
+import {
+  findOrganisationBySlug,
+  getOrganisation,
+  resolveOrCreateCommunity,
+} from "@community-hub/tenancy";
+
+import { LOCAL_PROOF_ZONE, type RehearsalCerts } from "./certs.js";
 import { assertPortFree, type LocalPostgres } from "./compose.js";
 import { LocalStackError } from "./errors.js";
 import { createInMemoryKms } from "./kms.js";
@@ -51,11 +58,7 @@ export const LOCAL_HOSTNAMES: LocalHostnames = {
 /** The one place the local stack serves its API. Never anything but loopback. */
 export const API_BIND_HOST = "127.0.0.1";
 
-/**
- * The zone the local rehearsal runs in. Two labels before `.localhost`, so that the inbox domain
- * below has the shape the API requires of `PROOF_INBOX_DOMAIN` (`inbox.` and at least two labels).
- */
-export const LOCAL_PROOF_ZONE = "proof.localhost";
+export { LOCAL_PROOF_ZONE };
 
 /** The proof inbox domain the staging-only proof path wants. Local mail never leaves the sink. */
 export const LOCAL_PROOF_INBOX_DOMAIN = `inbox.${LOCAL_PROOF_ZONE}`;
@@ -129,6 +132,8 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     AUTH_HOSTNAME: hostnames.auth,
     WEBHOOKS_HOSTNAME: hostnames.webhooks,
     OPS_HOSTNAME: hostnames.ops,
+    // Parish addresses, `{slug}.` this zone, as on staging.
+    COMMUNITY_HOST_ZONE: LOCAL_PROOF_ZONE,
     PGHOST: "localhost",
     PGDATABASE: options.database,
     PGUSER_APP: "app",
@@ -197,9 +202,46 @@ export type LocalStack = {
   proxy: RunningProxy;
   /** The loopback bucket stand-in: the object store the API's files service writes to. Closed by `stop`. */
   bucket: BucketStandIn;
+  /**
+   * Adds a community to an organisation that exists, through the functions the ops console's create
+   * route calls: the tenancy write, then the organisation's plan features. No operator is involved,
+   * so there is no operator event or audit row. It takes the organisation's first community's type.
+   */
+  addCommunity(input: {
+    organisationSlug: string;
+    communitySlug: string;
+    name: string;
+  }): Promise<{ communityId: string }>;
   /** Stops the proxy, the API, the fake Stripe and the pools. Safe to call twice. */
   stop(): Promise<void>;
 };
+
+async function addCommunity(
+  platform: RoleSql["platform"],
+  input: { organisationSlug: string; communitySlug: string; name: string },
+): Promise<{ communityId: string }> {
+  const refused = (word: string) =>
+    new LocalStackError("community", `the second community was refused: ${word}`);
+  const found = await findOrganisationBySlug(platform, input.organisationSlug);
+  const organisation = found === null ? null : await getOrganisation(platform, found.id);
+  const typeKey = organisation?.communities[0]?.typeKey;
+  if (organisation === null || typeof typeKey !== "string") {
+    throw refused("not_found");
+  }
+  const made = await resolveOrCreateCommunity(platform, {
+    organisation: { existingId: organisation.id },
+    community: { id: randomUUID(), slug: input.communitySlug, name: input.name, typeKey },
+  });
+  if (!made.ok) {
+    throw refused(made.error);
+  }
+  await allocateNewCommunity(platform, {
+    organisationId: made.organisationId,
+    communityId: made.communityId,
+    now: new Date(),
+  });
+  return { communityId: made.communityId };
+}
 
 async function prepareDatabase(
   options: LocalStackOptions,
@@ -357,6 +399,7 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
       port: proxyPort,
       certs: options.certs.servers,
       routes: proxyRoutes,
+      parishes: { zone: LOCAL_PROOF_ZONE, upstream: to(address.port) },
       adminOrigin: env.ADMIN_ORIGIN as string,
     });
     closers.push(() => proxy.close());
@@ -374,6 +417,7 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
       api: { host: address.address, port: address.port },
       proxy,
       bucket,
+      addCommunity: (input) => addCommunity(platform, input),
       stop,
     };
   } catch (error) {
