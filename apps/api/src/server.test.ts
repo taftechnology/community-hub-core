@@ -1770,6 +1770,7 @@ describe("an address that is not written plainly", () => {
         route("GET", "/v1/things"),
         route("POST", "/v1/stripe/webhook", { largeBody: "webhooks" }),
         route("GET", "/api/events/{id}", { compat: true }),
+        route("GET", "/v1/public/giving/checkouts/{session_id}"),
       ],
     });
     await listening(server);
@@ -1857,10 +1858,43 @@ describe("an address that is not written plainly", () => {
     },
   );
 
-  it("answers a POST with a body over the default limit the same way", async () => {
-    const res = await send("POST", "/v1/x/../auth/email-otp/start", AUTH, "a".repeat(10_240));
+  it("answers an odd address with a small body as an unknown route", async () => {
+    const res = await send("POST", "/v1/x/../auth/email-otp/start", AUTH, "a".repeat(4096));
     expect(res.status).toBe(404);
     expect(calls).toEqual([]);
+  });
+
+  // Sends a 200 KB body and reports the answer, and how much of it the server took off the socket.
+  async function sendBigBody(method: string, rawPath: string) {
+    const accepted = new Promise<net.Socket>((resolve) => server.once("connection", resolve));
+    const socket = net.connect(PORT, "127.0.0.1");
+    let received = "";
+    socket.on("data", (chunk) => (received += chunk.toString()));
+    socket.on("error", () => {});
+    socket.write(
+      `${method} ${rawPath} HTTP/1.1\r\nHost: x\r\nx-community-hub-hostname: ${AUTH}\r\n` +
+        `Content-Length: 204800\r\n\r\n${"a".repeat(204_800)}`,
+    );
+    const serverSide = await accepted;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    socket.destroy();
+    return { status: received.split("\r\n")[0], readItAll: serverSide.bytesRead >= 204_800 };
+  }
+
+  it.each(["POST", "DELETE"])(
+    "stops reading an odd %s over the body limit, as an ordinary POST does",
+    async (method) => {
+      const ordinary = await sendBigBody("POST", "/v1/nothing-here");
+      expect(ordinary).toEqual({ status: "HTTP/1.1 400 Bad Request", readItAll: false });
+      expect(await sendBigBody(method, "/v1/x/../auth/email-otp/start")).toEqual(ordinary);
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it.each(["a%20b", "caf%C3%A9"])("lets the encoded id %s reach its route", async (id) => {
+    const path = `/v1/public/giving/checkouts/${id}`;
+    expect((await send("GET", path, API)).status).toBe(204);
+    expect(calls).toEqual([path]);
   });
 
   it.each([

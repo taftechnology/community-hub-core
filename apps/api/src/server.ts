@@ -122,6 +122,15 @@ async function readPostBody(req: IncomingMessage, maxBytes: number): Promise<Uin
   return Buffer.concat(chunks);
 }
 
+/** Answers a body over its limit, and reads no more of it. */
+function refuseOverLimit(req: IncomingMessage, res: ServerResponse, status: 400 | 413): void {
+  if (!res.headersSent && !res.writableEnded && !res.socket?.destroyed) {
+    res.writeHead(status, { "Content-Length": "0", "Cache-Control": "no-store" });
+    res.end();
+  }
+  req.destroy();
+}
+
 async function writeResponse(res: ServerResponse, response: Response): Promise<void> {
   const bytes = Buffer.from(await response.arrayBuffer());
   const headers: OutgoingHttpHeaders = {};
@@ -190,8 +199,11 @@ export function startServer(options: {
       try {
         const remoteAddress = req.socket.remoteAddress ?? "";
         if (!isPlainPath(req.url ?? "/")) {
-          // Read and drop any body, so none of it is kept.
-          req.resume();
+          // Read no more of a body than an unknown route does.
+          if ((await readPostBody(req, POST_BODY_MAX_BYTES)) === "over") {
+            refuseOverLimit(req, res, 400);
+            return;
+          }
           await writeResponse(
             res,
             await gate({ request: unknownRouteRequest(req), remoteAddress }),
@@ -280,12 +292,7 @@ export function startServer(options: {
 
           const read = await readPostBody(req, maxBytes);
           if (read === "over") {
-            const status = isLargeBody ? 413 : 400;
-            if (!res.headersSent && !res.writableEnded && !res.socket?.destroyed) {
-              res.writeHead(status, { "Content-Length": "0", "Cache-Control": "no-store" });
-              res.end();
-            }
-            req.destroy();
+            refuseOverLimit(req, res, isLargeBody ? 413 : 400);
             return;
           }
           body = read;

@@ -139,11 +139,14 @@ locals {
     (local.ops_hostname)      = aws_apigatewayv2_api.ops.id
   } : {}
 
-  # Sign-in, app, member, and public POSTs have a low cap of their own, so a flood of them cannot
-  # use up the staff's.
+  # Starting a sign-in, and app, member, and public writes, have a low cap of their own, so a flood
+  # of them cannot use up the staff's. The rest of /v1/auth/ stays under the staff cap: sign-out and
+  # the second factor belong to staff who are already signing in or signed in.
   tenant_sign_in_and_public_route_keys = [
     "POST /api/{proxy+}",
-    "POST /v1/auth/{proxy+}",
+    "DELETE /api/{proxy+}",
+    "POST /v1/auth/email-otp/{proxy+}",
+    "POST /v1/auth/passkey/authenticate/{proxy+}",
     "POST /v1/member/{proxy+}",
     "POST /v1/public/{proxy+}",
   ]
