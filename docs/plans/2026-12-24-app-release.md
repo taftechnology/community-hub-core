@@ -2,7 +2,7 @@
 
 Spec: docs/specs/2026-12-24-app-release.md
 Slug: app-release
-Status: draft
+Status: approved (2026-12-24, Abdus Salam)
 Branch: feat/2026-12-24-app-release, the same name in both repositories
 
 The work is in two repositories, so there are two pull requests for this one spec. Tasks 1 to 8 are in the app (`Community-Hub-Mobile-App`). Tasks 9 and 10 are in core. The app's pull request opens first and links the spec by its address in core. Core's opens when the app's is reviewed, so that its record can name it. Each task is one commit with its tests first. No migration.
@@ -65,9 +65,9 @@ Tasks 3 to 7 touch different screens and can run two at a time after Task 2, exc
 - **Files:** new `src/features/notifications/services/{phoneToken,coreNotifications,oneSignalNotifications}.ts`, `communityNotifications.ts` (chooses one of the two), `useCommunityNotifications.ts`, `useNotificationSync.ts`, `NotificationPrompt.tsx`, `app/_layout.tsx`, `src/utils/onesignal.ts`.
 - One interface with two adapters: `turnOn`, `turnOff`, `refresh`. The screens do not know which one they use.
 - The token call, the check on 403, `previous_token`, the Android channel made before the permission is asked, the banner, and the tap. Apple puts our fields in `trigger.payload` and Google in `content.data`, so one function reads both.
-- OneSignal waits: `setConsentRequired(true)` before `initialize`, then `setConsentGiven(true)` when a parish on the old site that sends notifications is opened, or at the start when a saved yes belongs to a parish not known to have moved. When a parish is found on core, its old yes stops counting, and consent is withdrawn if none is left. **First step:** read OneSignal's own source for both platforms and confirm that nothing is sent before consent. If something is, `initialize` itself waits instead. If a tap that starts the app is then lost, stop and report.
+- OneSignal's start at launch does not change. Nothing about a parish on core is given to it.
 - The switch is on only after core's yes. A carried-over yes is tried again after a passing failure, and an accepted yes stays on when a repeat fails that way.
-- **Tests:** each parish uses only its own adapter; a yes shows on only after the server's yes; the check, passed and closed; a changed token sends the old one, once; a no uses the last accepted token and deletes it; a yes carried over from the old site; sign-in and sign-out send the yes again; a tap from closed, background and open, once each, for this parish and another; a tap with a missing or unknown type does nothing; OneSignal gets no consent for a phone that only uses core, gets it for an updated phone with a saved yes, loses it when that parish moves and no other is left, and keeps it when one is; the switch stays off while a yes is waiting and after 409, 429, 503 and no connection, a carried-over yes is sent again at the next opening, and an accepted yes stays on when its repeat gets 429 or 503; no token in the console.
+- **Tests:** each parish uses only its own adapter; a yes shows on only after the server's yes; the check, passed and closed; a changed token sends the old one, once; a no uses the last accepted token and deletes it; a yes carried over from the old site; sign-in and sign-out send the yes again; a tap from closed, background and open, once each, for this parish and another; a tap with a missing or unknown type does nothing; a core parish causes no OneSignal call; the switch stays off while a yes is waiting and after 409, 429, 503 and no connection, a carried-over yes is sent again at the next opening, and an accepted yes stays on when its repeat gets 429 or 503; no token in the console.
 
 ## Task 8: words for the stores
 
@@ -103,13 +103,11 @@ Tasks 3 to 7 touch different screens and can run two at a time after Task 2, exc
 | 10  | A message counts only from the check page        | skip the address check               | message test (4)         |
 | 11  | A guest's RSVP carries no sign-in token          | use the signed-in headers            | body test (4)            |
 | 12  | No donor detail goes to core                     | send the email                       | body test (5)            |
-| 13  | OneSignal waits                                  | start it for everyone                | consent test (7)         |
-| 14  | Only the exact 401 signs out                     | sign out on every 401                | sign-in test (2)         |
-| 15  | A store build needs its domain and services file | build without them                   | config test (1)          |
-| 16  | A moved parish's yes doesn't start OneSignal     | keep counting it                     | consent test (7)         |
-| 17  | No email in a web address                        | put it back in one call              | address test (2)         |
-| 18  | Messaging doesn't start itself                   | remove the setting                   | Android project test (1) |
-| 19  | The marker is always sent                        | leave the field out when it is false | settings test (9)        |
+| 13  | Only the exact 401 signs out                     | sign out on every 401                | sign-in test (2)         |
+| 14  | A store build needs its domain and services file | build without them                   | config test (1)          |
+| 15  | No email in a web address                        | put it back in one call              | address test (2)         |
+| 16  | Messaging doesn't start itself                   | remove the setting                   | Android project test (1) |
+| 17  | The marker is always sent                        | leave the field out when it is false | settings test (9)        |
 
 Each change is made once, seen to fail, put back and reported. The weakened code is never committed.
 

@@ -1,7 +1,7 @@
 # Spec: The Parish Hub app release for core (1.3.0)
 
 Slug: app-release
-Status: draft
+Status: approved (2026-12-24, Abdus Salam)
 Architecture refs: §1 rules 1, 4, 5, 6 and 8, §12.1, §13.5, §13.6, §21.1; ADR 0017, ADR 0033, ADR 0044, ADR 0045, ADR 0048
 Roadmap row: App release for A10d3 (lane A, A10d3f)
 Sensitive: yes (children's data; authentication), so it has the full plan and a second review
@@ -132,9 +132,7 @@ On core:
 - With the app open, a notification shows once, as a banner.
 - The inbox needs no change.
 
-**OneSignal runs only for people who need it.** Today every phone is registered with OneSignal when the app starts. From 1.3.0 OneSignal is told nothing until the person opens a parish on the old site that sends notifications, or has a yes for a parish that is still on the old site.
-
-When the app finds that a parish has moved to core, that parish's old yes no longer counts for OneSignal. If no other yes on the old site is left, OneSignal is switched off on that phone. So someone who only uses a parish on core doesn't reach OneSignal, which isn't one of core's named subprocessors. One case remains: a phone with a yes from before the move still starts OneSignal until the app next opens that parish, because only then can the app know. OneSignal already holds that phone, and learns nothing about core.
+**OneSignal stays as it is today.** It starts with the app on every phone, also for someone who only uses a parish on core, until it is taken out after the last parish has moved. Core sends it nothing, and the app tells it nothing about a parish on core.
 
 The old site must stop sending for a parish when it moves, or a phone could get the same news twice. That is a step in the parish's move, and the runbook lists it.
 
@@ -225,17 +223,17 @@ The app replaces no Laravel screen. For a parish on core, against today's app on
 | Notification question, switch, menu card, taps and inbox         | **Kept**, sent by core (ADR 0048)                                                          |
 | Certificates, RSVPs, My RSVPs, giving history, delete my account | **Kept**, unchanged                                                                        |
 
-## Decisions for the project owner
+## Decisions of the project owner (2026-12-24)
 
-- **O1. A parish on the old site keeps today's app,** apart from the fixes. The A10d4 list said to remove the donor fields, but the old site refuses a gift without an email. Recommended.
-- **O2. Get tickets.** Show the ticket link on core instead of "Free". It isn't on the earlier lists. Buying a ticket inside the app stays unavailable on core until paid RSVP (B8) is built, so a parish that sells tickets in the app today loses that when it moves. Recommended, and worth checking before such a parish moves.
-- **O3. OneSignal only for people who need it.** Recommended.
-- **O4. Sign out when the sign-in has ended.** It isn't on the earlier lists either, and every core sign-in ends after 30 days. Recommended.
+- **O1. A parish on the old site keeps today's app,** apart from the fixes. The A10d4 list said to remove the donor fields, but the old site refuses a gift without an email. **Yes.**
+- **O2. Get tickets.** Show the ticket link on core instead of "Free". It isn't on the earlier lists. Buying a ticket inside the app stays unavailable on core until paid RSVP (B8) is built, so a parish that sells tickets in the app today loses that when it moves. **Yes.** Check each parish for in-app ticket sales before it moves.
+- **O3. Start OneSignal only for people who need it.** **Not in this release.** It stays as it is today.
+- **O4. Sign out when the sign-in has ended.** It isn't on the earlier lists either, and every core sign-in ends after 30 days. **Yes.**
 
 ## Out-of-band
 
 - **From the project owner, for the phone proof, not for building:** access to the app's Google Firebase project, or a new one; the app signing fingerprint in the Play Console; one iPhone and one Android phone with a screen lock. The Apple team id can be read from this Mac.
-- **Store answers.** The privacy answers change a little: the phone's token goes to our own service, OneSignal only for some parishes, and Supabase is gone. The drafts are part of this chunk and the project owner enters them.
+- **Store answers.** The privacy answers change a little: the phone's token goes to our own service, OneSignal stays as declared today, and Supabase is gone. The drafts are part of this chunk and the project owner enters them.
 - **Privacy notice.** It names Apple and Google for notifications, which is already on the list from A3c.
 - **Two pull requests for one spec** (AGENTS §9), because the app has its own repository. Both say so. The old site's two files are a separate small change in that repository, prepared as a no-spec chore and checked by opening both addresses after the deploy.
 - No ADR. ADR 0044, 0045 and 0048 already hold the decisions. The choice of library is the chunk owner's.
