@@ -77,4 +77,21 @@ describe("go's giving set-up for the owner", () => {
     await fake.handlers[1]?.({ fulfill } as unknown as Route);
     expect(fulfill).toHaveBeenCalledWith({ status: 204 });
   });
+
+  it("lets no error out of the route", async () => {
+    const fake = fakePage();
+    await ownerGiving(
+      fake.page,
+      { adminUrl: "https://admin.zone.test/" } as JourneyContext,
+      vi.fn(),
+    );
+    const abort = vi.fn(async () => undefined);
+    await fake.handlers[0]?.({
+      fetch: async () => {
+        throw new Error("refused");
+      },
+      abort,
+    } as unknown as Route);
+    expect(abort).toHaveBeenCalled();
+  });
 });

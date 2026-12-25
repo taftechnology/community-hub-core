@@ -43,27 +43,66 @@ export function assertGivingCheckoutUrl(ctx: JourneyContext, raw: string): void 
   }
 }
 
-/** Lets the give page's checkout answer through only with this target's own test address. */
+/** What a rehearsal reads from the page's own request, to send it itself. */
+type PageRequest = {
+  request(): { url(): string; headers(): Record<string, string>; postData(): string | null };
+};
+
+/**
+ * The answer to the page's checkout request, and how to hand it to the page. Playwright's own
+ * fetch runs in Node, which has none of the browser's host rules, so a rehearsal sends the request
+ * through its target.
+ */
+async function askCheckout(ctx: JourneyContext, route: CheckoutRoute) {
+  if (ctx.target.name !== "local") {
+    const response = await route.fetch();
+    return {
+      status: response.status(),
+      json: () => response.json(),
+      pass: () => route.fulfill({ response }),
+    };
+  }
+  const asked = (route as CheckoutRoute & PageRequest).request();
+  const answer = await ctx.target.send({
+    url: asked.url(),
+    method: "POST",
+    headers: asked.headers(),
+    body: asked.postData() ?? "",
+  });
+  return {
+    status: answer.status,
+    json: async () => JSON.parse(answer.text) as unknown,
+    pass: () =>
+      (route.fulfill as (options: object) => Promise<void>)({
+        status: answer.status,
+        contentType: "application/json",
+        body: answer.text,
+      }),
+  };
+}
+
+/**
+ * Lets the give page's checkout answer through only with this target's own test address. Anything
+ * that goes wrong aborts the request: an error thrown from a route ends the whole process, and
+ * would print the parish's address on its way.
+ */
 export async function handleGiveCheckoutRoute(
   ctx: JourneyContext,
   route: CheckoutRoute,
 ): Promise<void> {
-  const response = await route.fetch();
-  if (response.status() !== 201) {
-    await route.fulfill({ response });
-    return;
-  }
-  let url: unknown;
   try {
-    url = ((await response.json()) as { url?: unknown }).url;
+    const answer = await askCheckout(ctx, route);
+    if (answer.status === 201) {
+      const { url } = (await answer.json()) as { url?: unknown };
+      if (typeof url !== "string" || !isGivingCheckoutUrl(ctx, url)) {
+        await route.abort();
+        return;
+      }
+    }
+    await answer.pass();
   } catch {
-    url = undefined;
+    await route.abort().catch(() => undefined);
   }
-  if (typeof url !== "string" || !isGivingCheckoutUrl(ctx, url)) {
-    await route.abort();
-    return;
-  }
-  await route.fulfill({ response });
 }
 
 /**
@@ -108,6 +147,8 @@ export async function payOnCheckout(
     }
     await page.waitForURL((url) => url.origin === api && url.searchParams.has("session_id"), {
       timeout: PAY_MS,
+      // The app's done page opens the app at once, so its "load" is never reported.
+      waitUntil: "commit",
     });
   } catch {
     throw new Error("giving: the payment did not finish on the payment page");

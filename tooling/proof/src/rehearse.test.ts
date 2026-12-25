@@ -164,7 +164,6 @@ describe("rehearse: a full run", () => {
     expect(w.calls).toEqual([
       "start",
       "provision",
-      "second-parish",
       "browser:local",
       "journeys",
       "mode",
@@ -186,10 +185,22 @@ describe("rehearse: a full run", () => {
     const w = world();
     await rehearseCommand({ keep: false }, w.deps, out);
     for (const run of w.runs) {
-      expect(run.secondParish).toBe(`${run.communitySlug}-two`);
+      expect(run.secondParish?.slug).toBe(`${run.communitySlug}-two`);
       expect(run.giving).toBeDefined();
       expect(run).not.toHaveProperty("owner");
     }
+  });
+
+  it("adds the second parish only when asked, and only once across the resume", async () => {
+    const { out } = recordingOut();
+    const w = world();
+    await rehearseCommand({ keep: false }, w.deps, out);
+    expect(w.calls).not.toContain("second-parish");
+    for (const run of w.runs) {
+      await run.secondParish?.add();
+      await run.secondParish?.add();
+    }
+    expect(w.calls.filter((call) => call === "second-parish")).toHaveLength(1);
   });
 
   it("prints the emails by kind, and passes at 90", async () => {

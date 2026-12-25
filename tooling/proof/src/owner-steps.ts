@@ -111,11 +111,16 @@ export async function ownerGiving(
   let link: unknown;
   let window: OwnerWindow | undefined;
   await page.route(`**${ONBOARDING_PATH}`, async (route) => {
-    const response = await route.fetch();
-    if (response.status() === 200) {
-      link = ((await response.json()) as { url?: unknown }).url;
+    // An error thrown from a route ends the whole process, so nothing is let out of it.
+    try {
+      const response = await route.fetch();
+      if (response.status() === 200) {
+        link = ((await response.json()) as { url?: unknown }).url;
+      }
+      await route.fulfill({ response });
+    } catch {
+      await route.abort().catch(() => undefined);
     }
-    await route.fulfill({ response });
   });
   // "No content" leaves the page where it is, so Stripe's one-use link is not spent here.
   await page.route(

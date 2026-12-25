@@ -183,15 +183,20 @@ export interface LiveRun {
   /** Prints a step for the owner and waits for them to confirm it is done. */
   pause(message: string): Promise<void>;
   /** `go` only: the owner's pause, with what it needs from outside the run. */
-  owner?: {
-    openWindow: OpenOwnerWindow;
-    /** A line to the terminal only, past the output filter (see `OwnerPauseDeps.tell`). */
-    tell(line: string): void;
-  };
+  owner?:
+    | undefined
+    | {
+        openWindow: OpenOwnerWindow;
+        /** A line to the terminal only, past the output filter (see `OwnerPauseDeps.tell`). */
+        tell(line: string): void;
+      };
   /** `go --without giving`. */
   without?: "giving" | undefined;
-  /** A rehearsal's second parish, which its stack added. */
-  secondParish?: string | undefined;
+  /**
+   * A rehearsal's second parish. It is added where `go`'s owner adds theirs: once
+   * `billing-checkout` has passed, or else just before `app-member`. `add` may be asked twice.
+   */
+  secondParish?: { slug: string; add(): Promise<void> } | undefined;
   /** A rehearsal's stand-in for the owner's and Stripe's part of giving. */
   giving?: GivingStandIn | undefined;
 }
@@ -303,7 +308,12 @@ export async function runLive(run: LiveRun): Promise<number> {
     });
   }
 
-  let secondParish = run.secondParish;
+  let secondParish: string | undefined;
+  const rehearsed = run.secondParish;
+  const addSecondParish = async (): Promise<void> => {
+    await rehearsed?.add();
+    secondParish = rehearsed?.slug;
+  };
   // The page `go` signed the giving staff user in on. The journey carries on from it.
   let held: { name: string; context: BrowserContext; page: Page; ctx: JourneyContext } | undefined;
   const owner = run.owner;
@@ -383,6 +393,20 @@ export async function runLive(run: LiveRun): Promise<number> {
         return Object.assign(ctx, extras);
       },
       pause: run.pause,
+      ...(rehearsed === undefined
+        ? {}
+        : {
+            async beforeJourney(name: string) {
+              if (name === "app-member") {
+                await addSecondParish();
+              }
+            },
+            async afterJourney(name: string, status: string) {
+              if (name === "billing-checkout" && status === "passed") {
+                await addSecondParish();
+              }
+            },
+          }),
       ...(owner === undefined ? {} : { ownerPause: (wanted) => ownerPause(wanted, owner) }),
     },
     {

@@ -99,7 +99,7 @@ export interface RehearseRun {
   ownerEmail: string;
   communitySlug: string;
   organisationSlug: string;
-  secondParish: string;
+  secondParish: { slug: string; add(): Promise<void> };
   giving: GivingStandIn;
   /** Absent on the resume: the code was spent in the first pass. */
   setupCode: string | undefined;
@@ -192,9 +192,16 @@ export async function rehearseCommand(
       return 1;
     }
     out.log("provision: created");
-    const secondParish = secondParishSlug(identity.communitySlug);
-    await stack.addSecondParish(identity.organisationSlug, secondParish);
-    out.log("second parish: added");
+    // Added once, at the point of the first run where `go`'s owner adds it, and kept by the resume.
+    const slug = secondParishSlug(identity.communitySlug);
+    let added: Promise<void> | undefined;
+    const secondParish = {
+      slug,
+      add: () =>
+        (added ??= stack
+          .addSecondParish(identity.organisationSlug, slug)
+          .then(() => out.log("second parish: added"))),
+    };
 
     // As `go` does on staging: the mode step must find the state `none`, or the run says why.
     const pause = async (): Promise<void> => {

@@ -7,6 +7,7 @@ import { openAdmin } from "../../src/screens.js";
 import { setCommunity } from "./community.js";
 import type { PaymentsState } from "../../src/owner-pause.js";
 import { NeedsSetUp } from "./app-member.js";
+import { breathe } from "./pace.js";
 import { confirmFreshSecondFactor } from "./second-factor.js";
 
 // The staff user's steps of the giving journey. Money is read from the admin's own requests, so
@@ -91,13 +92,21 @@ async function thenConfirm(
 export async function paymentsState(page: Page, ctx: JourneyContext): Promise<PaymentsState> {
   await openGiving(page, ctx, "settings");
   const ready = text(page, READY);
-  const waiting = text(page, WAITING);
-  const notStarted = button(page, "Set up payments").or(button(page, "Continue set-up"));
+  // The alert also holds its own "Warning:" label, so its words are not an element by themselves.
+  const waiting = page.getByRole("alert").filter({ hasText: WAITING });
+  const notStarted = button(page, "Set up payments");
+  const started = button(page, "Continue set-up");
   try {
-    await ready.or(waiting).or(notStarted).first().waitFor({ timeout: SETTINGS_MS });
+    await ready.or(waiting).or(notStarted).or(started).first().waitFor({ timeout: SETTINGS_MS });
+    // A started account shows as unfinished until the admin has asked Stripe again.
+    if (await started.isVisible()) {
+      await ready.or(waiting).first().waitFor({ timeout: SETTINGS_MS });
+    }
   } catch {
     return "giving set-up";
   }
+  // The screen asks Stripe for the status as it opens: leaving before the answer would abort it.
+  await breathe(page);
   if (await ready.isVisible()) {
     return "ready";
   }
@@ -194,6 +203,8 @@ export async function ledgerShows(
       .sort((a, b) => a.frequency.localeCompare(b.frequency));
   const deadline = Date.now() + LEDGER_MS;
   for (;;) {
+    // The screen being left may still be reading its list: leaving would abort that request.
+    await breathe(page);
     const { status, response } = await answerTo(page, `${DONATIONS_PATH}/list`, () =>
       openGiving(page, ctx, "donations"),
     );

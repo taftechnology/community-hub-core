@@ -50,6 +50,22 @@ beforeEach(() => {
   world.payments = "ready";
 });
 
+function named(name: string, order: number, events: string[]): Journey {
+  return {
+    name,
+    order,
+    identity: name.replace("-", ""),
+    role: "community_admin",
+    emailCodeBudget: 2,
+    allow: { console: [], requests: [] },
+    timeLimitMs: 5_000,
+    run: async (_page, ctx) => {
+      const parish = (ctx as { secondParish?: string }).secondParish;
+      events.push(name === "app-member" && parish !== undefined ? `${name}:${parish}` : name);
+    },
+  };
+}
+
 function run(extra: Partial<LiveRun> = {}) {
   const seen: { name: string; page: unknown; ctx: Record<string, unknown> }[] = [];
   const pages: unknown[] = [];
@@ -137,5 +153,38 @@ describe("go's pause, wired into a run", () => {
     expect(world.signIns).toBe(0);
     expect(w.lines.join("")).toContain("result giving: left out");
     expect(w.lines.join("")).not.toContain("result giving: passed");
+  });
+});
+
+describe("a rehearsal's second parish", () => {
+  const parish = (events: string[]) => ({
+    slug: "proof-0a1b2c3d-two",
+    add: async () => void events.push("add"),
+  });
+
+  it("is added after billing-checkout has passed, as go's owner adds it", async () => {
+    const events: string[] = [];
+    const w = run({
+      owner: undefined,
+      secondParish: parish(events),
+      journeys: [
+        named("billing-checkout", 5, events),
+        named("settings", 7, events),
+        named("app-member", 12, events),
+      ],
+    });
+    await w.done;
+    expect(events.slice(0, 3)).toEqual(["billing-checkout", "add", "settings"]);
+  });
+
+  it("is added before app-member when billing-checkout is not run", async () => {
+    const events: string[] = [];
+    const w = run({
+      owner: undefined,
+      secondParish: parish(events),
+      journeys: [named("settings", 7, events), named("app-member", 12, events)],
+    });
+    await w.done;
+    expect(events).toEqual(["settings", "add", "app-member:proof-0a1b2c3d-two"]);
   });
 });

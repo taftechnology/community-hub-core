@@ -44,6 +44,9 @@ export interface RunnerDeps {
   pause(message: string): Promise<void>;
   /** `go` only. Waits for the owner's parts and returns what is still missing. */
   ownerPause?(wanted: { secondParish: boolean; giving: boolean }): Promise<MissingPart[]>;
+  /** A rehearsal's own work just before a journey, and just after it, given how it ended. */
+  beforeJourney?(name: string): Promise<void>;
+  afterJourney?(name: string, status: JourneyResult["status"]): Promise<void>;
 }
 
 /**
@@ -295,7 +298,12 @@ export async function runJourneys(
         continue;
       }
     }
+    // A hook that fails is printed; the journey then reports what it could not do.
+    const hook = (run: Promise<void> | undefined) =>
+      Promise.resolve(run).catch((error: unknown) => deps.out.error(error, `${journey.name}-hook`));
+    await hook(deps.beforeJourney?.(journey.name));
     const ran = await runOne(journey, deps);
+    await hook(deps.afterJourney?.(journey.name, ran.result.status));
     if (ran.finished) {
       finished.add(journey.name);
     }

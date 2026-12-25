@@ -6,9 +6,11 @@ import {
   assertGivingCheckoutUrl,
   handleGiveCheckoutRoute,
   isGivingCheckoutUrl,
+  payOnCheckout,
   prepareGivePage,
 } from "./giving-checkout.js";
 import { donorMail } from "./giving-mail.js";
+import { fakePage } from "./fake-page.js";
 
 const staging = fakeContext();
 const local = fakeContext({ target: { ...stagingTarget, name: "local" } });
@@ -58,6 +60,74 @@ describe("a gift's payment page", () => {
       expect(done).toEqual([to]);
     },
   );
+
+  it("sends the checkout through the target in a rehearsal, where Node has no host rules", async () => {
+    const sent: unknown[] = [];
+    const answered: unknown[] = [];
+    const ctx = {
+      ...local,
+      target: {
+        ...local.target,
+        send: async (request: unknown) => {
+          sent.push(request);
+          return { status: 201, text: JSON.stringify({ url: STAND_IN }) };
+        },
+      },
+    };
+    const asked = { url: "https://p.proof.localhost/api/mobile-app/give/checkout", body: "{}" };
+    await handleGiveCheckoutRoute(ctx, {
+      request: () => ({
+        url: () => asked.url,
+        headers: () => ({ "content-type": "application/json" }),
+        postData: () => asked.body,
+      }),
+      fetch: async () => {
+        throw new Error("Node cannot reach a .localhost name");
+      },
+      fulfill: async (options: unknown) => void answered.push(options),
+      abort: async () => void answered.push("abort"),
+    } as never);
+    expect(sent).toEqual([
+      { ...asked, method: "POST", headers: { "content-type": "application/json" } },
+    ]);
+    expect(answered).toEqual([
+      {
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({ url: STAND_IN }),
+      },
+    ]);
+  });
+
+  it("aborts, and throws nothing that could be printed, when the checkout cannot be read", async () => {
+    const done: string[] = [];
+    await handleGiveCheckoutRoute(staging, {
+      fetch: async () => {
+        throw new Error("https://parish.example.test refused");
+      },
+      fulfill: async () => void done.push("fulfill"),
+      abort: async () => void done.push("abort"),
+    });
+    expect(done).toEqual(["abort"]);
+  });
+
+  it("waits for the return address to be reached, not for that page to load", async () => {
+    const waited: unknown[] = [];
+    const { page, setUrl } = fakePage();
+    setUrl(STAND_IN);
+    Object.assign(page, {
+      waitForURL: async (_matches: unknown, options: unknown) => {
+        waited.push(options);
+        setUrl("https://api.localhost/v1/public/giving/app-done/x?session_id=cs_test_x");
+      },
+    });
+    const ctx = {
+      ...local,
+      target: { ...local.target, apiOrigin: () => "https://api.localhost" },
+    };
+    await payOnCheckout(page, ctx, "donor@inbox.example.test");
+    expect(waited).toMatchObject([{ waitUntil: "commit" }]);
+  });
 
   it("answers Turnstile's script itself in a rehearsal only", async () => {
     const route = vi.fn<(pattern: string) => Promise<void>>(async () => undefined);
