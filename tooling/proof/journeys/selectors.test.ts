@@ -37,7 +37,7 @@ import {
 import { formData } from "./lib/forms-data.js";
 import { peopleContacts } from "./people-contacts.js";
 import { MINOR_VIEW_PATH, peopleFamily } from "./people-family.js";
-import { eventDetails } from "./lib/synthetic.js";
+import { eventDetails, minorBirthDate } from "./lib/synthetic.js";
 
 function withInvitation() {
   const ctx = fakeContext();
@@ -224,7 +224,10 @@ describe("names that are on a screen more than once", () => {
   });
 
   it("keeps Add and the activity entries to their own region of Contact Details", async () => {
-    const { page, log } = fakePage();
+    // No child is on these screens.
+    const { page, log } = fakePage({
+      counts: { 'text("Proofchild")': 0, [`text(${JSON.stringify(minorBirthDate())})`]: 0 },
+    });
     await contactShowsGroupsAndActivity(
       page,
       withInvitation(),

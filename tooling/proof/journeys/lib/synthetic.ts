@@ -1,6 +1,11 @@
 // Made-up people for the journeys. Nothing here is a real person, a real address or a real
 // number. Every name carries the run id, or the journey's try id, so a re-run never meets an earlier try's rows.
 
+// A child's made-up given name and date of birth are told to the output filter as they are made,
+// so that nothing the harness prints or writes can hold them.
+
+import { registerSecretValue } from "../../src/filter.js";
+
 function capital(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
@@ -14,7 +19,10 @@ export function guardianNames(runId: string): { given: string; family: string } 
 }
 
 export function minorNames(runId: string): { given: string; family: string } {
-  return { given: "Proofchild", family: `Proof${capital(runId)}` };
+  const given = "Proofchild";
+  registerSecretValue(given);
+  // The family name is the adults' too, so it is not one of the child's own details.
+  return { given, family: `Proof${capital(runId)}` };
 }
 
 export function householdLabels(runId: string): { main: string; spare: string } {
@@ -30,7 +38,10 @@ export function minorBirthDate(now: Date = new Date()): string {
   const year = now.getFullYear() - 8;
   const month = String(now.getMonth() + 1).padStart(2, "0");
   // The 28th exists in every month, so there is no 29 February to fall off.
-  return `${String(year)}-${month}-28`;
+  // Typed and shown in this one form (the admin's `dateOfBirthText`).
+  const birth = `${String(year)}-${month}-28`;
+  registerSecretValue(birth);
+  return birth;
 }
 
 export interface EmergencyContact {

@@ -113,7 +113,11 @@ export const DECLARED_NUMERIC_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 export function refusedKinds(text: string): string[] {
-  return PATTERNS.filter((pattern) => pattern.test(text)).map((pattern) => pattern.kind);
+  // Also as it reads once compatibility forms are folded: a full-width @ is still an address.
+  const folded = text.normalize("NFKC");
+  return PATTERNS.filter((pattern) => pattern.test(text) || pattern.test(folded)).map(
+    (pattern) => pattern.kind,
+  );
 }
 
 /** Returns the text unchanged, or throws a FilterRefusal that names kinds only. */

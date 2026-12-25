@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { minorBirthDate, minorNames } from "../journeys/lib/synthetic.js";
 import { fakeContext } from "../journeys/lib/fake-context.js";
 import { memberClient } from "../journeys/lib/member.js";
 import type { SinkRecord } from "./inbox.js";
@@ -181,5 +182,32 @@ describe("a member's session token", () => {
     await memberClient(ctx, { parish: "proof-0a1b2c3d", email: member }).signIn();
     expect(refusedKinds(`answer ${token}`)).toEqual(["secret-value"]);
     expect(() => assertSafe(`Bearer ${token}`)).toThrow(FilterRefusal);
+  });
+});
+
+describe("a child's made-up details", () => {
+  it("are refused as soon as they are made", () => {
+    clearKnownValues();
+    const { given } = minorNames("abcdefgh");
+    const birth = minorBirthDate(new Date(2026, 11, 25));
+    expect(refusedKinds(`saw ${given.toUpperCase()}`)).toContain("secret-value");
+    expect(birth).toBe("2018-12-28");
+    expect(refusedKinds(`born ${birth}`)).toContain("secret-value");
+  });
+});
+
+describe("compatibility forms", () => {
+  it("are read as what they look like", () => {
+    clearKnownValues();
+    registerSecretValue("hunter2-secret");
+    setKnownValues({ zone: "staging.example.test" });
+    const wide = (text: string) =>
+      text.replace(/[!-~]/g, (char) => String.fromCharCode(char.charCodeAt(0) + 0xfee0));
+    expect(refusedKinds("someone\uff20example.test")).toContain("at-sign");
+    expect(refusedKinds(wide("staging.example.test"))).toEqual(
+      refusedKinds("staging.example.test"),
+    );
+    expect(refusedKinds(wide("hunter2-secret"))).toContain("secret-value");
+    clearKnownValues();
   });
 });

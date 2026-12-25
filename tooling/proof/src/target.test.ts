@@ -2,7 +2,7 @@ import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
 
 import { createRehearsalCerts } from "@community-hub/local-stack/certs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { S3Like } from "./aws.js";
 import { clearKnownValues, refusedKinds } from "./filter.js";
@@ -209,7 +209,7 @@ describe("the local target", () => {
     }
   });
 
-  it("maps each .localhost name's port 443 to the proxy, and nothing else", async () => {
+  it("maps each .localhost name's port 443 to the proxy, and resolves nothing outside loopback", async () => {
     let launched: { args?: string[] } | undefined;
     await launchBrowser(local(), {
       launch: async (options) => {
@@ -219,10 +219,11 @@ describe("the local target", () => {
     });
     expect(launched?.args).toHaveLength(1);
     const rules = (launched?.args?.[0] ?? "").replace("--host-resolver-rules=", "").split(",");
-    expect(rules).toEqual(
-      [...LOCAL_NAMES, "*.proof.localhost"].map((name) => `MAP ${name}:443 127.0.0.1:8443`),
+    const mapped = [...LOCAL_NAMES, "*.proof.localhost"].map(
+      (name) => `MAP ${name}:443 127.0.0.1:8443`,
     );
-    for (const rule of rules) {
+    expect(rules).toEqual([...mapped, "MAP * ~NOTFOUND", "EXCLUDE 127.0.0.1", "EXCLUDE localhost"]);
+    for (const rule of mapped) {
       const host = /^MAP (\S+):443 127\.0\.0\.1:8443$/.exec(rule)?.[1] ?? "";
       expect(host.endsWith(".localhost")).toBe(true);
     }
@@ -386,4 +387,79 @@ describe("a published file, fetched with no session", () => {
       createStagingTarget().publicFile("http://files.example.invalid/a"),
     ).rejects.toThrow("https");
   });
+});
+
+describe("what a staging send reaches", () => {
+  const BUCKET = "ch-staging-files-20261225000000000000000001";
+  const HOST = `${BUCKET}.s3.ap-southeast-2.amazonaws.com`;
+
+  function reaching(buckets: string[] = [BUCKET]) {
+    const asked: unknown[] = [];
+    const s3 = {
+      async send(command: { input: Record<string, unknown> }) {
+        asked.push(command.input);
+        return { Buckets: buckets.map((Name) => ({ Name })) };
+      },
+    } as unknown as S3Like;
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      fetched.push(url);
+      return new Response("ok");
+    });
+    const target = createStagingTarget({ s3 }, { zone: () => "staging.example.test" });
+    const send = (url: string) => target.send({ url, method: "GET", headers: {} });
+    return { send, fetched, asked };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    "https://au.api.staging.example.test/v1/x",
+    "https://proof-0a1b2c3d.staging.example.test/api/x",
+    "https://files.staging.example.test/p/x.pdf",
+    "https://staging.example.test/",
+  ])("sends to %s without asking about buckets", async (url) => {
+    const w = reaching();
+    await w.send(url);
+    expect(w.fetched).toEqual([url]);
+    expect(w.asked).toEqual([]);
+  });
+
+  it("sends to the files bucket's own Sydney host, asking once which bucket it is", async () => {
+    const w = reaching();
+    await w.send(`https://${HOST}/a?X-Amz-Signature=x`);
+    await w.send(`https://${HOST}/b`);
+    expect(w.fetched).toHaveLength(2);
+    expect(w.asked).toEqual([{ BucketRegion: "ap-southeast-2", Prefix: "ch-staging-files-" }]);
+  });
+
+  it.each([
+    "http://au.api.staging.example.test/v1/x",
+    "https://user:secret@au.api.staging.example.test/",
+    "https://au.api.staging.example.test:8443/",
+    "https://staging.example.test.example.org/",
+    "https://notstaging.example.test/",
+    "https://ch-staging-files-000.s3.ap-southeast-2.amazonaws.com/a",
+    `https://${BUCKET}.s3.us-east-1.amazonaws.com/a`,
+    `https://${BUCKET}.s3.amazonaws.com/a`,
+    "https://s3.ap-southeast-2.amazonaws.com/a",
+    "not an address",
+  ])("refuses %s, naming no host", async (url) => {
+    const w = reaching();
+    await expect(w.send(url)).rejects.toThrow(
+      /^a staging run sends only to its own zone and files bucket$/,
+    );
+    expect(w.fetched).toEqual([]);
+  });
+
+  it.each([[[]], [[BUCKET, "ch-staging-files-other"]]])(
+    "refuses the bucket host when the account has not exactly one files bucket",
+    async (buckets) => {
+      const w = reaching(buckets);
+      await expect(w.send(`https://${HOST}/a`)).rejects.toThrow("only to its own zone");
+      expect(w.fetched).toEqual([]);
+    },
+  );
 });

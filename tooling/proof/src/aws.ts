@@ -33,6 +33,8 @@ import { readZones } from "./zones.js";
 
 const REGION = "ap-southeast-2";
 
+export const FILES_BUCKET_PREFIX = "ch-staging-files-";
+
 /** The part of the S3 client this file uses, so a test can give it a fake. */
 export type S3Like = Pick<S3Client, "send">;
 
@@ -126,6 +128,20 @@ export function realPreflightDeps(
     },
     confirmClear,
   };
+}
+
+/**
+ * The names of this account's private files buckets. Terraform ends the name with a suffix it
+ * makes up, so the account is asked, and only its own buckets are listed.
+ */
+export async function listFilesBuckets(options: AwsOptions = {}): Promise<string[]> {
+  const s3 = (options.s3 ?? new S3Client({ region: REGION })) as S3Client;
+  const page = await s3.send(
+    new ListBucketsCommand({ BucketRegion: REGION, Prefix: FILES_BUCKET_PREFIX }),
+  );
+  return (page.Buckets ?? [])
+    .map((bucket) => bucket.Name)
+    .filter((name): name is string => name?.startsWith(FILES_BUCKET_PREFIX) === true);
 }
 
 /** The inbox reader's S3 access: list, read and delete under `mail/` in the staging inbox bucket. */

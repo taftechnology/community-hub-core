@@ -297,6 +297,37 @@ describe("people-children", () => {
     expectClean(fake, error);
   });
 
+  it.each<[string, string]>([
+    ["the life events", 'click role(button,"Save life event",exact)'],
+    ["the deleted life events", 'role(button,"Delete life event",exact)'],
+    ["the family the adult left", 'click role(button,"Save move",exact)'],
+    [
+      "the family the adult joined",
+      'click role(button,"View Proof moved household abcdefgh",exact)',
+    ],
+    ["the family list", 'role(button,"Back to list",exact)'],
+    ["the contact search", 'click role(button,"Search",exact)'],
+    ["Contact Details", 'role(button,"Add",exact)'],
+  ])("fails when the child is on %s", async (_name, from) => {
+    const fake = setup();
+    let shown = false;
+    const getByText = fake.admin.page.getByText.bind(fake.admin.page);
+    Object.assign(fake.admin.page, {
+      getByText: (text: string, options?: { exact: boolean }) => {
+        const found = getByText(text, options);
+        const lastClick = fake.admin.log.filter((line) => line.startsWith("click ")).at(-1);
+        // Only that screen holds the name, so only the check made on it can catch it.
+        const leaked = text === child.given && lastClick?.endsWith(from) === true;
+        shown ||= leaked;
+        return leaked ? { ...found, count: async () => 1 } : found;
+      },
+    });
+    const error = await failure(fake);
+    expect(shown).toBe(true);
+    expect(error.message).toContain("before View");
+    expectClean(fake, error);
+  });
+
   it("does not repeat what was typed when adding the child fails", async () => {
     const fake = setup();
     const getByLabel = fake.admin.page.getByLabel.bind(fake.admin.page);

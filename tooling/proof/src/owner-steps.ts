@@ -2,6 +2,7 @@ import type { Page, Response } from "@playwright/test";
 
 import { confirmFreshSecondFactor } from "../journeys/lib/second-factor.js";
 import { ONBOARDING_PATH, openGiving, paymentsState } from "../journeys/lib/giving.js";
+import { isRedirect, NO_REDIRECTS } from "../journeys/lib/stripe.js";
 import { startAsInvitee } from "../journeys/lib/invitee.js";
 import { waitForPlan } from "../journeys/lib/plan.js";
 import type { JourneyContext } from "./journey.js";
@@ -113,7 +114,11 @@ export async function ownerGiving(
   await page.route(`**${ONBOARDING_PATH}`, async (route) => {
     // An error thrown from a route ends the whole process, so nothing is let out of it.
     try {
-      const response = await route.fetch();
+      const response = await route.fetch(NO_REDIRECTS);
+      if (isRedirect(response.status())) {
+        await route.abort();
+        return;
+      }
       if (response.status() === 200) {
         link = ((await response.json()) as { url?: unknown }).url;
       }

@@ -21,6 +21,8 @@ interface Script {
   /** When each window that is opened closes again: a return to the admin, or by hand. */
   closesAt?: number[];
   wanted?: { parish?: boolean; giving?: boolean };
+  /** Until then, asking whether the second parish answers fails. */
+  parishFailsUntil?: number;
 }
 
 function world(script: Script = {}) {
@@ -52,7 +54,16 @@ function world(script: Script = {}) {
     communitySlug: SLUG,
     ...(script.wanted?.parish === false
       ? {}
-      : { secondParish: { answers: async () => at(script.parishAt) } }),
+      : {
+          secondParish: {
+            answers: async () => {
+              if (now < (script.parishFailsUntil ?? 0)) {
+                throw new Error("no answer");
+              }
+              return at(script.parishAt);
+            },
+          },
+        }),
     ...(script.wanted?.giving === false
       ? {}
       : {
@@ -105,6 +116,16 @@ describe("the owner's pause", () => {
     ]);
     // Set-up is opened once, and the window is closed at the end.
     expect(w.calls).toEqual(["open", "end"]);
+  });
+
+  it("keeps waiting when asking for the second parish fails, and never counts it as there", async () => {
+    const never = world({ parishFailsUntil: Number.POSITIVE_INFINITY, setUpAt: 0, emailsAt: 0 });
+    expect(await waitForOwner(never.deps)).toEqual(["second parish"]);
+    expect(never.now()).toBe(PAUSE_LIMIT_MS);
+
+    const later = world({ parishFailsUntil: 45_000, parishAt: 0, setUpAt: 0, emailsAt: 0 });
+    expect(await waitForOwner(later.deps)).toEqual([]);
+    expect(later.now()).toBe(45_000);
   });
 
   it("tells the owner the exact slug to use, once", async () => {

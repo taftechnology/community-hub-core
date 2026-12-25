@@ -272,10 +272,18 @@ describe("rehearse: a full run", () => {
     expect(lines).toContain("mode-failed ok");
   });
 
-  it("skips the resume check when the run left no state to resume", async () => {
+  it("fails a full rehearsal that left no state to resume", async () => {
     const { out, lines } = recordingOut();
     const w = world({ hasState: false });
-    expect(await rehearseCommand({ keep: false }, w.deps, out)).toBe(0);
+    expect(await rehearseCommand({ keep: false }, w.deps, out)).toBe(1);
+    expect(w.calls).not.toContain("resume");
+    expect(lines).toContain("resume check: missing");
+  });
+
+  it("skips the resume check for one journey that left no state", async () => {
+    const { out, lines } = recordingOut();
+    const w = world({ hasState: false });
+    expect(await rehearseCommand({ only: "auth-owner", keep: false }, w.deps, out)).toBe(0);
     expect(w.calls).not.toContain("resume");
     expect(lines).toContain("resume check: skipped");
   });

@@ -72,9 +72,17 @@ export function checkoutBodyIsTest(body: unknown): boolean {
   );
 }
 
+/** How every answer the harness reads for the page is fetched: a redirect is never followed. */
+export const NO_REDIRECTS = { maxRedirects: 0 } as const;
+
+/** A redirect handed to the page would be followed by the browser, past every check. */
+export function isRedirect(status: number): boolean {
+  return status >= 300 && status < 400;
+}
+
 /** The part of Playwright's `Route` this uses, so a test can give it a fake. */
 export interface CheckoutRoute {
-  fetch(): Promise<{ status(): number; json(): Promise<unknown> }>;
+  fetch(options: typeof NO_REDIRECTS): Promise<{ status(): number; json(): Promise<unknown> }>;
   fulfill(options: { response: unknown }): Promise<void>;
   abort(): Promise<void>;
 }
@@ -85,7 +93,18 @@ export interface CheckoutRoute {
  * like) carries no address and passes through for the screen to show.
  */
 export async function handleCheckoutRoute(route: CheckoutRoute): Promise<void> {
-  const response = await route.fetch();
+  let response;
+  try {
+    // Nothing is let out of a route: an error thrown here would end the whole process.
+    response = await route.fetch(NO_REDIRECTS);
+  } catch {
+    await route.abort();
+    return;
+  }
+  if (isRedirect(response.status())) {
+    await route.abort();
+    return;
+  }
   if (response.status() !== 200) {
     await route.fulfill({ response });
     return;

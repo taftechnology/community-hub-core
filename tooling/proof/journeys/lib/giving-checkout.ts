@@ -2,7 +2,13 @@ import type { Page } from "@playwright/test";
 
 import type { JourneyContext } from "../../src/journey.js";
 import { TURNSTILE_TEST_TOKEN } from "./forms-data.js";
-import { isStripeTestCheckoutUrl, payWithTestCard, type CheckoutRoute } from "./stripe.js";
+import {
+  isRedirect,
+  isStripeTestCheckoutUrl,
+  NO_REDIRECTS,
+  payWithTestCard,
+  type CheckoutRoute,
+} from "./stripe.js";
 
 // A gift's payment page. It is GivingJar's Checkout on the parish's own Stripe account: Stripe's
 // test page on staging, and the rehearsal's GivingJar stand-in locally. Nothing is typed or
@@ -55,7 +61,7 @@ type PageRequest = {
  */
 async function askCheckout(ctx: JourneyContext, route: CheckoutRoute) {
   if (ctx.target.name !== "local") {
-    const response = await route.fetch();
+    const response = await route.fetch(NO_REDIRECTS);
     return {
       status: response.status(),
       json: () => response.json(),
@@ -92,12 +98,20 @@ export async function handleGiveCheckoutRoute(
 ): Promise<void> {
   try {
     const answer = await askCheckout(ctx, route);
-    if (answer.status === 201) {
-      const { url } = (await answer.json()) as { url?: unknown };
-      if (typeof url !== "string" || !isGivingCheckoutUrl(ctx, url)) {
-        await route.abort();
-        return;
-      }
+    if (isRedirect(answer.status)) {
+      await route.abort();
+      return;
+    }
+    // An error page need not be JSON. A started checkout must be.
+    const body = (await answer.json().catch(() => undefined)) as { url?: unknown } | null;
+    const url = body?.url;
+    const safe =
+      url === undefined
+        ? answer.status !== 201
+        : typeof url === "string" && isGivingCheckoutUrl(ctx, url);
+    if (!safe) {
+      await route.abort();
+      return;
     }
     await answer.pass();
   } catch {

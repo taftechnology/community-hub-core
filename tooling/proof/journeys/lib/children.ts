@@ -274,6 +274,7 @@ export async function lifeEvent(page: Page, ctx: JourneyContext, title: string):
   await button(page, "Save life event").click();
   const remove = button(page, `Delete ${title} for Family`);
   await remove.waitFor({ timeout: STEP_MS });
+  await assertChildAbsent(page, ctx.tryId);
   await ctx.checkScreens(page);
 
   await remove.click();
@@ -285,6 +286,8 @@ export async function lifeEvent(page: Page, ctx: JourneyContext, title: string):
   await see(page, "Life event deleted");
 
   await label(page, "Show life events").selectOption({ label: "Deleted" });
+  await button(page, `Restore ${title} for Family`).waitFor({ timeout: STEP_MS });
+  await assertChildAbsent(page, ctx.tryId);
   await button(page, `Restore ${title} for Family`).click();
   await see(page, "Life event restored");
   await label(page, "Show life events").selectOption({ label: "Current" });
@@ -307,9 +310,13 @@ export async function moveAdult(
   await button(page, "Save move").click();
   await heading(page, "Household Details");
   await move.waitFor({ state: "detached", timeout: STEP_MS });
+  // The family that still has the child, then the family list.
+  await assertChildAbsent(page, ctx.tryId);
   await backToList(page);
+  await assertChildAbsent(page, ctx.tryId);
   await button(page, `View ${target}`).click();
   await move.waitFor({ timeout: STEP_MS });
+  await assertChildAbsent(page, ctx.tryId);
   await ctx.checkScreens(page);
 }
 
@@ -335,6 +342,8 @@ export async function contactShowsGroupsAndActivity(
   await heading(page, "All Contacts");
   await label(page, "Search contacts").fill(contact.family);
   await button(page, "Search").click();
+  await button(page, `View ${contact.full}`).waitFor({ timeout: STEP_MS });
+  await assertChildAbsent(page, ctx.tryId);
   await button(page, `View ${contact.full}`).click();
   await heading(page, "Contact Details");
 
@@ -351,5 +360,6 @@ export async function contactShowsGroupsAndActivity(
   for (const entry of [`Added to group: ${group}`, "Removed from a family", "Added to a family"]) {
     await activity.getByText(entry, { exact: true }).first().waitFor({ timeout: STEP_MS });
   }
+  await assertChildAbsent(page, ctx.tryId);
   await ctx.checkScreens(page);
 }

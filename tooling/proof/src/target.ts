@@ -2,11 +2,12 @@ import { request as httpsRequest } from "node:https";
 
 import type { Page } from "@playwright/test";
 
-import { realInboxDeps, type AwsOptions } from "./aws.js";
+import { listFilesBuckets, realInboxDeps, type AwsOptions } from "./aws.js";
 import type { InboxSource, SinkInbox } from "./inbox.js";
 import { isLocalName, LOCAL_ZONE } from "./local-names.js";
 import { contextOptions, type Scheme } from "./screens.js";
 import type { Target } from "./state.js";
+import { readZones } from "./zones.js";
 import {
   assertStripeSetupFee,
   assertStripeTestCheckoutUrl,
@@ -117,13 +118,59 @@ export function newTargetContext<C>(
 
 // ---- staging ----------------------------------------------------------------------------------
 
+export class OutsideStaging extends Error {
+  constructor() {
+    // No host: it may name a parish.
+    super("a staging run sends only to its own zone and files bucket");
+    this.name = "OutsideStaging";
+  }
+}
+
+export interface StagingOptions {
+  /** The run's zone. Preflight refuses any run whose zone is not the committed staging one. */
+  zone?: () => string;
+}
+
 /** Staging: A1's S3 reader with its checks, Stripe's own test Checkout and the published test card. */
-export function createStagingTarget(aws: AwsOptions = {}): ProofTarget {
+export function createStagingTarget(
+  aws: AwsOptions = {},
+  options: StagingOptions = {},
+): ProofTarget {
+  const zone = options.zone ?? (() => readZones().staging);
+  let filesHost: Promise<string | undefined> | undefined;
+  /** The files bucket's own host, asked for once, and only when a link leads out of the zone. */
+  const filesBucketHost = (): Promise<string | undefined> =>
+    (filesHost ??= listFilesBuckets(aws).then((names) =>
+      // More than one would leave it unclear which is this stack's.
+      names.length === 1 ? `${String(names[0])}.s3.ap-southeast-2.amazonaws.com` : undefined,
+    ));
+
+  /** https to the run's zone, or to the files bucket where a signed download lives. */
+  async function assertAllowed(raw: string): Promise<void> {
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      throw new OutsideStaging();
+    }
+    if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.port) {
+      throw new OutsideStaging();
+    }
+    const own = zone().toLowerCase();
+    if (url.hostname === own || url.hostname.endsWith(`.${own}`)) {
+      return;
+    }
+    if (url.hostname !== (await filesBucketHost())) {
+      throw new OutsideStaging();
+    }
+  }
+
   const target: ProofTarget = {
     name: "staging",
     acceptsName: (name) => !isLocalName(name) && name.toLowerCase() !== "localhost",
     apiOrigin: (zone) => `https://au.api.${zone}`,
     async send({ url, method, headers, body }) {
+      await assertAllowed(url);
       const response = await fetch(url, {
         method,
         headers,
@@ -257,9 +304,14 @@ export function createLocalTarget(options: LocalTargetOptions): ProofTarget {
     throw new Error("the local proxy port must be a port number");
   }
   // The parish addresses are any one name under the local zone, so they get one wildcard rule.
-  const rules = [...names, `*.${LOCAL_ZONE}`]
-    .map((name) => `MAP ${name}:443 127.0.0.1:${port}`)
-    .join(",");
+  // Then nothing else resolves, so the browser reaches nothing outside this computer. An
+  // address written as numbers is matched too, so loopback is excluded by both its names.
+  const rules = [
+    ...[...names, `*.${LOCAL_ZONE}`].map((name) => `MAP ${name}:443 127.0.0.1:${port}`),
+    "MAP * ~NOTFOUND",
+    "EXCLUDE 127.0.0.1",
+    "EXCLUDE localhost",
+  ].join(",");
   const now = options.now ?? ((): number => Date.now());
   const sleep =
     options.sleep ?? ((ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)));

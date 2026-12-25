@@ -78,6 +78,27 @@ describe("go's giving set-up for the owner", () => {
     expect(fulfill).toHaveBeenCalledWith({ status: 204 });
   });
 
+  it("follows no redirect, and hands the page none", async () => {
+    const fake = fakePage();
+    await ownerGiving(
+      fake.page,
+      { adminUrl: "https://admin.zone.test/" } as JourneyContext,
+      vi.fn(),
+    );
+    const asked: unknown[] = [];
+    const done: string[] = [];
+    await fake.handlers[0]?.({
+      fetch: async (options: unknown) => {
+        asked.push(options);
+        return { status: () => 302 };
+      },
+      fulfill: async () => void done.push("fulfill"),
+      abort: async () => void done.push("abort"),
+    } as unknown as Route);
+    expect(asked).toEqual([{ maxRedirects: 0 }]);
+    expect(done).toEqual(["abort"]);
+  });
+
   it("lets no error out of the route", async () => {
     const fake = fakePage();
     await ownerGiving(

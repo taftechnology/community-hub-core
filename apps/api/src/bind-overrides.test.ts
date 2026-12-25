@@ -106,7 +106,7 @@ import type { DeferredTracker } from "./deferred.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { eventsPublicRoutes } from "./events-public-routes.js";
 import { PUBLIC_EVENT_RSVP } from "./gate.js";
-import { bindServices, type ServiceOverrides } from "./index.js";
+import { bindServices, productionRoutes, type ServiceOverrides } from "./index.js";
 import { withRequest } from "@community-hub/kernel";
 
 const pem = readFileSync(
@@ -205,6 +205,37 @@ describe("bindServices overrides", () => {
         cdn: spies.cdn.mock.results[0]?.value,
       }),
     );
+  });
+
+  it("the production entry builds its AWS adapters itself", () => {
+    productionRoutes(fullEnv(), pem);
+    // KMS and Stripe are built on first use, so the source pin below is what covers them.
+    const adapters = {
+      sesOtp: spies.sesOtp,
+      sesNotice: spies.sesNotice,
+      sesMemberAccount: spies.sesMemberAccount,
+      sesInvitation: spies.sesInvitation,
+      sesSupport: spies.sesSupport,
+      sesBillingNotice: spies.sesBillingNotice,
+      sesGiving: spies.sesGiving,
+      secretsClient: spies.secretsClient,
+    };
+    const notBuilt = Object.entries(adapters)
+      .filter(([, spy]) => spy.mock.calls.length === 0)
+      .map(([name]) => name);
+    expect(notBuilt).toEqual([]);
+  });
+
+  it("the production entry passes no override but the deferred tracker", () => {
+    const source = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "index.ts"),
+      "utf8",
+    );
+    const entry = /\nfunction productionService\([\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    expect(entry.replace(/\s+/g, " ")).toContain(
+      "bindServices( env, pem, undefined, deferred === undefined ? undefined : { deferred }, );",
+    );
+    expect(entry.match(/bindServices\(/g)).toHaveLength(1);
   });
 
   it("keeps the rejecting ports when mail and billing are not configured", () => {

@@ -13,6 +13,7 @@ import { isInsideRepository } from "./evidence.js";
 import { registerSecretValue } from "./filter.js";
 import type { Journey } from "./journey.js";
 import type { Limiter } from "./limits.js";
+import { parseCommunitySlug } from "./live.js";
 import type { PasskeyCredential } from "./passkey.js";
 import { OWNER_JOURNEY, selectFrom } from "./runner.js";
 import type { SecretStore } from "./secrets.js";
@@ -135,6 +136,15 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+function isCommunitySlug(value: string): boolean {
+  try {
+    parseCommunitySlug(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isRunState(value: unknown): value is RunState {
   if (typeof value !== "object" || value === null) {
     return false;
@@ -150,6 +160,7 @@ function isRunState(value: unknown): value is RunState {
     typeof v.ownerEmail === "string" &&
     typeof v.organisationSlug === "string" &&
     typeof v.communitySlug === "string" &&
+    isCommunitySlug(v.communitySlug) &&
     typeof identities === "object" &&
     identities !== null &&
     Object.values(identities).every(

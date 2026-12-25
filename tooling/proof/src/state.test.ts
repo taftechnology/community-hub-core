@@ -345,3 +345,13 @@ describe("planResume", () => {
     expect(() => planResume(state, JOURNEYS, "no-such-journey")).toThrow(/resume-unknown/);
   });
 });
+
+describe("a saved parish slug", () => {
+  it.each(["", "not a slug", "../x", "proof.example.test", "UPPER"])(
+    "is refused when it is %j",
+    (communitySlug) => {
+      writeState(dir, { ...fixture().state, communitySlug });
+      expect(() => loadState(dir, EXPECT)).toThrow(StateRefusal);
+    },
+  );
+});

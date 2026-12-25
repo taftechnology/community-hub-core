@@ -64,6 +64,8 @@ interface Setup {
   historyAmount?: number;
   extraMail?: boolean;
   local?: boolean;
+  /** What the public status route says about the one-time gift. */
+  gift?: Record<string, unknown>;
   admin?: FakeOptions;
 }
 
@@ -249,6 +251,7 @@ function setup(options: Setup = {}) {
         amount_cents: 2500,
         campaign_title: TITLE,
         frequency: "once",
+        ...options.gift,
       });
     }
     switch (url.pathname) {
@@ -351,6 +354,7 @@ async function failure(run: () => Promise<void>): Promise<string> {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -409,6 +413,27 @@ describe("giving", () => {
     const run = setup();
     run.ctx.target = { ...run.ctx.target, name: "local" };
     await expect(run.run()).rejects.toThrow("gave the journey no stand-in");
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["amount", { amount_cents: 2400 }],
+    ["campaign", { campaign_title: "Another appeal" }],
+    ["frequency", { frequency: "month" }],
+  ])("fails when the gift is paid with a wrong %s", async (_name, gift) => {
+    const run = setup({ gift });
+    expect(await failure(run.run)).toContain("the gift's status answered 200, not paid");
+  });
+
+  it("fails at the deadline when the gift stays pending", async () => {
+    vi.useFakeTimers();
+    const run = setup({ gift: { status: "pending" } });
+    let message: string | undefined;
+    const failed = failure(run.run).then((text) => (message = text));
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+    expect(message).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+    await failed;
+    expect(message).toContain("the gift's status answered 200, not paid");
   });
 
   it("fails when a website that isn't saved is given a checkout", async () => {

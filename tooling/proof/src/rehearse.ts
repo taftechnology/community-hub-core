@@ -244,7 +244,10 @@ export async function rehearseCommand(
       const dir = evidenceDirFor(runIdFromOwner(identity.ownerEmail, stack.inputs.zone), deps.env);
       const resume = deps.loadResume(dir, RESUME_SELF_CHECK);
       if (resume === undefined) {
-        out.log("resume check: skipped");
+        // A full run always leaves state to resume: without it, the check did not happen.
+        const skipped = options.only !== undefined;
+        out.log(`resume check: ${skipped ? "skipped" : "missing"}`);
+        code = skipped ? code : 1;
       } else {
         out.log(`resume check: from ${RESUME_SELF_CHECK}`);
         const again = await deps.runJourneys({

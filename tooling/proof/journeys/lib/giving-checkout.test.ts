@@ -48,12 +48,20 @@ describe("a gift's payment page", () => {
     ["a live address", 201, STRIPE.replace("cs_test_", "cs_live_"), "abort"],
     ["no address", 201, undefined, "abort"],
     ["a refusal", 409, undefined, "fulfill"],
+    ["a refusal that carries a live address", 409, STRIPE.replace("_test_", "_live_"), "abort"],
+    ["an error that carries another site", 500, "https://example.test/pay", "abort"],
+    ["a 200 that carries a live address", 200, STRIPE.replace("_test_", "_live_"), "abort"],
+    ["a refusal that carries a test address", 409, STRIPE, "fulfill"],
+    ["a redirect", 302, undefined, "abort"],
   ])(
     "lets the give page's checkout through for %s only if safe",
     async (_name, status, url, to) => {
       const done: string[] = [];
       await handleGiveCheckoutRoute(staging, {
-        fetch: async () => ({ status: () => status, json: async () => ({ url }) }),
+        fetch: async (options) => {
+          expect(options).toEqual({ maxRedirects: 0 });
+          return { status: () => status, json: async () => ({ url }) };
+        },
         fulfill: async () => void done.push("fulfill"),
         abort: async () => void done.push("abort"),
       });
@@ -97,6 +105,21 @@ describe("a gift's payment page", () => {
         body: JSON.stringify({ url: STAND_IN }),
       },
     ]);
+  });
+
+  it("passes an error page that is not JSON through", async () => {
+    const done: string[] = [];
+    await handleGiveCheckoutRoute(staging, {
+      fetch: async () => ({
+        status: () => 502,
+        json: async () => {
+          throw new Error("not json");
+        },
+      }),
+      fulfill: async () => void done.push("fulfill"),
+      abort: async () => void done.push("abort"),
+    });
+    expect(done).toEqual(["fulfill"]);
   });
 
   it("aborts, and throws nothing that could be printed, when the checkout cannot be read", async () => {
