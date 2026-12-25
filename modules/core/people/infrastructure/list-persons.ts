@@ -168,6 +168,29 @@ function escapeLike(text: string): string {
   return text.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
 }
 
+// The name rule of both adult lists: a prefix of the given name or of the family name. A term with
+// a space or a comma also matches a prefix of "given family" or of "family given", where a comma
+// may follow the family name. Stored names are trimmed but not space-collapsed, so both joined
+// forms are collapsed here. A null name makes its joined form null, which matches nothing.
+function nameSearchClause(tx: AppTransaction, term: string) {
+  const collapsed = term.replace(/\s+/g, " ");
+  const pattern = `${escapeLike(collapsed)}%`;
+  if (!/[ ,]/.test(collapsed)) {
+    return tx`and (given_name ilike ${pattern} or family_name ilike ${pattern})`;
+  }
+  const swapped = collapsed.replace(/ ?, ?/, " ");
+  // A term that starts with a comma has no family name in front of it.
+  const familyFirst = swapped.startsWith(" ")
+    ? tx``
+    : tx`or regexp_replace(family_name || ' ' || given_name, '\\s+', ' ', 'g') ilike ${`${escapeLike(swapped)}%`}`;
+  return tx`and (
+    given_name ilike ${pattern}
+    or family_name ilike ${pattern}
+    or regexp_replace(given_name || ' ' || family_name, '\\s+', ' ', 'g') ilike ${pattern}
+    ${familyFirst}
+  )`;
+}
+
 export type ListDeletedPersonsInput = {
   search?: string | null;
   cursor?: string | null;
@@ -256,8 +279,7 @@ export async function listDeletedPersons(
 
   let searchClause = tx``;
   if (term.length > 0) {
-    const pattern = `${escapeLike(term)}%`;
-    searchClause = tx`and (given_name ilike ${pattern} or family_name ilike ${pattern})`;
+    searchClause = nameSearchClause(tx, term);
   }
 
   const rows = await tx<
@@ -445,8 +467,7 @@ export async function listPersons(
           }
         }
       } else {
-        const pattern = `${escapeLike(term)}%`;
-        searchClause = tx`and (given_name ilike ${pattern} or family_name ilike ${pattern})`;
+        searchClause = nameSearchClause(tx, term);
       }
     }
 
