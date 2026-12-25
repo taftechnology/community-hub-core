@@ -7,22 +7,29 @@ Branch `feat/2026-12-25-staff-request-cap`, from `origin/main`. No migration.
 
 ## Task 1: `feat(ingress): give staff routes the read cap and sign-in its own`
 
-- Files: `infra/modules/aws-ingress/main.tf`, `outputs.tf`, `tests/ingress.tftest.hcl`; `tooling/local-stack/src/proxy.ts`, `proxy.test.ts`. One commit, because the stand-in's test reads the Terraform.
-- Tests first:
-  - Terraform: 12 route keys. The eight staff keys are at 50 and 100. The four `POST` prefixes (`/api/`, `/v1/auth/`, `/v1/member/`, `/v1/public/`) are at 10 and 20. The output matches the stage. Ops is unchanged.
-  - Stand-in: staff `POST`s pass 100 in a burst and the 101st gets 429. Sign-in passes 20 and the 21st gets 429, while a staff `POST` still passes. Its numbers and prefixes equal Terraform's.
+- Files: `infra/modules/aws-ingress/main.tf`, `outputs.tf`, `tests/ingress.tftest.hcl`.
+- Test first: 12 route keys. The eight staff keys are at 50 and 100. The four `POST` prefixes (`/api/`, `/v1/auth/`, `/v1/member/`, `/v1/public/`) are at 10 and 20. The output matches the stage. Ops is unchanged.
+- Corrected while building: the plan also named the rehearsal's gateway stand-in, whose caps are only on `feat/2026-12-24-day-one-proof`. That branch takes this one in and changes the stand-in there.
 - Must not break: every route key is a route on the tenant API with the same integration, so nothing changes in where a request goes.
 - Checked in a scratch probe before approval is acted on: the Terraform asserts, with `override_during = plan`.
 
 Settings to weaken once each, see the test fail, and restore:
 
-| Setting                       | Change that must fail a test                      |
-| ----------------------------- | ------------------------------------------------- |
-| Sign-in keeps its own low cap | Remove `POST /v1/auth/{proxy+}` from the low list |
-| The low cap stays 10 and 20   | Set it to 50 and 100                              |
-| The staff cap is 50 and 100   | Set it back to 10 and 20                          |
+| Setting                            | Change that must fail a test                      |
+| ---------------------------------- | ------------------------------------------------- |
+| Sign-in keeps its own low cap      | Remove `POST /v1/auth/{proxy+}` from the low list |
+| The low cap stays 10 and 20        | Set it to 50 and 100                              |
+| The staff cap is 50 and 100        | Set it back to 10 and 20                          |
+| Only plain addresses reach a route | Remove the check in `server.ts`                   |
 
-## Task 2: `docs: record the gateway's new caps`
+## Task 2: `fix(api): refuse an address that is not written plainly`
+
+- Added while building (a security point inside the chunk, AGENTS.md §12).
+- Files: `apps/api/src/server.ts`, `server.test.ts`.
+- Test first, over a real socket because clients tidy addresses themselves: `..`, `.`, their `%2e` forms and a backslash that lead to a route get the 404 of an unknown route, and the route's handler isn't called. The plain path, with and without a query, still works.
+- Must not break: the health check, webhooks, the app's `/api/` routes with an id, and body limits.
+
+## Task 3: `docs: record the gateway's new caps`
 
 - Files: `architecture.md` (Rate limits row), `docs/adr/0009-personal-data-on-aws.md` (accepted risks, dated note), `docs/roadmap.md` and `docs/work-split.md` (row A20, done).
 

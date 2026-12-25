@@ -91,7 +91,7 @@ This decision leaves four mechanisms open. Each leaning is a starting point. It 
 ## Accepted risks
 
 - The hop from API Gateway to the task is plain HTTP inside the VPC. A certificate API Gateway would verify on the task needs a private CA, which costs more than the rest of this design. The hop does not cross the public internet.
-- There is no WAF. The stage throttle is 50 requests per second, burst 100, and write routes are 10 and 20. Those caps are shared by every caller. They cap cost. They do not isolate one parish from another.
+- There is no WAF. The stage throttle is 50 requests per second, burst 100, and write routes are 10 and 20 (staff write routes are 50 and 100 since 2026-12-25; sign-in, public and app writes stay at 10 and 20: `docs/specs/2026-12-25-staff-request-cap.md`). Those caps are shared by every caller. They cap cost. They do not isolate one parish from another.
 - The task role is the only cryptographic principal, and it is broader than the broker's was. A compromised task can decrypt what the process can decrypt. The key policy still requires the encryption context.
 - The database class is burstable. Sustained load past the baseline can be charged extra.
 - The database is single-AZ. A failure is a restore of up to about five minutes of transactions, with a four-hour target. That holds until the first paying parish or an availability commitment.

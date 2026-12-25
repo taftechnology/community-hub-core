@@ -25,7 +25,8 @@ In:
 
 - Staff routes: 50 requests a second, bursts of 100. That is what reads already have.
 - `POST /v1/auth/{proxy+}` gets a cap of its own, at today's 10 and 20.
-- The rehearsal's gateway stand-in, `architecture.md` and ADR 0009, to match.
+- The service answers 404 to an address that isn't written plainly (added while building, see Behaviour).
+- `architecture.md` and ADR 0009, to match. The rehearsal's gateway stand-in has caps only on the `day-one-proof` branch, so it is changed there.
 
 Out:
 
@@ -39,6 +40,7 @@ Out:
 
 - About ten Dashboards can open in the same moment, and about five a second after that, across all parishes. Today it is two, and one a second.
 - A flood of sign-in requests can't use up the cap of staff who are already signed in. Today it can.
+- The gateway picks the cap from the address as it was sent. The service tidies the address before it picks the route, so `/v1/x/../auth/email-otp/start` reaches sign-in. If the gateway doesn't tidy it too, that request would count against the staff's larger cap. The service now refuses, with the usual 404, any request whose path changes when it is tidied. The admin, the app and the websites never send one.
 - Past a cap the gateway still answers 429 and the screen shows its usual error with a retry.
 - Payment webhooks stay under the staff cap, so they get more room too.
 
@@ -60,7 +62,8 @@ One gateway route key is added, to the same service. No address, answer or event
 
 - **The service gets more than it can do.** It is one small task. Past its limit requests wait instead of being refused. Its real capacity isn't measured here. The staging proof will show single-user times only, so production's task size needs its own measurement before many parishes move.
 - **More room for a flood of staff routes.** They refuse a caller without a valid session, and webhooks refuse a bad signature.
-- **The sign-in cap is lost by accident.** A Terraform test and the stand-in's test pin both numbers and the route list.
+- **The sign-in cap is lost by accident.** A Terraform test pins both numbers and the route list.
+- **The plain-address rule refuses a real caller.** Every route is plain letters, digits and dashes, and an id in an address is matched as sent. Tests send real paths, with and without a query, through the server.
 
 ## Laravel parity
 
