@@ -388,7 +388,7 @@ describe("contact delete routes against a real database", () => {
   async function addAdult(
     org: Org,
     givenName: string,
-    options: { email?: string | null; householdId?: string | null } = {},
+    options: { email?: string | null; householdId?: string | null; familyName?: string } = {},
   ): Promise<string> {
     return withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: org.orgId, communityId: org.communityId }, async (tx) => {
@@ -398,7 +398,7 @@ describe("contact delete routes against a real database", () => {
           householdId: options.householdId ?? null,
           dateOfBirth: null,
           givenName,
-          familyName: "Example",
+          familyName: options.familyName ?? "Example",
           email: options.email ?? null,
           phone: null,
           actorUserId: org.owner.userId,
@@ -1192,6 +1192,68 @@ describe("contact delete routes against a real database", () => {
     const events = await auditRows(org, "people.person.listed_deleted");
     expect(events).toHaveLength(3);
     expect(events[0]!.ids).toEqual([body1.items[0]!.id]);
+  });
+
+  it("a full-name search leaves no word of the term in audit rows, logs or an error", async () => {
+    const org = await createOrg("search-term");
+    const shown = await addAdult(org, "Mary", { familyName: "Smith" });
+    const hidden = await addAdult(org, "Mary", { familyName: "Smith" });
+    await hide(org, hidden);
+    const words = /mary|smith|quentin|zyxel/i;
+
+    capturedLogs.length = 0;
+    const spies = (["log", "info", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level),
+    );
+    let logText: string;
+    try {
+      for (const [status, id] of [
+        [undefined, shown],
+        ["deleted", hidden],
+      ] as const) {
+        const extra = status === undefined ? {} : { status };
+        for (const [search, expected] of [
+          ["Mary Smith", [id]],
+          ["Smith, Mary", [id]],
+          ["Quentin Zyxel", []],
+        ] as const) {
+          const res = await list(org, org.owner.accessToken, { ...extra, search });
+          expect(res.status).toBe(200);
+          const body = (await res.json()) as { items: { id: string }[] };
+          expect(body.items.map((item) => item.id)).toEqual(expected);
+        }
+        const tooLong = await list(org, org.owner.accessToken, {
+          ...extra,
+          search: `Mary Smith ${"x".repeat(100)}`,
+        });
+        expect(tooLong.status).toBe(400);
+        expect(await tooLong.text()).not.toMatch(words);
+      }
+      const consoleCalls = spies.flatMap((spy) => spy.mock.calls);
+      // The request log is written with console.log, so an empty capture would prove nothing.
+      expect(consoleCalls.length).toBeGreaterThan(0);
+      logText = JSON.stringify({ capturedLogs, consoleCalls });
+    } finally {
+      for (const spy of spies) {
+        spy.mockRestore();
+      }
+    }
+    expect(logText).not.toMatch(words);
+
+    const rows = await withAppTransaction(
+      app,
+      { orgId: org.orgId, communityId: org.communityId },
+      async (tx) =>
+        tx<{ action: string; whole: string }[]>`
+          select action, a::text as whole from app.audit_events a
+        `,
+    );
+    const actions = rows.map((row) => row.action);
+    expect(actions).toContain("people.person.listed");
+    expect(actions).toContain("people.person.listed_deleted");
+    for (const row of rows) {
+      expect(row.whole).not.toMatch(words);
+    }
   });
 
   it("the Deleted list refuses a source, a group, the minors kind and a search that is not a search", async () => {

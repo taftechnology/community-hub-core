@@ -18,7 +18,14 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 
-import { createHousehold, createPerson, listPersons, PeopleError } from "../public/index.js";
+import {
+  createHousehold,
+  createPerson,
+  hidePerson,
+  listDeletedPersons,
+  listPersons,
+  PeopleError,
+} from "../public/index.js";
 import type { PersonSource } from "../domain/person.js";
 
 type Runtime = {
@@ -2363,5 +2370,244 @@ describe("listPersons", () => {
       await platform.end({ timeout: 1 });
       await app.end({ timeout: 1 });
     }
+  });
+});
+
+describe("name search by full name", () => {
+  type Name = [given: string, family: string];
+  type Scope = { orgId: string; communityId: string };
+
+  const PEOPLE: Name[] = [
+    ["Mary", "Smith"],
+    ["Peter", "Jones"],
+    ["Mary Anne", "van der Berg"],
+    ["Smith", "Walker"],
+    ["Per%cy", "Un_der\\score"],
+    ["Perxcy", "Unxder\\score"],
+    ["Back\\slash", "Person"],
+    ["Backxslash", "Person"],
+    ["Ann  Marie", "De  Silva"],
+  ];
+
+  let platform: ReturnType<typeof createPlaintextPlatformSql>;
+  let app: ReturnType<typeof createPlaintextAppSql>;
+  let directSql: ReturnType<typeof createPlaintextDirectSql>;
+  const kms = createLocalKmsPort();
+  const actorUserId = newId();
+  let home: Scope;
+  const scopes: Scope[] = [];
+
+  function inScope<T>(scope: Scope, run: (tx: AppTransaction) => Promise<T>): Promise<T> {
+    return withAppTransaction(app, scope, (tx) =>
+      withRequest({ requestId: REQUEST_ID }, () => run(tx)),
+    ) as Promise<T>;
+  }
+
+  async function addAdult(tx: AppTransaction, [givenName, familyName]: Name): Promise<string> {
+    const made = await createPerson(tx, kms, KEY_ARN, {
+      now: NOW,
+      declaredAdult: true,
+      householdId: null,
+      dateOfBirth: null,
+      givenName,
+      familyName,
+      email: null,
+      phone: null,
+      actorUserId,
+    });
+    return made.personId;
+  }
+
+  async function addChild(tx: AppTransaction, [givenName, familyName]: Name): Promise<string> {
+    const household = await createHousehold(tx, kms, KEY_ARN, {
+      now: NOW,
+      label: "Synthetic Family",
+      actorUserId,
+    });
+    const made = await createPerson(tx, kms, KEY_ARN, {
+      now: NOW,
+      declaredAdult: false,
+      householdId: household.householdId,
+      dateOfBirth: "2018-01-01",
+      givenName,
+      familyName,
+      email: null,
+      phone: null,
+      actorUserId,
+    });
+    return made.personId;
+  }
+
+  const full = (item: { givenName: string; familyName: string }): string =>
+    `${item.givenName}|${item.familyName}`;
+
+  async function found(search: string, scope: Scope = home): Promise<string[]> {
+    const result = await inScope(scope, (tx) =>
+      listPersons(tx, kms, KEY_ARN, { search, actorUserId }),
+    );
+    return result.items.map(full).sort();
+  }
+
+  async function foundDeleted(search: string, scope: Scope = home): Promise<string[]> {
+    const result = await inScope(scope, (tx) => listDeletedPersons(tx, { search, actorUserId }));
+    return result.items.map(full).sort();
+  }
+
+  const MARY = ["Mary|Smith"];
+  const BERG = ["Mary Anne|van der Berg"];
+  const CASES: [term: string, expected: string[]][] = [
+    ["Mary Smith", MARY],
+    ["Smith Mary", MARY],
+    ["Smith, Mary", MARY],
+    ["Smith,  Mary", MARY],
+    ["Smith , Mary", MARY],
+    ["Smith,Mary", MARY],
+    ["Smith ,Mary", MARY],
+    ["Smith,", MARY],
+    ["Smith,, Mary", MARY],
+    ["Smith, Mary, Jane", []],
+    [",,", []],
+    [",", []],
+    [", Mary", []],
+    [",Mary", []],
+    ["Mary Sm", MARY],
+    ["Smith Ma", MARY],
+    ["  Mary    Smith  ", MARY],
+    ["mARY sMITH", MARY],
+    ["Mary Anne", BERG],
+    ["van der Berg", BERG],
+    ["Mary Anne van der Berg", BERG],
+    ["van der Berg Mary", BERG],
+    ["van der Berg, Mary Anne", BERG],
+    ["Per%cy Un_der\\score", ["Per%cy|Un_der\\score"]],
+    ["Un_der\\score Per%cy", ["Per%cy|Un_der\\score"]],
+    ["Back\\slash Person", ["Back\\slash|Person"]],
+    ["% Smith", []],
+    ["Mary %", []],
+    ["M_ry Smith", []],
+    ["Ann Marie De Silva", ["Ann  Marie|De  Silva"]],
+    ["De Silva Ann", ["Ann  Marie|De  Silva"]],
+    ["Ann Marie", ["Ann  Marie|De  Silva"]],
+    ["Mary Jones", []],
+    ["Jones, Mary", []],
+    ["ary Smith", []],
+  ];
+
+  beforeAll(async () => {
+    const runtime = loadRuntime();
+    platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    directSql = createPlaintextDirectSql(runtime.productOnlyUrl);
+
+    home = await createScope(platform);
+    const sibling = {
+      orgId: home.orgId,
+      communityId: await createCommunityInOrg(platform, home.orgId),
+    };
+    const stranger = await createScope(platform);
+    scopes.push(home, stranger);
+
+    await inScope(home, async (tx) => {
+      for (const name of PEOPLE) {
+        await addAdult(tx, name);
+      }
+      await addChild(tx, ["Tilly", "Quokka"]);
+    });
+    for (const other of [sibling, stranger]) {
+      await inScope(other, async (tx) => {
+        await addAdult(tx, ["Mary", "Smith"]);
+        const hidden = await addAdult(tx, ["Nora", "Elsewhere"]);
+        await hidePerson(tx, { personId: hidden, actorUserId });
+      });
+    }
+
+    return async () => {
+      for (const scope of scopes) {
+        await cleanScope(directSql, scope);
+      }
+      await directSql.end({ timeout: 1 });
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    };
+  });
+
+  it.each(CASES)("the adult list answers %j", async (term, expected) => {
+    expect(await found(term)).toEqual(expected);
+  });
+
+  it("answers a single word as before: a prefix of either name", async () => {
+    expect(await found("smith")).toEqual(["Mary|Smith", "Smith|Walker"]);
+    expect(await found("mary")).toEqual(["Mary Anne|van der Berg", "Mary|Smith"]);
+    expect(await found("van")).toEqual(BERG);
+    expect(await found("Anne")).toEqual([]);
+  });
+
+  it("keeps the search term out of the over-long-term error, in both lists", async () => {
+    const search = `Mary Smith ${"x".repeat(100)}`;
+    for (const run of [found, foundDeleted]) {
+      const error: unknown = await run(search).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(error).toBeInstanceOf(PeopleError);
+      const { message, stack } = error as PeopleError;
+      expect(`${message} ${stack} ${JSON.stringify(error)}`).not.toMatch(/mary|smith/i);
+    }
+  });
+
+  it("never returns a child by full name, in either list", async () => {
+    for (const term of ["Tilly Quokka", "Quokka, Tilly"]) {
+      expect(await found(term)).toEqual([]);
+      expect(await foundDeleted(term)).toEqual([]);
+    }
+  });
+
+  it("pages a full-name search with the cursor", async () => {
+    const scope = await createScope(platform);
+    scopes.push(scope);
+    await inScope(scope, async (tx) => {
+      for (let i = 0; i < 3; i += 1) {
+        await addAdult(tx, ["Page", "Turner"]);
+      }
+      await addAdult(tx, ["Page", "Other"]);
+    });
+
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const result: Awaited<ReturnType<typeof listPersons>> = await inScope(scope, (tx) =>
+        listPersons(tx, kms, KEY_ARN, {
+          kind: "adults",
+          search: "Turner, Page",
+          limit: 1,
+          cursor,
+          actorUserId,
+        }),
+      );
+      ids.push(...result.items.map((item) => item.personId));
+      cursor = result.nextCursor;
+      pages += 1;
+    } while (cursor !== null && pages < 10);
+
+    expect(pages).toBe(3);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it("the hidden list takes the same full-name terms, in its own community only", async () => {
+    const scope = await createScope(platform);
+    scopes.push(scope);
+    await inScope(scope, async (tx) => {
+      for (const name of PEOPLE) {
+        await hidePerson(tx, { personId: await addAdult(tx, name), actorUserId });
+      }
+    });
+
+    for (const [term, expected] of CASES) {
+      expect(await foundDeleted(term, scope), term).toEqual(expected);
+    }
+    expect(await foundDeleted("smith", scope)).toEqual(["Mary|Smith", "Smith|Walker"]);
+    expect(await foundDeleted("Nora Elsewhere", scope)).toEqual([]);
+    expect(await foundDeleted("Nora Elsewhere")).toEqual([]);
   });
 });
