@@ -134,7 +134,8 @@ export function homeSpecs(deps: MobileHomePublicDeps, push: PhoneFlagDeps): Comp
       return readRefusal(result);
     }
     // True only when a phone registered through this app could be sent to now. A read that fails
-    // throws, and the router answers 503.
+    // throws, and the router answers 503. The released app tells core from the old site by this
+    // field, so every 200 answer carries it, false included: never leave it out.
     const { scope, home } = result.body;
     const apps = await push.apps(community.id);
     const phoneNotifications =

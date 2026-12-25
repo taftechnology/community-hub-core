@@ -33,7 +33,10 @@ export function appLinkRoutes(deps: AppLinkRouteDeps): GateRoute[] {
     })),
     route(ASSET_LINKS, (settings) => [
       {
-        relation: ["delegate_permission/common.get_login_creds"],
+        relation: [
+          "delegate_permission/common.handle_all_urls",
+          "delegate_permission/common.get_login_creds",
+        ],
         target: {
           namespace: "android_app",
           package_name: settings.androidPackage,
