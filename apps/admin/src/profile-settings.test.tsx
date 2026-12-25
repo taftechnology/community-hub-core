@@ -667,7 +667,7 @@ describe("Change sign-in email", () => {
 
     const code = await screen.findByRole("textbox", { name: "Code" });
     expect(screen.getByText(SENT)).toBeTruthy();
-    expect(document.activeElement).toBe(code);
+    await waitFor(() => expect(document.activeElement).toBe(code));
     const starts = calls.filter((call) => call.path === "/v1/account/email/start");
     expect(starts).toHaveLength(1);
     expect(starts[0]?.body).toEqual({ newEmail: NEW_EMAIL });
@@ -789,7 +789,7 @@ describe("Change sign-in email", () => {
     expect(status.textContent).toBe(
       `Your sign-in email is now ${NEW_EMAIL}. We're telling your old address, and we've signed you out on your other devices.`,
     );
-    expect(document.activeElement).toBe(status);
+    await waitFor(() => expect(document.activeElement).toBe(status));
     expect(screen.getByRole("button", { name: "Change email" })).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Code" })).toBeNull();
     const confirms = calls.filter((call) => call.path === "/v1/account/email/confirm");
