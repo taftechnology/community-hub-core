@@ -5284,9 +5284,11 @@ The rehearsal is not a proof. It finds harness bugs before the unpark. The stagi
 The next unpark's service task can't start until the Turnstile secret has a value, and list email waits until the service may read the account's email limits. So one parked apply comes first. Tick each line, and delete this subsection in the pull request that records it.
 
 1. **The parked apply.** Run **Before each apply** against the `main` SHA, with the committed, parked `env/staging.tfvars` and no `service_image` in the gitignored file. Plan and apply with the commands under **Unpark apply**. Read the plan address by address first.
-   - Created: four secrets (rate limit, Turnstile, push, giving), the rate limit's value, two mail alarms, the admin's page-routing function.
-   - Changed: the gateway's browser access and rate caps, the files bucket's CORS rule, the admin distribution, the secrets key's policy, and the service's and execution roles.
-   - Stop if a mail identity, a DNS record or the proof inbox would be destroyed or replaced, or if anything else is not explained.
+   - Created: four secrets (rate limit, Turnstile, push, giving), the rate limit's value, two mail alarms, six gateway routes with the low cap, and the parish web addresses of [ADR 0041](../adr/0041-community-hostnames.md) (the wildcard and the apex: two custom domains, two mappings, two alias records and one validation record).
+   - Changed in place: the gateway's browser access and rate caps, the files bucket's CORS rule, the secrets key's policy, the service's and execution roles, the task's mail policy, and the four existing custom domains, which move to the new certificate.
+   - Replaced: the regional certificate, because it gains the two parish names, with its validation and its four validation records. The new certificate is made before the old one goes. ACM gives the same name the same validation record, so the records come back as they were.
+   - Expected on 2026-12-25: 26 to add, 11 to change, 6 to destroy.
+   - Stop if a mail identity, the proof inbox, or any DNS record other than those four validation records would be destroyed or replaced, or if anything else is not explained.
    - The cost is USD 1.60 a month for the secrets and USD 0.20 for the alarms, also while staging is parked.
 2. **Turnstile.** Put Cloudflare's test secret key in and check it, as in [`turnstile-setup.md`](turnstile-setup.md) step 4.
 3. **Push.** Leave `enable_push` out of the variable file: a task can't start with the empty secret. The switch is then stored off. The switch, the question before publishing, the inbox and real sending are proved with the phones, after [`push-setup.md`](push-setup.md).
