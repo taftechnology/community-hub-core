@@ -30,6 +30,7 @@ Tasks 3 to 7 touch different screens and can run two at a time after Task 2, exc
 - A 401 whose message is exactly "Unauthenticated." signs out, keeps the parish as a guest and says so once, however many calls fail together. A 401 for a parish that is no longer open changes nothing. Any 401 from Delete my account signs out too, under the same rule about the open parish.
 - When a parish's system changes, its cached answers are dropped, and an open gift or RSVP form closes with the spec's words.
 - The email leaves the web address of My RSVPs, giving history and an event's status, and the `console` lines that print an answer or an error object go.
+- Added while building: everything cached about a person is cleared when the person changes, and a store-signed build refuses a server address that doesn't belong to its passkey domain.
 - The Supabase library, `src/lib/supabase.ts` and its use in `AuthContext` go.
 - **Tests:** each kind of settings answer, and none; each message shape from both systems; the exact 401, another 401, five at once, one from the previous parish, and core's own wording on Delete my account; a parish that moves drops its cached campaigns and events and closes an open form, also when a gift or RSVP with an old id is refused first; no call has an email in its address; nothing from an answer in the console; a stored 1.2.1 sign-in still loads.
 

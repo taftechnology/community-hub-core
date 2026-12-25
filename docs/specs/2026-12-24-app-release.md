@@ -140,6 +140,10 @@ The old site must stop sending for a parish when it moves, or a phone could get 
 
 A core sign-in lasts 30 days, and an old site's sign-in stops working when the parish moves. Today the app still looks signed in and every signed-in screen fails. When the server answers 401 with "Unauthenticated.", the app signs the person out, stays in the same parish as a guest, and says "Please sign in again." **Delete my account** does the same on any 401 from the parish that is open, because core words that one answer differently. Every other 401 shows its message and signs nobody out.
 
+### A shared phone (both)
+
+Added while building. Today the family list and certificate requests are kept for a few minutes by parish, not by person, and signing out doesn't clear them. So on a shared phone the next person to sign in could briefly see the last person's family. From 1.3.0 everything about a person is cleared whenever the person changes.
+
 ## Data
 
 No new table or column in core, and no migration.
