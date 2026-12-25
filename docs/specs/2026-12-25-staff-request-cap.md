@@ -24,7 +24,8 @@ The same cap has a second job. `POST /v1/auth/email-otp/start` sends a code to a
 In:
 
 - Staff routes: 50 requests a second, bursts of 100. That is what reads already have.
-- `POST /v1/auth/{proxy+}` gets a cap of its own, at today's 10 and 20.
+- The sign-in routes that anyone can call get caps of their own, at today's 10 and 20: `POST /v1/auth/email-otp/{proxy+}` and `POST /v1/auth/passkey/authenticate/{proxy+}`. The other routes under `/v1/auth/` need a session or a one-use token, so they stay with the staff's. (Narrowed from all of `/v1/auth/` after the independent check: signing out and the fresh second factor would have shared the sign-in cap.)
+- `DELETE /api/{proxy+}`, the app's deletes, gets the same low cap. (Added after the security review: they are app calls and would have gone up with the staff's.)
 - The service answers 404 to an address that isn't written plainly (added while building, see Behaviour).
 - `architecture.md` and ADR 0009, to match. The rehearsal's gateway stand-in has caps only on the `day-one-proof` branch, so it is changed there.
 
@@ -56,12 +57,12 @@ None.
 
 ## Contracts
 
-One gateway route key is added, to the same service. No address, answer or event changes.
+Three gateway route keys are added, to the same service. No address, answer or event changes.
 
 ## Risks
 
 - **The service gets more than it can do.** It is one small task. Past its limit requests wait instead of being refused. Its real capacity isn't measured here. The staging proof will show single-user times only, so production's task size needs its own measurement before many parishes move.
-- **More room for a flood of staff routes.** They refuse a caller without a valid session, and webhooks refuse a bad signature.
+- **More room for a flood of staff routes.** They refuse a caller without a valid session, and webhooks refuse a bad signature. The ones that send email have limits of their own: an email change, for example, is 3 an hour for each person after a fresh second factor.
 - **The sign-in cap is lost by accident.** A Terraform test pins both numbers and the route list.
 - **The plain-address rule refuses a real caller.** Every route is plain letters, digits and dashes, and an id in an address is matched as sent. Tests send real paths, with and without a query, through the server.
 

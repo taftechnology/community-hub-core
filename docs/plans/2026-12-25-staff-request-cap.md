@@ -8,19 +8,19 @@ Branch `feat/2026-12-25-staff-request-cap`, from `origin/main`. No migration.
 ## Task 1: `feat(ingress): give staff routes the read cap and sign-in its own`
 
 - Files: `infra/modules/aws-ingress/main.tf`, `outputs.tf`, `tests/ingress.tftest.hcl`.
-- Test first: 12 route keys. The eight staff keys are at 50 and 100. The four `POST` prefixes (`/api/`, `/v1/auth/`, `/v1/member/`, `/v1/public/`) are at 10 and 20. The output matches the stage. Ops is unchanged.
+- Test first: 14 route keys. The eight staff keys are at 50 and 100. The six low keys are at 10 and 20: `POST` and `DELETE` on `/api/`, and `POST` on `/v1/auth/email-otp/`, `/v1/auth/passkey/authenticate/`, `/v1/member/` and `/v1/public/` (two narrowed or added after the reviews). The output matches the stage. Ops is unchanged.
 - Corrected while building: the plan also named the rehearsal's gateway stand-in, whose caps are only on `feat/2026-12-24-day-one-proof`. That branch takes this one in and changes the stand-in there.
 - Must not break: every route key is a route on the tenant API with the same integration, so nothing changes in where a request goes.
 - Checked in a scratch probe before approval is acted on: the Terraform asserts, with `override_during = plan`.
 
 Settings to weaken once each, see the test fail, and restore:
 
-| Setting                            | Change that must fail a test                      |
-| ---------------------------------- | ------------------------------------------------- |
-| Sign-in keeps its own low cap      | Remove `POST /v1/auth/{proxy+}` from the low list |
-| The low cap stays 10 and 20        | Set it to 50 and 100                              |
-| The staff cap is 50 and 100        | Set it back to 10 and 20                          |
-| Only plain addresses reach a route | Remove the check in `server.ts`                   |
+| Setting                            | Change that must fail a test                                |
+| ---------------------------------- | ----------------------------------------------------------- |
+| Sign-in keeps its own low cap      | Remove `POST /v1/auth/email-otp/{proxy+}` from the low list |
+| The low cap stays 10 and 20        | Set it to 50 and 100                                        |
+| The staff cap is 50 and 100        | Set it back to 10 and 20                                    |
+| Only plain addresses reach a route | Remove the check in `server.ts`                             |
 
 ## Task 2: `fix(api): refuse an address that is not written plainly`
 
