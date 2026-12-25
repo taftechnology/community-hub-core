@@ -204,7 +204,7 @@ No new paid service and nothing billed by the hour or month. Google's Firebase p
 
 ## Risks
 
-- **Two notification libraries in one app.** Both listen for the same messages and taps, and neither documents working with the other. It builds, but only real phones can prove it. The proof covers both parishes on one phone, app open, in the background and closed. If they clash, the fallback is to release without core's notifications and take OneSignal out later. Nothing else in this release depends on it.
+- **Two notification libraries in one app.** Both listen for the same messages and taps, and neither documents working with the other. It builds, but only real phones can prove it. The proof covers both parishes on one phone, app open, in the background and closed. If they clash, the fallback is a build without `expo-notifications`: 1.3.0 is released without core's notifications, and OneSignal is taken out later. Nothing else in this release depends on it.
 - **The passkey fails on one kind of phone.** Usually the domain file or the signing fingerprint. The runbook says where to look. The feature stays switched off until both phones pass, and the rest of the release can go ahead.
 - **A phone that updated before the domain files were there** may not see them for some days. Step 3 comes before step 4 for this reason.
 - **Someone mistakes one system for the other.** One function decides, with tests for both kinds of answer and for no answer.
