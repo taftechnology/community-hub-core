@@ -4,7 +4,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { eventsCreateBody } from "@community-hub/contracts/events";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDeferredTracker } from "./deferred.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
@@ -1735,5 +1735,151 @@ describe("startServer", () => {
     expect(plainResponse.headers["set-cookie"]).toBeUndefined();
     expect(plainResponse.headers["content-type"]).toBe("text/plain");
     expect(plainResponse.headers["x-custom-header"]).toBe("test-value");
+  });
+});
+
+// Sent with `http.request` and a raw `path`: `fetch` tidies a path before it leaves.
+describe("an address that is not written plainly", () => {
+  const PORT = 18590;
+  const API = "au.api.example.test";
+  const AUTH = "auth.au.example.test";
+  const WEBHOOKS = "webhooks.au.example.test";
+  const OPS = "ops.au.example.test";
+  const PARISH = "st-marys.example.test";
+  const calls: string[] = [];
+  let server: ReturnType<typeof startServer>;
+
+  const route = (method: string, pattern: string, over: Partial<GateRoute> = {}): GateRoute => ({
+    method,
+    pattern,
+    surface: "tenant",
+    billing: "exempt",
+    handle: (request) => {
+      calls.push(new URL(request.url).pathname);
+      return new Response(null, { status: 204 });
+    },
+    ...over,
+  });
+
+  beforeAll(async () => {
+    server = startServer({
+      env: { ...envFor(PORT), COMMUNITY_HOST_ZONE: "example.test" },
+      routes: [
+        health,
+        route("POST", "/v1/auth/email-otp/start"),
+        route("GET", "/v1/things"),
+        route("POST", "/v1/stripe/webhook", { largeBody: "webhooks" }),
+        route("GET", "/api/events/{id}", { compat: true }),
+      ],
+    });
+    await listening(server);
+  });
+
+  afterAll(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  beforeEach(() => {
+    calls.length = 0;
+  });
+
+  function send(method: string, rawPath: string, host: string | undefined, body?: string) {
+    return new Promise<{ status: number; headers: Record<string, unknown>; body: string }>(
+      (resolve, reject) => {
+        const req = http.request(
+          {
+            host: "127.0.0.1",
+            port: PORT,
+            method,
+            path: rawPath,
+            agent: false,
+            headers: {
+              ...(host === undefined ? {} : { "x-community-hub-hostname": host }),
+              ...(body === undefined ? {} : { "content-length": Buffer.byteLength(body) }),
+            },
+          },
+          (res) => {
+            let text = "";
+            res.on("data", (chunk) => (text += String(chunk)));
+            res.on("end", () => {
+              const headers: Record<string, unknown> = { ...res.headers };
+              delete headers.date;
+              resolve({ status: res.statusCode ?? 0, headers, body: text });
+            });
+          },
+        );
+        req.on("error", reject);
+        req.end(body);
+      },
+    );
+  }
+
+  const ODD = [
+    "/v1/x/../auth/email-otp/start",
+    "/v1/./auth/email-otp/start",
+    "/v1/x/%2e%2e/auth/email-otp/start",
+    "/v1/x/.%2E/auth/email-otp/start",
+    "/v1/%2e/auth/email-otp/start",
+    "/v1\\auth/email-otp/start",
+    "/v1/auth/email-otp\\start",
+    "/x/../v1/auth/email-otp/start?a=1",
+    "/v1/auth/email-otp/start#x",
+    "http://127.0.0.1/v1/auth/email-otp/start",
+    "*",
+  ];
+
+  it.each(ODD)("answers %s as an unknown route, and calls no handler", async (odd) => {
+    const writes: string[] = [];
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      writes.push(String(chunk));
+      return true;
+    });
+    try {
+      for (const method of ["POST", "GET", "OPTIONS", "DELETE", "TRACE"]) {
+        const unknown = await send("GET", "/v1/nothing-here", AUTH);
+        expect(unknown.status).toBe(404);
+        expect(await send(method, odd, AUTH), method).toEqual(unknown);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+    expect(calls).toEqual([]);
+    expect(writes.join("")).not.toContain("email-otp");
+  });
+
+  it.each([API, OPS, PARISH, "nope.example.test", undefined])(
+    "gives the same headers as an unknown route on %s",
+    async (host) => {
+      const unknown = await send("GET", "/v1/nothing-here", host);
+      expect(unknown.status).toBe(404);
+      expect(await send("POST", "/v1/x/../things", host)).toEqual(unknown);
+    },
+  );
+
+  it("answers a POST with a body over the default limit the same way", async () => {
+    const res = await send("POST", "/v1/x/../auth/email-otp/start", AUTH, "a".repeat(10_240));
+    expect(res.status).toBe(404);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ["POST", "/v1/auth/email-otp/start", AUTH, "/v1/auth/email-otp/start"],
+    ["POST", "/v1/auth/email-otp/start?next=/a/../b", AUTH, "/v1/auth/email-otp/start"],
+    ["GET", "/v1/things?q=..%2F\\", API, "/v1/things"],
+    ["GET", "/api/events/0b9f6c1e-2b7a-4f0e-9a57-1d2c3b4a5e6f", PARISH, undefined],
+  ])("still serves %s %s", async (method, sent, host, served) => {
+    expect((await send(method, sent, host)).status).toBe(204);
+    expect(calls).toEqual([served ?? sent]);
+  });
+
+  it("still takes a large webhook body", async () => {
+    const res = await send("POST", "/v1/stripe/webhook", WEBHOOKS, "a".repeat(10_240));
+    expect(res.status).toBe(204);
+    expect(calls).toEqual(["/v1/stripe/webhook"]);
+  });
+
+  it("still answers the health check, with no hostname", async () => {
+    expect((await send("GET", "/health", undefined)).status).toBe(200);
   });
 });
