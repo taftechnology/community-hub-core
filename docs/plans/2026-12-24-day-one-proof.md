@@ -36,7 +36,7 @@ Ten tasks, in order. Tasks 1 to 8 are code, one commit each, by an implementer w
 - It has at least one refusal it must see. A refusal it expects goes in `allow` with a fixed path pattern.
 - It makes up its data in `lib/synthetic.ts` from the run id. A child's name is never written to the output or a diagnostic.
 - It cleans up any file it uploaded, also when it fails.
-- Sign-in emails: one code per journey, two for `settings` (the changed address) and two for `app-member` (register, then sign in). `journeys.test.ts` pins these budgets. The local mail sink counts every email of a full rehearsal, and `rehearse` prints the total and fails above 90. A code request past the server's limit of 5 an hour for one address is answered as sent but sends nothing, so the harness's own limiter stays in front of it.
+- Sign-in emails: one code per journey, four for `settings` (its own user accepts the invitation, signs in again to land back on a page, and proves a changed address; the owner signs in once to manage that user) and two for `app-member` (register, then sign in). `journeys.test.ts` pins these budgets. The local mail sink counts every email of a full rehearsal, and `rehearse` prints the total and fails above 90. A code request past the server's limit of 5 an hour for one address is answered as sent but sends nothing, so the harness's own limiter stays in front of it.
 - Order: `list-email` runs right after `billing-checkout`, then `settings`, `people-contacts`, `people-family`, `people-children`, `engagement-mass-times`, `engagement-public` and `forms-public`. Then the one pause, then `app-member` and `giving`. All need `billing-checkout`. `app-member` makes its own event and notice.
 
 ## Tasks
