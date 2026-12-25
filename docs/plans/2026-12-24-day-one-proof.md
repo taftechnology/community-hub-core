@@ -132,7 +132,7 @@ Each change is made once by the implementer, seen to fail, and put back. The bro
 | Staging accepts only Stripe's test checkout for a gift                  | `stripe.test.ts`                           | Accept a live-mode checkout address              |
 | The website page stays inside the run's zone                            | `website.test.ts`                          | Drop the zone check                              |
 | `giving` left out, or a part still missing, is never reported as passed | `go.test.ts`                               | Report `finished` for either                     |
-| A child's journey masks the whole page in a failure screenshot          | `capture.test.ts`                          | Use the ordinary mask                            |
+| A child's journey blanks the whole page before a failure screenshot     | `people-children.test.ts`                  | Leave the page as it is                          |
 
 No Terraform file changes except the parked and unparked values, so there are no new Terraform asserts to probe.
 
