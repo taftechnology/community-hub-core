@@ -2464,6 +2464,9 @@ describe("name search by full name", () => {
     ["Smith,Mary", MARY],
     ["Smith ,Mary", MARY],
     ["Smith,", MARY],
+    ["Smith,, Mary", MARY],
+    ["Smith, Mary, Jane", []],
+    [",,", []],
     [",", []],
     [", Mary", []],
     [",Mary", []],
@@ -2537,6 +2540,19 @@ describe("name search by full name", () => {
     expect(await found("mary")).toEqual(["Mary Anne|van der Berg", "Mary|Smith"]);
     expect(await found("van")).toEqual(BERG);
     expect(await found("Anne")).toEqual([]);
+  });
+
+  it("keeps the search term out of the over-long-term error, in both lists", async () => {
+    const search = `Mary Smith ${"x".repeat(100)}`;
+    for (const run of [found, foundDeleted]) {
+      const error: unknown = await run(search).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(error).toBeInstanceOf(PeopleError);
+      const { message, stack } = error as PeopleError;
+      expect(`${message} ${stack} ${JSON.stringify(error)}`).not.toMatch(/mary|smith/i);
+    }
   });
 
   it("never returns a child by full name, in either list", async () => {

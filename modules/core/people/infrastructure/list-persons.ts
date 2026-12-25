@@ -178,7 +178,7 @@ function nameSearchClause(tx: AppTransaction, term: string) {
   if (!/[ ,]/.test(collapsed)) {
     return tx`and (given_name ilike ${pattern} or family_name ilike ${pattern})`;
   }
-  const swapped = collapsed.replace(/ ?, ?/, " ");
+  const swapped = collapsed.replace(/ ?,+ ?/, " ");
   // A term that starts with a comma has no family name in front of it.
   const familyFirst = swapped.startsWith(" ")
     ? tx``
