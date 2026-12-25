@@ -90,6 +90,14 @@ run "staging_unset" {
     override_during = plan
   }
 
+  override_resource {
+    target = aws_apigatewayv2_integration.tenant
+    values = {
+      id = "integration-tenant"
+    }
+    override_during = plan
+  }
+
   assert {
     condition     = length(aws_apigatewayv2_vpc_link.this.subnet_ids) == 2 && contains(aws_apigatewayv2_vpc_link.this.security_group_ids, "sg-vpc-link")
     error_message = "VPC link uses both private subnets and its own security group"
@@ -160,17 +168,24 @@ run "staging_unset" {
       aws_apigatewayv2_stage.ops.default_route_settings[0].throttling_burst_limit == 20 &&
       length(aws_apigatewayv2_stage.ops.route_settings) == 0 &&
       toset([for key, route in aws_apigatewayv2_route.tenant_write : route.route_key]) == toset(keys(output.tenant_write_throttle)) &&
-      length(output.tenant_write_throttle) == 11 &&
-      alltrue([for key in ["POST /api/{proxy+}", "POST /v1/member/{proxy+}", "POST /v1/public/{proxy+}"] : contains(keys(output.tenant_write_throttle), key)]) &&
-      alltrue([for key, throttle in output.tenant_write_throttle : throttle.rate == 10 && throttle.burst == 20]) &&
-      length([for setting in aws_apigatewayv2_stage.tenant.route_settings : setting.route_key]) == 11 &&
+      length(output.tenant_write_throttle) == 12 &&
+      toset([for key, throttle in output.tenant_write_throttle : key if throttle.rate == 50 && throttle.burst == 100]) == toset([
+        "POST /", "POST /{proxy+}", "PUT /", "PUT /{proxy+}",
+        "PATCH /", "PATCH /{proxy+}", "DELETE /", "DELETE /{proxy+}",
+      ]) &&
+      toset([for key, throttle in output.tenant_write_throttle : key if throttle.rate == 10 && throttle.burst == 20]) == toset([
+        "POST /api/{proxy+}", "POST /v1/auth/{proxy+}", "POST /v1/member/{proxy+}", "POST /v1/public/{proxy+}",
+      ]) &&
+      length([for setting in aws_apigatewayv2_stage.tenant.route_settings : setting.route_key]) == 12 &&
       toset([for setting in aws_apigatewayv2_stage.tenant.route_settings : setting.route_key]) == toset(keys(output.tenant_write_throttle)) &&
       alltrue([
         for setting in aws_apigatewayv2_stage.tenant.route_settings :
-        setting.throttling_rate_limit == 10 && setting.throttling_burst_limit == 20
-      ])
+        setting.throttling_rate_limit == output.tenant_write_throttle[setting.route_key].rate &&
+        setting.throttling_burst_limit == output.tenant_write_throttle[setting.route_key].burst
+      ]) &&
+      alltrue([for key, route in aws_apigatewayv2_route.tenant_write : route.target == "integrations/${aws_apigatewayv2_integration.tenant.id}"])
     )
-    error_message = "the stage write caps are the eight staff keys and three public keys at 10 and 20, the output matches, and ops has no write route"
+    error_message = "the eight staff write keys are at 50 and 100, the four sign-in, member, app, and public POST keys at 10 and 20, each to the tenant integration, the stage matches the output, and ops has no write route"
   }
 
   assert {

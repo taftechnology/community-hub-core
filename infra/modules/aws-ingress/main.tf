@@ -139,21 +139,27 @@ locals {
     (local.ops_hostname)      = aws_apigatewayv2_api.ops.id
   } : {}
 
-  # Public and app writes get their own caps, so a flood of them cannot use up the staff's.
-  tenant_public_route_keys = [
+  # Sign-in, app, member, and public POSTs have a low cap of their own, so a flood of them cannot
+  # use up the staff's.
+  tenant_sign_in_and_public_route_keys = [
     "POST /api/{proxy+}",
+    "POST /v1/auth/{proxy+}",
     "POST /v1/member/{proxy+}",
     "POST /v1/public/{proxy+}",
   ]
 
-  tenant_write_rate  = 10
-  tenant_write_burst = 20
-  tenant_write_route_keys = flatten([
+  # Every other write. Admin screens read their lists with POST, so this matches the read cap.
+  tenant_staff_write_route_keys = flatten([
     for method in ["POST", "PUT", "PATCH", "DELETE"] : [
       "${method} /",
       "${method} /{proxy+}",
     ]
   ])
+
+  tenant_write_caps = merge(
+    { for key in local.tenant_staff_write_route_keys : key => { rate = 50, burst = 100 } },
+    { for key in local.tenant_sign_in_and_public_route_keys : key => { rate = 10, burst = 20 } },
+  )
 
   access_log_format = jsonencode({
     httpMethod              = "$context.httpMethod"
@@ -272,7 +278,7 @@ resource "aws_apigatewayv2_route" "ops_default" {
 }
 
 resource "aws_apigatewayv2_route" "tenant_write" {
-  for_each = toset(concat(local.tenant_write_route_keys, local.tenant_public_route_keys))
+  for_each = toset(keys(local.tenant_write_caps))
 
   region    = var.aws_region
   api_id    = aws_apigatewayv2_api.tenant.id
@@ -299,11 +305,11 @@ resource "aws_apigatewayv2_stage" "tenant" {
   }
 
   dynamic "route_settings" {
-    for_each = toset(concat(local.tenant_write_route_keys, local.tenant_public_route_keys))
+    for_each = local.tenant_write_caps
     content {
-      route_key              = route_settings.value
-      throttling_rate_limit  = local.tenant_write_rate
-      throttling_burst_limit = local.tenant_write_burst
+      route_key              = route_settings.key
+      throttling_rate_limit  = route_settings.value.rate
+      throttling_burst_limit = route_settings.value.burst
     }
   }
 
