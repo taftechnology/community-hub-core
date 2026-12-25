@@ -91,7 +91,7 @@ Ten tasks, in order. Tasks 1 to 8 are code, one commit each, by an implementer w
 ### Task 8: `giving`, and leaving it out
 
 - One-time gift from the parish website, monthly gift from the app's give page. Payment uses the target's existing guard, extended to Connect checkouts: staging accepts only Stripe's own test checkout address, and local only the stand-in's.
-- The one pause: before `app-member`, `go` prints `waiting for the owner` with the parts still missing (`second parish`, `giving set-up`), checks every 15 seconds, and continues when both are there. After 30 minutes it goes on and reports the missing part as `needs set-up`. `rehearse` never waits.
+- The one pause: before `app-member`, `go` prints `waiting for the owner` with the parts still missing (`second parish`, `giving set-up`, `Stripe emails off`), checks every 15 seconds, and continues when all are there. After 30 minutes it goes on and reports the missing part as `needs set-up`. `rehearse` never waits.
 - The return address is core's API origin on both targets. The one-time gift's result is read from the public status route.
 - The refund made in Stripe itself is step 10 of the sitting on staging, and a refund event from the stand-in locally. The check for Stripe's own receipt reads the proof inbox after the gifts are in the ledger.
 - `go --without giving` reports it as `left out`. The process then still exits non-zero if anything else failed.
