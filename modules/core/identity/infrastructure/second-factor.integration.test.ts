@@ -274,6 +274,29 @@ afterAll(async () => {
   }
 });
 
+// ADR 0049: 2 hours without use, 12 hours in all. A backup-code sign-in keeps 15 minutes.
+async function expectSessionTimes(
+  sql: Sql,
+  accessHash: Uint8Array | null,
+  now: Date,
+  expected: "staff" | "backup_code",
+): Promise<void> {
+  const [row] = await sql<
+    { access_expires_at: Date; refresh_expires_at: Date; absolute_expires_at: Date | null }[]
+  >`
+    select access_expires_at, refresh_expires_at, absolute_expires_at
+    from identity.sessions
+    where access_hash = ${accessHash}
+  `;
+  const idle = expected === "staff" ? 2 * 60 * 60 * 1000 : 15 * 60 * 1000;
+  expect(row).toEqual({
+    access_expires_at: new Date(now.getTime() + idle),
+    refresh_expires_at: new Date(now.getTime() + idle),
+    absolute_expires_at:
+      expected === "staff" ? new Date(now.getTime() + 12 * 60 * 60 * 1000) : null,
+  });
+}
+
 describe("second-factor service: TOTP, backup codes, second step, limits", () => {
   const kms = createLocalKmsPort();
 
@@ -1117,6 +1140,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         adminRpId: ADMIN_RP_ID,
       });
       const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, enrolled.tokens.accessToken);
+      await expectSessionTimes(sql, accessHash, now, "staff");
       const [row] = await sql<
         {
           kind: string;
@@ -1575,6 +1599,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
       expect(totpRes.backupCodesLeft).toBeUndefined();
 
       const totpHash = await sessionAccessHash(sql, kms, KEY_ARN, totpRes.tokens.accessToken);
+      await expectSessionTimes(sql, totpHash, t1, "staff");
       const [totpRow] = await sql<
         { factor: string | null; fresh_factor_at: Date | null; recovery_until: Date | null }[]
       >`
@@ -1615,6 +1640,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         throw new Error("expected verified");
       }
       const backupHash = await sessionAccessHash(sql, kms, KEY_ARN, backupRes.tokens.accessToken);
+      await expectSessionTimes(sql, backupHash, t1, "backup_code");
       const [backupRow] = await sql<{ factor: string | null }[]>`
         select factor from identity.sessions where access_hash = ${backupHash}
       `;

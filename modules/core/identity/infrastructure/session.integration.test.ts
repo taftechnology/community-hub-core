@@ -126,7 +126,7 @@ describe("sessions", () => {
 
   it("rotates a refresh token and revokes the family when that token is reused", async () => {
     const now = new Date("2026-10-11T00:00:00.000Z");
-    const later = new Date(now.getTime() + 15 * 60 * 1000 + 1);
+    const later = new Date(now.getTime() + 2 * 60 * 60 * 1000 + 1);
     const kms = createLocalKmsPort();
     const sql = createPlaintextIdentitySql(identityUrl(loadRuntime()));
     try {
@@ -140,7 +140,7 @@ describe("sessions", () => {
         kind: "tenant",
         factor: "otp_totp",
       });
-      expect(opened).toMatchObject({ userId: expect.any(String), expiresIn: 900 });
+      expect(opened).toMatchObject({ userId: expect.any(String), expiresIn: 7200 });
 
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: opened.accessToken, now }),
@@ -153,7 +153,7 @@ describe("sessions", () => {
         refreshToken: opened.refreshToken,
         now,
       });
-      expect(rotated).toMatchObject({ userId: opened.userId, expiresIn: 900 });
+      expect(rotated).toMatchObject({ userId: opened.userId, expiresIn: 7200 });
       if (rotated === null) {
         throw new Error("session was not rotated");
       }
@@ -726,7 +726,7 @@ describe("session kinds and absolute expiry", () => {
         now,
         factor: "otp_totp",
       });
-      expect(tenant.expiresIn).toBe(900);
+      expect(tenant.expiresIn).toBe(7200);
 
       const operator = await createSession(sql, kms, KEY_ARN, {
         userId,
@@ -751,7 +751,7 @@ describe("session kinds and absolute expiry", () => {
         now,
       });
       expect(tenantRotated).not.toBeNull();
-      expect(tenantRotated!.expiresIn).toBe(900);
+      expect(tenantRotated!.expiresIn).toBe(7200);
     } finally {
       await sql.end({ timeout: 1 });
     }
@@ -774,7 +774,7 @@ describe("session kinds and absolute expiry", () => {
         select kind, absolute_expires_at from identity.sessions where user_id = ${userId}
       `;
       expect(rows[0]?.kind).toBe("tenant");
-      expect(rows[0]?.absolute_expires_at).toBeNull();
+      expect(rows[0]?.absolute_expires_at).toEqual(new Date(now.getTime() + 12 * 60 * 60 * 1000));
 
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: session.accessToken, now }),
@@ -792,7 +792,9 @@ describe("session kinds and absolute expiry", () => {
         where user_id = ${userId} and replaced_by is null
       `;
       expect(successorRows[0]?.kind).toBe("tenant");
-      expect(successorRows[0]?.absolute_expires_at).toBeNull();
+      expect(successorRows[0]?.absolute_expires_at).toEqual(
+        new Date(now.getTime() + 12 * 60 * 60 * 1000),
+      );
     } finally {
       await sql.end({ timeout: 1 });
     }
@@ -1186,7 +1188,9 @@ describe("session kinds and absolute expiry", () => {
 
       expect(tenantRefused).toBeNull();
       expect(tenantCheckReceived?.userId).toBe(userId);
-      expect(tenantCheckReceived?.absoluteExpiresAt).toBeNull();
+      expect(tenantCheckReceived?.absoluteExpiresAt).toEqual(
+        new Date(now.getTime() + 12 * 60 * 60 * 1000),
+      );
 
       // 3. A check returning true behaves exactly like no check
       let trueCheckCalled = false;
@@ -1261,7 +1265,9 @@ describe("session kinds and absolute expiry", () => {
       expect(txTenantRow?.kind).toBe(normalTenantRow?.kind);
       expect(txTenantRow?.access_expires_at).toEqual(normalTenantRow?.access_expires_at);
       expect(txTenantRow?.refresh_expires_at).toEqual(normalTenantRow?.refresh_expires_at);
-      expect(txTenantRow?.absolute_expires_at).toBeNull();
+      expect(txTenantRow?.absolute_expires_at).toEqual(
+        new Date(now.getTime() + 12 * 60 * 60 * 1000),
+      );
       expect(txTenantRow?.absolute_expires_at).toEqual(normalTenantRow?.absolute_expires_at);
       expect(txTenant.expiresIn).toBe(normalTenant.expiresIn);
 
@@ -2044,7 +2050,7 @@ describe("second_factor sessions and the 2fa lock", () => {
           userId,
           now,
           kind: "tenant",
-          factor: "otp_backup_code",
+          factor: "otp_totp",
           recoveryUntil,
         }),
       );
@@ -2087,7 +2093,7 @@ describe("second_factor sessions and the 2fa lock", () => {
         from identity.sessions
         where access_hash = ${recRotatedHash}
       `;
-      expect(recRotatedRow?.factor).toBe("otp_backup_code");
+      expect(recRotatedRow?.factor).toBe("otp_totp");
       expect(recRotatedRow?.fresh_factor_at).toBeNull();
       expect(recRotatedRow?.recovery_until).toEqual(recoveryUntil);
       expect(recRotatedRow?.second_factor_attempts).toBe(2);
@@ -2660,7 +2666,7 @@ describe("second_factor sessions and the 2fa lock", () => {
   });
 
   // Pin 1 & Spec test 1
-  it("pin 1: a backup-code sign-in that sets up TOTP and refreshes keeps recovery_until and gets recovery from freshCheckTotp", async () => {
+  it("pin 1: a backup-code sign-in that sets up TOTP is not renewed and gets recovery from freshCheckTotp", async () => {
     const now = new Date("2026-11-29T00:00:00.000Z");
     const t1 = new Date(now.getTime() + 30_000);
     const t2 = new Date(t1.getTime() + 30_000);
@@ -2768,28 +2774,11 @@ describe("second_factor sessions and the 2fa lock", () => {
         refreshToken: recovery.tokens.refreshToken,
         now: t3,
       });
-      expect(refreshed).not.toBeNull();
-      const succHash = await sessionAccessHash(sql, kms, KEY_ARN, refreshed!.accessToken);
-      const [succRow] = await sql<
-        {
-          factor: string | null;
-          fresh_factor_at: Date | null;
-          recovery_until: Date | null;
-          second_factor_attempts: number;
-        }[]
-      >`
-        select factor, fresh_factor_at, recovery_until, second_factor_attempts
-        from identity.sessions
-        where access_hash = ${succHash}
-      `;
-      expect(succRow?.factor).toBe("otp_backup_code");
-      expect(succRow?.fresh_factor_at).toBeNull();
-      expect(succRow?.recovery_until).toEqual(preRow?.recovery_until);
-      expect(succRow?.second_factor_attempts).toBe(preRow?.second_factor_attempts);
+      expect(refreshed).toBeNull();
 
       await expect(
         freshCheckTotp(sql, kms, KEY_ARN, {
-          accessToken: refreshed!.accessToken,
+          accessToken: recovery.tokens.accessToken,
           now: t4,
           code: totpCode(key2, stepAt(t4)),
         }),
@@ -3437,4 +3426,154 @@ describe("readSession sessionId, endOtherSessions returning, and endAllTenantSes
       await direct.end({ timeout: 1 });
     }
   }, 15_000);
+});
+
+describe("how long a staff session lasts (ADR 0049)", () => {
+  const kms = createLocalKmsPort();
+  const MINUTE = 60 * 1000;
+  const HOUR = 60 * MINUTE;
+  const start = new Date("2026-12-25T08:00:00.000Z");
+  const at = (ms: number) => new Date(start.getTime() + ms);
+
+  async function withStaff(run: (sql: Sql, userId: string) => Promise<void>): Promise<void> {
+    const sql = createPlaintextIdentitySql(identityUrl(loadRuntime()));
+    try {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: `length-${newId()}@example.test`,
+      });
+      await run(sql, userId);
+    } finally {
+      await sql.end({ timeout: 1 });
+    }
+  }
+
+  function signIn(sql: Sql, userId: string, factor: "otp_totp" | "otp_backup_code" = "otp_totp") {
+    return createSessionWithoutRecord(sql, kms, KEY_ARN, { userId, now: start, factor });
+  }
+
+  async function row(sql: Sql, accessToken: string) {
+    const hash = await sessionAccessHash(sql, kms, KEY_ARN, accessToken);
+    const [found] = await sql<
+      {
+        access_expires_at: Date;
+        refresh_expires_at: Date;
+        absolute_expires_at: Date | null;
+        revoked_at: Date | null;
+        replaced_by: string | null;
+      }[]
+    >`
+      select access_expires_at, refresh_expires_at, absolute_expires_at, revoked_at, replaced_by
+      from identity.sessions
+      where access_hash = ${hash}
+    `;
+    return found!;
+  }
+
+  const read = (sql: Sql, accessToken: string, now: Date) =>
+    readSession(sql, kms, KEY_ARN, { accessToken, now });
+  const renew = (sql: Sql, refreshToken: string, now: Date) =>
+    refreshSession(sql, kms, KEY_ARN, { refreshToken, now });
+
+  it("unused for 2 hours is refused", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId);
+      expect(session.expiresIn).toBe(7200);
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(2 * HOUR),
+        refresh_expires_at: at(2 * HOUR),
+        absolute_expires_at: at(12 * HOUR),
+      });
+      expect(await read(sql, session.accessToken, at(2 * HOUR))).toBeNull();
+      expect(await renew(sql, session.refreshToken, at(2 * HOUR))).toBeNull();
+    });
+  });
+
+  it("a chain of renewals ends at 12 hours", async () => {
+    await withStaff(async (sql, userId) => {
+      let session = await signIn(sql, userId);
+      for (let hours = 1; hours <= 11; hours += 1) {
+        const renewed = await renew(sql, session.refreshToken, at(hours * HOUR));
+        expect(renewed).not.toBeNull();
+        session = renewed!;
+        const end = Math.min((hours + 2) * HOUR, 12 * HOUR);
+        expect(session.expiresIn).toBe((end - hours * HOUR) / 1000);
+        expect(await row(sql, session.accessToken)).toMatchObject({
+          access_expires_at: at(end),
+          refresh_expires_at: at(end),
+          absolute_expires_at: at(12 * HOUR),
+        });
+      }
+      expect(await read(sql, session.accessToken, at(12 * HOUR - 1))).not.toBeNull();
+      expect(await read(sql, session.accessToken, at(12 * HOUR))).toBeNull();
+      expect(await renew(sql, session.refreshToken, at(12 * HOUR))).toBeNull();
+    });
+  });
+
+  it("a row past its absolute expiry is refused, whatever its other times say", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId);
+      const hash = await sessionAccessHash(sql, kms, KEY_ARN, session.accessToken);
+      await sql`
+        update identity.sessions
+        set access_expires_at = ${at(20 * HOUR)}, refresh_expires_at = ${at(20 * HOUR)}
+        where access_hash = ${hash}
+      `;
+      expect(await read(sql, session.accessToken, at(12 * HOUR))).toBeNull();
+      expect(await renew(sql, session.refreshToken, at(12 * HOUR))).toBeNull();
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        revoked_at: null,
+        replaced_by: null,
+      });
+    });
+  });
+
+  it("an old row, with no absolute expiry, is not renewed", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId);
+      const hash = await sessionAccessHash(sql, kms, KEY_ARN, session.accessToken);
+      await sql`
+        update identity.sessions
+        set absolute_expires_at = null, access_expires_at = ${at(15 * MINUTE)},
+          refresh_expires_at = ${at(30 * 24 * HOUR)}
+        where access_hash = ${hash}
+      `;
+      expect(await read(sql, session.accessToken, at(MINUTE))).not.toBeNull();
+      expect(await renew(sql, session.refreshToken, at(MINUTE))).toBeNull();
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        revoked_at: null,
+        replaced_by: null,
+      });
+    });
+  });
+
+  it("a backup-code session has 15 minutes and is not renewed", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId, "otp_backup_code");
+      expect(session.expiresIn).toBe(900);
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(15 * MINUTE),
+        refresh_expires_at: at(15 * MINUTE),
+        absolute_expires_at: null,
+      });
+      expect(await renew(sql, session.refreshToken, at(MINUTE))).toBeNull();
+      expect(await read(sql, session.accessToken, at(15 * MINUTE))).toBeNull();
+    });
+  });
+
+  it("an operator session keeps its 15 minutes and 30 days, within its own limit", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: start,
+        kind: "operator",
+        absoluteExpiresAt: at(8 * HOUR),
+      });
+      expect(session.expiresIn).toBe(900);
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(15 * MINUTE),
+        refresh_expires_at: at(8 * HOUR),
+        absolute_expires_at: at(8 * HOUR),
+      });
+    });
+  });
 });
