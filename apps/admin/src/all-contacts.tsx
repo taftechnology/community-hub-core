@@ -1790,7 +1790,12 @@ export function AllContactsPage() {
       }
 
       if (response.status === 201) {
+        // The community was switched while this was in flight: this screen is the new one's.
+        if (previousSlugRef.current !== body.communitySlug) {
+          return;
+        }
         backToList();
+        refreshSummary();
         return;
       }
 
