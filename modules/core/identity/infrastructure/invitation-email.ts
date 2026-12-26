@@ -344,7 +344,7 @@ export async function sweepInvitationEmails(
       select invitation_id
       from identity.invitation_emails
       where expires_at <= ${now}
-        and email is not null
+        and (email is not null or code_hash is not null)
         and invitation_id not in (select invitation_id from to_delete)
       order by expires_at asc
       limit 500

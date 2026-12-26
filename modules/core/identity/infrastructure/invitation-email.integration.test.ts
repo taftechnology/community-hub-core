@@ -1003,6 +1003,24 @@ describe("invitation code", () => {
     });
   });
 
+  it("erases a code left on a row whose address an old task already erased", async () => {
+    await withSql(async (sql) => {
+      const { invitationId } = await invite(sql);
+      // The close the code before this change runs: it does not know code_hash.
+      await sql`
+        update identity.invitation_emails
+        set email = null, email_bidx = null, dedupe_key = null, closed_at = now(),
+            expires_at = now() - interval '1 minute'
+        where invitation_id = ${invitationId}::uuid
+      `;
+      await expect(sweepInvitationEmails(sql, new Date())).resolves.toEqual({
+        erased: 1,
+        deleted: 0,
+      });
+      expect((await stored(sql, invitationId)).hash).toBeNull();
+    });
+  });
+
   it("erases an expired row's code when the same address is invited again", async () => {
     await withSql(async (sql) => {
       const { invitationId, communityId } = await invite(sql);
@@ -1020,56 +1038,81 @@ describe("invitation code", () => {
     });
   });
 
+  // Holds the row's lock until both tries wait on it, so they really overlap.
+  async function proveTwiceAtOnce(input: {
+    invitationId: string;
+    userId: string;
+    code: string;
+  }): Promise<unknown[]> {
+    const runtime = loadRuntime();
+    const options = { max: 1, prepare: true, onnotice: () => undefined };
+    const holder = postgres(identityUrl(runtime), options);
+    const first = postgres(identityUrl(runtime), options);
+    const second = postgres(identityUrl(runtime), options);
+    const observer = createPlaintextDirectSql(runtime.productOnlyUrl);
+    let pending: Promise<unknown> = Promise.resolve();
+    try {
+      let locked: () => void = () => undefined;
+      const lockHeld = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      const gate = holder.begin(async (tx) => {
+        await tx`select invitation_id from identity.invitation_emails for update`;
+        locked();
+        const started = Date.now();
+        while (Date.now() - started < 5_000) {
+          const waiting = await observer<{ n: number }[]>`
+            select count(*)::int as n
+            from pg_stat_activity
+            where datname = current_database()
+              and wait_event_type = 'Lock'
+              and query like '%identity.invitation_emails%'
+          `;
+          if ((waiting[0]?.n ?? 0) >= 2) {
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        }
+        throw new Error("the two tries did not wait on the row");
+      });
+      await lockHeld;
+      const tries = Promise.allSettled([
+        proveInvitationCode(first, kms, KEY_ARN, input),
+        proveInvitationCode(second, kms, KEY_ARN, input),
+      ]);
+      pending = tries;
+      await gate;
+      return (await tries).map((result) =>
+        result.status === "fulfilled" ? result.value : "rejected",
+      );
+    } finally {
+      await pending;
+      await Promise.all(
+        [holder, first, second, observer].map((client) => client.end({ timeout: 1 })),
+      );
+    }
+  }
+
   it("counts two wrong tries made at the same time as two", async () => {
     await withSql(async (sql) => {
       const { userId, code, invitationId } = await invite(sql);
-      const runtime = loadRuntime();
-      const options = { max: 1, prepare: true, onnotice: () => undefined };
-      const holder = postgres(identityUrl(runtime), options);
-      const first = postgres(identityUrl(runtime), options);
-      const second = postgres(identityUrl(runtime), options);
-      const observer = createPlaintextDirectSql(runtime.productOnlyUrl);
-      const input = { invitationId, userId, code: wrongCode(code) };
-      let pending: Promise<unknown> = Promise.resolve();
-      try {
-        let locked: () => void = () => undefined;
-        const lockHeld = new Promise<void>((resolve) => {
-          locked = resolve;
-        });
-        const gate = holder.begin(async (tx) => {
-          await tx`select invitation_id from identity.invitation_emails for update`;
-          locked();
-          const started = Date.now();
-          while (Date.now() - started < 5_000) {
-            const waiting = await observer<{ n: number }[]>`
-              select count(*)::int as n
-              from pg_stat_activity
-              where datname = current_database()
-                and wait_event_type = 'Lock'
-                and query like '%identity.invitation_emails%'
-            `;
-            if ((waiting[0]?.n ?? 0) >= 2) {
-              return;
-            }
-            await new Promise((resolve) => setTimeout(resolve, 15));
-          }
-          throw new Error("the two tries did not wait on the row");
-        });
-        await lockHeld;
-        const tries = Promise.all([
-          proveInvitationCode(first, kms, KEY_ARN, input),
-          proveInvitationCode(second, kms, KEY_ARN, input),
-        ]);
-        pending = tries;
-        await gate;
-        await expect(tries).resolves.toEqual(["code_invalid", "code_invalid"]);
-        expect((await stored(sql, invitationId)).attempts).toBe(2);
-      } finally {
-        await pending.catch(() => undefined);
-        await Promise.all(
-          [holder, first, second, observer].map((client) => client.end({ timeout: 1 })),
-        );
+      await expect(
+        proveTwiceAtOnce({ invitationId, userId, code: wrongCode(code) }),
+      ).resolves.toEqual(["code_invalid", "code_invalid"]);
+      expect((await stored(sql, invitationId)).attempts).toBe(2);
+    });
+  }, 20_000);
+
+  it("takes two wrong tries in turn when only one is left", async () => {
+    await withSql(async (sql) => {
+      const { userId, prove, code, invitationId } = await invite(sql);
+      for (let i = 0; i < 4; i += 1) {
+        await expect(prove(wrongCode(code))).resolves.toBe("code_invalid");
       }
+      await expect(
+        proveTwiceAtOnce({ invitationId, userId, code: wrongCode(code) }),
+      ).resolves.toEqual(["code_invalid", "code_invalid"]);
+      expect(await stored(sql, invitationId)).toEqual({ hash: null, attempts: 5 });
     });
   }, 20_000);
 

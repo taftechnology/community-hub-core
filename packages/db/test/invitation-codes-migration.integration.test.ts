@@ -156,6 +156,20 @@ describe("invitation codes migration 0066", () => {
     expect(failure.constraint_name).toBe(constraint);
   });
 
+  it("gives the app and platform roles no right on any column", async () => {
+    const granted = await sql<{ role: string; column: string; privilege: string }[]>`
+      select r.role, a.attname as column, p.privilege
+      from unnest(array['app', 'platform']) as r(role)
+      cross join unnest(array['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) as p(privilege)
+      cross join pg_attribute a
+      where a.attrelid = 'identity.invitation_emails'::regclass
+        and a.attnum > 0
+        and not a.attisdropped
+        and has_column_privilege(r.role, a.attrelid, a.attnum, p.privilege)
+    `;
+    expect(granted).toEqual([]);
+  });
+
   it("keeps the app and platform roles from reading the table", async () => {
     for (const role of [appSql, platformSql]) {
       const failure = await refusal(role`
