@@ -17,6 +17,7 @@ import {
   verifyPasskeyAssertionInTx,
   type PasskeyAuthenticationOptions,
   type PasskeyRegistrationOptions,
+  withAccountLabel,
 } from "./passkey.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
 import {
@@ -1447,6 +1448,12 @@ export async function beginTenantPasskeyRegistration(
     return { outcome: "refused" };
   }
 
+  // Read before the lock, so no key call is made while it is held.
+  const email = (await readUserEmails(sql, kms, keyArn, [resolved.userId])).get(resolved.userId);
+  if (email === undefined) {
+    return { outcome: "refused" };
+  }
+
   return sql.begin(async (tx) => {
     await lockSecondFactor(tx, resolved.userId);
     const session = await readActiveSessionInTx(tx, resolved.sessionId, input.now);
@@ -1479,7 +1486,7 @@ export async function beginTenantPasskeyRegistration(
         excludeExisting: true,
         requireUserVerified: true,
       });
-      return { outcome: "started", options };
+      return { outcome: "started", options: withAccountLabel(options, email) };
     } catch (error) {
       if (error instanceof IdentityError && error.code === "invalid_ceremony") {
         return { outcome: "refused" };

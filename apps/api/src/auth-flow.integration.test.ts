@@ -596,7 +596,13 @@ describe("auth flow", () => {
         `Bearer ${session.accessToken}`,
       );
       expect(live.status).toBe(200);
-      const liveBody = await live.text();
+      // The own address is in the two passkey label fields, and nowhere else in the answer.
+      const answered = (await live.json()) as { user: { id: string } };
+      expect(answered.user).toMatchObject({
+        name: "ada@example.com",
+        displayName: "ada@example.com",
+      });
+      const liveBody = JSON.stringify({ ...answered, user: { id: answered.user.id } });
 
       capturedArtifacts.push({
         logs,

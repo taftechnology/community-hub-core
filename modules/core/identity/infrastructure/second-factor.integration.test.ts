@@ -2351,6 +2351,32 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
     });
   });
 
+  it("labels a staff passkey with the person's own address and keeps their id", async () => {
+    const now = new Date("2026-11-28T00:00:00.000Z");
+    await withSql(async (sql) => {
+      const email = "passkey-label-staff@example.test";
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, { email });
+      const session = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const started = await beginTenantPasskeyRegistration(sql, kms, KEY_ARN, {
+        accessToken: session.accessToken,
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      expect(started.outcome).toBe("started");
+      if (started.outcome === "started") {
+        expect(started.options.user).toEqual({
+          id: uuidToBytes(userId),
+          name: email,
+          displayName: email,
+        });
+      }
+    });
+  });
+
   // Pin 8
   it("seven correct passkey fresh checks in one session all answer fresh", async () => {
     const now = new Date("2026-11-28T00:00:00.000Z");
