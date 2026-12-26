@@ -18,7 +18,8 @@ export const authBackup: Journey = {
   allow: { console: [], requests: [] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
-    await startAsInvitee(page, ctx);
+    // Signing out while Users & Roles is still loading would refuse or abort its requests.
+    await startAsInvitee(page, ctx, { usersLoaded: true });
     const before = ctx.store.backupCodesLeft(ctx.email);
     await signOut(page);
     await signInWithEmailCode(page, ctx);
