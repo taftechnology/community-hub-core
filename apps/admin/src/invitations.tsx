@@ -161,6 +161,14 @@ const CODE_TITLE = "Invitation code";
 const CODE_MESSAGE =
   "Invitation sent. Give this code to the person by phone or in person. They need it to accept. It will not be shown again. If it is lost, resend the invitation.";
 const FAILED = "Something went wrong. Try again.";
+const CREATED_NO_CODE =
+  "The invitation was sent, but its code did not arrive. Resend it to get a new code.";
+const RESENT_NO_CODE =
+  "The invitation was resent, but its code did not arrive. Resend it again to get a new code.";
+const SENDING = "Sending…";
+// A button that waits keeps the focus, so it is aria-disabled and styled as disabled.
+const WAITING_CLASS =
+  "aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:hover:bg-muted";
 
 // A code on the screen, and the control that asked for it.
 type ShownCode = { code: string; from: "create" | { invitationId: string } };
@@ -366,6 +374,9 @@ export function InvitationsSection({
   // The community epoch of the create or resend that is on its way: one is sent at a time, so no
   // code replaces another that the person has not seen.
   const codeRequest = useRef<number | null>(null);
+  // What the buttons show of that request. It counts only in the community it was sent for.
+  const [pending, setPending] = useState<{ epoch: number; from: ShownCode["from"] } | null>(null);
+  const sending = pending !== null && pending.epoch === epoch.current ? pending.from : null;
   const sendButton = useRef<HTMLButtonElement>(null);
   const resendButtons = useRef(new Map<string, HTMLButtonElement>());
   const pendingList = useRef<HTMLDivElement>(null);
@@ -543,6 +554,7 @@ export function InvitationsSection({
     const inviteEpoch = epoch.current;
     const inviteMine = ++inviteGen.current;
     codeRequest.current = inviteEpoch;
+    setPending({ epoch: inviteEpoch, from: "create" });
     try {
       const response = await createInvitation(body);
       // guard after post (invite)
@@ -570,7 +582,7 @@ export function InvitationsSection({
         if (code === null) {
           // The invitation exists, so the list is read again: resending it gives a new code.
           setInviteSuccess(undefined);
-          setInviteError(FAILED);
+          setInviteError(CREATED_NO_CODE);
         } else {
           invited(trimmed);
           setShown({ code, from: "create" });
@@ -585,6 +597,7 @@ export function InvitationsSection({
     } finally {
       if (codeRequest.current === inviteEpoch) {
         codeRequest.current = null;
+        setPending(null);
       }
     }
   }
@@ -596,6 +609,7 @@ export function InvitationsSection({
     const resendEpoch = epoch.current;
     const resendMine = ++resendGen.current;
     codeRequest.current = resendEpoch;
+    setPending({ epoch: resendEpoch, from: { invitationId } });
     try {
       const response = await resendInvitation({ communitySlug: slug, invitationId });
       // guard after post (resend)
@@ -620,7 +634,7 @@ export function InvitationsSection({
       if (response.status === 200 || response.status === 204) {
         const code = response.status === 200 ? invitationCode(payload) : null;
         if (code === null) {
-          setActionError(FAILED);
+          setActionError(RESENT_NO_CODE);
         } else {
           setActionError(undefined);
           setShown({ code, from: { invitationId } });
@@ -634,6 +648,7 @@ export function InvitationsSection({
     } finally {
       if (codeRequest.current === resendEpoch) {
         codeRequest.current = null;
+        setPending(null);
       }
     }
   }
@@ -728,8 +743,14 @@ export function InvitationsSection({
             <div hidden={!canPickContact}>
               <ContactPicker key={pickerKey} onSelect={setPersonId} />
             </div>
-            <Button ref={sendButton} className="justify-self-start" type="submit">
-              Send invitation
+            <Button
+              ref={sendButton}
+              className={`justify-self-start ${WAITING_CLASS}`}
+              type="submit"
+              disabled={sending !== null}
+              focusableWhenDisabled
+            >
+              {sending === "create" ? SENDING : "Send invitation"}
             </Button>
           </form>
         </Panel>
@@ -753,6 +774,9 @@ export function InvitationsSection({
                       {canManageInvites && row.canResend && !hideWrites ? (
                         <Button
                           type="button"
+                          className={WAITING_CLASS}
+                          disabled={sending !== null}
+                          focusableWhenDisabled
                           ref={(element) => {
                             if (element === null) {
                               resendButtons.current.delete(row.id);
@@ -764,7 +788,9 @@ export function InvitationsSection({
                             void runResend(row.id);
                           }}
                         >
-                          Resend
+                          {typeof sending === "object" && sending?.invitationId === row.id
+                            ? SENDING
+                            : "Resend"}
                         </Button>
                       ) : null}
                       {canManageInvites && !hideWrites ? (

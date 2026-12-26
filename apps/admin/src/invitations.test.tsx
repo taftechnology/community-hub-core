@@ -1521,7 +1521,7 @@ describe("the invitation code", () => {
     const calls = open({ create: [() => held.promise], resend: [resent(CODE_TWO)] });
     await mount();
     await send();
-    fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sending…" }));
     await resend();
     expect(calls.creates).toHaveLength(1);
     expect(calls.resends).toHaveLength(0);
@@ -1535,19 +1535,144 @@ describe("the invitation code", () => {
     await closeCodeDialog();
   });
 
+  const CREATED_NO_CODE =
+    "The invitation was sent, but its code did not arrive. Resend it to get a new code.";
+  const RESENT_NO_CODE =
+    "The invitation was resent, but its code did not arrive. Resend it again to get a new code.";
+
   it.each([
-    ["create, 201 with no code", send, () => jsonResponse({ invitationId: INVITE_ID }, 201)],
-    ["create, 201 that is not JSON", send, () => new Response("nope", { status: 201 })],
-    ["resend, 200 with no code", resend, () => jsonResponse({ code: "" })],
-    ["resend, 204", resend, () => new Response(null, { status: 204 })],
-  ])("%s shows the failure text and no dialog", async (_name, start, answer) => {
+    [
+      "create, 201 with no code",
+      send,
+      () => jsonResponse({ invitationId: INVITE_ID }, 201),
+      CREATED_NO_CODE,
+    ],
+    [
+      "create, 201 that is not JSON",
+      send,
+      () => new Response("nope", { status: 201 }),
+      CREATED_NO_CODE,
+    ],
+    ["resend, 200 with no code", resend, () => jsonResponse({ code: "" }), RESENT_NO_CODE],
+    ["resend, 204", resend, () => new Response(null, { status: 204 }), RESENT_NO_CODE],
+  ])("%s says the code did not arrive and shows no dialog", async (_name, start, answer, text) => {
     open({ create: [answer], resend: [answer] });
     await mount();
     await start();
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe(SENTENCE.generic);
+    expect(alert.textContent).toBe(text);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByText(`Invitation sent to ${GUEST}`)).toBeNull();
+  });
+
+  const OTHER_INVITE_ID = "00000000-0000-4000-8000-0000000000c2";
+  const twoRows = () => [
+    invitation(PARISH_EMAIL),
+    { ...invitation(STALE_EMAIL), id: OTHER_INVITE_ID },
+  ];
+
+  function inactive(button: HTMLElement): boolean {
+    return button.getAttribute("aria-disabled") === "true";
+  }
+
+  it("while a create is pending its button says Sending…, keeps focus, and every send button is inactive", async () => {
+    const held = deferred<Response>();
+    const calls = open({ create: [() => held.promise], rows: twoRows() });
+    await mount();
+    const button = await send();
+    await waitFor(() => {
+      expect(button.textContent).toBe("Sending…");
+    });
+    expect(inactive(button)).toBe(true);
+    expect(button.classList.contains("aria-disabled:bg-muted")).toBe(true);
+    expect(document.activeElement).toBe(button);
+    const others = screen.getAllByRole("button", { name: "Resend" });
+    expect(others).toHaveLength(2);
+    expect(others.every(inactive)).toBe(true);
+    fireEvent.click(button);
+    fireEvent.click(others[0] as HTMLElement);
+    expect(calls.creates).toHaveLength(1);
+    expect(calls.resends).toHaveLength(0);
+    await act(async () => {
+      held.resolve(jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201));
+      await Promise.resolve();
+    });
+    await closeCodeDialog();
+    expect(button.textContent).toBe("Send invitation");
+    expect(inactive(button)).toBe(false);
+    expect(screen.getAllByRole("button", { name: "Resend" }).some(inactive)).toBe(false);
+  });
+
+  it("while a resend is pending only that row says Sending…, keeps focus, and every send button is inactive", async () => {
+    const held = deferred<Response>();
+    const calls = open({ resend: [() => held.promise], rows: twoRows() });
+    await mount();
+    await screen.findByText(STALE_EMAIL);
+    const [button, other] = screen.getAllByRole("button", { name: "Resend" }) as [
+      HTMLElement,
+      HTMLElement,
+    ];
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(button.textContent).toBe("Sending…");
+    });
+    expect(inactive(button)).toBe(true);
+    expect(button.classList.contains("aria-disabled:bg-muted")).toBe(true);
+    expect(document.activeElement).toBe(button);
+    expect(other.textContent).toBe("Resend");
+    expect(inactive(other)).toBe(true);
+    const create = screen.getByRole("button", { name: "Send invitation" });
+    expect(inactive(create)).toBe(true);
+    fireEvent.click(button);
+    fireEvent.click(other);
+    fireEvent.click(create);
+    expect(calls.resends).toHaveLength(1);
+    expect(calls.creates).toHaveLength(0);
+    await act(async () => {
+      held.resolve(jsonResponse({ code: CODE_ONE }));
+      await Promise.resolve();
+    });
+    await closeCodeDialog();
+    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(inactive(other)).toBe(false);
+    expect(inactive(create)).toBe(false);
+  });
+
+  it.each([
+    ["create", send],
+    ["resend", resend],
+  ])("a %s that fails on the network drops the pending state", async (kind, start) => {
+    const held = deferred<Response>();
+    open({ [kind]: [() => held.promise] });
+    await mount();
+    const button = await start();
+    await waitFor(() => {
+      expect(button.textContent).toBe("Sending…");
+    });
+    await act(async () => {
+      held.reject(new Error("network"));
+      await Promise.resolve();
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe(SENTENCE.generic);
+    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(inactive(button)).toBe(false);
+  });
+
+  it("switching community drops the pending state, and it stays dropped on the way back", async () => {
+    const held = deferred<Response>();
+    open({ create: [() => held.promise] });
+    await mount();
+    await send();
+    await screen.findByRole("button", { name: "Sending…" });
+    chooseCommunity("cathedral");
+    await screen.findByText("No pending invitations");
+    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(inactive(screen.getByRole("button", { name: "Send invitation" }))).toBe(false);
+    chooseCommunity("parish");
+    await screen.findByText(PARISH_EMAIL);
+    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(inactive(screen.getByRole("button", { name: "Resend" }))).toBe(false);
   });
 
   it.each([

@@ -2861,6 +2861,8 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
       "You signed in with a backup code. Sign in again with your app or passkey to reset someone's two-factor.",
     cannot: "You can't reset this person's two-factor.",
     network: "Couldn't reset. Check your connection and try again.",
+    noCode:
+      "Two-factor was reset, but the set-up code did not arrive. Use Issue set-up code on this person's row.",
     server: "Something went wrong. Try again in a minute.",
     second: "Your check didn't go through. Try again.",
   } as const;
@@ -3361,8 +3363,8 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     ["404", () => new Response(null, { status: 404 }), MESSAGES.cannot],
     ["422", () => json(422, { error: "self_reset" }), MESSAGES.cannot],
     ["500", () => new Response(null, { status: 500 }), MESSAGES.server],
-    ["a 200 with no code", () => json(200, {}), MESSAGES.server],
-    ["a 204", () => new Response(null, { status: 204 }), MESSAGES.server],
+    ["a 200 with no code", () => json(200, {}), MESSAGES.noCode],
+    ["a 204", () => new Response(null, { status: 204 }), MESSAGES.noCode],
     ["a network error", () => "network", MESSAGES.network],
   ];
 

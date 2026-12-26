@@ -427,6 +427,8 @@ const RESET_TEXT = {
   cannot: "You can't reset this person's two-factor.",
   network: "Couldn't reset. Check your connection and try again.",
   server: "Something went wrong. Try again in a minute.",
+  noCode:
+    "Two-factor was reset, but the set-up code did not arrive. Use Issue set-up code on this person's row.",
   second: "Your check didn't go through. Try again.",
 } as const;
 
@@ -1013,13 +1015,13 @@ export function UsersRolesPage() {
       await load(slug, isCurrent);
       return;
     }
-    if (response.status === 200) {
+    if (response.status === 200 || response.status === 204) {
       const code = await readIssuedCode(response);
       if (!isCurrent()) {
         return;
       }
       if (code === null) {
-        finish({ kind: "error", text: RESET_TEXT.server });
+        finish({ kind: "error", text: RESET_TEXT.noCode });
       } else {
         setReset(null);
         setIssue({ userId, phase: "shown", code, from: "reset" });
