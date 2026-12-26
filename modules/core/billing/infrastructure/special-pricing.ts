@@ -437,7 +437,7 @@ export async function writeSpecialPrice(
     phases,
     changeId: record.id,
     recordedScheduleId: schedule.id,
-    idempotencyKey: `schedule:${record.organisationId}:${record.id}:phases`,
+    idempotencyKey: `schedule:${record.organisationId}:${record.id}:phases:${context.quantity}`,
   });
   await deps.sql`
     update platform.special_prices
@@ -681,7 +681,7 @@ async function cancelUnderLock(
               ],
               changeId: record.id,
               recordedScheduleId: account.stripeScheduleId,
-              idempotencyKey: `schedule:${input.organisationId}:${record.id}:cancel`,
+              idempotencyKey: `schedule:${input.organisationId}:${record.id}:cancel:${sub.quantity ?? 1}`,
             });
           } catch (thrown) {
             if (thrown instanceof BillingUnavailable && thrown.code === "STRIPE_INVALID_REQUEST") {
@@ -868,12 +868,13 @@ export async function endSpecialPrice(
         `;
       },
     });
+    // Read again now: a community may have been added while the notice was sent.
+    const billed = await lockedCommunityCount(deps.sql, input.organisationId);
     const phases = movePhases(
       phaseContext({
         schedule,
         sub,
-        // Read again now: a community may have been added while the notice was sent.
-        quantity: await lockedCommunityCount(deps.sql, input.organisationId),
+        quantity: billed,
         returnPriceId: checked.priceId,
         now: deps.now,
       }),
@@ -894,7 +895,7 @@ export async function endSpecialPrice(
       phases,
       changeId: record.id,
       recordedScheduleId: schedule.id,
-      idempotencyKey: `schedule:${input.organisationId}:${record.id}:end`,
+      idempotencyKey: `schedule:${input.organisationId}:${record.id}:end:${billed}`,
     });
   } catch (thrown) {
     const code = stripeFailureOf(thrown);

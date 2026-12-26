@@ -654,7 +654,9 @@ export async function advanceMove(
       phases,
       changeId: move.id,
       recordedScheduleId: schedule.id,
-      idempotencyKey: `schedule:${move.organisationId}:${move.id}:move`,
+      // Stripe refuses a key reused with other parameters, so a retry with another count has its
+      // own.
+      idempotencyKey: `schedule:${move.organisationId}:${move.id}:move:${billed}`,
     });
     // The start date is the end of the first phase as Stripe holds it.
     startsOn = sydneyDate(written.phases[0]?.endDate ?? found.endsAt);
@@ -830,7 +832,7 @@ async function undoSchedule(
           ],
           changeId: move.id,
           recordedScheduleId: account.stripeScheduleId,
-          idempotencyKey: `schedule:${move.organisationId}:${move.id}:cancel`,
+          idempotencyKey: `schedule:${move.organisationId}:${move.id}:cancel:${sub.quantity ?? 1}`,
         });
       } catch (thrown) {
         if (thrown instanceof BillingUnavailable && thrown.code === "STRIPE_INVALID_REQUEST") {

@@ -3,6 +3,7 @@
 // schedule. Stripe is the in-memory fake from the harness; nothing here touches the network.
 import {
   applySubscription,
+  BillingUnavailable,
   insertSettings,
   readCollectionState,
   reconcileCollection,
@@ -409,6 +410,73 @@ describe("special pricing at Checkout and in the webhook", () => {
     expect(schedule?.phases[1]?.couponId).toBeTruthy();
     expect((await h.specialPrices(t.orgId))[0]?.state).toBe("scheduled");
   });
+
+  // A webhook whose schedule write fails, then Stripe delivering again.
+  async function payThenRedeliver(
+    label: string,
+    price: Record<string, unknown>,
+    addBetween: boolean,
+  ) {
+    const startedAt = h.clock.now;
+    const t = await tenant(label, "growth");
+    expect((await h.write(admin, SET, setBody(t.orgId, price))).status).toBe(200);
+    expect((await checkoutOf(tenantRoutes(), t.slug, "growth", t.token)).status).toBe(200);
+    const sessionId = lastSession().id;
+    h.stripe.scheduleWrites.length = 0;
+    h.stripe.failNext.set("updateSchedulePhases", new BillingUnavailable("STRIPE_API"));
+    const { subscription } = await payAndDeliver(t.orgId, sessionId);
+    if (addBetween) {
+      await h.newCommunity(t.orgId);
+    }
+    expect(
+      await deliver({
+        id: `evt_${newId()}`,
+        type: "checkout.session.completed",
+        data: {
+          object: {
+            id: sessionId,
+            client_reference_id: t.orgId,
+            customer: subscription.customerId,
+            subscription: subscription.id,
+            payment_status: "paid",
+          },
+        },
+      }),
+    ).toBe(200);
+    const [first, second] = h.stripe.scheduleWrites;
+    // Each payment moves the clock on; later tests keep their operator's session.
+    h.clock.now = startedAt;
+    return { first: first!, second: second! };
+  }
+
+  it.each([
+    [
+      "a start date",
+      { starts: "on_date", startsOn: "2027-02-10", duration: "forever", durationMonths: null },
+    ],
+    [
+      "a custom price that returns to the list Price",
+      {
+        kind: "custom_price",
+        percentOff: null,
+        amountMinor: 9000,
+        duration: "months",
+        durationMonths: 6,
+        invoiceLabel: "Partner price",
+      },
+    ],
+  ])(
+    "retries the schedule for %s under a new key once a community has been added, else the same key",
+    async (_name, price) => {
+      const added = await payThenRedeliver("key-added", price, true);
+      expect(new Set(added.first.quantities)).toEqual(new Set([1]));
+      expect(new Set(added.second.quantities)).toEqual(new Set([2]));
+      expect(added.second.key).not.toBe(added.first.key);
+
+      const same = await payThenRedeliver("key-same", price, false);
+      expect(same.second).toEqual(same.first);
+    },
+  );
 
   it("a special price set against another plan is not applied, and is marked failed", async () => {
     const t = await tenant("mismatch", "growth");

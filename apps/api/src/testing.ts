@@ -214,6 +214,9 @@ export class FakeStripe {
   failNext = new Map<string, BillingUnavailable>();
   // The next schedule update is refused as if the phase had already begun.
   refuseNextScheduleUpdate = false;
+  // Every schedule phase write that was sent, failed ones included: its key and the counts it
+  // carried. As Stripe does, a key sent again with other counts is refused.
+  readonly scheduleWrites: { key: string; quantities: number[] }[] = [];
   // Runs just before the named method does its work (for races: something else happens first).
   readonly before = new Map<string, () => Promise<void>>();
   now = (): Date => new Date();
@@ -492,6 +495,12 @@ export class FakeStripe {
       return this.toSchedule(schedule);
     },
     updateSchedulePhases: async (input: UpdateSchedulePhasesInput): Promise<StripeSchedule> => {
+      const quantities = input.phases.map((phase) => phase.quantity);
+      const reused = this.scheduleWrites.find((write) => write.key === input.idempotencyKey);
+      this.scheduleWrites.push({ key: input.idempotencyKey, quantities });
+      if (reused !== undefined && reused.quantities.join() !== quantities.join()) {
+        throw new BillingUnavailable("STRIPE_INVALID_REQUEST");
+      }
       this.maybeFail("updateSchedulePhases");
       await this.before.get("updateSchedulePhases")?.();
       const schedule = this.scheduleOf(input.scheduleId);

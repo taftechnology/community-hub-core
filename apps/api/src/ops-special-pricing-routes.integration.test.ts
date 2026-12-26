@@ -692,6 +692,33 @@ describe("special pricing and the setup fee override against Postgres", () => {
       expect((await h.specialPrices(org))[0]?.state).toBe("scheduled");
     });
 
+    it("retries a failed cancel under a new key once the billed count has changed, else the same key", async () => {
+      for (const added of [true, false]) {
+        const org = await h.newOrganisation(added ? "cancel-key-added" : "cancel-key-same", {
+          subscription: {},
+        });
+        await h.newCommunity(org);
+        await h.write(
+          admin,
+          SET,
+          setBody(org, { kind: "custom_price", percentOff: null, amountMinor: 15000 }),
+        );
+        h.stripe.scheduleWrites.length = 0;
+        h.stripe.failNext.set("updateSchedulePhases", new BillingUnavailable("STRIPE_API"));
+        expect((await h.write(admin, CANCEL, { organisationId: org })).status).toBe(502);
+        if (added) {
+          await h.newCommunity(org);
+          const account = await h.account(org);
+          h.stripe.subscriptions.get(account?.stripe_subscription_id ?? "")!.quantity = 2;
+        }
+        expect((await h.write(admin, CANCEL, { organisationId: org })).status).toBe(200);
+
+        const [first, second] = h.stripe.scheduleWrites;
+        expect(second?.quantities).toEqual(added ? [2] : [1]);
+        expect(second?.key === first?.key).toBe(!added);
+      }
+    });
+
     it("a waiting special price is cancelled with no Stripe call; nothing open answers 409", async () => {
       const org = await h.newOrganisation("cancel-wait", {});
       expect((await h.write(admin, CANCEL, { organisationId: org })).json()).toEqual({
@@ -771,6 +798,23 @@ describe("special pricing and the setup fee override against Postgres", () => {
       const second = await h.write(admin, END, { organisationId: org });
       expect(second.status).toBe(200);
       expect(h.notices.calls).toHaveLength(1);
+    });
+
+    it("retries a failed end under a new key once a community has been added, else the same key", async () => {
+      for (const added of [true, false]) {
+        const org = await activeSpecialPrice(added ? "end-key-added" : "end-key-same");
+        h.stripe.scheduleWrites.length = 0;
+        h.stripe.failNext.set("updateSchedulePhases", new BillingUnavailable("STRIPE_API"));
+        expect((await h.write(admin, END, { organisationId: org })).status).toBe(502);
+        if (added) {
+          await h.newCommunity(org);
+        }
+        expect((await h.write(admin, END, { organisationId: org })).status).toBe(200);
+
+        const [first, second] = h.stripe.scheduleWrites;
+        expect(second?.quantities).toEqual(added ? [3, 3] : [2, 2]);
+        expect(second?.key === first?.key).toBe(!added);
+      }
     });
 
     it("two callers ending at once send one notice; the other is told a notice is on its way", async () => {

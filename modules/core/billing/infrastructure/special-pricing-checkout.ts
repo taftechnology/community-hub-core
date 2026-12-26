@@ -317,6 +317,6 @@ async function returnToListPrice(
     phases,
     changeId: record.id,
     recordedScheduleId: schedule.id,
-    idempotencyKey: `schedule:${record.organisationId}:${record.id}:phases`,
+    idempotencyKey: `schedule:${record.organisationId}:${record.id}:phases:${account.quantity}`,
   });
 }
