@@ -597,12 +597,14 @@ describe("auth flow", () => {
       );
       expect(live.status).toBe(200);
       // The own address is in the two passkey label fields, and nowhere else in the answer.
-      const answered = (await live.json()) as { user: { id: string } };
-      expect(answered.user).toMatchObject({
+      const answered = (await live.json()) as { user: Record<string, unknown> };
+      // Only the two label fields are taken out, so any other field under `user` is still scanned.
+      const { name, displayName, ...otherUserFields } = answered.user;
+      expect({ name, displayName }).toEqual({
         name: "ada@example.com",
         displayName: "ada@example.com",
       });
-      const liveBody = JSON.stringify({ ...answered, user: { id: answered.user.id } });
+      const liveBody = JSON.stringify({ ...answered, user: otherUserFields });
 
       capturedArtifacts.push({
         logs,
