@@ -559,7 +559,7 @@ The Edit, Revoke and Delete buttons on Settings → Users & Roles are named with
 The staging proof `day-one-proof` (26 December 2026) left these open. Each has its own pull request or row:
 
 - Adding a parish did not raise the number of parishes billed in Stripe (branch `fix/2026-12-26-billed-community-count`).
-- Printing an enquiry, saved logos and upload previews were blocked by the admin's content policy. Fixed in the `fix/2026-12-26-admin-content-policy` pull request; pictures need the next staging apply.
+- Printing an enquiry, saved logos and upload previews were blocked by the admin's content policy. Fixed in the `fix/2026-12-26-admin-content-policy` pull request; pictures need the next staging apply. `forms-public` failed on it and has not run on staging since.
 - Links to a parish in the app directory used the production address on staging, the Audit page named the wrong person for a sent enrolment link, and passkeys were hard to tell apart (branch `fix/2026-12-26-proof-findings`).
 - Staff are signed out after 15 minutes, even while working (spec `staff-session-length`).
 - A special price cannot be set for a client who has never had a billing record.
