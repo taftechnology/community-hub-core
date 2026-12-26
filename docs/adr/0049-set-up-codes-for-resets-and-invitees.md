@@ -43,7 +43,7 @@ The code for an account is the **set-up code** (ADR 0024). The code for an invit
 9. **An invitation with no code is refused (D9).** It must be resent. A wrong, erased and missing code get one answer, `403 invitation_code_invalid`.
 10. **Two names on screen (D10):** "set-up code" and "invitation code".
 11. **App-only (D11)** means a membership with source `mobile_app` and no role in the organisation. `grantRole` checks it under the organisation lock, for built-in and custom roles, and answers as for a stranger (`422 user_not_member`). Accepting keeps the membership, its source and its status, and adds the role. A blocked person stays blocked. A person whose last role is removed is app-only again. Linking a contact directly is unchanged. The role form leaves these people out and says why.
-12. **Rollout (D12).** No admin reset, support reset or invitation until every API task runs this build. The apply runbook holds the rule.
+12. **Rollout (D12).** No admin reset, support reset or invitation, and no role given in Users & Roles, until every API task runs this build. The apply runbook holds the rule.
 
 ### Why invitees are not marked
 

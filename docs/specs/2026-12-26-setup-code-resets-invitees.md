@@ -48,7 +48,7 @@ Chunk owner (Adnan Bin Hossen), proposed:
   - An invitation that only links a contact gives no role, so the person is still app-only after it. So is a person whose last role is removed. Both need an invitation that carries the role.
   - A blocked person stays blocked after accepting. The role is recorded and gives nothing until someone reactivates them (ADR 0029, D4). Unchanged.
   - Linking a contact directly is unchanged, because a link gives no permission.
-- **D12. Rollout.** No admin reset, support reset or invitation until every API task runs this build, as ADR 0024 already asks for marking. The apply runbook's rule gains these. No production database exists and staging is parked, so nothing is exposed today.
+- **D12. Rollout.** No admin reset, support reset or invitation, and no role given in Users & Roles, until every API task runs this build, as ADR 0024 already asks for marking. An older task still gives an app-only member a role directly. The apply runbook's rule gains these. No production database exists and staging is parked, so nothing is exposed today.
 
 ## Problem
 
