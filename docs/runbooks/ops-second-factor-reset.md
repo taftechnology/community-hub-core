@@ -54,7 +54,7 @@ A `community_admin` invitation sent to the person before the reset is still vali
 1. Sign in to the ops console with your passkey. The link **Second-factor reset** shows only when your role is `platform_security`.
 2. Open **Second-factor reset**.
 3. Enter the person's sign-in address and the ticket reference. The screen checks the shape of both before it asks for your passkey.
-4. Choose **Reset two-factor**. The dialog restates the effect. Confirm.
+4. Choose **Reset two-factor**. The dialog restates the effect. Choose **Reset and check my passkey**.
 5. Approve the passkey prompt. It is for you, for this request, and it is good for 5 minutes. A second tap or an old prompt is refused.
 6. Read the answer.
 
@@ -83,7 +83,7 @@ The code works once and expires in 7 days. If it is lost, issue another with **I
 
 The screen says: "This person has a passkey on another site. Nothing was changed. Ask the project owner to clear it first." The route answered `409 other_passkey_remains`.
 
-1. Nothing changed. No operator event was written, no role was removed, and their factors and sessions are as before.
+1. This attempt changed nothing. No operator event was written, no role was removed, and their factors and sessions are as before. The screen's "Nothing was changed" is about this attempt only: if an earlier attempt for this person stopped part-way (query (b)), the roles it removed stay removed.
 2. Ask the project owner to clear the passkey, by ticket reference.
 3. Do not run the reset again to force it. Run it again only after the project owner says the passkey is cleared.
 
@@ -108,7 +108,7 @@ Do this in one session with the person on the phone.
 
 1. Check who is asking, as in "Check who is asking" above: the identity check and the call-back on the number on record.
 2. Open **Second-factor reset**, enter the address and the ticket reference, and run the reset as above.
-3. If the screen says they have a passkey on another site, nothing changed. Follow "A passkey on another site" above.
+3. If the screen says they have a passkey on another site, this attempt changed nothing, but roles that an earlier stopped attempt removed stay removed. Follow "A passkey on another site" above.
 4. After "Done", read the set-up code to the person while they are still on the call.
 5. Tell the project owner, by ticket reference, that the account is cleared, so the import re-runs for it.
 
@@ -217,7 +217,7 @@ where e.action = 'second_factor_reset'
 order by e.occurred_at, e.id
 ```
 
-A listed event is an attempt that stopped at the third step. The person's `community_admin` roles and the organisations' audit rows are done, but their factors and sessions are untouched, they are not marked and no code was made. They got no email. A passkey on another site that appeared during the reset stops it here too, and the next attempt then answers that. The operator runs the reset again, which makes a new event, unless the third step answered "operator". A later reset of the same person that finished takes the earlier event off this list, because its own event pairs with the person's `reset_by_support` row.
+A listed event is an attempt that stopped at the third step. The person's `community_admin` roles and the organisations' audit rows are done, but their factors and sessions are untouched, they are not marked and no code was made. They got no email. A passkey on another site that appeared during the reset stops it here too, and the next attempt then answers that. The operator runs the reset again, which makes a new event, unless the screen said "This person is a Community Hub operator. Their recovery goes to the project owner." A later reset of the same person that finished takes the earlier event off this list, because its own event pairs with the person's `reset_by_support` row. A later reset that finishes does not give the `community_admin` role back. After it, an owner, an admin or a Community Admin grants it again, as in "What the person does next" item 3.
 
 A retry after a lost response, or after a stopped third step, writes another set of audit rows and, when it finishes, another `reset_by_support` row, another email and a new code that replaces the earlier one. Each row is true of the attempt that wrote it.
 
@@ -231,6 +231,6 @@ If the screen says "We couldn't confirm the result. Check the runbook before try
 
 1. Ask the project owner to run query (b), and query (a), and look for an event made at the time of your attempt (its `occurred_at`).
 2. In query (a): it stopped at the second step. Nothing changed. Try again.
-3. In query (b): it stopped at the third step. Explain the removed role to the parish, then try again.
+3. In query (b): it stopped at the third step. Explain the removed role to the parish, then try again. A later reset that finishes does not give the `community_admin` role back. After it, an owner, an admin or a Community Admin grants it again, as in "What the person does next" item 3.
 4. In neither list, and an event exists for that time: it finished. Ask the person, on the ticket, whether they got the email and are signed out. Do not repeat the reset. The code went with the lost answer, so issue a new one ("Issue a set-up code").
 5. No event for that time: it did not start. Try again.
