@@ -35,6 +35,7 @@ import {
   readSessionFreshness,
   readSessionWithKind,
   refreshSession,
+  readSetupCodeStatus,
   runAdminResetB,
   runSupportResetS1,
   runSupportResetS3,
@@ -187,6 +188,7 @@ async function clearIdentity(direct: Sql, sql: Sql): Promise<void> {
   await direct`delete from identity.second_factor_events`;
   await direct`delete from identity.operator_events`;
   await direct`delete from identity.operator_grants`;
+  await direct`delete from identity.setup_codes`;
   await sql`delete from identity.backup_codes`;
   await sql`delete from identity.totp_credentials`;
   await sql`delete from identity.sessions`;
@@ -780,6 +782,13 @@ describe("identity second-factor reset (SR)", () => {
           where user_id = ${target.userId}
         `;
 
+        // A user-verified one would be a leftover and refuse the reset; this test is about what
+        // the delete spares.
+        await direct`
+          update identity.passkey_credentials set user_verified = false
+          where user_id = ${target.userId} and rp_id = ${OPS_RP_ID}
+        `;
+
         const result = await runAdminResetB(sql, kms, KEY_ARN, {
           accessToken: resetter.tenantTokens.accessToken,
           targetUserId: target.userId,
@@ -787,7 +796,7 @@ describe("identity second-factor reset (SR)", () => {
           adminRpId: ADMIN_RP_ID,
           now: new Date(actionNow.getTime() + 1000),
         });
-        expect(result).toEqual({ outcome: "reset" });
+        expect(result).toEqual({ outcome: "reset", code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
         // Tenant and second_factor sessions of P are revoked.
         const checkAt = new Date(actionNow.getTime() + 2000);
@@ -834,6 +843,13 @@ describe("identity second-factor reset (SR)", () => {
           where user_id = ${target.userId}
         `;
 
+        // A user-verified one would be a leftover and refuse the reset; this test is about what
+        // the delete spares.
+        await direct`
+          update identity.passkey_credentials set user_verified = false
+          where user_id = ${target.userId} and rp_id = ${OPS_RP_ID}
+        `;
+
         const result = await runAdminResetB(sql, kms, KEY_ARN, {
           accessToken: resetter.tenantTokens.accessToken,
           targetUserId: target.userId,
@@ -841,7 +857,7 @@ describe("identity second-factor reset (SR)", () => {
           adminRpId: ADMIN_RP_ID,
           now: new Date(actionNow.getTime() + 1000),
         });
-        expect(result).toEqual({ outcome: "reset" });
+        expect(result).toEqual({ outcome: "reset", code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
         const remaining = await sql<{ rp_id: string | null; credential_id: Uint8Array }[]>`
           select rp_id, credential_id
@@ -882,7 +898,7 @@ describe("identity second-factor reset (SR)", () => {
           adminRpId: ADMIN_RP_ID,
           now: actionNow,
         });
-        expect(result).toEqual({ outcome: "reset" });
+        expect(result).toEqual({ outcome: "reset", code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
         const remaining = await sql<{ id: string }[]>`
           select id from identity.passkey_credentials where user_id = ${target.userId}
@@ -904,7 +920,7 @@ describe("identity second-factor reset (SR)", () => {
           adminRpId: ADMIN_RP_ID,
           now: new Date(resetter.readyAt.getTime() + 5000),
         });
-        expect(result).toEqual({ outcome: "reset" });
+        expect(result).toEqual({ outcome: "reset", code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
         const totpRows = await sql<{ id: string }[]>`
           select id from identity.totp_credentials where user_id = ${target.userId}
@@ -930,7 +946,7 @@ describe("identity second-factor reset (SR)", () => {
           adminRpId: ADMIN_RP_ID,
           now: new Date(resetter.readyAt.getTime() + 5000),
         });
-        expect(result).toEqual({ outcome: "reset" });
+        expect(result).toEqual({ outcome: "reset", code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
         const [rSession] = await sql<{ fresh_factor_at: Date | null; revoked_at: Date | null }[]>`
           select fresh_factor_at, revoked_at from identity.sessions
@@ -1067,6 +1083,68 @@ describe("identity second-factor reset (SR)", () => {
       });
     });
 
+    it("runAdminResetB marks the person and returns a set-up code stored for them by the resetter", async () => {
+      const now = new Date("2026-11-30T01:00:00.000Z");
+      await withSql(async (sql) => {
+        const resetter = await enrolTotpAndPasskey(sql, kms, "r-code@example.test", now);
+        const target = await enrolTotpAndPasskey(sql, kms, "p-code@example.test", now);
+        const actionNow = new Date(resetter.readyAt.getTime() + 5000);
+
+        const result = await runAdminResetB(sql, kms, KEY_ARN, {
+          accessToken: resetter.tenantTokens.accessToken,
+          targetUserId: target.userId,
+          otherOrganisation: false,
+          adminRpId: ADMIN_RP_ID,
+          now: actionNow,
+        });
+        expect(result).toEqual({
+          outcome: "reset",
+          code: expect.stringMatching(/^[A-Z2-7]{16}$/),
+        });
+
+        await expect(readSetupCodeStatus(sql, [target.userId])).resolves.toEqual([
+          { userId: target.userId, awaitingSetupCode: true },
+        ]);
+        const codes = await sql<{ issued_by: string; created_at: Date }[]>`
+          select issued_by, created_at from identity.setup_codes where user_id = ${target.userId}
+        `;
+        expect(codes).toEqual([{ issued_by: resetter.userId, created_at: actionNow }]);
+      });
+    });
+
+    it("runAdminResetB refuses a leftover staff passkey on another rp_id as support_required", async () => {
+      const now = new Date("2026-11-30T01:00:00.000Z");
+      await withSql(async (sql, direct) => {
+        const resetter = await enrolTotpAndPasskey(sql, kms, "r-left@example.test", now);
+        const target = await enrolTotpAndPasskey(sql, kms, "p-left@example.test", now);
+        const actionNow = new Date(resetter.readyAt.getTime() + 5000);
+        await direct`
+          insert into identity.passkey_credentials (
+            id, user_id, credential_id, cose_key, sign_count, rp_id, user_verified, created_at
+          ) values (
+            ${newId()}, ${target.userId}, ${crypto.getRandomValues(new Uint8Array(32))},
+            ${crypto.getRandomValues(new Uint8Array(32))}, 0, ${"other.example.test"}, true,
+            ${actionNow}
+          )
+        `;
+        const before = await readUserFactorSnapshot(sql, target.userId);
+
+        const result = await runAdminResetB(sql, kms, KEY_ARN, {
+          accessToken: resetter.tenantTokens.accessToken,
+          targetUserId: target.userId,
+          otherOrganisation: false,
+          adminRpId: ADMIN_RP_ID,
+          now: actionNow,
+        });
+
+        expect(result).toEqual({ outcome: "support_required" });
+        await expect(readUserFactorSnapshot(sql, target.userId)).resolves.toEqual(before);
+        await expect(
+          sql`select 1 from identity.setup_codes where user_id = ${target.userId}`,
+        ).resolves.toHaveLength(0);
+      });
+    });
+
     it("spec test 11 (identity level): reset creates no session/challenge/code for P and P's next email sign-in gives a restricted session only", async () => {
       const now = new Date("2026-11-30T01:00:00.000Z");
       await withSql(async (sql) => {
@@ -1093,7 +1171,7 @@ describe("identity second-factor reset (SR)", () => {
           adminRpId: ADMIN_RP_ID,
           now: resetNow,
         });
-        expect(result).toEqual({ outcome: "reset" });
+        expect(result).toEqual({ outcome: "reset", code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
         // Factors gone, live tenant/second_factor sessions gone, no new session/challenge/code created.
         const snapshotAfter = await readUserFactorSnapshot(sql, target.userId);
@@ -1166,7 +1244,7 @@ describe("identity second-factor reset (SR)", () => {
         ).resolves.toEqual({
           secondFactor: "setup",
           methods: ["totp", "passkey"],
-          setupCodeRequired: false,
+          setupCodeRequired: true,
         });
       });
     });
@@ -1247,6 +1325,12 @@ describe("identity second-factor reset (SR)", () => {
           set revoked_at = ${pEnrol.readyAt.toISOString()}::timestamptz
           where user_id = ${pEnrol.userId}
         `;
+        // A user-verified one would be a leftover and refuse the reset; this test is about what
+        // the delete spares.
+        await direct`
+          update identity.passkey_credentials set user_verified = false
+          where user_id = ${pEnrol.userId} and rp_id = ${OPS_RP_ID}
+        `;
         await expect(
           runAdminResetB(sql, kms, KEY_ARN, {
             accessToken: resetter.tenantTokens.accessToken,
@@ -1255,7 +1339,7 @@ describe("identity second-factor reset (SR)", () => {
             adminRpId: ADMIN_RP_ID,
             now: new Date(pEnrol.readyAt.getTime() + 1000),
           }),
-        ).resolves.toEqual({ outcome: "reset" });
+        ).resolves.toEqual({ outcome: "reset", code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
         await expect(
           readSessionWithKind(sql, kms, KEY_ARN, {
@@ -1311,7 +1395,7 @@ describe("identity second-factor reset (SR)", () => {
             adminRpId: ADMIN_RP_ID,
             now: t3,
           }),
-        ).resolves.toEqual({ outcome: "reset" });
+        ).resolves.toEqual({ outcome: "reset", code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
         await expect(
           readSessionWithKind(sql, kms, KEY_ARN, {
             accessToken: pNoFactorSession!.accessToken,

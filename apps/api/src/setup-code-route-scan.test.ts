@@ -282,13 +282,20 @@ describe("set-up code marking route scan (pin 42)", () => {
 
     const scan = scanFiles(files);
 
-    // 1. markUserForSetupCodeInTx is used only by requireSetupCode (identity) and runSupportResetS3 (S3).
+    // 1. markUserForSetupCodeInTx is used only by requireSetupCode (identity), runAdminResetB (the
+    // product reset) and runSupportResetS3 (S3).
     expect(scan.markTxUses).toEqual([
       {
         file: IDENTITY_RESET_FILE,
         fn: undefined,
         route: undefined,
         kind: "import",
+      },
+      {
+        file: IDENTITY_RESET_FILE,
+        fn: "runAdminResetB",
+        route: undefined,
+        kind: "call",
       },
       {
         file: IDENTITY_RESET_FILE,

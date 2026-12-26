@@ -30,6 +30,7 @@ import {
   memberActionBody,
   revokeGrantBody,
   secondFactorResetRequest,
+  secondFactorResetResponse,
   unlinkUserBody,
   updateCustomRoleBody,
 } from "./access.js";
@@ -1729,6 +1730,18 @@ describe("access bodies", () => {
           organisationId: ORGANISATION,
         }).success,
       ).toBe(false);
+    });
+  });
+
+  describe("secondFactorResetResponse", () => {
+    it("holds the set-up code and nothing else", () => {
+      const grouped = ["ABCD", "EFGH", "IJKL", "MNOP"].join("-");
+      expect(secondFactorResetResponse.safeParse({ code: grouped }).success).toBe(true);
+      expect(secondFactorResetResponse.safeParse({}).success).toBe(false);
+      expect(secondFactorResetResponse.safeParse({ code: "" }).success).toBe(false);
+      expect(secondFactorResetResponse.safeParse({ code: grouped, userId: USER }).success).toBe(
+        false,
+      );
     });
   });
 

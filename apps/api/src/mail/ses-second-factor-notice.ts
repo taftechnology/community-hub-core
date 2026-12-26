@@ -46,9 +46,9 @@ const NOTICE_CLOSING_BY_KIND: Record<SecondFactorNoticeKind, string> = {
   passkey_removed: OWNER_CLOSING,
   backup_codes_made: OWNER_CLOSING,
   reset_by_admin:
-    "Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, contact your organisation's owner.",
+    "Next time you sign in with an email code, you'll need a set-up code before you can set up an authenticator app or a passkey again. Your parish administrator will give it to you by phone or in person. If you didn't ask for this, contact your organisation's owner.",
   reset_by_support:
-    "Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, reply to your support ticket or contact Community Hub support.",
+    "Next time you sign in with an email code, you'll need a set-up code before you can set up an authenticator app or a passkey again. Community Hub support will give it to you by phone. If you didn't ask for this, reply to your support ticket or contact Community Hub support.",
   setup_code_issued:
     "Your parish administrator will give it to you by phone or in person. If you did not expect this, contact your parish.",
   email_changed: `If you didn't do this, contact your parish office straight away. ${OWNER_CLOSING}`,

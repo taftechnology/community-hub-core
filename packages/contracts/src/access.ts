@@ -292,6 +292,15 @@ export const secondFactorResetRequest = z
 
 export type SecondFactorResetRequest = z.infer<typeof secondFactorResetRequest>;
 
+/** The set-up code of a reset, shown once to the person who reset. */
+export const secondFactorResetResponse = z
+  .object({
+    code: z.string().min(1),
+  })
+  .strict();
+
+export type SecondFactorResetResponse = z.infer<typeof secondFactorResetResponse>;
+
 export const issueSetupCodeRequest = z
   .object({
     communitySlug: slug,

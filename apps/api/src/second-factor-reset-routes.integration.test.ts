@@ -1,3 +1,4 @@
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +13,9 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import {
+  claimSupportHandoff,
   startEmailOtp,
+  startSupportSession,
   verifyEmailOtp,
   type OtpMail,
   type SecondFactorNotice,
@@ -22,10 +25,16 @@ import { withRequest } from "@community-hub/kernel";
 import { catalogue } from "@community-hub/policy";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { createSession } from "../../../modules/core/identity/infrastructure/session.js";
+import { encodeCbor, type Cbor } from "../../../modules/core/identity/domain/cbor.js";
+import {
+  createSession,
+  createSessionWithoutRecord,
+} from "../../../modules/core/identity/infrastructure/session.js";
 import { accessRoutes, type AccessDeps } from "./access-routes.js";
+import { authRoutes, type AuthDeps } from "./auth-routes.js";
 import type { Role } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
+import { secondFactorRoutes } from "./second-factor-routes.js";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
 
 const KEY_ARN = [
@@ -45,6 +54,8 @@ const OPS_RP_ID = "ops.au.example.test";
 const REQUEST_ID = "77777777-7777-4777-8777-777777777777";
 const RESET_PATH = "/v1/access/second-factor/reset";
 const RESET_PURPOSE = "access.second_factor.reset";
+const ISSUE_PATH = "/v1/access/users/setup-code";
+const CODE_SHAPE = /^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/;
 const DENIED = "access.permission.denied";
 
 const RUNTIME = path.resolve(
@@ -67,6 +78,52 @@ function roleUrl(runtime: Runtime, role: "app" | "identity" | "platform"): strin
 }
 
 type Scope = { orgId: string; communityId: string };
+
+// A well formed "none" attestation of a new user-verified passkey on the admin's rp_id, so passkey
+// finish is refused for the session's sake and not for the shape of the answer.
+function passkeyAttestation(challenge: Uint8Array): {
+  clientDataJSON: string;
+  attestationObject: string;
+} {
+  const jwk = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).publicKey.export({
+    format: "jwk",
+  });
+  const coseKey = encodeCbor(
+    new Map<Cbor, Cbor>([
+      [1, 2],
+      [3, -7],
+      [-1, 1],
+      [-2, new Uint8Array(Buffer.from(jwk.x ?? "", "base64url"))],
+      [-3, new Uint8Array(Buffer.from(jwk.y ?? "", "base64url"))],
+    ]),
+  );
+  const credentialId = Buffer.from(newId());
+  const authData = Buffer.concat([
+    createHash("sha256").update(ADMIN_RP_ID).digest(),
+    Buffer.from([0x45, 0, 0, 0, 0]),
+    Buffer.alloc(16),
+    Buffer.from([0, credentialId.length]),
+    credentialId,
+    coseKey,
+  ]);
+  const clientData = JSON.stringify({
+    type: "webauthn.create",
+    challenge: Buffer.from(challenge).toString("base64url"),
+    origin: ADMIN_ORIGIN,
+  });
+  return {
+    clientDataJSON: Buffer.from(clientData).toString("base64url"),
+    attestationObject: Buffer.from(
+      encodeCbor(
+        new Map<Cbor, Cbor>([
+          ["fmt", "none"],
+          ["attStmt", new Map<Cbor, Cbor>()],
+          ["authData", new Uint8Array(authData)],
+        ]),
+      ),
+    ).toString("base64url"),
+  };
+}
 type Person = { userId: string; email: string; accessToken: string };
 type AuditRow = {
   action: string;
@@ -114,6 +171,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
   let kms: ReturnType<typeof createLocalKmsPort>;
   let routes: GateRoute[];
   const notice = new MemoryNotice();
+  const authMail = new CapturingMail();
   let logged: string[] = [];
 
   const orgA = newId();
@@ -205,14 +263,146 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
     };
   }
 
+  // A successful reset answers 200 with the set-up code and nothing else.
   function expectAnswer(answer: Answer, status: number, error?: string): void {
-    expect(answer.status).toBe(status);
+    expect(answer.status, answer.text).toBe(status);
     expect(answer.cacheControl).toBe("no-store");
-    if (error === undefined) {
+    if (status === 200) {
+      expect(JSON.parse(answer.text)).toEqual({ code: expect.stringMatching(CODE_SHAPE) });
+    } else if (error === undefined) {
       expect(answer.text).toBe("");
     } else {
       expect(JSON.parse(answer.text)).toEqual({ error });
     }
+  }
+
+  function codeFrom(answer: Answer): string {
+    expectAnswer(answer, 200);
+    return (JSON.parse(answer.text) as { code: string }).code;
+  }
+
+  // The sign-in and set-up routes on the auth host, over the same identity database and clock.
+  async function authCall(
+    pattern: string,
+    body: unknown,
+    token?: string,
+  ): Promise<{ status: number; text: string }> {
+    const deps: AuthDeps = {
+      checkout: checkout as AuthDeps["checkout"],
+      kms,
+      keyArn: KEY_ARN,
+      mail: authMail,
+      notice: new MemoryNotice(),
+      now: () => now,
+      authHostname: AUTH_HOSTNAME,
+      adminOrigin: ADMIN_ORIGIN,
+      log: () => undefined,
+    };
+    const route = [...authRoutes(deps), ...secondFactorRoutes(deps)].find(
+      (r) => r.method === "POST" && r.pattern === pattern,
+    );
+    if (route === undefined) {
+      throw new Error(`missing route ${pattern}`);
+    }
+    const headers = new Headers({
+      "content-type": "application/json",
+      "x-community-hub-hostname": AUTH_HOSTNAME,
+    });
+    if (token !== undefined) {
+      headers.set("authorization", `Bearer ${token}`);
+    }
+    const request = new Request(`http://127.0.0.1${pattern}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    const response = await inRequest(() =>
+      Promise.resolve(route.handle(request, { billing: route.billing, pattern: route.pattern })),
+    );
+    return { status: response.status, text: await response.text() };
+  }
+
+  async function emailSignIn(
+    email: string,
+  ): Promise<{ accessToken: string; setupCodeRequired: boolean }> {
+    expect((await authCall("/v1/auth/email-otp/start", { email })).status).toBeLessThan(300);
+    const verified = await authCall("/v1/auth/email-otp/verify", {
+      email,
+      code: authMail.lastCode,
+    });
+    expect(verified.status).toBe(200);
+    return JSON.parse(verified.text) as { accessToken: string; setupCodeRequired: boolean };
+  }
+
+  function enterCode(token: string, code: string): Promise<{ status: number; text: string }> {
+    return authCall("/v1/auth/second-factor/setup-code", { code }, token);
+  }
+
+  // Every way to set up a first factor, app first and then passkey, start and finish. The passkey
+  // challenge is planted, so finish is tried even though start refused to make one.
+  async function trySetUp(userId: string, token: string): Promise<number[]> {
+    const challenge = crypto.getRandomValues(new Uint8Array(32));
+    await direct`
+      insert into identity.passkey_challenges (
+        id, user_id, kind, challenge, expires_at, rp_id, user_verification
+      ) values (
+        ${newId()}, ${userId}, 'register', ${challenge},
+        ${new Date(now.getTime() + 300_000)}, ${ADMIN_RP_ID}, 'required'
+      )
+    `;
+    const attempts = [
+      ["/v1/auth/second-factor/totp/start", {}],
+      ["/v1/auth/second-factor/totp/confirm", { code: "000000" }],
+      ["/v1/auth/passkey/register/options", {}],
+      ["/v1/auth/passkey/register/verify", passkeyAttestation(challenge)],
+    ] as const;
+    const statuses: number[] = [];
+    for (const [pattern, body] of attempts) {
+      statuses.push((await authCall(pattern, body, token)).status);
+    }
+    return statuses;
+  }
+
+  async function markedAt(userId: string): Promise<Date | null> {
+    const rows = await direct<{ setup_code_required_at: Date | null }[]>`
+      select setup_code_required_at from identity.users where id = ${userId}
+    `;
+    return rows[0]?.setup_code_required_at ?? null;
+  }
+
+  async function addPasskey(
+    userId: string,
+    input: { rpId: string; userVerified: boolean; forMember: boolean },
+  ): Promise<void> {
+    await direct`
+      insert into identity.passkey_credentials (
+        id, user_id, credential_id, cose_key, sign_count, rp_id, user_verified, created_at,
+        for_member
+      ) values (
+        ${newId()}, ${userId}, ${Buffer.from(newId())}, ${Buffer.from(newId())}, 0,
+        ${input.rpId}, ${input.userVerified}, ${now}, ${input.forMember}
+      )
+    `;
+  }
+
+  async function issueCall(token: string, userId: string): Promise<number> {
+    const route = routes.find((r) => r.method === "POST" && r.pattern === ISSUE_PATH);
+    if (route === undefined) {
+      throw new Error("the issue route is not registered");
+    }
+    const request = new Request(`http://127.0.0.1${ISSUE_PATH}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-community-hub-hostname": API_HOSTNAME,
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ communitySlug: slugA, userId }),
+    });
+    const response = await inRequest(() =>
+      Promise.resolve(route.handle(request, { billing: route.billing, pattern: route.pattern })),
+    );
+    return response.status;
   }
 
   async function signIn(label: string): Promise<Person> {
@@ -502,6 +692,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
     // Other suites clear identity.users, and a row that refers to a user would block that.
     for (const table of [
       "operator_grants",
+      "setup_codes",
       "backup_codes",
       "totp_credentials",
       "passkey_credentials",
@@ -545,6 +736,54 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
       expect(notice.calls).toHaveLength(0);
     });
 
+    it("refuses an operator's admin session with 401 and changes nothing", async () => {
+      // The operator's own account is a fresh owner, so only the kind of session can refuse it.
+      const operator = await newResetter("operator-owner", "org_owner");
+      const target = await newTarget("target-admin-session", "staff");
+      const before = await snapshot(target.userId);
+      const hourAgo = new Date(now.getTime() - 3_600_000);
+      try {
+        await direct`
+          insert into identity.operator_grants (
+            id, user_id, role_key, enrolment_code_hash, granted_at,
+            enrolment_expires_at, activated_at, revoked_at
+          ) values (
+            ${newId()}, ${operator.userId}, 'platform_support', ${Buffer.from(newId())},
+            ${hourAgo}, ${hourAgo}, ${hourAgo}, ${null}
+          )
+        `;
+        await createSession(identity, kms, KEY_ARN, {
+          userId: operator.userId,
+          now,
+          kind: "operator",
+          absoluteExpiresAt: new Date(now.getTime() + 3_600_000),
+        });
+        const family = await direct<{ refresh_family: string }[]>`
+          select refresh_family::text as refresh_family from identity.sessions
+          where user_id = ${operator.userId} and kind = 'operator'
+        `;
+        const started = await startSupportSession(identity, kms, KEY_ARN, {
+          operatorFamily: family[0]!.refresh_family,
+          operatorUserId: operator.userId,
+          orgId: orgA,
+          communityId: communityA,
+          now,
+        });
+        const claimed = await claimSupportHandoff(identity, kms, KEY_ARN, {
+          code: started.handoffCode,
+          now,
+        });
+        expect(claimed).not.toBeNull();
+
+        expectAnswer(await call(claimed!.accessToken, target.userId), 401);
+        expect(await snapshot(target.userId)).toEqual(before);
+      } finally {
+        await direct`delete from identity.support_handoffs`;
+        await direct`delete from identity.operator_events where user_id = ${operator.userId}`;
+        await direct`delete from identity.operator_grants where user_id = ${operator.userId}`;
+      }
+    });
+
     it("answers 403 with an empty body for an unknown community, 400 for a bad body and 404 for a foreign host", async () => {
       const target = await newTarget("target-shape", "staff");
       const before = await snapshot(target.userId);
@@ -568,7 +807,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
   });
 
   describe("a successful reset", () => {
-    it("pin 61: the 204 body is empty and P has no new session, challenge or code row", async () => {
+    it("pin 61: the body holds only the code, and P has no new session, challenge or sign-in code row", async () => {
       const target = await newTarget("target-61", "staff");
       const sessionsBefore = await countRows("sessions", target.userId);
       const resetterSessionsBefore = await countRows("sessions", ownerA.userId);
@@ -577,8 +816,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
 
       const answer = await call(ownerA.accessToken, target.userId);
 
-      expectAnswer(answer, 204);
-      expect(answer.text).toBe("");
+      expectAnswer(answer, 200);
       expect(await countRows("sessions", target.userId)).toBe(sessionsBefore);
       expect(await countRows("sessions", ownerA.userId)).toBe(resetterSessionsBefore);
       expect(await countRows("passkey_challenges")).toBe(challengesBefore);
@@ -605,7 +843,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
 
         const answer = await call(ownerA.accessToken, target.userId);
 
-        expectAnswer(answer, 204);
+        expectAnswer(answer, 200);
         const after = await snapshot(target.userId);
         expect(after.totp, roleKey).toBe(0);
         expect(after.backup, roleKey).toBe(0);
@@ -638,9 +876,9 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
       }
     });
 
-    it("an org_admin resets a community_admin (204) and an org_owner (403, nothing changed)", async () => {
+    it("an org_admin resets a community_admin (200) and an org_owner (403, nothing changed)", async () => {
       const communityAdmin = await newTarget("target-ca-by-admin", "community_admin");
-      expectAnswer(await call(adminA.accessToken, communityAdmin.userId), 204);
+      expectAnswer(await call(adminA.accessToken, communityAdmin.userId), 200);
       expect((await snapshot(communityAdmin.userId)).totp).toBe(0);
 
       const owner = await newTarget("target-owner-by-admin", "org_owner");
@@ -656,19 +894,19 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
       expect(notice.calls).toHaveLength(1);
     });
 
-    it("an owner resets another owner (204)", async () => {
+    it("an owner resets another owner (200)", async () => {
       const other = await newTarget("target-second-owner", "org_owner");
 
-      expectAnswer(await call(ownerA.accessToken, other.userId), 204);
+      expectAnswer(await call(ownerA.accessToken, other.userId), 200);
 
       expect((await snapshot(other.userId)).totp).toBe(0);
       expect(notice.calls).toEqual([{ to: other.email, kind: "reset_by_admin" }]);
     });
 
     it("an upper-case userId gets the same answers and effects as the lower-case one", async () => {
-      // 204: the same effects, one event, the audit row names the lower-case id, one notice.
+      // 200: the same effects, one event, the audit row names the lower-case id, one notice.
       const target = await newTarget("target-upper", "staff");
-      expectAnswer(await call(ownerA.accessToken, target.userId.toUpperCase()), 204);
+      expectAnswer(await call(ownerA.accessToken, target.userId.toUpperCase()), 200);
       const after = await snapshot(target.userId);
       expect(after.totp).toBe(0);
       expect(after.backup).toBe(0);
@@ -700,7 +938,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
       expect(await freshAt(adminA.userId)).not.toBeNull();
     });
 
-    it("a person with no factor yet still gets 204", async () => {
+    it("a person with no factor yet still gets 200", async () => {
       const mail = new CapturingMail();
       const email = `target-no-factor-${newId().slice(-8)}@users.example.test`;
       addresses.push(email);
@@ -716,7 +954,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
       await join(scopeA, userId, "staff");
       expect(await countRows("totp_credentials", userId)).toBe(0);
 
-      expectAnswer(await call(ownerA.accessToken, userId), 204);
+      expectAnswer(await call(ownerA.accessToken, userId), 200);
 
       expect((await snapshot(userId)).sessions.every((entry) => entry.endsWith(":ended"))).toBe(
         true,
@@ -724,7 +962,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
       expect(notice.calls).toEqual([{ to: email, kind: "reset_by_admin" }]);
     });
 
-    it("pin 62: an owner of a billing read-only organisation resets a colleague (204)", async () => {
+    it("pin 62: an owner of a billing read-only organisation resets a colleague (200)", async () => {
       const colleague = await signIn("colleague-ro");
       await inRequest(() =>
         withAppTransaction(app, scopeRo, async (tx) => {
@@ -742,8 +980,124 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
 
       const answer = await call(ownerRo.accessToken, colleague.userId, { slug: slugRo });
 
-      expectAnswer(answer, 204);
+      expectAnswer(answer, 200);
       expect((await snapshot(colleague.userId)).totp).toBe(0);
+    });
+  });
+
+  describe("the set-up code of a reset", () => {
+    it("after a reset the person is told a code is needed and can set up nothing until they enter the one the resetter was given", async () => {
+      const target = await newTarget("target-code", "community_admin");
+
+      const code = codeFrom(await call(ownerA.accessToken, target.userId));
+
+      expect(await markedAt(target.userId)).not.toBeNull();
+      const session = await emailSignIn(target.email);
+      expect(session.setupCodeRequired).toBe(true);
+      const passkeys = await countRows("passkey_credentials", target.userId);
+      expect(await trySetUp(target.userId, session.accessToken)).toEqual([403, 403, 403, 403]);
+      expect(await countRows("totp_credentials", target.userId)).toBe(0);
+      expect(await countRows("passkey_credentials", target.userId)).toBe(passkeys);
+
+      expect((await enterCode(session.accessToken, code)).status).toBe(204);
+      const started = await authCall("/v1/auth/second-factor/totp/start", {}, session.accessToken);
+      expect(started.status).toBe(200);
+
+      const events = await direct<{ event: string; actor_user_id: string | null }[]>`
+        select event, actor_user_id::text as actor_user_id
+        from identity.second_factor_events
+        where user_id = ${target.userId} and event in ('reset_by_admin', 'setup_code_issued')
+        order by event
+      `;
+      expect(events).toEqual([
+        { event: "reset_by_admin", actor_user_id: ownerA.userId },
+        { event: "setup_code_issued", actor_user_id: ownerA.userId },
+      ]);
+      const audit = await withAppTransaction(
+        app,
+        scopeA,
+        (tx) => tx<{ action: string }[]>`
+          select action from app.audit_events
+          where target_ids @> array[${target.userId}]::uuid[]
+            and action in (${RESET_PURPOSE}, 'access.setup_code.issued')
+          order by action
+        `,
+      );
+      expect(audit).toEqual([{ action: RESET_PURPOSE }, { action: "access.setup_code.issued" }]);
+      expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_admin" }]);
+    });
+
+    it("a session the person had open before the reset can set up nothing", async () => {
+      const target = await newTarget("target-open-session", "staff");
+      const half = await createSession(identity, kms, KEY_ARN, {
+        userId: target.userId,
+        now,
+        kind: "second_factor",
+      });
+
+      const code = codeFrom(await call(ownerA.accessToken, target.userId));
+
+      for (const token of [target.accessToken, half.accessToken]) {
+        expect(await trySetUp(target.userId, token)).toEqual([401, 401, 401, 401]);
+        expect((await enterCode(token, code)).status).toBe(401);
+      }
+      expect(await countRows("totp_credentials", target.userId)).toBe(0);
+      expect(await countRows("setup_codes", target.userId)).toBe(1);
+    });
+
+    it("resetting a person who is already waiting replaces the code, and the earlier one is refused", async () => {
+      const target = await newTarget("target-twice", "staff");
+      const first = codeFrom(await call(ownerA.accessToken, target.userId));
+      await setFresh(ownerA.userId, now);
+      const second = codeFrom(await call(ownerA.accessToken, target.userId));
+      expect(second).not.toBe(first);
+
+      const session = await emailSignIn(target.email);
+      expect((await enterCode(session.accessToken, first)).status).toBe(400);
+      expect((await enterCode(session.accessToken, second)).status).toBe(204);
+    });
+
+    it("a user-verified staff passkey on another site refuses the reset with support_required, spends the fresh check and changes nothing", async () => {
+      const target = await newTarget("target-leftover", "staff");
+      await addPasskey(target.userId, {
+        rpId: "other.example.test",
+        userVerified: true,
+        forMember: false,
+      });
+      const before = await snapshot(target.userId);
+
+      const answer = await call(ownerA.accessToken, target.userId);
+
+      expectAnswer(answer, 409, "support_required");
+      expect(await snapshot(target.userId)).toEqual(before);
+      expect(await markedAt(target.userId)).toBeNull();
+      expect(await countRows("setup_codes", target.userId)).toBe(0);
+      expect(await freshAt(ownerA.userId)).toBeNull();
+      expect((await auditFor(scopeA, target.userId)).map((row) => row.action)).toEqual([DENIED]);
+      expect(notice.calls).toHaveLength(0);
+    });
+
+    it("an app passkey is no leftover: the reset goes through and the app session still works", async () => {
+      const target = await newTarget("target-app-passkey", "staff");
+      await addPasskey(target.userId, {
+        rpId: "app.example.test",
+        userVerified: true,
+        forMember: true,
+      });
+      await createSessionWithoutRecord(identity, kms, KEY_ARN, {
+        userId: target.userId,
+        now,
+        kind: "member",
+        member: { orgId: orgA, communityId: communityA },
+      });
+
+      const code = codeFrom(await call(ownerA.accessToken, target.userId));
+
+      const after = await snapshot(target.userId);
+      expect(after.passkeys).toContain("app.example.test");
+      expect(after.sessions).toContain("member:live");
+      const session = await emailSignIn(target.email);
+      expect((await enterCode(session.accessToken, code)).status).toBe(204);
     });
   });
 
@@ -909,7 +1263,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
         await setFresh(ownerA.userId, now);
         const target = await newTarget(`target-grant-${state}`, "staff");
         await grantOperator(target.userId, state);
-        expectAnswer(await call(ownerA.accessToken, target.userId), 204);
+        expectAnswer(await call(ownerA.accessToken, target.userId), 200);
         expect((await snapshot(target.userId)).totp, state).toBe(0);
       }
     });
@@ -1000,7 +1354,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
       expect(await freshAt(ownerA.userId)).not.toBeNull();
     });
 
-    it("if transaction A fails after B committed, the answer is 500 with an empty body and the reset stands", async () => {
+    it("if transaction A fails after B committed, the answer is 500 with no code, the reset and mark stand, the person is emailed and a code can be issued", async () => {
       const target = await newTarget("target-a-fails", "staff");
       await direct.unsafe(`
         create or replace function public.rt_fail_reset_audit()
@@ -1031,12 +1385,70 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
         expect(after.totp).toBe(0);
         expect(after.resetEvents).toBe(1);
         expect(await auditFor(scopeA, target.userId)).toEqual([]);
-        expect(notice.calls).toHaveLength(0);
+        expect(await markedAt(target.userId)).not.toBeNull();
+        expect(await countRows("setup_codes", target.userId)).toBe(0);
+        expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_admin" }]);
         expect(logged.join("\n")).toContain('"status":500');
       } finally {
         await direct.unsafe("drop trigger if exists zz_rt_fail_reset_audit on app.audit_events");
         await direct.unsafe("drop function if exists public.rt_fail_reset_audit()");
       }
+
+      await setFresh(ownerA.userId, now);
+      expect(await issueCall(ownerA.accessToken, target.userId)).toBe(200);
+      expect(await countRows("setup_codes", target.userId)).toBe(1);
+    });
+
+    it("if the code's insert fails, the answer is 500 and factors, sessions and mark are as before", async () => {
+      const target = await newTarget("target-code-fails", "staff");
+      const before = await snapshot(target.userId);
+      await direct.unsafe(`
+        create or replace function identity.rt_fail_setup_code()
+        returns trigger
+        language plpgsql
+        as $$
+        begin
+          if new.user_id = '${target.userId}'::uuid then
+            raise exception 'forced failure';
+          end if;
+          return new;
+        end;
+        $$
+      `);
+      await direct.unsafe(`
+        create trigger zz_rt_fail_setup_code
+        before insert on identity.setup_codes
+        for each row
+        execute function identity.rt_fail_setup_code()
+      `);
+      try {
+        expectAnswer(await call(ownerA.accessToken, target.userId), 500);
+      } finally {
+        await direct.unsafe("drop trigger if exists zz_rt_fail_setup_code on identity.setup_codes");
+        await direct.unsafe("drop function if exists identity.rt_fail_setup_code()");
+      }
+
+      expect(await snapshot(target.userId)).toEqual(before);
+      expect(await markedAt(target.userId)).toBeNull();
+      expect(await countRows("setup_codes", target.userId)).toBe(0);
+      expect(await auditFor(scopeA, target.userId)).toEqual([]);
+      expect(notice.calls).toHaveLength(0);
+    });
+
+    it("no-store is on every answer of the reset, the code's included", async () => {
+      const target = await newTarget("target-no-store", "staff");
+      const answers = [
+        await call(undefined, target.userId),
+        await call(ownerA.accessToken, target.userId, { body: {} }),
+        await call(ownerA.accessToken, target.userId, { slug: "no-such-slug" }),
+        await call(ownerA.accessToken, ownerA.userId),
+        await call(ownerA.accessToken, newId()),
+        await call(ownerA.accessToken, target.userId),
+        await call(ownerA.accessToken, target.userId),
+      ];
+
+      expect(answers.map((answer) => answer.status)).toEqual([401, 400, 403, 422, 404, 200, 403]);
+      expect(answers.map((answer) => answer.cacheControl)).toEqual(answers.map(() => "no-store"));
     });
 
     it("a notice send failure after commit leaves the reset in place and logs the kind only", async () => {
@@ -1045,7 +1457,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
 
       const answer = await call(ownerA.accessToken, target.userId);
 
-      expectAnswer(answer, 204);
+      expectAnswer(answer, 200);
       expect((await snapshot(target.userId)).totp).toBe(0);
       expect(await auditFor(scopeA, target.userId)).toHaveLength(1);
       expect(notice.calls).toHaveLength(0);
@@ -1104,7 +1516,7 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
       await addToOrganisationB(other.userId);
       answers.push(await call(ownerA.accessToken, other.userId));
 
-      expect(answers.map((answer) => answer.status)).toEqual([500, 500, 403, 204, 409]);
+      expect(answers.map((answer) => answer.status)).toEqual([500, 500, 403, 200, 409]);
       const lines = logged.join("\n");
       expect(lines).toContain('"status":500');
       for (const address of addresses) {

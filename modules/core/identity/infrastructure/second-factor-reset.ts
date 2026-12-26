@@ -14,7 +14,7 @@ import {
 } from "./second-factor.js";
 import { lockSecondFactor, lockSecondFactorPair } from "./second-factor-lock.js";
 import { sessionAccessHash, type SessionFactor, type SessionKind } from "./session.js";
-import { markUserForSetupCodeInTx } from "./setup-code.js";
+import { markUserForSetupCodeInTx, writeSetupCodeTx } from "./setup-code.js";
 
 export type ReadSessionFreshnessInput = {
   accessToken: string;
@@ -35,7 +35,7 @@ export type RunAdminResetBInput = {
 };
 
 export type RunAdminResetBResult =
-  | { outcome: "reset" }
+  | { outcome: "reset"; code: string }
   | { outcome: "fresh_required" }
   | { outcome: "recovery_session" }
   | { outcome: "support_required" };
@@ -149,6 +149,32 @@ async function clearTenantFactorsAndSessions(
   await endTenantSessions(tx, input.userId, input.now);
 }
 
+/**
+ * Whether the person holds a user-verified staff passkey on an `rp_id` other than the admin's. A
+ * reset does not delete it, and marking refuses a person who holds a factor, so a reset would
+ * leave them with no gate. App passkeys are not counted.
+ */
+async function hasLeftoverPasskey(
+  tx: TransactionSql,
+  userId: string,
+  adminRpId: string | null,
+): Promise<boolean> {
+  if (adminRpId === null || adminRpId.length === 0) {
+    throw new IdentityError("invalid_input");
+  }
+  const rows = await tx<{ id: string }[]>`
+    select id
+    from identity.passkey_credentials
+    where user_id = ${userId}
+      and user_verified = true
+      and for_member = false
+      and rp_id is not null
+      and rp_id <> ${adminRpId}
+    limit 1
+  `;
+  return rows[0] !== undefined;
+}
+
 /** Reads whether the caller's active tenant session holds a fresh second factor or is a recovery session, without locking. */
 export async function readSessionFreshness(
   sql: Sql,
@@ -194,7 +220,13 @@ export async function readSessionFreshness(
   };
 }
 
-/** Runs identity transaction B for an admin-initiated second-factor reset under sorted 2fa locks and the target's operator lock. */
+/**
+ * Runs identity transaction B for an admin-initiated second-factor reset under sorted 2fa locks and
+ * the target's operator lock. One transaction removes the factors, ends the sessions, marks the
+ * person and writes their set-up code, so they are never without both a factor and the mark. A
+ * leftover passkey on another site answers `support_required` before anything is deleted. The plain
+ * code is returned once.
+ */
 export async function runAdminResetB(
   sql: Sql,
   kms: KmsPort,
@@ -230,16 +262,35 @@ export async function runAdminResetB(
       if (input.otherOrganisation || liveOperatorGrant) {
         return { outcome: "support_required" };
       }
+      if (await hasLeftoverPasskey(tx, input.targetUserId, input.adminRpId)) {
+        return { outcome: "support_required" };
+      }
 
       await clearTenantFactorsAndSessions(tx, {
         userId: input.targetUserId,
         adminRpId: input.adminRpId,
         now: input.now,
       });
+      const marked = await markUserForSetupCodeInTx(tx, {
+        userId: input.targetUserId,
+        now: input.now,
+      });
+      if (marked === "in_use") {
+        // Not reachable: a factor that survives the delete is a leftover, refused above.
+        throw new IdentityError("invalid_ceremony");
+      }
+      const code = await writeSetupCodeTx(tx, resolved.keys, {
+        userId: input.targetUserId,
+        issuedBy: resolved.userId,
+        now: input.now,
+      });
       await appendSecondFactorEvent(tx, input.targetUserId, "reset_by_admin", input.now, {
         actorUserId: resolved.userId,
       });
-      return { outcome: "reset" };
+      await appendSecondFactorEvent(tx, input.targetUserId, "setup_code_issued", input.now, {
+        actorUserId: resolved.userId,
+      });
+      return { outcome: "reset", code };
     });
   } catch (error) {
     if (error instanceof ResetRollbackOutcome) {
