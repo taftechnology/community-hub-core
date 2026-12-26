@@ -981,9 +981,25 @@ describe("access bodies", () => {
       phone: "+61491570006",
       minor: false,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: LAST_SIGN_IN,
       status: "active",
     };
+
+    it("requires appOnly on every row, as a boolean", () => {
+      const without = Object.fromEntries(
+        Object.entries(fullUser).filter(([key]) => key !== "appOnly"),
+      );
+      for (const user of [without, { ...fullUser, appOnly: null }]) {
+        expect(listUsersResponse.safeParse({ phoneVisible: true, users: [user] }).success).toBe(
+          false,
+        );
+      }
+      expect(
+        listUsersResponse.safeParse({ phoneVisible: true, users: [{ ...fullUser, appOnly: true }] })
+          .success,
+      ).toBe(true);
+    });
 
     it("parses valid full response", () => {
       const res = {
@@ -1022,6 +1038,7 @@ describe("access bodies", () => {
         phone: null,
         minor: false,
         awaitingSetupCode: true,
+        appOnly: false,
         lastSignedInAt: null,
         status: "active",
       };
@@ -1042,6 +1059,7 @@ describe("access bodies", () => {
         phone: "+61491570006",
         minor: false,
         awaitingSetupCode: false,
+        appOnly: false,
         lastSignedInAt: LAST_SIGN_IN,
         status: "active",
       };
@@ -1062,6 +1080,7 @@ describe("access bodies", () => {
         phone: null,
         minor: true,
         awaitingSetupCode: false,
+        appOnly: false,
         lastSignedInAt: null,
         status: "deactivated",
       };
@@ -1082,6 +1101,7 @@ describe("access bodies", () => {
         phone: null,
         minor: false,
         awaitingSetupCode: false,
+        appOnly: false,
         lastSignedInAt: LAST_SIGN_IN,
         status: null,
       };

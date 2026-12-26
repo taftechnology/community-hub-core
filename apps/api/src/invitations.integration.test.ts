@@ -1245,6 +1245,96 @@ describe("invitations and members-only access", () => {
     expect(address[0]!.closed_at).not.toBeNull();
   }, 60_000);
 
+  // An account that signed in and joined from the parish app: a membership and no role.
+  async function appOnlyMember(org: Org): Promise<Session> {
+    const user = await createSession(uniqueEmail("apponly"));
+    await inScope(
+      scopeOf(org),
+      (tx) => tx`
+        insert into app.organisation_members (org_id, user_id, source, created_at)
+        values (current_setting('app.org_id')::uuid, ${user.userId}::uuid, 'mobile_app', now())
+      `,
+    );
+    return user;
+  }
+
+  it("the grant route refuses an app-only member a built-in or custom role with the answer for a stranger", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const slug = org.communities[0]!.slug;
+    const role = await api(
+      "/v1/access/custom-roles",
+      {
+        communitySlug: slug,
+        key: "viewer",
+        name: "Viewer",
+        description: "Views users",
+        permissions: ["access.users.view"],
+      },
+      owner.bearer,
+    );
+    expect(role.status, role.text).toBe(200);
+    const { customRoleId } = JSON.parse(role.text) as { customRoleId: string };
+    const member = await appOnlyMember(org);
+
+    for (const what of [{ roleKey: "staff" }, { customRoleId }]) {
+      const refused = await api(
+        "/v1/access/grants",
+        { communitySlug: slug, userId: member.userId, ...what },
+        owner.bearer,
+      );
+      const unknown = await api(
+        "/v1/access/grants",
+        { communitySlug: slug, userId: newId(), ...what },
+        owner.bearer,
+      );
+      expect(refused.status).toBe(422);
+      expect(refused.text).toBe('{"error":"user_not_member"}');
+      expect(unknown.status).toBe(422);
+      expect(refused.text).toBe(unknown.text);
+    }
+    const grants = await inScope(
+      scopeOf(org),
+      (tx) => tx<{ n: number }[]>`
+        select count(*)::int as n from app.community_role_grants
+        where user_id = ${member.userId}::uuid
+      `,
+    );
+    expect(grants[0]!.n).toBe(0);
+  }, 60_000);
+
+  it("a blocked app-only member who accepts is refused by staff routes until reactivated", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const slug = org.communities[0]!.slug;
+    const member = await appOnlyMember(org);
+    const blocked = await api(
+      "/v1/access/members/deactivate",
+      { communitySlug: slug, userId: member.userId },
+      owner.bearer,
+    );
+    expect(blocked.status, blocked.text).toBe(200);
+
+    const created = await invite(org, owner.bearer, member.email, { roleKey: "community_admin" });
+    const accepted = await api(
+      "/v1/invitations/accept",
+      { token: created.token, code: created.code },
+      member.bearer,
+    );
+    expect(accepted.status, accepted.text).toBe(200);
+
+    const staffRoute = () => api("/v1/access/users/list", { communitySlug: slug }, member.bearer);
+    expect((await staffRoute()).status).toBe(403);
+
+    const reactivated = await api(
+      "/v1/access/members/reactivate",
+      { communitySlug: slug, userId: member.userId },
+      owner.bearer,
+    );
+    expect(reactivated.status, reactivated.text).toBe(200);
+    expect((await staffRoute()).status).toBe(200);
+  }, 60_000);
+
   it("route denials are audited in the database", async () => {
     const org = await createOrg(1);
     const owner = await setupOwner(org);

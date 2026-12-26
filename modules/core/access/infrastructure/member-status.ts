@@ -96,3 +96,37 @@ export async function holdsAnyRole(tx: AppTransaction, userId: string): Promise<
   `;
   return rows[0]?.held ?? false;
 }
+
+/**
+ * The app-only members among `userIds` (ADR 0049): a `mobile_app` membership and no role anywhere
+ * in the organisation. A role reaches such a member only through an invitation they accept.
+ */
+export async function readAppOnlyMembers(
+  tx: AppTransaction,
+  userIds: readonly string[],
+): Promise<Set<string>> {
+  if (userIds.length === 0) {
+    return new Set();
+  }
+  const rows = await tx<{ user_id: string }[]>`
+    select member.user_id::text as user_id
+    from app.organisation_members member
+    where member.org_id = current_setting('app.org_id')::uuid
+      and member.user_id = any(${userIds.map(parseUuid)}::uuid[])
+      and member.source = 'mobile_app'
+      and not exists (
+        select 1 from app.organisation_role_grants held
+        where held.org_id = member.org_id and held.user_id = member.user_id
+      )
+      and not exists (
+        select 1 from app.community_role_grants held
+        where held.org_id = member.org_id and held.user_id = member.user_id
+      )
+  `;
+  return new Set(rows.map((row) => row.user_id));
+}
+
+/** `readAppOnlyMembers` for one account. */
+export async function isAppOnlyMember(tx: AppTransaction, userId: string): Promise<boolean> {
+  return (await readAppOnlyMembers(tx, [userId])).size > 0;
+}

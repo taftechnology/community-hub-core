@@ -4,6 +4,7 @@ import { bundle, decide } from "@community-hub/policy";
 
 import { AccessError } from "../domain/error.js";
 import { COMMUNITY_ROLE_KEYS, ORGANISATION_ROLE_KEYS, parseUuid } from "../domain/role.js";
+import { isAppOnlyMember } from "./member-status.js";
 import { insertMembership, isMember, lockOrganisation } from "./membership.js";
 
 const BOOTSTRAPPED = "access.owner.bootstrapped";
@@ -581,7 +582,8 @@ async function grantCustomRole(
   ) {
     await deny(tx, actorUserId);
   }
-  if (!(await isMember(tx, userId))) {
+  // An app-only member answers as a stranger: their role comes by invitation (ADR 0049).
+  if (!(await isMember(tx, userId)) || (await isAppOnlyMember(tx, userId))) {
     await denyNotMember(tx, actorUserId);
   }
   const result = await writeCustomRoleGrant(tx, {
@@ -719,7 +721,7 @@ export async function grantRole(
   if (!roleGrantAllowed(actor, { kind: "builtin", roleKey })) {
     await deny(tx, actorUserId);
   }
-  if (!(await isMember(tx, userId))) {
+  if (!(await isMember(tx, userId)) || (await isAppOnlyMember(tx, userId))) {
     await denyNotMember(tx, actorUserId);
   }
   const result = await writeRoleGrant(tx, {

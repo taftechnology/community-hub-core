@@ -23,6 +23,7 @@ import {
   authoriseAppPasskeyReset,
   authoriseMemberRemoval,
   readAppMember,
+  readAppOnlyMembers,
   authoriseSecondFactorReset,
   communityLabel,
   createCustomRole,
@@ -1494,6 +1495,8 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
               );
             }
 
+            const appOnlyUserIds = await readAppOnlyMembers(tx, userIds);
+
             const rows: UserListItem[] = userIds.map((userId) => {
               const personId = userToPersonId.get(userId) ?? null;
               const contact = personId !== null ? linkedContacts.get(personId) : undefined;
@@ -1518,6 +1521,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                     phone: null,
                     minor: false,
                     awaitingSetupCode: false,
+                    appOnly: false,
                     lastSignedInAt: null,
                     status,
                   };
@@ -1531,6 +1535,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                   phone: null,
                   minor: true,
                   awaitingSetupCode,
+                  appOnly: appOnlyUserIds.has(userId),
                   lastSignedInAt: null,
                   status,
                 };
@@ -1556,6 +1561,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                 phone,
                 minor: false,
                 awaitingSetupCode,
+                appOnly: appOnlyUserIds.has(userId),
                 lastSignedInAt: signedInAt.get(userId)?.toISOString() ?? null,
                 status,
               };

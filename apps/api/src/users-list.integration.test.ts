@@ -406,6 +406,7 @@ describe("users list integration", () => {
           phone: "61491570006",
           minor: false,
           awaitingSetupCode: false,
+          appOnly: false,
           lastSignedInAt: now.toISOString(),
           status: "active",
         },
@@ -430,6 +431,114 @@ describe("users list integration", () => {
       actor_id: owner.userId,
       target_ids: [owner.userId],
     });
+  });
+
+  it("appOnly: true only for a mobile_app member with no role in the organisation, and never on a row hidden from the caller", async () => {
+    const tenantA = await createTenant();
+    const ownerA = await setupOwner(tenantA);
+    const tenantB = await createTenant();
+    const ownerB = await setupOwner(tenantB);
+    const scopeA = { orgId: tenantA.organisationId, communityId: tenantA.communityId };
+
+    const appOnly = await createSession(uniqueEmail("apponly"));
+    const childLinked = await createSession(uniqueEmail("childlinked"));
+    const appStaff = await createSession(uniqueEmail("appstaff"));
+    const plain = await createSession(uniqueEmail("plain"));
+    const elsewhere = await createSession(uniqueEmail("elsewhere"));
+    const staff = await createSession(uniqueEmail("viewer"));
+    await makeMember(tenantA, staff.userId);
+    await makeMember(tenantA, plain.userId);
+    await makeMember(tenantB, elsewhere.userId);
+    await grantRoleTo(tenantA, ownerA, staff.userId, "staff");
+    await grantRoleTo(tenantA, ownerA, plain.userId, "staff");
+    await grantRoleTo(tenantB, ownerB, elsewhere.userId, "staff");
+
+    const people: string[] = [];
+    let childId = "";
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeA, async (tx) => {
+        const hh = await createHousehold(tx, kms, KEY_ARN, {
+          now,
+          label: "Household appOnly",
+          actorUserId: ownerA.userId,
+        });
+        for (const givenName of ["Ada", "Ben"]) {
+          const person = await createPerson(tx, kms, KEY_ARN, {
+            now,
+            declaredAdult: true,
+            householdId: null,
+            dateOfBirth: null,
+            givenName,
+            familyName: "Appleby",
+            email: null,
+            phone: null,
+            actorUserId: ownerA.userId,
+          });
+          people.push(person.personId);
+        }
+        const child = await createPerson(tx, kms, KEY_ARN, {
+          now,
+          declaredAdult: false,
+          householdId: hh.householdId,
+          dateOfBirth: "2015-05-05",
+          givenName: "Cy",
+          familyName: "Appleby",
+          email: null,
+          phone: null,
+          actorUserId: ownerA.userId,
+        });
+        childId = child.personId;
+      }),
+    );
+
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    try {
+      for (const userId of [
+        appOnly.userId,
+        childLinked.userId,
+        appStaff.userId,
+        elsewhere.userId,
+      ]) {
+        await direct`
+          insert into app.organisation_members (org_id, user_id, source, created_at)
+          values (${tenantA.organisationId}, ${userId}, 'mobile_app', now())
+        `;
+      }
+      await direct`
+        insert into app.community_role_grants (id, org_id, community_id, user_id, role_key)
+        values (${newId()}, ${tenantA.organisationId}, ${tenantA.communityId}, ${appStaff.userId}, 'staff')
+      `;
+      for (const [userId, personId] of [
+        [appOnly.userId, people[0]],
+        [childLinked.userId, childId],
+        [elsewhere.userId, people[1]],
+      ]) {
+        await direct`
+          insert into app.user_links (id, org_id, community_id, user_id, person_id)
+          values (${newId()}, ${tenantA.organisationId}, ${tenantA.communityId}, ${userId ?? ""}, ${personId ?? ""})
+        `;
+      }
+    } finally {
+      await direct.end({ timeout: 1 });
+    }
+
+    const flags = async (caller: { bearer: string }) =>
+      Object.fromEntries(
+        (await listUsersAs(tenantA, caller)).users.map((user) => [user.userId, user.appOnly]),
+      );
+    const expected = {
+      [ownerA.userId]: false,
+      [staff.userId]: false,
+      [plain.userId]: false,
+      [appOnly.userId]: true,
+      [appStaff.userId]: false,
+      [elsewhere.userId]: true,
+    };
+
+    // Staff, who is no Community Admin, gets false on the row of the user linked to the child.
+    expect(await flags(staff)).toEqual({ ...expected, [childLinked.userId]: false });
+    await grantRoleTo(tenantA, ownerA, staff.userId, "community_admin");
+    expect(await flags(staff)).toEqual({ ...expected, [childLinked.userId]: true });
   });
 
   // Tenancy
@@ -582,6 +691,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: now.toISOString(),
       status: "active",
     });
@@ -606,6 +716,7 @@ describe("users list integration", () => {
       phone: "61491570156",
       minor: false,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: now.toISOString(),
       status: "active",
     });
@@ -766,6 +877,7 @@ describe("users list integration", () => {
       phone: null,
       minor: true,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: null,
       status: "active",
     });
@@ -812,6 +924,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: null,
       status: "active",
     });
@@ -941,6 +1054,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: null,
       status: "active",
     });
@@ -1061,6 +1175,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: null,
       status: "active",
     });
@@ -1290,6 +1405,7 @@ describe("users list integration", () => {
       phone: null,
       minor: true,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: null,
       status: "active",
     });
@@ -1622,6 +1738,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: null,
       status: "active",
     });
@@ -1651,6 +1768,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: now.toISOString(),
       status: "active",
     });

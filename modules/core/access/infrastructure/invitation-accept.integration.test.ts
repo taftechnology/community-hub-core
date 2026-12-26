@@ -26,6 +26,7 @@ import {
   bootstrapOwner,
   createCustomRole,
   grantRole,
+  linkUser,
   revokeRole,
 } from "../public/index.js";
 import { writeUserLink } from "./grants.js";
@@ -35,6 +36,7 @@ import {
   proveInvitation,
   revokeInvitation,
 } from "./invitations.js";
+import { insertMembership } from "./membership.js";
 import { addMember, MemoryInvitationAddresses } from "./testing.js";
 
 type Runtime = {
@@ -2917,6 +2919,341 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         `;
         expect(rows[0]!.count).toBe(0);
       });
+    });
+  });
+});
+
+describe("a role for an app-only member goes through an invitation", () => {
+  type App = ReturnType<typeof createPlaintextAppSql>;
+  type Scope = { orgId: string; communityId: string };
+
+  const NOT_MEMBER = new AccessError("not_member");
+
+  async function ownerOf(app: App, scope: Scope): Promise<string> {
+    const owner = newId();
+    await runInCommunity(app, scope, (tx) =>
+      bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner }),
+    );
+    return owner;
+  }
+
+  async function join(
+    app: App,
+    scope: Scope,
+    source: "mobile_app" | "provision" | "backfill" = "mobile_app",
+  ): Promise<string> {
+    const userId = newId();
+    await runInCommunity(app, scope, (tx) => insertMembership(tx, { userId, source }));
+    return userId;
+  }
+
+  function grant(app: App, scope: Scope, actorUserId: string, userId: string, roleKey: string) {
+    return runInCommunity(app, scope, (tx) =>
+      grantRole(tx, { now: NOW, userId, roleKey, customRoleId: null, actorUserId }),
+    );
+  }
+
+  function grantCustom(
+    app: App,
+    scope: Scope,
+    actorUserId: string,
+    userId: string,
+    customRoleId: string,
+  ) {
+    return runInCommunity(app, scope, (tx) =>
+      grantRole(tx, { now: NOW, userId, roleKey: null, customRoleId, actorUserId }),
+    );
+  }
+
+  async function rolesOf(app: App, scope: Scope, userId: string) {
+    return runInCommunity(app, scope, async (tx) => {
+      const community = await tx<
+        { grant_id: string; role_key: string | null; community: string }[]
+      >`
+        select id::text as grant_id, role_key, community_id::text as community
+        from app.community_role_grants where user_id = ${userId}::uuid order by role_key
+      `;
+      const organisation = await tx<{ grant_id: string; role_key: string }[]>`
+        select id::text as grant_id, role_key
+        from app.organisation_role_grants where user_id = ${userId}::uuid order by role_key
+      `;
+      return { community: [...community], organisation: [...organisation] };
+    });
+  }
+
+  async function memberRows(app: App, scope: Scope, userId: string) {
+    return runInCommunity(app, scope, async (tx) => [
+      ...(await tx<{ source: string; status: string; invitation_id: string | null }[]>`
+        select source, status, invitation_id::text as invitation_id
+        from app.organisation_members where user_id = ${userId}::uuid
+      `),
+    ]);
+  }
+
+  async function linksOf(app: App, scope: Scope, userId: string): Promise<string[]> {
+    return runInCommunity(app, scope, async (tx) =>
+      (
+        await tx<{ person_id: string }[]>`
+          select person_id::text as person_id from app.user_links where user_id = ${userId}::uuid
+        `
+      ).map((row) => row.person_id),
+    );
+  }
+
+  async function invitationStatus(app: App, scope: Scope, invitationId: string) {
+    return runInCommunity(app, scope, async (tx) => {
+      const rows = await tx<{ status: string }[]>`
+        select status from app.invitations where id = ${invitationId}::uuid
+      `;
+      return rows[0]?.status;
+    });
+  }
+
+  // Invites a fresh address and accepts as `userId`. A void commits, as the route commits it.
+  async function inviteAndAccept(
+    app: App,
+    scope: Scope,
+    inviter: string,
+    userId: string,
+    what: { roleKey?: string; personId?: string },
+    beforeAccept?: () => Promise<unknown>,
+  ): Promise<{ invitationId: string; outcome: "accepted" | "invitation_void" }> {
+    const stub = new MemoryInvitationAddresses();
+    const invitationId = newId();
+    const address = `invitee-${invitationId.slice(-12)}@example.test`;
+    const created = await runInCommunity(app, scope, (tx) =>
+      createInvitation(tx, stub, {
+        invitationId,
+        actorUserId: inviter,
+        address,
+        now: NOW,
+        ...what,
+      }),
+    );
+    stub.userAddresses.set(userId, address);
+    await beforeAccept?.();
+    const outcome = await runInCommunity(app, scope, async (tx) => {
+      try {
+        await acceptInvitation(tx, stub, {
+          token: created.token,
+          code: created.code,
+          userId,
+          now: NOW,
+        });
+        return "accepted" as const;
+      } catch (error) {
+        if (error instanceof AccessError && error.code === "invitation_void") {
+          return "invitation_void" as const;
+        }
+        throw error;
+      }
+    });
+    return { invitationId, outcome };
+  }
+
+  it("an app-only member is refused a built-in role, community_admin and a custom role, as a stranger is", async () => {
+    await withTwoOrgs(async ({ app, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = await ownerOf(app, scope);
+      const role = await runInCommunity(app, scope, (tx) =>
+        createCustomRole(tx, {
+          now: NOW,
+          key: "viewer_app_only",
+          name: "Viewer",
+          description: "Views users",
+          permissions: ["access.users.view"],
+          actorUserId: owner,
+        }),
+      );
+      const appOnly = await join(app, scope);
+      const stranger = newId();
+
+      for (const userId of [appOnly, stranger]) {
+        await expect(grant(app, scope, owner, userId, "staff")).rejects.toThrow(NOT_MEMBER);
+        await expect(grant(app, scope, owner, userId, "community_admin")).rejects.toThrow(
+          NOT_MEMBER,
+        );
+        await expect(grant(app, scope, owner, userId, "org_admin")).rejects.toThrow(NOT_MEMBER);
+        await expect(grantCustom(app, scope, owner, userId, role.customRoleId)).rejects.toThrow(
+          NOT_MEMBER,
+        );
+      }
+      expect(await rolesOf(app, scope, appOnly)).toEqual({ community: [], organisation: [] });
+    });
+  });
+
+  it("accepting keeps the existing membership and contact link and adds only the role", async () => {
+    await withTwoOrgs(async ({ app, kms, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = await ownerOf(app, scope);
+      for (const source of ["mobile_app", "provision", "backfill"] as const) {
+        const { adultId } = await runInCommunity(app, scope, (tx) => createAdultAndMinor(tx, kms));
+        const userId = await join(app, scope, source);
+        const before = await memberRows(app, scope, userId);
+        expect(before).toEqual([{ source, status: "active", invitation_id: null }]);
+
+        // The contact is linked after the invitation is sent, as enrolment in the app does: an
+        // invitation cannot name a contact that is already linked.
+        const first = await inviteAndAccept(
+          app,
+          scope,
+          owner,
+          userId,
+          { roleKey: "staff", personId: adultId },
+          () =>
+            runInCommunity(app, scope, (tx) =>
+              writeUserLink(tx, {
+                userId,
+                personId: adultId,
+                actorUserId: owner,
+                skipDuplicate: false,
+              }),
+            ),
+        );
+        expect(first.outcome, source).toBe("accepted");
+        expect(await invitationStatus(app, scope, first.invitationId), source).toBe("accepted");
+        expect(await memberRows(app, scope, userId), source).toEqual(before);
+        expect(await linksOf(app, scope, userId), source).toEqual([adultId]);
+        const roles = await rolesOf(app, scope, userId);
+        expect(
+          roles.community.map((row) => row.role_key),
+          source,
+        ).toEqual(["staff"]);
+
+        // Already holding the role: accepted, with no second grant.
+        const again = await inviteAndAccept(app, scope, owner, userId, { roleKey: "staff" });
+        expect(again.outcome, source).toBe("accepted");
+        expect(await rolesOf(app, scope, userId), source).toEqual(roles);
+      }
+    });
+  });
+
+  it("an app-only member linked to one contact cannot accept an invitation that names another", async () => {
+    await withTwoOrgs(async ({ app, kms, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = await ownerOf(app, scope);
+      const linked = await runInCommunity(app, scope, (tx) => createAdultAndMinor(tx, kms));
+      const named = await runInCommunity(app, scope, (tx) => createAdultAndMinor(tx, kms));
+      const userId = await join(app, scope);
+      await runInCommunity(app, scope, (tx) =>
+        writeUserLink(tx, {
+          userId,
+          personId: linked.adultId,
+          actorUserId: owner,
+          skipDuplicate: false,
+        }),
+      );
+      const before = await memberRows(app, scope, userId);
+
+      const result = await inviteAndAccept(app, scope, owner, userId, {
+        roleKey: "staff",
+        personId: named.adultId,
+      });
+
+      expect(result.outcome).toBe("invitation_void");
+      expect(await invitationStatus(app, scope, result.invitationId)).toBe("void");
+      expect(await memberRows(app, scope, userId)).toEqual(before);
+      expect(await linksOf(app, scope, userId)).toEqual([linked.adultId]);
+      expect(await rolesOf(app, scope, userId)).toEqual({ community: [], organisation: [] });
+    });
+  });
+
+  it("a direct grant is refused again after a contact-only invitation and after the last role is revoked", async () => {
+    await withTwoOrgs(async ({ app, kms, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = await ownerOf(app, scope);
+      const { adultId } = await runInCommunity(app, scope, (tx) => createAdultAndMinor(tx, kms));
+      const userId = await join(app, scope);
+
+      const contactOnly = await inviteAndAccept(app, scope, owner, userId, { personId: adultId });
+      expect(contactOnly.outcome).toBe("accepted");
+      await expect(grant(app, scope, owner, userId, "staff")).rejects.toThrow(NOT_MEMBER);
+
+      await inviteAndAccept(app, scope, owner, userId, { roleKey: "staff" });
+      // With a role, another can be given directly.
+      await grant(app, scope, owner, userId, "content_editor");
+      const held = await rolesOf(app, scope, userId);
+      expect(held.community.map((row) => row.role_key)).toEqual(["content_editor", "staff"]);
+
+      for (const row of held.community) {
+        await runInCommunity(app, scope, (tx) =>
+          revokeRole(tx, {
+            now: NOW,
+            grantId: row.grant_id,
+            scope: "community",
+            actorUserId: owner,
+          }),
+        );
+      }
+      await expect(grant(app, scope, owner, userId, "staff")).rejects.toThrow(NOT_MEMBER);
+    });
+  });
+
+  it("a blocked app-only member who accepts stays deactivated, with the role recorded", async () => {
+    await withTwoOrgs(async ({ app, direct, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = await ownerOf(app, scope);
+      const userId = await join(app, scope);
+      await direct`
+        update app.organisation_members set status = 'deactivated'
+        where org_id = ${orgA.organisationId} and user_id = ${userId}
+      `;
+
+      const result = await inviteAndAccept(app, scope, owner, userId, { roleKey: "staff" });
+
+      expect(result.outcome).toBe("accepted");
+      expect(await memberRows(app, scope, userId)).toEqual([
+        { source: "mobile_app", status: "deactivated", invitation_id: null },
+      ]);
+      const roles = await rolesOf(app, scope, userId);
+      expect(roles.community.map((row) => row.role_key)).toEqual(["staff"]);
+    });
+  });
+
+  it("accepting into a second community of the organisation gives the role there only, on the one membership", async () => {
+    await withTwoOrgs(async ({ app, orgA }) => {
+      const first = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const second = { orgId: orgA.organisationId, communityId: orgA.community2Id };
+      const owner = await ownerOf(app, first);
+      const userId = await join(app, first);
+
+      const result = await inviteAndAccept(app, second, owner, userId, { roleKey: "staff" });
+
+      expect(result.outcome).toBe("accepted");
+      expect(await memberRows(app, first, userId)).toHaveLength(1);
+      expect((await rolesOf(app, first, userId)).community).toEqual([]);
+      expect((await rolesOf(app, second, userId)).community.map((row) => row.role_key)).toEqual([
+        "staff",
+      ]);
+    });
+  });
+
+  it("a role in another organisation does not make someone staff here", async () => {
+    await withTwoOrgs(async ({ app, orgA, orgB }) => {
+      const scopeA = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const scopeB = { orgId: orgB.organisationId, communityId: orgB.communityId };
+      const ownerA = await ownerOf(app, scopeA);
+      const ownerB = await ownerOf(app, scopeB);
+      const userId = await join(app, scopeA);
+      await runInCommunity(app, scopeB, (tx) => addMember(tx, userId));
+      await grant(app, scopeB, ownerB, userId, "staff");
+
+      await expect(grant(app, scopeA, ownerA, userId, "staff")).rejects.toThrow(NOT_MEMBER);
+    });
+  });
+
+  it("a contact can still be linked to an app-only member", async () => {
+    await withTwoOrgs(async ({ app, kms, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = await ownerOf(app, scope);
+      const { adultId } = await runInCommunity(app, scope, (tx) => createAdultAndMinor(tx, kms));
+      const userId = await join(app, scope);
+
+      await runInCommunity(app, scope, (tx) =>
+        linkUser(tx, { now: NOW, userId, personId: adultId, actorUserId: owner }),
+      );
+
+      expect(await linksOf(app, scope, userId)).toEqual([adultId]);
     });
   });
 });

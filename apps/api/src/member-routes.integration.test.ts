@@ -14,7 +14,7 @@ import {
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFormsRateLimiter } from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
-import { bootstrapOwner, grantRole } from "@community-hub/access";
+import { acceptInvitation, bootstrapOwner, createInvitation } from "@community-hub/access";
 import { closedAccountAddress, startMemberSignIn } from "@community-hub/identity";
 import {
   addFamilyMemberIn,
@@ -28,6 +28,7 @@ import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createDeferredTracker, type DeferredJob, type DeferredTracker } from "./deferred.js";
+import { MemoryInvitationAddresses } from "../../../modules/core/access/infrastructure/testing.js";
 import { createSessionWithoutRecord } from "../../../modules/core/identity/infrastructure/session.js";
 import {
   memberHandlers,
@@ -829,16 +830,28 @@ describe("member start, verify and register routes, real database", { timeout: 1
     await contact(w, { email });
     const { token, userId } = await signIn(w, email);
     const owner = newId();
-    await withRequest({ requestId: REQUEST_ID }, () =>
-      withAppTransaction(app, w, async (tx) => {
-        await bootstrapOwner(tx, { now: CLOCK, userId: owner, actorUserId: owner });
-        await grantRole(tx, {
-          now: CLOCK,
-          userId,
-          roleKey: "community_admin",
-          customRoleId: null,
-          actorUserId: owner,
-        });
+    const inWorld = <T>(run: Parameters<typeof withAppTransaction<T>>[2]) =>
+      withRequest({ requestId: REQUEST_ID }, () => withAppTransaction(app, w, run));
+    await inWorld((tx) => bootstrapOwner(tx, { now: CLOCK, userId: owner, actorUserId: owner }));
+    // A role reaches an app member only through an invitation they accept.
+    const stub = new MemoryInvitationAddresses(() => CLOCK);
+    const invitationId = newId();
+    const created = await inWorld((tx) =>
+      createInvitation(tx, stub, {
+        invitationId,
+        actorUserId: owner,
+        address: email,
+        roleKey: "community_admin",
+        now: CLOCK,
+      }),
+    );
+    stub.userAddresses.set(userId, email);
+    await inWorld((tx) =>
+      acceptInvitation(tx, stub, {
+        token: created.token,
+        code: created.code,
+        userId,
+        now: CLOCK,
       }),
     );
     deleted.length = 0;

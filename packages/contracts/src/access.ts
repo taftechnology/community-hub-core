@@ -62,6 +62,9 @@ const userListItem = z
     phone: z.string().nullable(),
     minor: z.boolean(),
     awaitingSetupCode: z.boolean(),
+    // A parish app member with no role in the organisation: their role comes by invitation
+    // (ADR 0049). False on a row whose details are hidden.
+    appOnly: z.boolean(),
     // The latest recorded sign-in anywhere on the platform (ADR 0026, O3). Always null on a row
     // whose details are hidden: no time is read for those users.
     lastSignedInAt: z.string().datetime({ offset: true }).nullable(),

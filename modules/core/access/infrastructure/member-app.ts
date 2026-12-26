@@ -1,7 +1,7 @@
 import { type AppTransaction } from "@community-hub/db";
 
 import { parseUuid } from "../domain/role.js";
-import { holdsAnyRole } from "./member-status.js";
+import { isAppOnlyMember } from "./member-status.js";
 
 export type AppMember = {
   /** The linked account, as an opaque id. Never an address. */
@@ -39,10 +39,9 @@ export async function readAppMember(
     return null;
   }
 
-  const rows = await tx<{ user_id: string; status: string; source: string }[]>`
+  const rows = await tx<{ user_id: string; status: string }[]>`
     select organisation_members.user_id::text as user_id,
-           organisation_members.status,
-           organisation_members.source
+           organisation_members.status
     from app.user_links
     join app.organisation_members
       on organisation_members.org_id = user_links.org_id
@@ -52,7 +51,7 @@ export async function readAppMember(
       and user_links.person_id = ${personId}::uuid
   `;
   const row = rows[0];
-  if (row === undefined || row.source !== "mobile_app" || (await holdsAnyRole(tx, row.user_id))) {
+  if (row === undefined || !(await isAppOnlyMember(tx, row.user_id))) {
     return null;
   }
 
