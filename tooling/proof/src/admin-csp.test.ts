@@ -15,7 +15,7 @@ describe("the rehearsal admin's content security policy", () => {
     );
   });
 
-  it("lets local pictures load from the address the local API gives them", () => {
+  it("allows the local API's public files address", () => {
     const { env } = buildLocalEnv({
       postgresPort: 5432,
       database: "community_hub",

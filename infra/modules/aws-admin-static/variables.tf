@@ -45,7 +45,7 @@ variable "public_files_origin" {
   description = "The public files origin. img-src allows it, self and blob: only, so saved logos and pictures load."
 
   validation {
-    condition     = can(regex("^https://files(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?){2,}$", var.public_files_origin))
-    error_message = "public_files_origin must be the https://files.<zone> origin, with no path."
+    condition     = var.public_files_origin == "https://files.${var.zone_name}"
+    error_message = "public_files_origin must be exactly https://files.<zone_name>."
   }
 }

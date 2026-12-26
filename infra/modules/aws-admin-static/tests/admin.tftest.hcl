@@ -333,3 +333,21 @@ run "public_files_origin_refuses_a_second_source" {
 
   expect_failures = [var.public_files_origin]
 }
+
+run "public_files_origin_refuses_another_zones_files_host" {
+  command = plan
+
+  variables {
+    name        = "ch-staging"
+    environment = "staging"
+    project     = "community-hub"
+    aws_region  = "ap-southeast-2"
+    zone_name   = "example.net"
+    zone_id     = "ZMOCKZONE"
+
+    upload_origin       = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
+    public_files_origin = "https://files.example.com"
+  }
+
+  expect_failures = [var.public_files_origin]
+}
