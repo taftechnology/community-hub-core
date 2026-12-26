@@ -83,6 +83,7 @@ import {
   ORGANISATION_TERM_SLUG,
   PACK_UNKNOWN_MESSAGE,
   PASSKEY_FAILED_MESSAGE,
+  RECONCILE_ALSO_UPDATED_NOTE,
   RECONCILE_BUTTON_LABEL,
   RECONCILE_DIALOG_CONFIRM_LABEL,
   RECONCILE_DIALOG_DESCRIPTION,
@@ -554,10 +555,14 @@ function BillingSection({
         setTicket("");
         if (outcome === "failed") {
           shared.say(RECONCILE_FAILED_MESSAGE, "error");
-        } else if (outcome === "paused") {
-          shared.say(RECONCILE_PAUSED_MESSAGE, "success");
-        } else if (outcome === "resumed") {
-          shared.say(RECONCILE_RESUMED_MESSAGE, "success");
+        } else if (outcome === "paused" || outcome === "resumed") {
+          // The answer names only collection. A number that was wrong on this page was set too:
+          // had that failed, the answer would be `failed`.
+          shared.say(
+            outcome === "paused" ? RECONCILE_PAUSED_MESSAGE : RECONCILE_RESUMED_MESSAGE,
+            "success",
+            quantityMismatch === undefined ? undefined : { detail: [RECONCILE_ALSO_UPDATED_NOTE] },
+          );
         } else if (outcome === "updated") {
           shared.say(RECONCILE_UPDATED_MESSAGE, "success");
         } else {

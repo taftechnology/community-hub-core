@@ -11,6 +11,7 @@ import postgres from "postgres";
 import { BillingUnavailable, type PauseBehavior, type StripeBilling } from "../domain/port.js";
 import { linkSubscription, readAccount, setMode } from "./accounts.js";
 import { readCollectionState, reconcileCollection } from "./reconcile.js";
+import { communityCount, lockedCommunityCount } from "./schedule-support.js";
 
 type Runtime = { productOnlyUrl: string; passwords: { platform: string } };
 
@@ -476,6 +477,56 @@ describe("reconcileCollection against Postgres", () => {
         await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-q11" }),
       ).toBe("updated");
       expect(stripe.state.quantity).toBe(2);
+    });
+  });
+
+  describe("the community count a schedule is written with", () => {
+    it("is the number of communities, suspended ones included, whatever is stored", async () => {
+      const { orgId, communityIds } = await liveOrg(2);
+      await suspend(sql, communityIds[1]!);
+      await sql`
+        update platform.billing_accounts set quantity = 1 where organisation_id = ${orgId}::uuid
+      `;
+
+      expect(await communityCount(sql, orgId)).toBe(2);
+      expect(await lockedCommunityCount(sql, orgId)).toBe(2);
+    });
+
+    it("is one for an organisation with no community", async () => {
+      const { orgId } = await liveOrg(0);
+      expect(await lockedCommunityCount(sql, orgId)).toBe(1);
+    });
+
+    it("is read only once the billing account lock is free", async () => {
+      const { orgId } = await liveOrg(1);
+      const bSql = postgres(platformUrl(runtime), {
+        max: 1,
+        prepare: true,
+        onnotice: () => undefined,
+      });
+      try {
+        const bPid = (await bSql<{ pid: number }[]>`select pg_backend_pid() as pid`)[0]!.pid;
+        let counted: Promise<number> | undefined;
+        await sql.begin(async (tx) => {
+          await tx`
+            select 1 from platform.billing_accounts
+            where organisation_id = ${orgId}::uuid for update
+          `;
+          counted = lockedCommunityCount(bSql, orgId);
+          let waiting = false;
+          for (let i = 0; i < 5000 && !waiting; i += 1) {
+            const rows = await tx<{ wait_event_type: string | null }[]>`
+              select wait_event_type from pg_stat_activity where pid = ${bPid}
+            `;
+            waiting = rows[0]?.wait_event_type === "Lock";
+          }
+          expect(waiting).toBe(true);
+          await createCommunity(sql, orgId);
+        });
+        expect(await counted).toBe(2);
+      } finally {
+        await bSql.end({ timeout: 1 });
+      }
     });
   });
 

@@ -330,6 +330,9 @@ describe("New community screen", () => {
     submit();
 
     const note = await screen.findByText(NEW_COMMUNITY_BILLING_FAILED_NOTE);
+    // True also when Stripe made the change and only its answer was lost.
+    expect(note.textContent).toContain("may not have been updated");
+    expect(note.textContent).toContain("if it shows a mismatch");
     expect(note.closest("[role=alert]")?.textContent).toContain(
       NEW_COMMUNITY_CREATED_EXISTING_MESSAGE,
     );

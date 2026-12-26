@@ -379,7 +379,7 @@ export const NEW_COMMUNITY_CREATED_EXISTING_MESSAGE = "Community created.";
 export const NEW_COMMUNITY_EXISTING_BILLING_HINT =
   "If this organisation pays by subscription, this community is added to what it is billed for.";
 export const NEW_COMMUNITY_BILLING_FAILED_NOTE =
-  "Billing could not be updated. Use Reconcile billing on the organisation page.";
+  "Billing may not have been updated. Check the organisation page, and use Reconcile billing if it shows a mismatch.";
 export const NEW_COMMUNITY_SETUP_LINK = "Go to the set-up code screen";
 export const NEW_COMMUNITY_SETUP_LINK_HINT = "A platform_security operator issues the code.";
 export const NEW_COMMUNITY_VIEW_ORGANISATION_LINK = "View the organisation";
@@ -453,7 +453,7 @@ export const SUSPENDED_PAUSED_MESSAGE = "Suspended. Stripe collection is paused.
 export const UNSUSPENDED_DONE_MESSAGE = "Unsuspended.";
 export const UNSUSPENDED_RESUMED_MESSAGE = "Unsuspended. Stripe collection has resumed.";
 export const BILLING_FAILED_NOTE =
-  "Stripe billing could not be updated. Use Reconcile billing on this page.";
+  "Stripe billing may not have been updated. Check this page, and use Reconcile billing if it shows a mismatch.";
 export const AUDIT_FAILED_NOTE =
   "The organisation's own audit log was not updated. The operator record stands.";
 export const ALREADY_SUSPENDED_MESSAGE = "This community is already suspended.";
@@ -481,6 +481,7 @@ export const RECONCILE_DIALOG_CONFIRM_LABEL = "Reconcile and check my passkey";
 export const RECONCILE_PAUSED_MESSAGE = "Done. Stripe collection is paused.";
 export const RECONCILE_RESUMED_MESSAGE = "Done. Stripe collection has resumed.";
 export const RECONCILE_UPDATED_MESSAGE = "Done. The number of communities billed has been updated.";
+export const RECONCILE_ALSO_UPDATED_NOTE = "The number of communities billed was updated too.";
 export const RECONCILE_UNCHANGED_MESSAGE = "Nothing needed to change.";
 export const RECONCILE_FAILED_MESSAGE =
   "Stripe billing could not be updated. Check Stripe, then try again.";

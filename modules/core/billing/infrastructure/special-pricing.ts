@@ -26,6 +26,7 @@ import { planPriceByStripeId, latestPlanPrice } from "./plan-prices.js";
 import {
   checkSubscription,
   communityCount,
+  lockedCommunityCount,
   createAndRecordSchedule,
   hasLiveSubscription,
   loadBillingContext,
@@ -527,7 +528,7 @@ export async function setSpecialPrice(
     }
   }
 
-  const quantity = await communityCount(deps.sql, account);
+  const quantity = await communityCount(deps.sql, account.organisationId);
   let endsOn: string | null = null;
   if (sub !== null && anchorCheck?.ok === true) {
     endsOn = dateOf(
@@ -587,7 +588,8 @@ export async function setSpecialPrice(
       {
         organisationId: input.organisationId,
         stripeScheduleId: account.stripeScheduleId,
-        quantity,
+        // Read again now: a community may have been added while the email was sent.
+        quantity: await lockedCommunityCount(deps.sql, input.organisationId),
       },
       context.listPrice.stripePriceId,
     );
@@ -766,7 +768,7 @@ export async function endSpecialPrice(
   if (!checked.ok) {
     return checked;
   }
-  const quantity = await communityCount(deps.sql, account);
+  const quantity = await communityCount(deps.sql, account.organisationId);
 
   // Claim: only the caller whose update returns the row sends, as for a move. A notice already
   // recorded needs no send, so a retry after a Stripe failure goes straight to the schedule. A claim
@@ -870,7 +872,8 @@ export async function endSpecialPrice(
       phaseContext({
         schedule,
         sub,
-        quantity,
+        // Read again now: a community may have been added while the notice was sent.
+        quantity: await lockedCommunityCount(deps.sql, input.organisationId),
         returnPriceId: checked.priceId,
         now: deps.now,
       }),

@@ -124,6 +124,55 @@ describe("special pricing and the setup fee override against Postgres", () => {
     expect(answer.text).not.toMatch(/@|SUP-9201|sub_|cus_/);
   });
 
+  const customBody = (org: string) =>
+    setBody(org, {
+      kind: "custom_price",
+      percentOff: null,
+      amountMinor: 15000,
+      invoiceLabel: "Hardship",
+      reason: "hardship",
+    });
+
+  // The stored quantity is refreshed only by the webhook, so it is still the old one here.
+  async function addedSinceBilled(label: string): Promise<string> {
+    const org = await h.newOrganisation(label, { subscription: {} });
+    await h.newCommunity(org);
+    await h.newCommunity(org);
+    return org;
+  }
+
+  it("a special price set right after a community is added carries the new count", async () => {
+    const org = await addedSinceBilled("added");
+
+    expect((await h.write(admin, SET, customBody(org))).status).toBe(200);
+
+    expect(h.notices.calls.at(-1)?.notice).toMatchObject({ quantity: 2 });
+    const phases = (await h.scheduleOf(org))?.phases ?? [];
+    expect(phases.length).toBeGreaterThan(1);
+    expect(phases.map((p) => p.quantity)).toEqual(phases.map(() => 2));
+  });
+
+  it("a community added while the set-up email is sent is in the schedule written after it", async () => {
+    const org = await addedSinceBilled("mid-send");
+    h.notices.onSend = async () => {
+      await h.newCommunity(org);
+    };
+
+    expect((await h.write(admin, SET, customBody(org))).status).toBe(200);
+
+    const phases = (await h.scheduleOf(org))?.phases ?? [];
+    expect(phases.map((p) => p.quantity)).toEqual(phases.map(() => 3));
+  });
+
+  it("an organisation with no community is scheduled for one", async () => {
+    const org = await h.newOrganisation("nobody", { subscription: {} });
+
+    expect((await h.write(admin, SET, customBody(org))).status).toBe(200);
+
+    const phases = (await h.scheduleOf(org))?.phases ?? [];
+    expect(phases.map((p) => p.quantity)).toEqual(phases.map(() => 1));
+  });
+
   it("a trial puts the discount at the first paid invoice, on a schedule (S5)", async () => {
     const trialEnd = new Date("2027-01-05T03:00:00Z");
     const org = await h.newOrganisation("trial", {
@@ -664,6 +713,18 @@ describe("special pricing and the setup fee override against Postgres", () => {
       `;
       return org;
     }
+
+    it("an end right after a community is added carries the new count", async () => {
+      const org = await activeSpecialPrice("end-added");
+      await h.newCommunity(org);
+      h.notices.calls = [];
+
+      expect((await h.write(admin, END, { organisationId: org })).status).toBe(200);
+
+      expect(h.notices.calls.at(-1)?.notice).toMatchObject({ toMonthlyTotalMinor: 150000 });
+      const phases = (await h.scheduleOf(org))?.phases ?? [];
+      expect(phases.map((p) => p.quantity)).toEqual([3, 3]);
+    });
 
     it("sends the notice, then holds the price until a billing date 30 days on, then the list price", async () => {
       const org = await activeSpecialPrice("end");

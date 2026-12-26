@@ -28,6 +28,7 @@ import {
   ORGANISATION_SAVE_LABEL,
   ORGANISATION_TERM_ID,
   PASSKEY_FAILED_MESSAGE,
+  RECONCILE_ALSO_UPDATED_NOTE,
   RECONCILE_BUTTON_LABEL,
   RECONCILE_DIALOG_CONFIRM_LABEL,
   RECONCILE_PAUSED_MESSAGE,
@@ -616,6 +617,9 @@ describe("Organisation screen", () => {
       const dialog = await screen.findByRole("dialog", { name: SUSPEND_DIALOG_TITLE });
       fireEvent.click(within(dialog).getByRole("button", { name: SUSPEND_DIALOG_CONFIRM_LABEL }));
       const alert = await screen.findByText(BILLING_FAILED_NOTE);
+      // True also when Stripe made the change and only its answer was lost.
+      expect(alert.textContent).toContain("may not have been updated");
+      expect(alert.textContent).toContain("if it shows a mismatch");
       expect(alert.closest("[role=alert]")?.textContent).toContain(SUSPENDED_DONE_MESSAGE);
       expect(alert.closest("[role=alert]")?.textContent).toContain(AUDIT_FAILED_NOTE);
     });
@@ -767,6 +771,42 @@ describe("Organisation screen", () => {
       fireEvent.click(within(dialog).getByRole("button", { name: RECONCILE_DIALOG_CONFIRM_LABEL }));
       await screen.findByText(RECONCILE_UPDATED_MESSAGE);
       await waitFor(() => expect(screen.queryByText(BILLING_QUANTITY_MISMATCH_MESSAGE)).toBeNull());
+    });
+
+    it("says both when collection changed and the number billed did too", async () => {
+      for (const [billing, message] of [
+        ["paused", RECONCILE_PAUSED_MESSAGE],
+        ["resumed", RECONCILE_RESUMED_MESSAGE],
+      ] as const) {
+        const deps = stubDeps(
+          routes(
+            ok(
+              detail([mary], {
+                expected: billing === "paused" ? "paused" : "active",
+                actual: billing === "paused" ? "active" : "paused",
+                quantityMismatch: { communities: 2, billed: 1 },
+              }),
+            ),
+            adminMe,
+            { [`POST ${RECONCILE}`]: { status: 200, body: { billing } } },
+          ),
+        );
+        const view = await openPage(deps);
+        const section = screen
+          .getByRole("heading", { level: 2, name: "Stripe collection" })
+          .closest("section") as HTMLElement;
+        fireEvent.change(within(section).getByLabelText(TICKET_LABEL), {
+          target: { value: TICKET },
+        });
+        fireEvent.click(within(section).getByRole("button", { name: RECONCILE_BUTTON_LABEL }));
+        const dialog = await screen.findByRole("dialog");
+        fireEvent.click(
+          within(dialog).getByRole("button", { name: RECONCILE_DIALOG_CONFIRM_LABEL }),
+        );
+        const note = await screen.findByText(RECONCILE_ALSO_UPDATED_NOTE);
+        expect(note.closest("[role=status]")?.textContent).toContain(message);
+        view.unmount();
+      }
     });
 
     it("reports resumed, and a failed reconcile as an error", async () => {

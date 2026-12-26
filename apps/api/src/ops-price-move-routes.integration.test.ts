@@ -166,6 +166,35 @@ describe("price moves against Postgres", () => {
       expect(answer.text).not.toMatch(/@|SUP-9201|sub_|cus_/);
     });
 
+    it("a move started right after a community is added carries the new count", async () => {
+      // The stored quantity is refreshed only by the webhook, so it is still one here.
+      const org = await growthOrg("added");
+      await h.newCommunity(org);
+      await h.newCommunity(org);
+
+      expect((await h.write(admin, START, { organisationId: org })).status).toBe(200);
+
+      expect((await h.priceMoves(org))[0]).toMatchObject({ quantity: 2 });
+      expect(h.notices.calls.at(-1)?.notice).toMatchObject({ quantity: 2 });
+      const phases = (await h.scheduleOf(org))?.phases ?? [];
+      expect(phases.map((p) => p.quantity)).toEqual([2, 2]);
+    });
+
+    it("a community added while the notice is sent is in the schedule written after it", async () => {
+      const org = await growthOrg("mid-send");
+      await h.newCommunity(org);
+      await h.newCommunity(org);
+      h.notices.onSend = async () => {
+        await h.newCommunity(org);
+      };
+
+      expect((await h.write(admin, START, { organisationId: org })).status).toBe(200);
+
+      const phases = (await h.scheduleOf(org))?.phases ?? [];
+      expect(phases.map((p) => p.quantity)).toEqual([3, 3]);
+      expect((await h.priceMoves(org))[0]).toMatchObject({ quantity: 3 });
+    });
+
     it.each([
       ["special pricing", "open_change"],
       ["an invoiced client", "invoiced"],

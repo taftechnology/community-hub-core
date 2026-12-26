@@ -861,6 +861,11 @@ export async function createOpsBillingHarness() {
             stripe_price_id = ${priceId}, synced_at = ${clock.now}
         where organisation_id = ${orgId}::uuid
       `;
+      // Billed for several communities, so it has them. An organisation billed for one needs none
+      // here: the count used for a schedule is never under one.
+      for (let i = 0; sub.quantity > 1 && i < sub.quantity; i += 1) {
+        await newCommunity(orgId);
+      }
     }
     return orgId;
   }

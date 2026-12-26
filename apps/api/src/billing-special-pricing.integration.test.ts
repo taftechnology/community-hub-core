@@ -225,6 +225,39 @@ describe("special pricing at Checkout and in the webhook", () => {
     expect(subscription.quantity).toBe(2);
   });
 
+  it("schedules a waiting custom price for the communities there are, not a stored count", async () => {
+    const t = await tenant("stale-attach", "growth");
+    expect(
+      (
+        await h.write(
+          admin,
+          SET,
+          setBody(t.orgId, {
+            kind: "custom_price",
+            percentOff: null,
+            amountMinor: 9000,
+            duration: "months",
+            durationMonths: 6,
+            invoiceLabel: "Partner price",
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect((await checkoutOf(tenantRoutes(), t.slug, "growth", t.token)).status).toBe(200);
+    const session = lastSession();
+    await h.newCommunity(t.orgId);
+    // As a subscription that ended earlier leaves it.
+    await h.direct`
+      update platform.billing_accounts set quantity = 1 where organisation_id = ${t.orgId}::uuid
+    `;
+
+    expect((await payAndDeliver(t.orgId, session.id)).status).toBe(200);
+
+    const phases = (await h.scheduleOf(t.orgId))?.phases ?? [];
+    expect(phases.length).toBeGreaterThan(1);
+    expect(phases.map((p) => p.quantity)).toEqual(phases.map(() => 2));
+  });
+
   it("puts no coupon on a trialing session, then the webhook attaches a schedule that adds it at the trial end (S5)", async () => {
     const t = await tenant("trial", "starter");
     expect((await h.write(admin, SET, setBody(t.orgId))).status).toBe(200);

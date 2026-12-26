@@ -29,6 +29,7 @@ import {
 import {
   checkSubscription,
   communityCount,
+  lockedCommunityCount,
   createAndRecordSchedule,
   loadBillingContext,
   phaseContext,
@@ -538,7 +539,7 @@ export async function advanceMove(
       where id = ${move.id}::uuid
     `;
   }
-  const quantity = await communityCount(deps.sql, account);
+  const quantity = await communityCount(deps.sql, account.organisationId);
   await deps.sql`
     update platform.price_moves set quantity = ${quantity} where id = ${move.id}::uuid
   `;
@@ -625,8 +626,19 @@ export async function advanceMove(
       },
     });
     scheduleId = schedule.id;
+    // Read again now: a community may have been added while the notice was sent.
+    const billed = await lockedCommunityCount(deps.sql, move.organisationId);
+    await deps.sql`
+      update platform.price_moves set quantity = ${billed} where id = ${move.id}::uuid
+    `;
     const phases = movePhases(
-      phaseContext({ schedule, sub, quantity, returnPriceId: checked.priceId, now: deps.now }),
+      phaseContext({
+        schedule,
+        sub,
+        quantity: billed,
+        returnPriceId: checked.priceId,
+        now: deps.now,
+      }),
       {
         anchor: checked.anchor,
         currentPeriodEnd: checked.currentPeriodEnd,
@@ -731,7 +743,7 @@ export async function startPriceMove(
   if (from === null) {
     return { ok: false, error: "no_plan_price" };
   }
-  const quantity = await communityCount(deps.sql, account);
+  const quantity = await communityCount(deps.sql, account.organisationId);
 
   const planKey = context.planKey;
   const recorded = await transact(deps.sql, async (tx) => {
