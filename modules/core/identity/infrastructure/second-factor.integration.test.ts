@@ -2377,6 +2377,75 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
     });
   });
 
+  it("labels a staff passkey with the person's own address and keeps their id", async () => {
+    const now = new Date("2026-11-28T00:00:00.000Z");
+    await withSql(async (sql) => {
+      const email = "passkey-label-staff@example.test";
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, { email });
+      const session = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const started = await beginTenantPasskeyRegistration(sql, kms, KEY_ARN, {
+        accessToken: session.accessToken,
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      expect(started.outcome).toBe("started");
+      if (started.outcome === "started") {
+        expect(started.options.user).toEqual({
+          id: uuidToBytes(userId),
+          name: email,
+          displayName: email,
+        });
+      }
+    });
+  });
+
+  it("reads no address for a session that is expired, signed out or an operator's", async () => {
+    const now = new Date("2026-11-28T00:00:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "passkey-label-unread@example.test",
+      });
+      const make = () => createSession(sql, kms, KEY_ARN, { userId, now, kind: "second_factor" });
+      const expired = await make();
+      const signedOut = await make();
+      const operator = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "operator",
+        absoluteExpiresAt: new Date(now.getTime() + 60 * 60 * 1000),
+      });
+      const active = await make();
+      await sql`
+        update identity.sessions set revoked_at = ${now}
+        where access_hash = ${await sessionAccessHash(sql, kms, KEY_ARN, signedOut.accessToken)}
+      `;
+      await sql`
+        update identity.sessions set access_expires_at = ${now}
+        where access_hash = ${await sessionAccessHash(sql, kms, KEY_ARN, expired.accessToken)}
+      `;
+      // An address that cannot be decrypted: any read of it throws.
+      await sql`
+        update identity.users set email = ${new Uint8Array(64)} where id = ${userId}
+      `;
+      const begin = (accessToken: string) =>
+        beginTenantPasskeyRegistration(sql, kms, KEY_ARN, {
+          accessToken,
+          now,
+          adminRpId: ADMIN_RP_ID,
+        });
+
+      for (const session of [expired, signedOut, operator]) {
+        await expect(begin(session.accessToken)).resolves.toEqual({ outcome: "refused" });
+      }
+      // The control: a live session does read it.
+      await expect(begin(active.accessToken)).rejects.toThrow();
+    });
+  });
+
   // Pin 8
   it("seven correct passkey fresh checks in one session all answer fresh", async () => {
     const now = new Date("2026-11-28T00:00:00.000Z");

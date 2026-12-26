@@ -1608,7 +1608,7 @@ describe("ops flow integration", () => {
     expect(meAfterRes.status).toBe(401);
   });
 
-  it("pin U12: register options carry rp.name, fixed labels and excludeCredentials", async () => {
+  it("pin U12: register options carry rp.name, the short-id label and excludeCredentials", async () => {
     const email = "op-pin-u12@example.test";
     const user = await findOrCreateUserByEmail(identitySql, kms, KEY_ARN, { email });
     await grantOperator(identitySql, kms, KEY_ARN, {
@@ -1633,7 +1633,8 @@ describe("ops flow integration", () => {
     const enrolmentAccessToken = /^__Host-ops_at=([^;]+)/.exec(atHeader!)![1]!;
 
     // (a) An enrolment session before any passkey gets rp.name === "Community Hub operations",
-    // user.name and user.displayName === "Community Hub operator", and excludeCredentials deep-equal to [].
+    // user.name and user.displayName === "Community Hub operator " and the short id the console shows,
+    // and excludeCredentials deep-equal to [].
     const optsRes1 = await opsFetch(PORT, "/v1/ops/passkey/register/options", {
       body: {},
       cookie: `__Host-ops_at=${enrolmentAccessToken}`,
@@ -1648,8 +1649,8 @@ describe("ops flow integration", () => {
       authenticatorSelection?: { userVerification?: string };
     };
     expect(opts1.rp.name).toBe("Community Hub operations");
-    expect(opts1.user.name).toBe("Community Hub operator");
-    expect(opts1.user.displayName).toBe("Community Hub operator");
+    expect(opts1.user.name).toBe(`Community Hub operator ${user.userId.slice(0, 12)}`);
+    expect(opts1.user.displayName).toBe(opts1.user.name);
     expect(opts1.excludeCredentials).toEqual([]);
     expect(bytesFrom(opts1.user.id)).toEqual(uuidToBytes(user.userId));
     expect(opts1.rp.id).toBe(OPS_HOSTNAME);
