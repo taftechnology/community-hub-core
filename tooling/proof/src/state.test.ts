@@ -143,9 +143,8 @@ describe("state file", () => {
     expect(next.roleChanged(changed)).toBe(false);
   });
 
-  it("keeps an invitation link only for an identity that has not set up sign-in yet", () => {
+  it("keeps an invitation link for the identity it was sent to, and no other", () => {
     const { store, limiter } = fixture();
-    store.setSecret(OWNER, "inviteLink", "#invite=ownertoken");
     const state = buildState({
       target: "staging",
       zone: ZONE,
@@ -161,21 +160,30 @@ describe("state file", () => {
     expect(state.identities[OWNER]?.inviteLink).toBeUndefined();
   });
 
-  it("keeps an invitation code beside its link, and drops both once sign-in is set up", () => {
+  it("keeps an invitation code and link until the invitation is accepted", () => {
     const { store, limiter, state } = fixture();
     expect(state.identities[STAFF]?.inviteCode).toBe(INVITE_CODE);
+    const save = () =>
+      buildState({
+        target: "staging",
+        zone: ZONE,
+        runId: "abcdefgh",
+        ownerEmail: OWNER,
+        organisationSlug: "proof-11112222",
+        communitySlug: "proof-33334444",
+        store,
+        limiter,
+        journeys: [],
+      });
+    // Sign-in is set up and the invitation is not accepted yet: a resume needs both.
     store.setSecret(STAFF, "totpSecret", TOTP);
-    const used = buildState({
-      target: "staging",
-      zone: ZONE,
-      runId: "abcdefgh",
-      ownerEmail: OWNER,
-      organisationSlug: "proof-11112222",
-      communitySlug: "proof-33334444",
-      store,
-      limiter,
-      journeys: [],
-    });
+    const waiting = save();
+    expect(waiting.identities[STAFF]?.inviteLink).toBe(`#invite=${TOKEN}`);
+    expect(waiting.identities[STAFF]?.inviteCode).toBe(INVITE_CODE);
+
+    store.forgetSecret(STAFF, "inviteLink");
+    store.forgetSecret(STAFF, "inviteCode");
+    const used = save();
     expect(used.identities[STAFF]?.inviteCode).toBeUndefined();
     expect(used.identities[STAFF]?.inviteLink).toBeUndefined();
     expect(JSON.stringify(used)).not.toContain(INVITE_CODE);

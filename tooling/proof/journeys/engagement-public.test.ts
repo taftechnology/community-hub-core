@@ -55,7 +55,6 @@ function setup({ file = (read) => (read === 1 ? 200 : 403), local, options }: Se
       log: (line: string) => void lines.push(line),
     } as unknown as ReturnType<typeof fakeContext>["out"],
   });
-  ctx.store.setSecret(ctx.email, "inviteLink", "#invite=abc-DEF_123");
   ctx.store.setSecret(ctx.email, "inviteCode", INVITATION_CODE);
   ctx.store.setSecret(ctx.email, "totpSecret", "FAKESECRET");
   return { ...fake, ctx, sent, lines };

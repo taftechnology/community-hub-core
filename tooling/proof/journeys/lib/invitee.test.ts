@@ -19,7 +19,7 @@ vi.mock("../../src/capture.js", () => ({
   ) => act(),
 }));
 
-import { refusedKinds } from "../../src/filter.js";
+import { clearKnownValues, refusedKinds } from "../../src/filter.js";
 import { fakeContext } from "./fake-context.js";
 import { fakePage, INVITATION_CODE } from "./fake-page.js";
 import { startAsInvitee } from "./invitee.js";
@@ -48,11 +48,34 @@ function contextWithInvitation() {
   return ctx;
 }
 
-/** A page that moves to Users & Roles when Accept is clicked, as the admin does once it is answered. */
-function inviteePage() {
+/**
+ * A page whose accept request is answered when Accept is clicked. On success it moves to Users &
+ * Roles, as the admin does.
+ */
+function inviteePage(acceptStatus = 200) {
+  const listeners: ((response: unknown) => void)[] = [];
   const fake: { setUrl?: (url: string) => void } = {};
   const result = fakePage({
-    onClick: { [ACCEPT]: () => fake.setUrl?.("https://admin.example.test/settings/users") },
+    onClick: {
+      [ACCEPT]: () => {
+        for (const listener of listeners) {
+          listener({
+            url: () => "https://api.example.test/v1/invitations/accept",
+            ok: () => acceptStatus < 300,
+          });
+        }
+        if (acceptStatus < 300) {
+          fake.setUrl?.("https://admin.example.test/settings/users");
+        }
+      },
+    },
+  });
+  Object.assign(result.page, {
+    on: (event: string, listener: (response: unknown) => void) => {
+      if (event === "response") {
+        listeners.push(listener);
+      }
+    },
   });
   fake.setUrl = result.setUrl;
   return result;
@@ -92,6 +115,23 @@ describe("startAsInvitee", () => {
     expect(log).toEqual([]);
   });
 
+  it("drops the link and the code once the accept request has succeeded", async () => {
+    const { page, log } = inviteePage();
+    const ctx = contextWithInvitation();
+    await startAsInvitee(page, ctx);
+    expect(log).toContain(`click ${ACCEPT}`);
+    expect(ctx.store.getSecret(ctx.email, "inviteLink")).toBeUndefined();
+    expect(ctx.store.getSecret(ctx.email, "inviteCode")).toBeUndefined();
+  });
+
+  it("keeps the link and the code when the accept request is refused", async () => {
+    const { page } = inviteePage(403);
+    const ctx = contextWithInvitation();
+    await expect(startAsInvitee(page, ctx)).rejects.toThrow("never reached the awaited address");
+    expect(ctx.store.getSecret(ctx.email, "inviteLink")).toBe("#invite=abc-DEF_123");
+    expect(ctx.store.getSecret(ctx.email, "inviteCode")).toBe(INVITE_CODE);
+  });
+
   it("picks the community after accepting, never before", async () => {
     const { page, log } = inviteePage();
     await startAsInvitee(page, contextWithInvitation());
@@ -121,6 +161,25 @@ describe("startAsInvitee on a resume", () => {
     expect(log).not.toContain('click role(button,"Use an authenticator app",exact)');
     expect(log).toContain('click role(button,"Verify",exact)');
     expect(log).toContain('click role(button,"Confirm",exact)');
+  });
+});
+
+describe("startAsInvitee on a resume before the invitation was accepted", () => {
+  it("opens the invitation, signs in with the email code and the authenticator, and accepts", async () => {
+    const { page, log } = inviteePage();
+    const ctx = contextWithInvitation();
+    ctx.store.setSecret(ctx.email, "totpSecret", "FAKESECRET");
+    await startAsInvitee(page, ctx);
+    expect(page.url()).toBe("https://admin.example.test/settings/users");
+    expect(log[0]).toBe("goto");
+    const verify = log.indexOf('click role(button,"Verify",exact)');
+    const confirm = log.indexOf('click role(button,"Confirm",exact)');
+    const accept = log.indexOf(`click ${ACCEPT}`);
+    expect(verify).toBeGreaterThan(-1);
+    expect(confirm).toBeGreaterThan(verify);
+    expect(accept).toBeGreaterThan(confirm);
+    expect(log).not.toContain('click role(button,"Use an authenticator app",exact)');
+    expect(ctx.store.getSecret(ctx.email, "inviteLink")).toBeUndefined();
   });
 });
 
@@ -174,6 +233,21 @@ describe("inviteUsers", () => {
     expect(closed).toBeGreaterThan(read);
     expect(log.findIndex((e) => e.startsWith("waitFor role(status)"))).toBeGreaterThan(closed);
     expect(refusedKinds(`x ${INVITE_CODE} y`)).toContain("secret-value");
+  });
+
+  it("registers the code with the output filter before it clicks Done", async () => {
+    clearKnownValues();
+    let atDone: readonly string[] = [];
+    const ctx = fakeContext({ invitees: [{ email: INVITED, role: "staff" }] } as never);
+    const { page } = fakePage({
+      onClick: {
+        [DONE]: () => {
+          atDone = refusedKinds(`x ${INVITE_CODE} y`);
+        },
+      },
+    });
+    await inviteUsers(page, ctx);
+    expect(atDone).toContain("secret-value");
   });
 
   it("fails without repeating what it read when the dialog shows no code", async () => {

@@ -42,6 +42,11 @@ export class SecretStore {
     }
   }
 
+  /** Drops a value that is spent, so it is not saved. The output filter still knows it. */
+  forgetSecret(identity: string, kind: SecretKind): void {
+    this.#values.delete(`${identity}\u0000${kind}`);
+  }
+
   getSecret(identity: string, kind: SecretKind): string | undefined {
     return this.#values.get(`${identity}\u0000${kind}`);
   }

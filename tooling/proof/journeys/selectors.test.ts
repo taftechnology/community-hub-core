@@ -41,7 +41,6 @@ import { eventDetails, minorBirthDate } from "./lib/synthetic.js";
 
 function withInvitation() {
   const ctx = fakeContext();
-  ctx.store.setSecret(ctx.email, "inviteLink", "#invite=abc-DEF_123");
   ctx.store.setSecret(ctx.email, "inviteCode", INVITATION_CODE);
   ctx.store.setSecret(ctx.email, "totpSecret", "FAKESECRET");
   return ctx;

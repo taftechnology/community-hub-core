@@ -43,6 +43,9 @@ function watchUsersScreen(page: Page): () => Promise<void> {
  * email code, set up two-step sign-in, and only then accept with the invitation code (the "Accept
  * invitation" button is on the screen the admin shows once sign-in has finished).
  *
+ * A resumed identity has an authenticator secret. With a saved link it has not accepted yet, so it
+ * does the same with the authenticator in place of the set-up. With none it only signs in.
+ *
  * `usersLoaded` is for a journey that signs out next: it ends on Users & Roles with that screen's
  * lists answered, so signing out does not refuse or abort one.
  */
@@ -51,9 +54,10 @@ export async function startAsInvitee(
   ctx: JourneyContext,
   options: { usersLoaded?: boolean } = {},
 ): Promise<void> {
-  if (ctx.store.getSecret(ctx.email, "totpSecret") !== undefined) {
-    // A resumed identity: it set up two-step sign-in and accepted in the run being resumed, so
-    // it signs in again with an email code and its saved authenticator secret.
+  const setUp = ctx.store.getSecret(ctx.email, "totpSecret") !== undefined;
+  if (setUp && ctx.store.getSecret(ctx.email, "inviteLink") === undefined) {
+    // It set up two-step sign-in and accepted in the run being resumed, so it signs in again
+    // with an email code and its saved authenticator secret.
     await signInAsOwner(page, ctx);
     if (options.usersLoaded === true) {
       const loaded = watchUsersScreen(page);
@@ -66,7 +70,11 @@ export async function startAsInvitee(
   invitationCode(ctx);
   await openInvitation(page, ctx);
   await signInWithEmailCode(page, ctx);
-  await setUpAuthenticator(page, ctx);
+  if (setUp) {
+    await secondFactorWithAuthenticator(page, ctx);
+  } else {
+    await setUpAuthenticator(page, ctx);
+  }
   const loaded = options.usersLoaded === true ? watchUsersScreen(page) : undefined;
   await acceptInvitation(page, ctx);
   // The admin moves to Users & Roles once the accept request has been answered. Picking the

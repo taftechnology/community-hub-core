@@ -49,7 +49,7 @@ export interface IdentityState {
   passkeys: PasskeyCredential[];
   /** The parish app session of a member address. */
   memberSession?: string;
-  /** The invitation, while the identity has not set up two-step sign-in with it yet. */
+  /** The invitation, while the identity has not accepted it yet. */
   inviteLink?: string;
   /** The code shown with that invitation. Kept and dropped with the link. */
   inviteCode?: string;
@@ -105,13 +105,6 @@ export function buildState(input: {
   }
   for (const who of input.store.exportRoleChanged()) {
     identity(who).roleChanged = true;
-  }
-  for (const saved of Object.values(identities)) {
-    // An identity with a TOTP secret has used its invitation.
-    if (saved.totpSecret !== undefined) {
-      delete saved.inviteLink;
-      delete saved.inviteCode;
-    }
   }
   return {
     version: 1,

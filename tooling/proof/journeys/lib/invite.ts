@@ -88,8 +88,16 @@ export function invitationCode(ctx: JourneyContext): string {
   return code;
 }
 
+/** Accepts. Once the accept request has succeeded, the link and the code are spent and dropped. */
 export async function acceptInvitation(page: Page, ctx: JourneyContext): Promise<void> {
   const code = invitationCode(ctx);
+  // Listening, not waiting: the caller waits for the screen the admin moves to.
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/v1/invitations/accept" && response.ok()) {
+      ctx.store.forgetSecret(ctx.email, "inviteLink");
+      ctx.store.forgetSecret(ctx.email, "inviteCode");
+    }
+  });
   await page.getByLabel("Invitation code", { exact: true }).fill(code);
   await page.getByRole("button", { name: "Accept invitation", exact: true }).click();
 }

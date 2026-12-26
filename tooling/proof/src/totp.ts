@@ -63,8 +63,9 @@ export function createTotpSource(
     async next(identity, secret) {
       let step = Math.floor(clock.now() / STEP_MS);
       const last = lastStep.get(identity) ?? assumed;
-      if (last !== undefined && step <= last) {
-        // A step is never reused: wait for the one after the last used.
+      while (last !== undefined && step <= last) {
+        // A step is never reused: wait for the one after the last used. A timer can wake early,
+        // so wait until the step has advanced.
         await clock.sleep((last + 1) * STEP_MS - clock.now());
         step = Math.floor(clock.now() / STEP_MS);
       }
