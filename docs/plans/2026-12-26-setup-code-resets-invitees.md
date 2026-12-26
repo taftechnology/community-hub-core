@@ -223,6 +223,14 @@ Test first: the store refuses to print the code; the invitee journey fails with 
 
 Rule: §1 rule 8. No staging run.
 
+## Amendment A5 (2026-12-26, after the review of Task 8 and the documents)
+
+Two commits after Task 10. Files: `docs/runbooks/ops-second-factor-reset.md`; `ADM/invitations.tsx`, `ADM/users-roles.tsx` and their tests.
+
+- The reset runbook says what a stopped reset leaves behind: the `community_admin` roles stay removed, a later reset does not give them back, and a person grants them again.
+- While an invitation is being sent or resent, its button says "Sending…" and the other send buttons are inactive (pin 44).
+- When a reset, an invitation or a resend succeeded but its answer holds no code, the message says that it succeeded and how to get a new code (pin 45). This replaces the failure text of Task 8.
+
 ## Task 11: browser check and documents
 
 - Browser check in the open Brave, on synthetic data, at 1280px and 375px, light and dark: reset and code, sign in with it, invite and code, accept with a wrong code and then the right one, resend, and the ops reset screen.
@@ -279,6 +287,8 @@ Each row: the implementer makes the source change once, sees the named test fail
 | 41  | Only `identity` can reach the table, by column too     | Add a column `UPDATE` grant to `app` in the migration          | A1                                                 |
 | 42  | The sweep erases a code left behind                    | Drop the `code_hash` part of the sweep's filter                | A1                                                 |
 | 43  | A wrong secret uses up no try                          | Ask for the code first in `acceptInvitation`                   | Module test "pin 54: accept with ... wrong secret" |
+| 44  | A pending send is shown and is the only one            | Drop the pending state from create, then from resend           | A5                                                 |
+| 45  | A missing code is not reported as a failure            | Show the old failure text, one for each of the three           | A5                                                 |
 
 ## Hard rules for implementers
 
