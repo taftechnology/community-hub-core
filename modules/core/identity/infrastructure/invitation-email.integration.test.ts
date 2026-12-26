@@ -18,7 +18,6 @@ import {
   closeInvitationEmail,
   closeInvitationEmailsForAddress,
   createInvitationEmail,
-  invitationAddressMatches,
   openInvitationEmails,
   proveInvitationCode,
   refreshInvitationEmail,
@@ -142,24 +141,20 @@ describe("invitation-email integration tests", () => {
       const communityId = newId();
       const future = new Date(Date.now() + 3600_000);
 
-      await createInvitationEmail(sql, kms, KEY_ARN, {
+      const created = await createInvitationEmail(sql, kms, KEY_ARN, {
         invitationId,
         communityId,
         address: " Alex@Example.Test ",
         expiresAt: future,
       });
+      if (!created.ok) {
+        throw new Error("the invitation was not created");
+      }
+      const prove = (userId: string) =>
+        proveInvitationCode(sql, kms, KEY_ARN, { invitationId, userId, code: created.code });
 
-      const matchesUser1 = await invitationAddressMatches(sql, {
-        invitationId,
-        userId: user1.userId,
-      });
-      expect(matchesUser1).toBe(true);
-
-      const matchesUser2 = await invitationAddressMatches(sql, {
-        invitationId,
-        userId: user2.userId,
-      });
-      expect(matchesUser2).toBe(false);
+      await expect(prove(user1.userId)).resolves.toBe("ok");
+      await expect(prove(user2.userId)).resolves.toBe("wrong_address");
     });
   });
 
@@ -352,7 +347,7 @@ describe("invitation-email integration tests", () => {
     });
   });
 
-  it("A5 test b: with no sweep run, expired row returns nothing in openInvitationEmails and false in invitationAddressMatches", async () => {
+  it("A5 test b: with no sweep run, expired row returns nothing in openInvitationEmails and code_invalid from proveInvitationCode", async () => {
     const kms = createLocalKmsPort();
     await withSql(async (sql) => {
       await ensureIdentityKey(sql, kms, KEY_ARN);
@@ -363,22 +358,27 @@ describe("invitation-email integration tests", () => {
       const communityId = newId();
       const past = new Date(Date.now() - 60_000);
 
-      await createInvitationEmail(sql, kms, KEY_ARN, {
+      const created = await createInvitationEmail(sql, kms, KEY_ARN, {
         invitationId,
         communityId,
         address: "alex@example.test",
         expiresAt: past,
       });
+      if (!created.ok) {
+        throw new Error("the invitation was not created");
+      }
 
       // No sweep run
       const opened = await openInvitationEmails(sql, kms, KEY_ARN, [invitationId]);
       expect(opened.has(invitationId)).toBe(false);
 
-      const matches = await invitationAddressMatches(sql, {
-        invitationId,
-        userId: user.userId,
-      });
-      expect(matches).toBe(false);
+      await expect(
+        proveInvitationCode(sql, kms, KEY_ARN, {
+          invitationId,
+          userId: user.userId,
+          code: created.code,
+        }),
+      ).resolves.toBe("code_invalid");
     });
   });
 

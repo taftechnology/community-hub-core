@@ -19,6 +19,7 @@ import {
   cancelEmailChange,
   confirmEmailChange,
   createInvitationEmail,
+  proveInvitationCode,
   findUserByEmail,
   grantOperator,
   openInvitationEmails,
@@ -37,7 +38,6 @@ import {
 } from "../public/index.js";
 import { waitForAdvisoryLockWaiter } from "./advisory-lock-waiter.js";
 import { confirmEmailChangeWithHooks } from "./email-change.js";
-import { invitationAddressMatches } from "./invitation-email.js";
 import { deriveIdentityEmailKeys, uuidToBytes } from "./email-lookup.js";
 import { hmac } from "./hmac.js";
 import { insertIdentityUser } from "./identity-user.js";
@@ -1121,7 +1121,7 @@ describe("identity email change", () => {
       const invOld = newId();
       const invOther = newId();
 
-      await createInvitationEmail(sql, kms, KEY_ARN, {
+      const createdOld = await createInvitationEmail(sql, kms, KEY_ARN, {
         invitationId: invOld,
         communityId,
         address: "pin25-old@example.test",
@@ -1177,12 +1177,16 @@ describe("identity email change", () => {
       });
       expect(secondAccount?.userId).toBeDefined();
       expect(secondAccount?.userId).not.toBe(userA);
-      expect(
-        await invitationAddressMatches(sql, {
+      if (!createdOld.ok) {
+        throw new Error("the invitation was not created");
+      }
+      await expect(
+        proveInvitationCode(sql, kms, KEY_ARN, {
           invitationId: invOld,
           userId: secondAccount!.userId,
+          code: createdOld.code,
         }),
-      ).toBe(false);
+      ).resolves.toBe("code_invalid");
     });
   });
 

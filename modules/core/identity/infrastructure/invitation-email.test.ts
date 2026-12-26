@@ -9,7 +9,6 @@ import {
   closeInvitationEmail,
   closeInvitationEmailsForAddress,
   createInvitationEmail,
-  invitationAddressMatches,
   openInvitationEmails,
   proveInvitationCode,
 } from "./invitation-email.js";
@@ -109,24 +108,6 @@ describe("invitation-email unit tests", () => {
     await expect(closeInvitationEmail(sql, "not-a-uuid")).rejects.toMatchObject({
       code: "invalid_input",
     });
-    expect(queryFn).not.toHaveBeenCalled();
-  });
-
-  it("invitationAddressMatches with non-UUID ids returns false without querying", async () => {
-    const { sql, queryFn } = createStubSql();
-
-    const r1 = await invitationAddressMatches(sql, {
-      invitationId: "not-a-uuid",
-      userId: "00000000-0000-4000-8000-000000000002",
-    });
-    expect(r1).toBe(false);
-
-    const r2 = await invitationAddressMatches(sql, {
-      invitationId: "00000000-0000-4000-8000-000000000001",
-      userId: "not-a-uuid",
-    });
-    expect(r2).toBe(false);
-
     expect(queryFn).not.toHaveBeenCalled();
   });
 

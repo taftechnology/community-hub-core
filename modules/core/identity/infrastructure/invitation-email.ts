@@ -203,30 +203,6 @@ export async function openInvitationEmails(
   return result;
 }
 
-export async function invitationAddressMatches(
-  sql: Sql,
-  input: { invitationId: string; userId: string },
-): Promise<boolean> {
-  if (!UUID_REGEX.test(input.invitationId) || !UUID_REGEX.test(input.userId)) {
-    return false;
-  }
-
-  const rows = await sql<{ matches: boolean }[]>`
-    select exists (
-      select 1
-      from identity.invitation_emails ie
-      join identity.users u on u.id = ${input.userId}::uuid
-      where ie.invitation_id = ${input.invitationId}::uuid
-        and ie.closed_at is null
-        and ie.expires_at > now()
-        and ie.email_bidx is not null
-        and ie.email_bidx = u.email_bidx
-    ) as matches
-  `;
-
-  return Boolean(rows[0]?.matches);
-}
-
 export type InvitationCodeProof = "ok" | "wrong_address" | "code_invalid";
 
 /**

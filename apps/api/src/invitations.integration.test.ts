@@ -180,6 +180,16 @@ function replaceTokenId(token: string, offset: number, id: string): string {
   return next;
 }
 
+// The token with one byte of its secret changed: the three ids stay the real ones.
+function flipSecretByte(token: string): string {
+  const buf = Buffer.from(token.slice(3), "base64url");
+  if (buf.length !== 80) {
+    throw new Error("invitation token payload length");
+  }
+  buf[48] = buf[48]! ^ 0xff;
+  return `v1.${buf.toString("base64url")}`;
+}
+
 function post(
   hostname: string,
   pathName: string,
@@ -1027,7 +1037,9 @@ describe("invitations and members-only access", () => {
     const ownerA = await setupOwner(orgA);
     const orgB = await createOrg(1);
     await setupOwner(orgB);
-    const created = await invite(orgA, ownerA.bearer, uniqueEmail("forged"), { roleKey: "member" });
+    const email = uniqueEmail("forged");
+    const created = await invite(orgA, ownerA.bearer, email, { roleKey: "member" });
+    const invitee = await createSession(email);
     const scopeA = scopeOf(orgA);
     const scopeB = scopeOf(orgB);
     const beforeA = await auditCount(scopeA);
@@ -1064,10 +1076,46 @@ describe("invitations and members-only access", () => {
       expect(accepted.text).toBe('{"error":"invitation_invalid"}');
       await accept(token, wrongCode(created.code), ownerA.bearer);
     }
+    // The real ids with a wrong secret, from the invited person, whose address would pass.
+    const wrongSecret = remember(flipSecretByte(created.token));
+    await expect(accept(wrongSecret, wrongCode(created.code), invitee.bearer)).resolves.toEqual({
+      status: 404,
+      text: '{"error":"invitation_invalid"}',
+    });
     await expect(codeTries(created.invitationId)).resolves.toBe(0);
 
     expect(await auditCount(scopeA)).toBe(beforeA);
     expect(await auditCount(scopeB)).toBe(beforeB);
+  }, 60_000);
+
+  it("an expired and a revoked invitation answer invitation_invalid and use up no try", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const scope = scopeOf(org);
+    const expired = await invited(org, owner.bearer, "gone-expired");
+    const revoked = await invited(org, owner.bearer, "gone-revoked");
+    // Only the tenant row expires, so identity would still count a try if it were asked.
+    await inScope(
+      scope,
+      (tx) => tx`
+        update app.invitations set expires_at = now() - interval '1 minute'
+        where id = ${expired.invitationId}::uuid
+      `,
+    );
+    const revoke = await api(
+      "/v1/access/invitations/revoke",
+      { communitySlug: org.communities[0]!.slug, invitationId: revoked.invitationId },
+      owner.bearer,
+    );
+    expect(revoke.status).toBe(204);
+
+    for (const gone of [expired, revoked]) {
+      await expect(accept(gone.token, wrongCode(gone.code), gone.invitee.bearer)).resolves.toEqual({
+        status: 404,
+        text: '{"error":"invitation_invalid"}',
+      });
+      await expect(codeTries(gone.invitationId)).resolves.toBe(0);
+    }
   }, 60_000);
 
   it("wrong address: another signed-in user gets 403 and the invitation stays pending", async () => {
@@ -1787,6 +1835,8 @@ describe("invitations and members-only access", () => {
       ownerB.bearer,
     );
     expect(listed.status).toBe(200);
+    // Org A's invitation is still pending in its own tenant table, and org B's list holds no row of it.
+    expect(JSON.parse(listed.text)).toEqual({ invitations: [] });
 
     const addressA = await identitySql<
       {
@@ -2155,6 +2205,10 @@ describe("invitations and members-only access", () => {
       accept(created.token, created.code, `Bearer ${half.accessToken}`),
     ).resolves.toEqual({ status: 401, text: "" });
     await expect(
+      accept(created.token, wrongCode(created.code), `Bearer ${half.accessToken}`),
+    ).resolves.toEqual({ status: 401, text: "" });
+    await expect(codeTries(created.invitationId)).resolves.toBe(0);
+    await expect(
       api("/v1/invitations/accept", { token: created.token }, invitee.bearer),
     ).resolves.toEqual({ status: 400, text: "" });
     await expect(accept(created.token, wrongCode(created.code), invitee.bearer)).resolves.toEqual(
@@ -2310,7 +2364,17 @@ describe("invitations and members-only access", () => {
   }, 60_000);
 
   it("no leaks: no log line and no audit row contains a fixture address or an issued token", async () => {
-    expect(secrets.length).toBeGreaterThan(0);
+    // Its own address, token and code, so the test means something when it runs alone.
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    extraScopes.push(scopeOf(org));
+    const own = await invited(org, owner.bearer, "noleak");
+    await expect(accept(own.token, wrongCode(own.code), own.invitee.bearer)).resolves.toEqual(
+      CODE_REFUSED,
+    );
+    const accepted = await accept(own.token, own.code, own.invitee.bearer);
+    expect(accepted.status, accepted.text).toBe(200);
+    expect(secrets).toEqual(expect.arrayContaining([own.email, own.token, own.code]));
     const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
     try {
       const rows = await direct<{ payload: unknown }[]>`
