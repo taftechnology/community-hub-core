@@ -43,7 +43,7 @@ In this ADR, **a factor** means a confirmed TOTP credential or a user-verified p
 - **O2.** Option A. A `platform_security` operator issues, from the ops console, to people the product cannot serve (a new or imported organisation's first owner, a sole owner, a person in two organisations), with a ticket, a passkey and the runbook's call-back check. provision-owner marks every first owner it creates.
 - **O3.** People whose factors were reset, and invitees, stay in the D-4 window for this chunk. Extending the code to them changes ADR 0023 D5 ("the resetter gets no code"), so it has its own roadmap row.
 - **O4.** Accepted: an issuer who also reads the person's inbox can claim the account. It is the same residual as a reset (ADR 0023 O3a). Here the inbox reader also needs the code, so an inbox reader who is not the issuer is stopped. Audited, and the notice goes to the person.
-- **O5.** Staging stays parked. The behaviour is verified by tests and a local browser check against a stub API, not on the staging hostname. The next proof chunk that unparks, before any client import, issues one code and signs in with it there.
+- **O5.** Staging stays parked. The behaviour is verified by tests and a local browser check against a stub API, not on the staging hostname. The next proof chunk that unparks, before any client import, issues one code and signs in with it there. **Done 2026-12-26** in the milestone proof `day-one-proof`: an operator issued a code for a new client's first owner, who signed in with it.
 
 ### Project owner requirements (R1 to R4)
 
@@ -67,7 +67,7 @@ In this ADR, **a factor** means a confirmed TOTP credential or a user-verified p
 - **Only two callers mark.** provision-owner and S3 of the support reset. A route-scan test pins that.
 - **`app.user_in_other_organisation` has two callers.** The admin reset route and the admin issue route call it. The answer names no organisation, and the route's `409 support_required` already tells the issuer the same fact (ADR 0023 O3b). The ops routes never call it.
 - **Operator enrolment is not gated.** It needs an open operator grant that only the project owner creates, and an operator session reads no tenant data (ADR 0015). A test pins that a marked user with no grant cannot start it.
-- **Not verified on the staging hostname (O5).**
+- **Verified on the staging hostname on 2026-12-26 (O5),** in the milestone proof `day-one-proof`.
 - **Rollback.** Revert the merge. Migration `0026` only adds, so the revert needs no database change, and the recommended course is to leave the objects in place. After a revert, marked users are no longer gated, because old code does not read the mark, and they return to the D-4 window. No client import may run on a reverted build.
 
 ## Alternatives considered

@@ -5318,6 +5318,11 @@ A database that was just unparked is empty. Run these once, in this order, each 
 
 The Stripe test-mode webhook must also be configured for staging, as in **Stripe billing proof** (an endpoint on the webhooks hostname at `/v1/stripe/webhook`, with its `whsec_` signing secret on the billing secret). Without it `billing-checkout` fails after the checkout, because the subscription never shows as Active.
 
+Check two things in the Stripe sandbox before the unpark, because `billing-checkout` needs both. On 2026-12-26 both were missing:
+
+- the endpoint sends every event in `STRIPE_WEBHOOK_EVENTS`;
+- a setup-fee Price with the `setup_fee` lookup key exists (**Plan prices in the ops console**, step 3).
+
 ### Rehearse
 
     pnpm proof rehearse [--only <journey>] [--keep]
@@ -5409,6 +5414,10 @@ Then park: commit `enable_database = false` and `desired_count = 0`, with no `se
   - The assistant's app closed partway and stopped Terraform. What was left was a stale state lock, the wildcard address made in AWS but not in the state, and the old certificate. The owner approved finishing it: `force-unlock` after checking that no Terraform was running and the lock was that run's own, an import of the address after checking its target, and an apply whose plan held only the old certificate.
   - The follow-up plan showed no changes (detailed exit code 0). So run an apply where it survives the assistant's app closing, such as with `nohup`.
 - The Turnstile secret got Cloudflare's published always-pass test key on 2026-12-25 (values before 0, after 1).
+- Unpark for `day-one-proof` at `5bfe9dad`, completed 2026-12-26 at 00:20Z. The Plan line was 18 to add, 0 to change, 0 to destroy. The follow-up plan showed no changes, and the five one-offs exited 0.
+- Park at `c56eff7a`, 2026-12-26 from 02:03Z to 02:07Z. The Plan line was 0 to add, 0 to change, 18 to destroy. The follow-up plan showed no changes (detailed exit code 0). A live read-only check found 0 RDS instances, 0 manual snapshots and 0 ECS clusters.
+  - Before it, the four open test subscriptions were cancelled in the Stripe sandbox and their four webhooks answered 200 while the service was still up. Three made-up logo files were deleted from the two files buckets.
+- The cost clock ran about 1 hour 43 minutes (target 8, hard stop 24), about USD 0.08.
 
 ## Restore drill
 
