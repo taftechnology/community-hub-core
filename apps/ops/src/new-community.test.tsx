@@ -6,10 +6,12 @@ import {
   BAD_REQUEST_MESSAGE,
   COMMUNITY_TYPES_LOAD_ERROR_MESSAGE,
   FORBIDDEN_MESSAGE,
+  NEW_COMMUNITY_BILLING_FAILED_NOTE,
   NEW_COMMUNITY_CREATED_EXISTING_MESSAGE,
   NEW_COMMUNITY_CREATED_NEW_MESSAGE,
   NEW_COMMUNITY_EMAIL_INVALID_MESSAGE,
   NEW_COMMUNITY_EMAIL_LABEL,
+  NEW_COMMUNITY_EXISTING_BILLING_HINT,
   NEW_COMMUNITY_HEADING,
   NEW_COMMUNITY_INCOMPLETE_MESSAGE,
   NEW_COMMUNITY_LOST_MESSAGE,
@@ -286,7 +288,13 @@ describe("New community screen", () => {
     );
     await openForm(deps);
     await screen.findByRole("option", { name: "Diocese One (diocese-one)" });
+    expect(screen.queryByText(NEW_COMMUNITY_EXISTING_BILLING_HINT)).toBeNull();
     type(NEW_COMMUNITY_ORGANISATION_LABEL, ORG_ID);
+    // The billing sentence is tied to the organisation field.
+    const hint = screen.getByText(NEW_COMMUNITY_EXISTING_BILLING_HINT);
+    expect(
+      screen.getByLabelText(NEW_COMMUNITY_ORGANISATION_LABEL).getAttribute("aria-describedby"),
+    ).toContain(hint.id);
     expect(screen.queryByLabelText(NEW_COMMUNITY_EMAIL_LABEL)).toBeNull();
     expect(screen.queryByLabelText(NEW_COMMUNITY_ORG_NAME_LABEL)).toBeNull();
     expect(screen.queryByLabelText(NEW_COMMUNITY_SEVERAL_LABEL)).toBeNull();
@@ -299,6 +307,32 @@ describe("New community screen", () => {
     expect(body.organisation).toEqual({ existingId: ORG_ID });
     expect("ownerEmail" in body).toBe(false);
     expect(screen.queryByRole("link", { name: NEW_COMMUNITY_SETUP_LINK })).toBeNull();
+    expect(screen.queryByText(NEW_COMMUNITY_BILLING_FAILED_NOTE)).toBeNull();
+  });
+
+  it("says the community was created and billing was not updated", async () => {
+    const deps = stubDeps(
+      routes({
+        status: 200,
+        body: {
+          organisationId: ORG_ID,
+          communityId: COMMUNITY_ID,
+          owner: "none",
+          billing: "failed",
+        },
+      }),
+    );
+    await openForm(deps);
+    await screen.findByRole("option", { name: "Diocese One (diocese-one)" });
+    type(NEW_COMMUNITY_ORGANISATION_LABEL, ORG_ID);
+    type(NEW_COMMUNITY_NAME_LABEL, "St John");
+    type(TICKET_LABEL, TICKET);
+    submit();
+
+    const note = await screen.findByText(NEW_COMMUNITY_BILLING_FAILED_NOTE);
+    expect(note.closest("[role=alert]")?.textContent).toContain(
+      NEW_COMMUNITY_CREATED_EXISTING_MESSAGE,
+    );
   });
 
   const errorCases: {

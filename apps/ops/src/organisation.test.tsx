@@ -7,6 +7,7 @@ import {
   AUDIT_FAILED_NOTE,
   BILLING_FAILED_NOTE,
   BILLING_MISMATCH_MESSAGE,
+  BILLING_QUANTITY_MISMATCH_MESSAGE,
   COMMUNITY_NAME_LABEL,
   COMMUNITY_PACK_LABEL,
   COMMUNITY_SAVE_LABEL,
@@ -31,6 +32,7 @@ import {
   RECONCILE_DIALOG_CONFIRM_LABEL,
   RECONCILE_PAUSED_MESSAGE,
   RECONCILE_RESUMED_MESSAGE,
+  RECONCILE_UPDATED_MESSAGE,
   SAVED_MESSAGE,
   STRIPE_SUSPEND_SENTENCE,
   SUSPEND_DIALOG_CONFIRM_LABEL,
@@ -96,7 +98,11 @@ const john: Community = {
 
 function detail(
   communities: Community[],
-  billingCollection: { expected: string; actual: string } | null = null,
+  billingCollection: {
+    expected: string;
+    actual: string;
+    quantityMismatch?: { communities: number; billed: number };
+  } | null = null,
 ) {
   return {
     id: ORG_ID,
@@ -729,6 +735,38 @@ describe("Organisation screen", () => {
       });
       expect(deps.credentials.get).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(screen.queryByText(BILLING_MISMATCH_MESSAGE)).toBeNull());
+    });
+
+    it("shows that billing does not match the number of communities, and Reconcile billing fixes it", async () => {
+      const agreeing = { expected: "active", actual: "active" } as const;
+      const deps = stubDeps(
+        routes(
+          [
+            ok(detail([mary], { ...agreeing, quantityMismatch: { communities: 2, billed: 1 } })),
+            ok(detail([mary], agreeing)),
+          ],
+          adminMe,
+          { [`POST ${RECONCILE}`]: { status: 200, body: { billing: "updated" } } },
+        ),
+      );
+      await openPage(deps);
+      const section = screen
+        .getByRole("heading", { level: 2, name: "Stripe collection" })
+        .closest("section") as HTMLElement;
+      expect(within(section).getByText(BILLING_QUANTITY_MISMATCH_MESSAGE)).not.toBeNull();
+      // Only the number differs, so nothing is said about the communities' state.
+      expect(screen.queryByText(BILLING_MISMATCH_MESSAGE)).toBeNull();
+      const value = (term: string) =>
+        within(section).getByText(term).closest("dt")?.nextElementSibling?.textContent;
+      expect(value("Communities")).toBe("2");
+      expect(value("Communities billed")).toBe("1");
+
+      fireEvent.change(within(section).getByLabelText(TICKET_LABEL), { target: { value: TICKET } });
+      fireEvent.click(within(section).getByRole("button", { name: RECONCILE_BUTTON_LABEL }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: RECONCILE_DIALOG_CONFIRM_LABEL }));
+      await screen.findByText(RECONCILE_UPDATED_MESSAGE);
+      await waitFor(() => expect(screen.queryByText(BILLING_QUANTITY_MISMATCH_MESSAGE)).toBeNull());
     });
 
     it("reports resumed, and a failed reconcile as an error", async () => {

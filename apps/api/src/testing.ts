@@ -34,6 +34,7 @@ import {
   type StripeSchedule,
   type StripeSubscription,
   type StripeWebhookEvent,
+  type UpdateQuantityInput,
   type UpdateSchedulePhasesInput,
 } from "@community-hub/billing";
 import { bootstrapOwner, grantRole } from "@community-hub/access";
@@ -372,6 +373,18 @@ export class FakeStripe {
     expireCheckoutSession: async () => ({ expired: true }),
     checkoutSessionStatus: async (): Promise<CheckoutSessionState> => "expired",
     setPauseCollection: async () => undefined,
+    updateQuantity: async (input: UpdateQuantityInput) => {
+      this.maybeFail("updateQuantity");
+      this.once(input.idempotencyKey, () => {
+        const sub = this.subscriptions.get(input.subscriptionId);
+        if (sub === undefined) {
+          throw new BillingUnavailable("STRIPE_INVALID_REQUEST");
+        }
+        this.calls.push(`updateQuantity:${input.quantity}`);
+        sub.quantity = input.quantity;
+        return null;
+      });
+    },
     verifyEvent: async (): Promise<StripeWebhookEvent> => {
       if (this.nextEvent === null) {
         throw new BillingUnavailable("STRIPE_API");

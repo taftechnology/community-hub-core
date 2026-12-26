@@ -210,6 +210,21 @@ describe("special pricing at Checkout and in the webhook", () => {
     expect((await h.account(t.orgId))?.stripe_schedule_id).toBeNull();
   });
 
+  it("corrects the quantity when a community is added while its Checkout session is unpaid", async () => {
+    const t = await tenant("added-mid-checkout", "growth");
+    expect((await checkoutOf(tenantRoutes(), t.slug, "growth", t.token)).status).toBe(200);
+    const session = lastSession();
+    expect(session.quantity).toBe(1);
+
+    await h.newCommunity(t.orgId);
+    h.stripe.calls = [];
+    const { status, subscription } = await payAndDeliver(t.orgId, session.id);
+
+    expect(status).toBe(200);
+    expect(h.stripe.calls).toEqual(["updateQuantity:2"]);
+    expect(subscription.quantity).toBe(2);
+  });
+
   it("puts no coupon on a trialing session, then the webhook attaches a schedule that adds it at the trial end (S5)", async () => {
     const t = await tenant("trial", "starter");
     expect((await h.write(admin, SET, setBody(t.orgId))).status).toBe(200);

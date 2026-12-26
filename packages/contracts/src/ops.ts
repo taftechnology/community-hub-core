@@ -238,6 +238,8 @@ export const opsCommunityCreateResponse = z.strictObject({
   organisationId: uuid,
   communityId: uuid,
   owner: z.enum(["marked", "none"]),
+  // The community exists, but Stripe could not be brought in step. Reconcile billing repairs it.
+  billing: z.literal("failed").optional(),
 });
 
 export type OpsCommunityCreateResponse = z.infer<typeof opsCommunityCreateResponse>;
@@ -270,12 +272,19 @@ export const opsOrganisationDetailCommunitySchema = z
 
 // What the organisation's Stripe collection should be, from its communities, and what Stripe says it
 // is. `unknown` means Stripe could not be read. The whole object is null when the organisation has
-// no live self-serve subscription, so there is nothing to compare.
+// no live self-serve subscription, so there is nothing to compare. `quantityMismatch` is present
+// only when Stripe bills a number that is not the number of communities.
 export const opsBillingCollectionSchema = z.strictObject({
   expected: z.enum(["paused", "active"]),
   actual: z.enum(["paused", "active", "unknown"]),
   // The schedule Community Hub recorded against the one Stripe shows on the subscription.
   scheduleDrift: z.enum(["none", "released_in_stripe", "unrecorded"]).optional(),
+  quantityMismatch: z
+    .strictObject({
+      communities: z.number().int().nonnegative(),
+      billed: z.number().int().nonnegative(),
+    })
+    .optional(),
 });
 
 export type OpsBillingCollection = z.infer<typeof opsBillingCollectionSchema>;
@@ -368,7 +377,8 @@ export const opsCommunityUnsuspendResponse = z.strictObject({
 export type OpsCommunityUnsuspendResponse = z.infer<typeof opsCommunityUnsuspendResponse>;
 
 // Reconcile billing (spec "Billing reconcile"): the operator's button for when the organisation's
-// Stripe collection does not match its communities. It uses the lifecycle options for its passkey.
+// Stripe collection or quantity does not match its communities. It uses the lifecycle options for its
+// passkey. `updated` means only the quantity changed.
 export const opsOrganisationBillingReconcileBody = z.strictObject({
   organisationId: uuid,
   ticketReference,
@@ -380,7 +390,7 @@ export type OpsOrganisationBillingReconcileBody = z.infer<
 >;
 
 export const opsOrganisationBillingReconcileResponse = z.strictObject({
-  billing: z.enum(["paused", "resumed", "unchanged", "failed"]),
+  billing: z.enum(["paused", "resumed", "updated", "unchanged", "failed"]),
 });
 
 export type OpsOrganisationBillingReconcileResponse = z.infer<
