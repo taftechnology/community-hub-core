@@ -79,7 +79,7 @@ Under **Help & Support** the staff member sees the status (Open, Answered or Clo
 
 ## Turning it on in production
 
-Production stays off until the milestone proof has passed on staging. The proof checks: a request is sent, it shows in the inbox, an operator opens it with a passkey, answers it, the staff side shows the answer, text is removed on both sides, the request is closed, and the answer email arrives with the reference only.
+Production stays off until the milestone proof has passed on staging. The proof checks: a request is sent, it shows in the inbox, an operator opens it with a passkey, answers it, the staff side shows the answer, text is removed on both sides, the request is closed, and the answer email arrives with the reference only. All of it passed on 2026-12-26 (`day-one-proof`), so the steps below are open to the project owner.
 
 After it passes:
 

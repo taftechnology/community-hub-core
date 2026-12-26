@@ -42,7 +42,7 @@ The project owner decided D2 to D4 and D6 to D8 on 2026-12-06. The chunk owner d
 - **A suspension is not a block on the community's public site.** Public content, reads and the Public Content API are unaffected.
 - **The Stripe step is separate from the suspension.** A suspension can stand while collection has not yet paused. The console shows expected and actual, and Reconcile billing fixes it.
 - **Close and slug change are not built.** The roadmap row "Community lifecycle (close, slug change)" holds them. Close needs the offboarding job.
-- **Not verified on the staging hostname.** Operator passkeys cannot be automated. The next milestone proof has the project owner create one synthetic community by hand, and the harness then signs in as its owner.
+- **Verified on the staging hostname on 2026-12-26,** in the milestone proof `day-one-proof`: the project owner's operator created a client and a second parish by hand, and the new owner signed in. The proof found that adding a parish did not raise the count in Stripe, which has its own fix. The plan before it was: operator passkeys cannot be automated. The next milestone proof has the project owner create one synthetic community by hand, and the harness then signs in as its owner.
 - **No new subprocessor or AWS resource.** Stripe is called from the regional service, as before.
 - **Rollback.** Revert the merge. Migration `0031` adds tables and columns only. Old code ignores them. A revert also removes the write guard, so a suspended community becomes writable again; its Stripe collection stays as it was, so check Stripe by hand.
 

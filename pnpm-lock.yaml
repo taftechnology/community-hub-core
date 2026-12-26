@@ -1206,10 +1206,19 @@ importers:
       '@community-hub/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
+      '@community-hub/payments':
+        specifier: workspace:*
+        version: link:../../packages/payments
+      '@community-hub/tenancy':
+        specifier: workspace:*
+        version: link:../../modules/core/tenancy
     devDependencies:
       '@types/node':
         specifier: ^22.13.10
         version: 22.20.3
+      stripe:
+        specifier: 23.0.0
+        version: 23.0.0(@types/node@22.20.3)
       typescript:
         specifier: ^5.8.2
         version: 5.9.3

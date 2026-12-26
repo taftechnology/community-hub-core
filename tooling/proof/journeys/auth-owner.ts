@@ -6,6 +6,7 @@ import {
   signInWithEmailCode,
 } from "./lib/sign-in.js";
 import { setCommunity } from "./lib/community.js";
+import { assertOddPathRefused } from "./lib/odd-path.js";
 import { inviteUsers } from "./lib/invite.js";
 import { openAdmin } from "../src/screens.js";
 
@@ -19,6 +20,7 @@ export const authOwner: Journey = {
   allow: { console: [], requests: [] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
+    await assertOddPathRefused(ctx);
     await openAdmin(page, ctx.adminUrl);
     await openSignIn(page);
     await signInWithEmailCode(page, ctx);

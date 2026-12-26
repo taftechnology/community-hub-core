@@ -12,6 +12,8 @@ export interface FakeOptions {
   visible?: Record<string, boolean>;
   /** What `count()` answers, by target description. Default: 1, or 0 for what a working admin does not show. */
   counts?: Record<string, number>;
+  /** The page a second browser context gives, for a journey that signs in a second person. */
+  second?: Page;
   /** Makes `waitFor` reject for the targets this answers true for, as a timeout would. */
   rejectWaitFor?: (target: string) => boolean;
   /** Runs when a target is clicked, for a step that moves the page. */
@@ -76,6 +78,8 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       fill: async () => void log.push(`fill ${target}`),
       check: async () => void log.push(`check ${target}`),
       selectOption: async () => void log.push(`select ${target}`),
+      press: async (key: string) => void log.push(`press ${key} ${target}`),
+      setInputFiles: async () => void log.push(`setInputFiles ${target}`),
       waitFor: async () => {
         log.push(`waitFor ${target}`);
         if (options.rejectWaitFor?.(target) === true) {
@@ -118,12 +122,23 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       return {};
     },
     waitForLoadState: async () => void log.push("waitForLoadState"),
+    waitForTimeout: async (ms: number) => void log.push(`waitForTimeout ${ms}`),
     waitForURL: async (matches: (url: URL) => boolean) => {
       log.push("waitForURL");
       if (!matches(new URL(currentUrl))) {
         throw new Error("the page never reached the awaited address");
       }
     },
+    on: () => undefined,
+    context: () => ({
+      browser: () => ({
+        newContext: async () => ({
+          newPage: async () => options.second,
+          close: async () => void log.push("context closed"),
+        }),
+      }),
+    }),
+    frameLocator: (selector: string) => locator(`frame(${selector})`),
     locator: root.locator,
     getByRole: root.getByRole,
     getByLabel: root.getByLabel,

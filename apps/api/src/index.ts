@@ -99,6 +99,7 @@ import {
 } from "@community-hub/giving";
 import { getGivingReceiptDefault, readCommunityName } from "@community-hub/tenancy";
 import type { PaymentProvider } from "@community-hub/payments";
+import type { BulkMail, NewsletterMail, SendBrake } from "@community-hub/communications";
 import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-settings-routes.js";
 import type { GivingRouteDeps } from "./giving-route-kit.js";
 import { lazyGivingProvider, lazyGivingSecret } from "./giving-provider.js";
@@ -351,6 +352,12 @@ export type ServiceOverrides = {
   readonly supportReceiptMail?: SupportReceiptMail;
   readonly billingNoticeMail?: BillingNoticeMail;
   readonly givingReceiptMail?: ReceiptMail;
+  /** Broadcasts and announcements. Given, the sender needs no SES address or configuration set. */
+  readonly bulkMail?: BulkMail;
+  /** The newsletter's confirmation. Given, sign-ups need no SES address or configuration set. */
+  readonly newsletterMail?: NewsletterMail;
+  /** The daily limit on list email (ADR 0047). */
+  readonly sendBrake?: SendBrake;
   /** The staff notice for a new enquiry. A rehearsal passes one that keeps it in memory. */
   readonly formNoticeMail?: Pick<FormMailPort, "sendNotice">;
   /** The confirmation to a submitter. */
@@ -886,35 +893,45 @@ export function bindServices(
   // One brake for every email to a list, so that they are all counted. Its client is built at its
   // first reading.
   let quotaClient: SESv2Client | undefined;
-  const sendBrake = createSesSendBrake({
-    client: () => {
-      quotaClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
-      return quotaClient;
-    },
-    now: shared.now,
-    log: (message, fields) => {
-      logger.info(message, fields);
-    },
-  });
+  const sendBrake =
+    overrides?.sendBrake ??
+    createSesSendBrake({
+      client: () => {
+        quotaClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+        return quotaClient;
+      },
+      now: shared.now,
+      log: (message, fields) => {
+        logger.info(message, fields);
+      },
+    });
+  const bulkOverride = overrides?.bulkMail;
+  // How the sender gets its adapter, or undefined where it can have none. Called when the timer
+  // starts.
+  const bulkMail: (() => BulkMail) | undefined =
+    bulkOverride !== undefined
+      ? () => bulkOverride
+      : MAIL_FROM_ADDRESS !== undefined && SES_CONFIGURATION_SET !== undefined
+        ? () =>
+            createSesBulkMail({
+              from: MAIL_FROM_ADDRESS,
+              configurationSet: SES_CONFIGURATION_SET,
+              info: (fields) => {
+                logger.info("mail", fields);
+              },
+            })
+        : undefined;
   const broadcasts: BroadcastService = {
     enabled: () => BROADCAST_MAIL_ENABLED,
     startTimer:
-      BROADCAST_MAIL_ENABLED &&
-      MAIL_FROM_ADDRESS !== undefined &&
-      SES_CONFIGURATION_SET !== undefined
+      BROADCAST_MAIL_ENABLED && bulkMail !== undefined
         ? () =>
             startBroadcastTimer({
               sender: createApiBroadcastSender({
                 checkout: shared.checkout,
                 kms: shared.kms,
                 keyArn: shared.keyArn,
-                mail: createSesBulkMail({
-                  from: MAIL_FROM_ADDRESS,
-                  configurationSet: SES_CONFIGURATION_SET,
-                  info: (fields) => {
-                    logger.info("mail", fields);
-                  },
-                }),
+                mail: bulkMail(),
                 brake: sendBrake,
                 items: createAnnouncementItems({ publicBaseUrl: filesEnv?.publicBaseUrl ?? "" }),
                 events: { rsvpPersonIds: eventRsvpPersonIds, eventExists },
@@ -929,21 +946,25 @@ export function bindServices(
         : undefined,
   };
 
-  // The newsletter's confirmations. With no sending address or configuration set nothing is sent,
-  // and sign-ups are refused.
+  // The newsletter's confirmations. With no sending address or configuration set, and no adapter
+  // given, nothing is sent and sign-ups are refused.
+  const sesNewsletter =
+    MAIL_FROM_ADDRESS !== undefined && SES_CONFIGURATION_SET !== undefined
+      ? { from: MAIL_FROM_ADDRESS, configurationSet: SES_CONFIGURATION_SET }
+      : undefined;
   const newsletterEnabled =
     BROADCAST_MAIL_ENABLED &&
-    MAIL_FROM_ADDRESS !== undefined &&
-    SES_CONFIGURATION_SET !== undefined;
-  const newsletterMail = newsletterEnabled
-    ? createSesNewsletterMail({
-        from: MAIL_FROM_ADDRESS,
-        configurationSet: SES_CONFIGURATION_SET,
-        info: (fields) => {
-          logger.info("mail", fields);
-        },
-      })
-    : { send: async () => {} };
+    (overrides?.newsletterMail !== undefined || sesNewsletter !== undefined);
+  const newsletterMail: NewsletterMail =
+    overrides?.newsletterMail ??
+    (newsletterEnabled && sesNewsletter !== undefined
+      ? createSesNewsletterMail({
+          ...sesNewsletter,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : { send: async () => {} });
 
   const bulletinTimer =
     bulletinPorts === undefined

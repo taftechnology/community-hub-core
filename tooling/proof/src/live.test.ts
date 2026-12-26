@@ -6,10 +6,13 @@ import {
   parseGoArgs,
   parseRunArgs,
   planInvitees,
+  resumeStartNeeds,
   runIdFromOwner,
 } from "./live.js";
 import { JOURNEYS } from "../journeys/index.js";
+import type { Journey } from "./journey.js";
 import { selectJourneys } from "./runner.js";
+import { SecretStore } from "./secrets.js";
 
 const ZONE = "staging.example.invalid";
 
@@ -53,18 +56,23 @@ describe("planInvitees", () => {
     expect(invitees.map((i) => i.journey)).toEqual([
       "auth-invite-passkey",
       "auth-backup",
+      "list-email",
+      "settings",
       "people-contacts",
       "people-family",
+      "people-children",
       "engagement-mass-times",
+      "engagement-public",
+      "forms-public",
+      "app-member",
+      "giving",
     ]);
     expect(invitees.map((i) => i.role)).toEqual([
       "staff",
       "staff",
-      "community_admin",
-      "community_admin",
-      "community_admin",
+      ...Array.from({ length: 10 }, () => "community_admin"),
     ]);
-    expect(new Set(invitees.map((i) => i.email)).size).toBe(5);
+    expect(new Set(invitees.map((i) => i.email)).size).toBe(12);
     expect(invitees.every((i) => i.email.endsWith(`@inbox.${ZONE}`))).toBe(true);
   });
 
@@ -142,5 +150,44 @@ describe("parseGoArgs", () => {
 
   it("is not accepted by the run command's own parser", () => {
     expect(() => parseRunArgs(["--resume", "people-family"])).toThrow();
+  });
+});
+
+describe("the email codes a resume waits for", () => {
+  const store = new SecretStore();
+  const emailOf = (journey: Journey) =>
+    journey.role === "owner"
+      ? "owner@inbox.example.test"
+      : `${journey.identity}@inbox.example.test`;
+  const named = (...names: string[]) => JOURNEYS.filter((journey) => names.includes(journey.name));
+  const needs = (selected: readonly Journey[]) =>
+    resumeStartNeeds(selected, { emailOf, ownerEmail: "owner@inbox.example.test", store });
+
+  it("adds up one address across journeys, the owner sign-in of settings included", () => {
+    expect(needs(named("billing-readonly", "billing-checkout", "settings"))).toContainEqual({
+      address: "owner@inbox.example.test",
+      starts: 3,
+    });
+  });
+
+  it("never asks for more than the hour holds, which would wait for nothing", () => {
+    const owner = named("billing-checkout")[0] as Journey;
+    expect(needs([owner, owner, owner, owner, owner])).toEqual([
+      { address: "owner@inbox.example.test", starts: 4 },
+    ]);
+  });
+});
+
+describe("go --without", () => {
+  it("takes giving, and nothing else", () => {
+    expect(parseGoArgs(["--without", "giving"]).without).toBe("giving");
+    expect(parseGoArgs([]).without).toBeUndefined();
+    expect(() => parseGoArgs(["--without", "forms-public"])).toThrow();
+    expect(() => parseGoArgs(["--without"])).toThrow();
+    expect(() => parseGoArgs(["--only", "giving", "--without", "giving"])).toThrow();
+  });
+
+  it("is not an option of run or rehearse", () => {
+    expect(() => parseRunArgs(["--without", "giving"])).toThrow();
   });
 });

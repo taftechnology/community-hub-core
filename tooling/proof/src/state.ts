@@ -13,6 +13,7 @@ import { isInsideRepository } from "./evidence.js";
 import { registerSecretValue } from "./filter.js";
 import type { Journey } from "./journey.js";
 import type { Limiter } from "./limits.js";
+import { parseCommunitySlug } from "./live.js";
 import type { PasskeyCredential } from "./passkey.js";
 import { OWNER_JOURNEY, selectFrom } from "./runner.js";
 import type { SecretStore } from "./secrets.js";
@@ -46,8 +47,12 @@ export interface IdentityState {
   /** Backup codes not yet used. */
   backupCodes: string[];
   passkeys: PasskeyCredential[];
+  /** The parish app session of a member address. */
+  memberSession?: string;
   /** The invitation, while the identity has not set up two-step sign-in with it yet. */
   inviteLink?: string;
+  /** The owner changed this identity's role. Its journey cannot be resumed. */
+  roleChanged?: true;
 }
 
 export interface RunState {
@@ -83,6 +88,8 @@ export function buildState(input: {
       identity(who).totpSecret = value;
     } else if (kind === "inviteLink") {
       identity(who).inviteLink = value;
+    } else if (kind === "memberSession") {
+      identity(who).memberSession = value;
     }
     // Any other kind, the set-up code above all, is not saved.
   }
@@ -91,6 +98,9 @@ export function buildState(input: {
   }
   for (const [who, passkeys] of Object.entries(input.store.exportPasskeys())) {
     identity(who).passkeys = passkeys;
+  }
+  for (const who of input.store.exportRoleChanged()) {
+    identity(who).roleChanged = true;
   }
   for (const saved of Object.values(identities)) {
     // An identity with a TOTP secret has used its invitation.
@@ -126,6 +136,15 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+function isCommunitySlug(value: string): boolean {
+  try {
+    parseCommunitySlug(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isRunState(value: unknown): value is RunState {
   if (typeof value !== "object" || value === null) {
     return false;
@@ -141,6 +160,7 @@ function isRunState(value: unknown): value is RunState {
     typeof v.ownerEmail === "string" &&
     typeof v.organisationSlug === "string" &&
     typeof v.communitySlug === "string" &&
+    isCommunitySlug(v.communitySlug) &&
     typeof identities === "object" &&
     identities !== null &&
     Object.values(identities).every(
@@ -148,7 +168,9 @@ function isRunState(value: unknown): value is RunState {
         isStringArray(entry.backupCodes) &&
         Array.isArray(entry.passkeys) &&
         (entry.totpSecret === undefined || typeof entry.totpSecret === "string") &&
-        (entry.inviteLink === undefined || typeof entry.inviteLink === "string"),
+        (entry.memberSession === undefined || typeof entry.memberSession === "string") &&
+        (entry.inviteLink === undefined || typeof entry.inviteLink === "string") &&
+        (entry.roleChanged === undefined || entry.roleChanged === true),
     ) &&
     typeof starts === "object" &&
     starts !== null &&
@@ -195,7 +217,8 @@ export function loadState(dir: string, expected: { zone: string; target: Target 
     throw new StateRefusal("state-zone");
   }
   for (const saved of Object.values(state.identities)) {
-    for (const secret of [saved.totpSecret, saved.inviteLink, ...saved.backupCodes]) {
+    const secrets = [saved.totpSecret, saved.inviteLink, saved.memberSession, ...saved.backupCodes];
+    for (const secret of secrets) {
       if (secret !== undefined) {
         registerSecretValue(secret);
         registerSecretValue(secret.replace(/^#invite=/, ""));
@@ -217,8 +240,14 @@ export function restoreState(state: RunState, store: SecretStore, limiter: Limit
     if (saved.inviteLink !== undefined) {
       store.setSecret(who, "inviteLink", saved.inviteLink);
     }
+    if (saved.memberSession !== undefined) {
+      store.setSecret(who, "memberSession", saved.memberSession);
+    }
     store.setBackupCodes(who, saved.backupCodes);
     store.setPasskeys(who, saved.passkeys);
+    if (saved.roleChanged === true) {
+      store.markRoleChanged(who);
+    }
   }
   limiter.load(state.emailStarts);
 }

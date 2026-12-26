@@ -19,10 +19,10 @@ async function chooseStatus(page: Page, label: string): Promise<void> {
   await page.getByLabel("Status", { exact: true }).selectOption({ label });
 }
 
-/** Journey 7: All Contacts. Add an adult, delete, see it under Deleted, restore. */
+/** Journey 8: All Contacts. Add an adult, delete, see it under Deleted, restore. */
 export const peopleContacts: Journey = {
   name: "people-contacts",
-  order: 7,
+  order: 8,
   needs: "billing-checkout",
   identity: "contacts",
   role: "community_admin",
@@ -31,7 +31,7 @@ export const peopleContacts: Journey = {
   allow: { console: [], requests: [] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
-    const { given, family } = contactNames(ctx.runId);
+    const { given, family } = contactNames(ctx.tryId);
     const full = `${given} ${family}`;
     await startAsInvitee(page, ctx);
     await waitForPlan(page, ctx, { group: "Contacts & Members", label: "All Contacts" });

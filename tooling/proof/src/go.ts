@@ -78,6 +78,8 @@ export interface GoRun {
   /** Set on a resume: the saved state, what to run again, and the folder to keep using. */
   resume: { state: RunState; plan: ResumePlan; from: string; dir: string } | undefined;
   only: string | undefined;
+  /** `--without giving`. */
+  without?: "giving" | undefined;
   keep: boolean;
   out: Out;
   /** The runner's self-serve step. It throws when the step did not happen. */
@@ -263,6 +265,7 @@ async function setSelfServe(deps: GoDeps, organisationSlug: string, out: Out): P
 export async function goCommand(
   options: {
     only?: string | undefined;
+    without?: "giving" | undefined;
     keep: boolean;
     resume?: string | undefined;
     out?: string | undefined;
@@ -355,6 +358,7 @@ export async function goCommand(
         setupCode: identity.setupCode,
         resume,
         only: options.only,
+        without: options.without,
         keep: options.keep,
         out,
         pause: () => setSelfServe(deps, identity.organisationSlug, out),

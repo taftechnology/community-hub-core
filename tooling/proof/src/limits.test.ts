@@ -72,10 +72,12 @@ describe("the default run's owner", () => {
       limiter,
       out: {} as never,
     };
-    const owner = JOURNEYS.filter((journey) => journey.role === "owner");
-    for (const journey of owner) {
+    // The owner journeys, and the journeys that sign the owner in as well as their own user.
+    for (const journey of JOURNEYS) {
+      const starts =
+        journey.role === "owner" ? journey.emailCodeBudget : (journey.ownerStarts ?? 0);
       const ctx = createJourneyContext(base, journey, base.ownerEmail);
-      for (let i = 0; i < journey.emailCodeBudget; i += 1) {
+      for (let i = 0; i < starts; i += 1) {
         expect(() => {
           ctx.startEmailCode();
         }).not.toThrow();

@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readFileSync } from "node:fs";
@@ -16,11 +17,14 @@ import {
   runRehearse,
   type DevEntry,
   type RehearseEntry,
+  guardCrashes,
+  settleExitCode,
 } from "./cli.js";
 import type { RawWriter } from "./dev-local.js";
 import { clearKnownValues, refusedKinds } from "./filter.js";
 import { InvalidCommunitySlug } from "./live.js";
-import type { Out } from "./out.js";
+import { runAtSignal } from "./evidence.js";
+import { createOut, type Out } from "./out.js";
 
 // Counts how often the rehearsal's modules (which need a built workspace) are loaded at all.
 const loaded = vi.hoisted(() => ({ rehearse: 0, stack: 0, dev: 0, devStack: 0 }));
@@ -423,5 +427,62 @@ describe("the API's request log during dev", () => {
     } finally {
       console.log = original;
     }
+  });
+});
+
+describe("an error nothing caught", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function crashing() {
+    const exits: number[] = [];
+    const written: string[] = [];
+    const proc = Object.assign(new EventEmitter(), {
+      exit: (code: number) => void exits.push(code),
+      exitCode: undefined as number | undefined,
+    });
+    const sink = { write: (text: string) => void written.push(text) };
+    guardCrashes(proc, createOut({ stdout: sink, stderr: sink }));
+    return { proc, exits, written: () => written.join("") };
+  }
+
+  it.each(["unhandledRejection", "uncaughtException"])(
+    "on %s runs the signal clean-up once and exits non-zero",
+    async (event) => {
+      vi.useFakeTimers();
+      const { proc, exits } = crashing();
+      const cleanup = vi.fn(async () => undefined);
+      runAtSignal(proc, cleanup);
+      proc.emit(event, new Error("first"));
+      proc.emit(event, new Error("second"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(exits).toEqual([143]);
+      expect(proc.exitCode).toBe(1);
+    },
+  );
+
+  it("exits at once when nothing is there to clean up", () => {
+    const { proc, exits } = crashing();
+    proc.emit("uncaughtException", new Error("x"));
+    expect(exits).toEqual([1]);
+  });
+
+  it("keeps its failing code when main then succeeds", () => {
+    const { proc } = crashing();
+    proc.emit("uncaughtException", new Error("x"));
+    settleExitCode(proc, 0);
+    expect(proc.exitCode).toBe(1);
+
+    const clean: { exitCode?: number } = {};
+    settleExitCode(clean, 130);
+    expect(clean.exitCode).toBe(130);
+  });
+
+  it("prints no address and no stack", () => {
+    const { proc, written } = crashing();
+    proc.emit("unhandledRejection", new Error("fetch https://proof-0a1b2c3d.example.test failed"));
+    expect(written()).toBe("Error at unexpected\n");
   });
 });

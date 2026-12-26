@@ -160,7 +160,13 @@ describe("selectJourneys", () => {
   });
 
   it("adds the journey a named journey needs: billing-checkout for People and Mass Times", () => {
-    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+    for (const name of [
+      "settings",
+      "people-contacts",
+      "people-family",
+      "engagement-mass-times",
+      "engagement-public",
+    ]) {
       expect(selectJourneys(JOURNEYS, name).map((j) => j.name)).toEqual([
         "auth-owner",
         "billing-checkout",
@@ -336,6 +342,22 @@ describe("a self-serve step that fails", () => {
 });
 
 describe("createJourneyContext", () => {
+  it("gives each try its own id for row names, short enough for a notice title", () => {
+    const j = JOURNEYS[0] as Journey;
+    const shared = base();
+    const ids = Array.from(
+      { length: 40 },
+      () => createJourneyContext(shared, j, "x@y.invalid").tryId,
+    );
+    expect(new Set(ids).size).toBeGreaterThan(35);
+    for (const id of ids) {
+      // Letters only: All Contacts reads a search holding a digit as a telephone number.
+      expect(id).toMatch(/^[a-z]+$/);
+      expect(id.startsWith(shared.runId)).toBe(true);
+      expect(`Proof notice ${id}`.length).toBeLessThanOrEqual(30);
+    }
+  });
+
   function base() {
     return {
       runId: "abcdefgh",
@@ -496,10 +518,110 @@ describe("selectFrom", () => {
   it("keeps the named journey and every later one, in order", () => {
     expect(selectFrom(JOURNEYS, "people-family").map((j) => j.name)).toEqual([
       "people-family",
+      "people-children",
       "engagement-mass-times",
+      "engagement-public",
+      "forms-public",
+      "app-member",
+      "giving",
     ]);
   });
   it("refuses an unknown name", () => {
     expect(() => selectFrom(JOURNEYS, "nope")).toThrow();
+  });
+});
+
+describe("the owner's pause in a run", () => {
+  const passes = async () => undefined;
+  const needsParish = async () => {
+    const error = new Error("needs set-up: second parish");
+    error.name = "NeedsSetUp";
+    throw error;
+  };
+  const both = (member: Journey["run"] = passes, gift: Journey["run"] = passes) => [
+    journey("before", 1, passes),
+    journey("app-member", 12, member),
+    journey("giving", 13, gift),
+  ];
+
+  it("comes once, before app-member", async () => {
+    const { deps, calls } = makeDeps();
+    deps.ownerPause = async (wanted) => {
+      calls.push(`owner:${String(wanted.secondParish)}:${String(wanted.giving)}`);
+      return [];
+    };
+    const { exitCode } = await runJourneys(both(), deps);
+    expect(exitCode).toBe(0);
+    expect(calls.filter((call) => call.startsWith("owner:"))).toEqual(["owner:true:true"]);
+    expect(calls.indexOf("owner:true:true")).toBeGreaterThan(calls.indexOf("close:before"));
+    expect(calls.indexOf("owner:true:true")).toBeLessThan(calls.indexOf("open:app-member"));
+  });
+
+  it("comes before giving in a resume that starts there, for giving only", async () => {
+    const { deps, calls } = makeDeps();
+    deps.ownerPause = async (wanted) => {
+      calls.push(`owner:${String(wanted.secondParish)}:${String(wanted.giving)}`);
+      return [];
+    };
+    await runJourneys(selectFrom(both(), "giving"), deps);
+    expect(calls[0]).toBe("owner:false:true");
+  });
+
+  it("reports needs set-up as itself, never as passed, and exits non-zero", async () => {
+    const { deps, calls } = makeDeps();
+    deps.ownerPause = async () => ["second parish", "Stripe emails off"];
+    const { results, exitCode } = await runJourneys(both(needsParish), deps);
+    expect(results.map((result) => [result.name, result.status])).toEqual([
+      ["before", "passed"],
+      ["app-member", "needs set-up"],
+      ["giving", "needs set-up"],
+    ]);
+    expect(results[2]?.note).toBe("needs set-up: Stripe emails off");
+    expect(calls).not.toContain("open:giving");
+    expect(calls).not.toContain("shot:app-member");
+    expect(exitCode).toBe(1);
+  });
+
+  it("runs giving when only the second parish is missing", async () => {
+    const { deps, calls } = makeDeps();
+    deps.ownerPause = async () => ["second parish"];
+    await runJourneys(both(needsParish), deps);
+    expect(calls).toContain("open:giving");
+  });
+
+  it("still fails a journey that recorded problems before needing set-up", async () => {
+    const { deps } = makeDeps();
+    deps.openPage = async () => ({
+      page: {} as Page,
+      counts: () => ({ console: 1, requests: 0 }),
+      close: async () => undefined,
+    });
+    const { results } = await runJourneys([journey("app-member", 12, needsParish)], deps);
+    expect(results[0]?.status).toBe("failed");
+    expect(results[0]?.note).toContain("needs set-up: second parish; problems: console");
+  });
+
+  it("reports a journey left out in its own words, waits for nothing of it, and passes", async () => {
+    const { deps, calls } = makeDeps();
+    deps.ownerPause = async (wanted) => {
+      calls.push(`owner:${String(wanted.giving)}`);
+      return [];
+    };
+    const { results, exitCode } = await runJourneys(both(), deps, { without: "giving" });
+    expect(results.at(-1)).toMatchObject({ name: "giving", status: "left out" });
+    expect(calls).toContain("owner:false");
+    expect(calls).not.toContain("open:giving");
+    expect(exitCode).toBe(0);
+  });
+
+  it("does not pause when the two were skipped", async () => {
+    const { deps, calls } = makeDeps();
+    deps.ownerPause = async () => {
+      calls.push("owner");
+      return [];
+    };
+    const member = { ...journey("app-member", 12, passes), needs: "billing-checkout" };
+    await runJourneys([member], deps);
+    expect(calls).not.toContain("owner");
   });
 });

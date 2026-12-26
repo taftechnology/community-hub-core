@@ -3,7 +3,7 @@ import { inspect } from "node:util";
 import { registerSecretValue } from "./filter.js";
 import type { PasskeyCredential } from "./passkey.js";
 
-export type SecretKind = "totpSecret" | "setupCode" | "inviteLink";
+export type SecretKind = "totpSecret" | "setupCode" | "inviteLink" | "memberSession";
 
 const HIDDEN = "[secret store: nothing shown]";
 
@@ -15,6 +15,20 @@ export class SecretStore {
   readonly #values = new Map<string, string>();
   readonly #backup = new Map<string, string[]>();
   readonly #passkeys = new Map<string, PasskeyCredential[]>();
+  readonly #roleChanged = new Set<string>();
+
+  /** Not a secret: the identity's role was changed in the run, so a resume cannot reuse it. */
+  markRoleChanged(identity: string): void {
+    this.#roleChanged.add(identity);
+  }
+
+  roleChanged(identity: string): boolean {
+    return this.#roleChanged.has(identity);
+  }
+
+  exportRoleChanged(): string[] {
+    return [...this.#roleChanged];
+  }
 
   setSecret(identity: string, kind: SecretKind, value: string): void {
     this.#values.set(`${identity}\u0000${kind}`, value);

@@ -6,11 +6,17 @@ import {
 } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { AddressInfo } from "node:net";
+import { readFileSync } from "node:fs";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { createRehearsalCerts, hasOpenssl, type RehearsalCerts } from "./certs.js";
-import { startProxy, type ProxyConfig } from "./proxy.js";
+import {
+  createRehearsalCerts,
+  hasOpenssl,
+  PARISH_CERT_NAME,
+  type RehearsalCerts,
+} from "./certs.js";
+import { GATEWAY_CAPS, GATEWAY_LOW_ROUTES, startProxy, type ProxyConfig } from "./proxy.js";
 
 const noCerts = {} as RehearsalCerts["servers"];
 const base = (over: Partial<ProxyConfig>): ProxyConfig => ({
@@ -44,6 +50,24 @@ describe("proxy refusals", () => {
       code: "proxy-config",
       message: expect.stringMatching(/\.localhost names only/),
     });
+  });
+
+  it.each(["example.com", "proof.localhost.evil.io", "localhost", "*.proof.localhost", ""])(
+    "refuses to serve parish addresses under %j",
+    async (zone) => {
+      await expect(
+        startProxy(base({ parishes: { zone, upstream: "http://127.0.0.1:9" } })),
+      ).rejects.toMatchObject({
+        code: "proxy-config",
+        message: expect.stringMatching(/parish zone/),
+      });
+    },
+  );
+
+  it("refuses a parish upstream that is not loopback", async () => {
+    await expect(
+      startProxy(base({ parishes: { zone: "proof.localhost", upstream: "http://10.0.0.5:80" } })),
+    ).rejects.toMatchObject({ code: "proxy-config", message: expect.stringMatching(/loopback/) });
   });
 
   it("refuses an upstream that is not loopback", async () => {
@@ -237,5 +261,236 @@ describe.skipIf(!hasOpenssl())("proxy forwarding (needs openssl)", () => {
 
   it("reaches the upstream over plain http only on loopback", () => {
     expect(httpRequest).toBeTypeOf("function");
+  });
+});
+
+describe.skipIf(!hasOpenssl())("parish addresses (needs openssl)", () => {
+  let certs: RehearsalCerts;
+  let upstream: Server;
+  let other: Server;
+  let proxy: Awaited<ReturnType<typeof startProxy>>;
+  let clock = 0;
+  let seen: { headers: IncomingHttpHeaders; url: string | undefined }[] = [];
+
+  function call(
+    name: string,
+    opts: {
+      method?: string;
+      path?: string;
+      headers?: Record<string, string>;
+      servername?: string;
+    } = {},
+  ): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
+    return new Promise((resolve, reject) => {
+      const req = httpsRequest(
+        {
+          host: "127.0.0.1",
+          port: proxy.port,
+          servername: opts.servername ?? name,
+          ca: certs.caCertPem,
+          agent: false,
+          method: opts.method ?? "GET",
+          path: opts.path ?? "/x",
+          headers: { host: name, ...opts.headers },
+        },
+        (res) => {
+          let body = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk: string) => (body += chunk));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+  }
+
+  beforeAll(async () => {
+    certs = createRehearsalCerts();
+    upstream = createServer((req, res) => {
+      seen.push({ headers: req.headers, url: req.url });
+      res.end("api");
+    });
+    other = createServer((_req, res) => res.end("exact"));
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    const url = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    proxy = await startProxy({
+      port: 0,
+      certs: { ...certs.servers, "named.proof.localhost": certs.servers[PARISH_CERT_NAME] },
+      routes: [
+        { name: "api.localhost", upstream: url(upstream), apiHostname: true },
+        { name: "named.proof.localhost", upstream: url(other), apiHostname: false },
+      ],
+      parishes: { zone: "proof.localhost", upstream: url(upstream) },
+      now: () => clock,
+    });
+  });
+
+  afterAll(async () => {
+    await proxy?.close();
+    for (const server of [upstream, other]) {
+      await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+    }
+    certs?.dispose();
+  });
+
+  beforeEach(() => {
+    seen = [];
+    // Long enough for every bucket to be full again.
+    clock += 60_000;
+  });
+
+  it("sends a one-label name under the zone to the API as that parish", async () => {
+    const res = await call("st-marys.proof.localhost", { path: "/api/mobile-app/settings" });
+    expect(res).toMatchObject({ status: 200, body: "api" });
+    expect(seen[0]?.url).toBe("/api/mobile-app/settings");
+    expect(seen[0]?.headers["x-community-hub-hostname"]).toBe("st-marys.proof.localhost");
+    expect(seen[0]?.headers["x-community-hub-client-ip"]).toBe("127.0.0.1");
+    expect(seen[0]?.headers["x-community-hub-request-id"]).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+  });
+
+  it("overwrites the hostname header a client sends to a parish address", async () => {
+    await call("St-Marys.proof.localhost:8443", {
+      servername: "st-marys.proof.localhost",
+      headers: {
+        "x-community-hub-hostname": "another.proof.localhost",
+        "x-community-hub-client-ip": "203.0.113.9",
+      },
+    });
+    expect(seen[0]?.headers["x-community-hub-hostname"]).toBe("st-marys.proof.localhost");
+    expect(seen[0]?.headers["x-community-hub-client-ip"]).toBe("127.0.0.1");
+  });
+
+  it("refuses a two-label name, at the certificate and at the host header", async () => {
+    await expect(call("a.st-marys.proof.localhost")).rejects.toThrow();
+    const res = await call("a.st-marys.proof.localhost", {
+      servername: "st-marys.proof.localhost",
+    });
+    expect(res.status).toBe(421);
+    expect(seen).toHaveLength(0);
+  });
+
+  it.each(["proof.localhost", "st-marys.other.localhost", "-x.proof.localhost"])(
+    "does not serve %s as a parish",
+    async (name) => {
+      const res = await call(name, { servername: "st-marys.proof.localhost" });
+      expect(res.status).toBe(421);
+      expect(seen).toHaveLength(0);
+    },
+  );
+
+  it("lets a name routed by exact match keep winning", async () => {
+    const res = await call("named.proof.localhost");
+    expect(res.body).toBe("exact");
+    expect(seen).toHaveLength(0);
+  });
+
+  it.each(["st-marys.proof.localhost", "ops.proof.localhost"])(
+    "applies the tenant gateway's browser access rule to %s",
+    async (name) => {
+      const origin = "https://www.parish.example";
+      const before = await call(name, {
+        method: "OPTIONS",
+        headers: { origin, "access-control-request-method": "POST" },
+      });
+      expect(before.status).toBe(204);
+      expect(before.headers["access-control-allow-origin"]).toBe(origin);
+      expect(before.headers["access-control-allow-methods"]).toBe("GET,POST,OPTIONS");
+      expect(seen).toHaveLength(0);
+      const real = await call(name, { headers: { origin } });
+      expect(real.headers["access-control-allow-origin"]).toBe(origin);
+      const plain = await call(name, { headers: { origin: "http://www.parish.example" } });
+      expect(plain.headers["access-control-allow-origin"]).toBeUndefined();
+    },
+  );
+
+  const burst = async (count: number, name: string, method: string, path: string) => {
+    const statuses: number[] = [];
+    for (let i = 0; i < count; i += 1) {
+      statuses.push((await call(name, { method, path })).status);
+    }
+    return statuses;
+  };
+
+  const passed = (statuses: number[]) => statuses.filter((status) => status === 200).length;
+
+  it("caps an open write route at a burst of 20, refilled at 10 a second, across the tenant names", async () => {
+    const first = await burst(21, "st-marys.proof.localhost", "POST", "/api/mobile/auth/send-otp");
+    expect(passed(first.slice(0, 20))).toBe(20);
+    expect(first[20]).toBe(429);
+    expect(seen).toHaveLength(20);
+    // One stage: another tenant name shares the route key's bucket, and a preflight costs nothing.
+    expect(await burst(1, "api.localhost", "POST", "/api/anything")).toEqual([429]);
+    expect((await call("api.localhost", { method: "OPTIONS", path: "/api/x" })).status).toBe(204);
+    // Another route key has its own bucket, and so have the reads.
+    expect(await burst(1, "api.localhost", "POST", "/v1/notices/list")).toEqual([200]);
+    expect(await burst(1, "api.localhost", "GET", "/api/mobile-app/settings")).toEqual([200]);
+    clock += 1_000;
+    const later = await burst(11, "st-marys.proof.localhost", "POST", "/api/x");
+    expect(passed(later)).toBe(10);
+    expect(later[10]).toBe(429);
+  });
+
+  it("caps a staff write at a burst of 100, refilled at 50 a second", async () => {
+    const first = await burst(101, "api.localhost", "POST", "/v1/notices/list");
+    expect(passed(first.slice(0, 100))).toBe(100);
+    expect(first[100]).toBe(429);
+    clock += 1_000;
+    const later = await burst(51, "api.localhost", "POST", "/v1/people/list");
+    expect(passed(later)).toBe(50);
+    expect(later[50]).toBe(429);
+  });
+
+  it("keeps a flood of email codes away from staff writes and sign-out", async () => {
+    const flood = await burst(21, "api.localhost", "POST", "/v1/auth/email-otp/start");
+    expect(passed(flood)).toBe(20);
+    expect(flood[20]).toBe(429);
+    expect(await burst(1, "api.localhost", "POST", "/v1/notices/list")).toEqual([200]);
+    expect(await burst(1, "api.localhost", "POST", "/v1/auth/session/end")).toEqual([200]);
+  });
+
+  it("gives the app's deletes their own low bucket", async () => {
+    const deletes = await burst(21, "api.localhost", "DELETE", "/api/mobile/account");
+    expect(passed(deletes)).toBe(20);
+    expect(deletes[20]).toBe(429);
+    expect(await burst(1, "api.localhost", "POST", "/api/mobile/account")).toEqual([200]);
+    // A staff delete is another route key, at the staff cap.
+    expect(passed(await burst(21, "api.localhost", "DELETE", "/v1/notices/x"))).toBe(21);
+  });
+
+  it("caps the reads at a burst of 100", async () => {
+    const statuses = await burst(101, "st-marys.proof.localhost", "GET", "/x");
+    expect(statuses.filter((status) => status === 200)).toHaveLength(100);
+    expect(statuses[100]).toBe(429);
+  });
+
+  it("uses the caps and the route keys that Terraform gives the tenant stage", () => {
+    const tf = readFileSync(
+      new URL("../../../infra/modules/aws-ingress/main.tf", import.meta.url),
+      "utf8",
+    );
+    const tier = (keys: string) => {
+      const found = new RegExp(
+        `local\\.${keys} : key => \\{ rate = (\\d+), burst = (\\d+) \\}`,
+      ).exec(tf);
+      return { rate: Number(found?.[1]), burst: Number(found?.[2]) };
+    };
+    expect(GATEWAY_CAPS.staff).toEqual(tier("tenant_staff_write_route_keys"));
+    expect(GATEWAY_CAPS.low).toEqual(tier("tenant_sign_in_and_public_route_keys"));
+    const stage = tf.slice(tf.indexOf('resource "aws_apigatewayv2_stage" "tenant"'));
+    const fallback =
+      /default_route_settings \{[^}]*rate_limit\s*=\s*(\d+)[^}]*burst_limit\s*=\s*(\d+)/.exec(
+        stage,
+      );
+    expect(GATEWAY_CAPS.default).toEqual({
+      rate: Number(fallback?.[1]),
+      burst: Number(fallback?.[2]),
+    });
+    const keys = /tenant_sign_in_and_public_route_keys = \[([^\]]*)\]/.exec(tf)?.[1] ?? "";
+    expect(
+      [...keys.matchAll(/"([A-Z]+) (\/[^"{]*)\{proxy\+\}"/g)].map((match) => [match[1], match[2]]),
+    ).toEqual(GATEWAY_LOW_ROUTES);
+    expect(keys.split('"').length - 1).toBe(GATEWAY_LOW_ROUTES.length * 2);
   });
 });
