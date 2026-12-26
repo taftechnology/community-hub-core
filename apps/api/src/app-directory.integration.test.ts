@@ -102,7 +102,12 @@ async function world(): Promise<World> {
     appKey: `${prefix}-app`,
     otherAppId,
     planKey,
-    reader: createDirectoryReader({ checkout, now: () => clock, publicBaseUrl: CDN }),
+    reader: createDirectoryReader({
+      checkout,
+      now: () => clock,
+      publicBaseUrl: CDN,
+      communityHostZone: "example.test",
+    }),
   };
 }
 
@@ -195,7 +200,7 @@ describe("the directory reader", () => {
       postcode: "2000",
       latitude: -33.87,
       longitude: 151.21,
-      siteUrl: `https://${church.slug}.communityhub.one`,
+      siteUrl: `https://${church.slug}.example.test`,
     });
   });
 
