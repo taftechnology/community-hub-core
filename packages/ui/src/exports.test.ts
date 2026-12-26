@@ -18,6 +18,10 @@ it("resolves the rich-text-editor subpath and stylesheet", () => {
   );
 });
 
+it("resolves the print sheet's stylesheet", () => {
+  expect(require.resolve("@community-hub/ui/print-sheet.css")).toMatch(/print-sheet\.css$/);
+});
+
 // Importing the whole barrel compiles every component on a cold cache: give it room under load.
 it("does not export RichTextEditor or Tiptap from the root barrel", async () => {
   const ui = await import("./index.js");

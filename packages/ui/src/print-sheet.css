@@ -1,0 +1,38 @@
+/*
+ * PrintSheet's print rules. A stylesheet, not a <style> element: the admin's security policy is
+ * style-src 'self'. The stylesheet stays loaded once it is imported, so every rule applies only
+ * while a sheet is on the page, and other pages print as before.
+ */
+
+/* A named page: a bare @page cannot be limited to the pages that hold a sheet. */
+@page print-sheet {
+  size: A4;
+  margin: 15mm;
+}
+
+@media print {
+  /* On body, not on the sheet: the sheet is out of flow, and a page name applies to boxes in flow. */
+  body:has([data-slot="print-sheet"]) {
+    page: print-sheet;
+  }
+
+  body:has([data-slot="print-sheet"]) * {
+    visibility: hidden;
+    transition: none;
+  }
+
+  body:has([data-slot="print-sheet"]) [data-slot="print-sheet"],
+  body:has([data-slot="print-sheet"]) [data-slot="print-sheet"] * {
+    visibility: visible;
+  }
+
+  body [data-slot="print-sheet"] {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+}

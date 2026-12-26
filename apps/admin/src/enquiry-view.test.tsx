@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,6 +46,11 @@ async function openRow(row: EnquiryRow) {
   fireEvent.click(screen.getByRole("button", { name: row.reference }));
   await screen.findByRole("button", { name: "Back to enquiries" });
 }
+
+it("the print sheet's stylesheet is imported by the screen that uses it", () => {
+  const source = readFileSync(resolve(import.meta.dirname, "enquiry-view.tsx"), "utf8");
+  expect(source).toContain('import "@community-hub/ui/print-sheet.css";');
+});
 
 describe("Enquiry detail", () => {
   beforeEach(() => {

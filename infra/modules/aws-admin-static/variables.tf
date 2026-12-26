@@ -39,3 +39,13 @@ variable "upload_origin" {
     error_message = "upload_origin must be one bucket's https://<bucket>.s3.ap-southeast-2.amazonaws.com host."
   }
 }
+
+variable "public_files_origin" {
+  type        = string
+  description = "The public files origin. img-src allows it, self and blob: only, so saved logos and pictures load."
+
+  validation {
+    condition     = var.public_files_origin == "https://files.${var.zone_name}"
+    error_message = "public_files_origin must be exactly https://files.<zone_name>."
+  }
+}

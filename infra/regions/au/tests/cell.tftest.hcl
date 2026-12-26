@@ -1930,6 +1930,11 @@ run "staging_image_publish" {
   }
 
   assert {
+    condition     = module.admin_static[0].content_security_policy == "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://files.communityhub-staging.net; font-src 'self'; connect-src 'self' https://au.api.communityhub-staging.net https://auth.au.communityhub-staging.net ${module.files.upload_origin}"
+    error_message = "the admin loads images from itself, blob: previews and the public files origin only"
+  }
+
+  assert {
     condition = (
       length(regexall("resource \"aws_iam_role_policy\" \"admin_publish\"", file("${path.module}/main.tf"))) == 1 &&
       length(regexall("role\\s*=\\s*aws_iam_role\\.admin_publish\\[count\\.index\\]\\.id", file("${path.module}/main.tf"))) == 1 &&
