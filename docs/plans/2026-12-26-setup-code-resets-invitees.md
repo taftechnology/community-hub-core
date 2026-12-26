@@ -40,6 +40,16 @@ Test first: right code `ok`, twice (it is not used up); lower case, spaces and h
 
 Rule: §1 rule 8; no key unwrap while a lock is held.
 
+## Amendment A1 (2026-12-26, after the review of Tasks 1 and 2)
+
+One fix commit before Task 3. Files: `ID/infrastructure/invitation-email.ts` and its integration test; `ID/infrastructure/identity.integration.test.ts`; `packages/db/test/invitation-codes-migration.integration.test.ts`.
+
+- Two wrong tries at once, starting from four: both answer `code_invalid`, the tries are 5 and the code is gone. This is what the row lock is for (pin 40).
+- `app` and `platform` hold no right on any column of `identity.invitation_emails`, checked column by column, because a table-level check does not see a column grant (pin 41).
+- The sweep also erases a code whose address is already gone, which is what an old task leaves behind during a rollout (pin 42).
+
+Recorded from Tasks 1 and 2: migration `0066` also grants the `identity` role `UPDATE` on the two new columns, because that role may update named columns only. `ID/infrastructure/identity.integration.test.ts` and `API/invitation-routes.test.ts` changed with it.
+
 ## Task 3: create and resend show the code
 
 Files: `AC/domain/invitation-addresses.ts`, `AC/infrastructure/invitations.ts`, `AC/infrastructure/testing.ts`, `AC/public/index.ts` and their tests; `API/invitation-addresses.ts`, `API/invitation-routes.ts` and its two test files; `API/mail/ses-invitation-mail.ts` and test; `C/access.ts` and test.
@@ -243,6 +253,9 @@ Each row: the implementer makes the source change once, sees the named test fail
 | 37  | The person is emailed when the audit fails             | Send the notice only after the tenant commit                   | T5                                        |
 | 38  | Accepting never reactivates a blocked member           | Add an update of `status` to `active` to `acceptInvitation`    | T7                                        |
 | 39  | The grant route itself refuses, not only the form      | Remove the check and keep the form's filter                    | T7                                        |
+| 40  | Two wrong tries at once are taken in turn              | Remove `for update of ie`                                      | A1                                        |
+| 41  | Only `identity` can reach the table, by column too     | Add a column `UPDATE` grant to `app` in the migration          | A1                                        |
+| 42  | The sweep erases a code left behind                    | Drop the `code_hash` part of the sweep's filter                | A1                                        |
 
 ## Hard rules for implementers
 
