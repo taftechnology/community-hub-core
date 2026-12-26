@@ -1,7 +1,10 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { OPERATOR_ACTION_LABELS } from "@community-hub/contracts/ops";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { GRANT_ACTIONS } from "./audit.js";
+import { shortId } from "./short-id.js";
 import {
   AUDIT_ACTION_FILTER_LABEL,
   AUDIT_APPLY_LABEL,
@@ -74,6 +77,60 @@ const reset = event({
   ticketReference: "SUP-9",
 });
 const unknown = event({ id: "14", userId: OTHER_ID, action: "future_thing_v2" });
+
+// Every action whose row holds the person who did it in `userId`. The others hold the person it was
+// done to there (GRANT_ACTIONS). A new action must be put in one of the two, after checking how the
+// server writes it.
+const ACTOR_IS_USER_ACTIONS = [
+  "enrolment_started",
+  "passkey_registered",
+  "activated",
+  "signed_in",
+  "sign_in_refused",
+  "signed_out",
+  "second_factor_reset",
+  "setup_code_issue",
+  "community_create",
+  "organisation_update",
+  "community_update",
+  "community_type_create",
+  "community_suspend",
+  "community_unsuspend",
+  "billing_reconcile",
+  "price_tag",
+  "price_create",
+  "price_change",
+  "price_sync",
+  "tax_settings_change",
+  "tax_rate_apply",
+  "setup_fee_mark_paid",
+  "special_price_set",
+  "special_price_cancel",
+  "special_price_end",
+  "setup_fee_override",
+  "price_move",
+  "price_move_cancel",
+  "price_move_run",
+  "support_request_open",
+  "support_request_answer",
+  "support_request_close",
+  "support_text_remove",
+  "giving_receipt_default_update",
+  "giving_stripe_emails_off",
+  "entitlements_plan_set",
+  "admin_session_started",
+  "admin_session_ended",
+  "entitlements_add_on_add",
+  "entitlements_add_on_remove",
+  "entitlements_exception_grant",
+  "entitlements_exception_revoke",
+  "entitlements_allocation_add",
+  "entitlements_allocation_remove",
+  "entitlements_allocate_all",
+  "app_create",
+  "app_update",
+  "app_listing_set",
+];
 
 const supportMe = { status: 200, body: { roles: ["platform_support"] } };
 const adminMe = { status: 200, body: { roles: ["platform_admin"] } };
@@ -281,6 +338,29 @@ describe("Audit page", () => {
     expect(within(resetRow).getByTitle(OTHER_ID)).not.toBeNull();
     expect(within(resetRow).getByTitle(SUBJECT_ID)).not.toBeNull();
     expect(within(resetRow).queryByText(AUDIT_NOT_FROM_CONSOLE)).toBeNull();
+  });
+
+  it("places every action on one side of the actor rule", () => {
+    const placed = [...GRANT_ACTIONS, ...ACTOR_IS_USER_ACTIONS];
+    expect(placed.sort()).toEqual(Object.keys(OPERATOR_ACTION_LABELS).sort());
+  });
+
+  it("names the operator who sent an enrolment link, with the invited operator as the subject", async () => {
+    const sent = event({
+      id: "15",
+      userId: SUBJECT_ID,
+      actorUserId: ME_ID,
+      action: "enrolment_link_sent",
+      ticketReference: "SUP-77",
+    });
+    const deps = stubDeps(routesFor({ [`POST ${AUDIT_PATH}`]: page([sent]) }));
+    await openAudit(deps);
+    await screen.findByRole("table");
+
+    const cells = within(rowOf("SUP-77")).getAllByRole("cell");
+    const ids = cells.map((cell) => cell.textContent);
+    expect(ids.indexOf(shortId(ME_ID))).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf(shortId(ME_ID))).toBeLessThan(ids.indexOf(shortId(SUBJECT_ID)));
   });
 
   it("shows an action the list does not know by its key", async () => {

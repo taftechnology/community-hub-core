@@ -29,6 +29,7 @@ import {
 import {
   checkSubscription,
   communityCount,
+  lockedCommunityCount,
   createAndRecordSchedule,
   loadBillingContext,
   phaseContext,
@@ -538,7 +539,7 @@ export async function advanceMove(
       where id = ${move.id}::uuid
     `;
   }
-  const quantity = await communityCount(deps.sql, account);
+  const quantity = await communityCount(deps.sql, account.organisationId);
   await deps.sql`
     update platform.price_moves set quantity = ${quantity} where id = ${move.id}::uuid
   `;
@@ -625,8 +626,19 @@ export async function advanceMove(
       },
     });
     scheduleId = schedule.id;
+    // Read again now: a community may have been added while the notice was sent.
+    const billed = await lockedCommunityCount(deps.sql, move.organisationId);
+    await deps.sql`
+      update platform.price_moves set quantity = ${billed} where id = ${move.id}::uuid
+    `;
     const phases = movePhases(
-      phaseContext({ schedule, sub, quantity, returnPriceId: checked.priceId, now: deps.now }),
+      phaseContext({
+        schedule,
+        sub,
+        quantity: billed,
+        returnPriceId: checked.priceId,
+        now: deps.now,
+      }),
       {
         anchor: checked.anchor,
         currentPeriodEnd: checked.currentPeriodEnd,
@@ -642,7 +654,9 @@ export async function advanceMove(
       phases,
       changeId: move.id,
       recordedScheduleId: schedule.id,
-      idempotencyKey: `schedule:${move.organisationId}:${move.id}:move`,
+      // Stripe refuses a key reused with other parameters, so a retry with another count has its
+      // own.
+      idempotencyKey: `schedule:${move.organisationId}:${move.id}:move:${billed}`,
     });
     // The start date is the end of the first phase as Stripe holds it.
     startsOn = sydneyDate(written.phases[0]?.endDate ?? found.endsAt);
@@ -731,7 +745,7 @@ export async function startPriceMove(
   if (from === null) {
     return { ok: false, error: "no_plan_price" };
   }
-  const quantity = await communityCount(deps.sql, account);
+  const quantity = await communityCount(deps.sql, account.organisationId);
 
   const planKey = context.planKey;
   const recorded = await transact(deps.sql, async (tx) => {
@@ -818,7 +832,7 @@ async function undoSchedule(
           ],
           changeId: move.id,
           recordedScheduleId: account.stripeScheduleId,
-          idempotencyKey: `schedule:${move.organisationId}:${move.id}:cancel`,
+          idempotencyKey: `schedule:${move.organisationId}:${move.id}:cancel:${sub.quantity ?? 1}`,
         });
       } catch (thrown) {
         if (thrown instanceof BillingUnavailable && thrown.code === "STRIPE_INVALID_REQUEST") {

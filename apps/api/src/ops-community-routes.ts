@@ -156,10 +156,10 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
   }
 
   /**
-   * Brings the organisation's Stripe collection in step with its communities, after a change has
-   * committed. It never throws and never changes the answer's status: a failure is logged by kind
-   * only and answered as `failed`, and the organisation page then shows the mismatch with a
-   * Reconcile billing button.
+   * Brings the organisation's Stripe collection and quantity in step with its communities, after a
+   * change has committed. It never throws and never changes the answer's status: a failure is
+   * logged by kind only and answered as `failed`, and the organisation page then shows the mismatch
+   * with a Reconcile billing button.
    */
   async function reconcile(
     organisationId: string,
@@ -457,13 +457,15 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
               }),
             ),
           );
-          // A new active community in a fully suspended organisation ends the pause. The create
-          // is done either way: a failure is logged and the organisation page shows the mismatch.
-          await reconcile(resolved.organisationId, recorded, "create");
+          // The client is billed for one more community, and a new active community in a fully
+          // suspended organisation ends the pause. The create is done either way: a failure is
+          // logged, the answer says so and the organisation page shows the mismatch.
+          const outcome = await reconcile(resolved.organisationId, recorded, "create");
           const answer: OpsCommunityCreateResponse = {
             organisationId: resolved.organisationId,
             communityId: resolved.communityId,
             owner: "none",
+            ...(outcome === "failed" ? { billing: "failed" as const } : {}),
           };
           return jsonResponse(200, answer);
         } catch {

@@ -49,7 +49,7 @@ The project owner answered O1, O2 and O3 on 2026-12-07 (option (a) each, with co
 - **The slug is the label** until `Community Info` ships its Site Title (D1). That row changes the label's source and nothing else here.
 - **A role with no permissions still lists the community** (D2), as `holdsAnyGrant` treats it. The admin shows such a user the Dashboard only.
 - **The route does not check the slug on other tenant routes.** An unknown or foreign slug still ends in the route's own permission refusal. Unchanged.
-- **Not verified on the staging hostname.** Staging stays parked. The next lane A milestone proof covers sign-in, the switcher and last sign-in there.
+- **Verified on the staging hostname on 2026-12-26,** in the milestone proof `day-one-proof`: sign-in, the switcher between two parishes of one organisation, and last sign-in.
 - **No new subprocessor, AWS resource or cost.**
 - **Rollback.** Revert the merge. Migration `0030` only adds a table, a function and two `SELECT` policies, so the revert needs no database change. After a revert nothing reads the table or calls the function, and the policies only let `migrator` read rows it already owns. A later chunk may drop them.
 

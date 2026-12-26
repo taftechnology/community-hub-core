@@ -34,6 +34,7 @@ import {
   type StripeSchedule,
   type StripeSubscription,
   type StripeWebhookEvent,
+  type UpdateQuantityInput,
   type UpdateSchedulePhasesInput,
 } from "@community-hub/billing";
 import { bootstrapOwner, grantRole } from "@community-hub/access";
@@ -213,6 +214,9 @@ export class FakeStripe {
   failNext = new Map<string, BillingUnavailable>();
   // The next schedule update is refused as if the phase had already begun.
   refuseNextScheduleUpdate = false;
+  // Every schedule phase write that was sent, failed ones included: its key and the counts it
+  // carried. As Stripe does, a key sent again with other counts is refused.
+  readonly scheduleWrites: { key: string; quantities: number[] }[] = [];
   // Runs just before the named method does its work (for races: something else happens first).
   readonly before = new Map<string, () => Promise<void>>();
   now = (): Date => new Date();
@@ -372,6 +376,18 @@ export class FakeStripe {
     expireCheckoutSession: async () => ({ expired: true }),
     checkoutSessionStatus: async (): Promise<CheckoutSessionState> => "expired",
     setPauseCollection: async () => undefined,
+    updateQuantity: async (input: UpdateQuantityInput) => {
+      this.maybeFail("updateQuantity");
+      this.once(input.idempotencyKey, () => {
+        const sub = this.subscriptions.get(input.subscriptionId);
+        if (sub === undefined) {
+          throw new BillingUnavailable("STRIPE_INVALID_REQUEST");
+        }
+        this.calls.push(`updateQuantity:${input.quantity}`);
+        sub.quantity = input.quantity;
+        return null;
+      });
+    },
     verifyEvent: async (): Promise<StripeWebhookEvent> => {
       if (this.nextEvent === null) {
         throw new BillingUnavailable("STRIPE_API");
@@ -479,6 +495,12 @@ export class FakeStripe {
       return this.toSchedule(schedule);
     },
     updateSchedulePhases: async (input: UpdateSchedulePhasesInput): Promise<StripeSchedule> => {
+      const quantities = input.phases.map((phase) => phase.quantity);
+      const reused = this.scheduleWrites.find((write) => write.key === input.idempotencyKey);
+      this.scheduleWrites.push({ key: input.idempotencyKey, quantities });
+      if (reused !== undefined && reused.quantities.join() !== quantities.join()) {
+        throw new BillingUnavailable("STRIPE_INVALID_REQUEST");
+      }
       this.maybeFail("updateSchedulePhases");
       await this.before.get("updateSchedulePhases")?.();
       const schedule = this.scheduleOf(input.scheduleId);
@@ -848,6 +870,11 @@ export async function createOpsBillingHarness() {
             stripe_price_id = ${priceId}, synced_at = ${clock.now}
         where organisation_id = ${orgId}::uuid
       `;
+      // Billed for several communities, so it has them. An organisation billed for one needs none
+      // here: the count used for a schedule is never under one.
+      for (let i = 0; sub.quantity > 1 && i < sub.quantity; i += 1) {
+        await newCommunity(orgId);
+      }
     }
     return orgId;
   }

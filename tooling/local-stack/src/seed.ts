@@ -27,6 +27,8 @@ export const STARTER_PLAN = {
     "groups.basic",
     "communications.email",
     "giving.one_off",
+    "mobile.listing",
+    "communications.push",
   ],
 } as const;
 

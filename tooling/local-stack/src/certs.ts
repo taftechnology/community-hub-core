@@ -13,9 +13,23 @@ export const PROXY_NAMES = [
   "webhooks.localhost",
   "ops.localhost",
   "checkout.localhost",
+  "giving.localhost",
 ] as const;
 
 export type ProxyName = (typeof PROXY_NAMES)[number];
+
+/** One or more DNS labels, then `.localhost`. Nothing else. */
+export const LOCALHOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+localhost$/;
+
+/**
+ * The zone the local rehearsal runs in. Two labels before `.localhost`, so that the inbox domain
+ * has the shape the API requires of `PROOF_INBOX_DOMAIN` (`inbox.` and at least two labels).
+ * Parish addresses are `{slug}.` this zone, as on the gateway.
+ */
+export const LOCAL_PROOF_ZONE = "proof.localhost";
+
+/** The one certificate for every parish address: the wildcard, one label deep. */
+export const PARISH_CERT_NAME = `*.${LOCAL_PROOF_ZONE}` as const;
 
 export type ServerCertificate = { cert: string; key: string };
 
@@ -24,8 +38,8 @@ export type RehearsalCerts = {
   dir: string;
   caCertPath: string;
   caCertPem: string;
-  /** One certificate and key (PEM) for each proxy name. */
-  servers: Record<ProxyName, ServerCertificate>;
+  /** One certificate and key (PEM) for each proxy name, and one for the parish addresses. */
+  servers: Record<ProxyName | typeof PARISH_CERT_NAME, ServerCertificate>;
   /** The Postgres certificate, in its own 0700 folder so only it is mounted into the container. */
   postgres: { dir: string; certPath: string; keyPath: string };
   /** Removes the folder. Safe to call twice. */
@@ -143,6 +157,8 @@ export function createRehearsalCerts(options: { run?: OpensslRunner } = {}): Reh
     for (const name of PROXY_NAMES) {
       issue(name, name, `DNS:${name}`);
     }
+    // The file stem has no `*`.
+    issue("parish", PARISH_CERT_NAME, `DNS:${PARISH_CERT_NAME}`);
     issue("postgres", "localhost", "DNS:localhost,DNS:db.localhost,IP:127.0.0.1");
     private600("ca.srl");
 
@@ -154,15 +170,17 @@ export function createRehearsalCerts(options: { run?: OpensslRunner } = {}): Reh
     chmodSync(pgCert, 0o600);
     chmodSync(pgKey, 0o600);
 
-    const servers = Object.fromEntries(
-      PROXY_NAMES.map((name) => [
-        name,
-        {
-          cert: readFileSync(path.join(dir, `${name}.crt`), "utf8"),
-          key: readFileSync(path.join(dir, `${name}.key`), "utf8"),
-        },
-      ]),
-    ) as Record<ProxyName, ServerCertificate>;
+    const served = (stem: string): ServerCertificate => ({
+      cert: readFileSync(path.join(dir, `${stem}.crt`), "utf8"),
+      key: readFileSync(path.join(dir, `${stem}.key`), "utf8"),
+    });
+    const servers = {
+      ...(Object.fromEntries(PROXY_NAMES.map((name) => [name, served(name)])) as Record<
+        ProxyName,
+        ServerCertificate
+      >),
+      [PARISH_CERT_NAME]: served("parish"),
+    };
 
     return {
       dir,

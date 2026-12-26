@@ -11,12 +11,18 @@ describe("the registered journeys", () => {
       "auth-owner",
       "auth-invite-passkey",
       "auth-backup",
-      "billing",
       "billing-readonly",
       "billing-checkout",
+      "list-email",
+      "settings",
       "people-contacts",
       "people-family",
+      "people-children",
       "engagement-mass-times",
+      "engagement-public",
+      "forms-public",
+      "app-member",
+      "giving",
     ]);
     expect(new Set(JOURNEYS.map((journey) => journey.name)).size).toBe(JOURNEYS.length);
   });
@@ -50,7 +56,9 @@ describe("the registered journeys", () => {
   });
 
   it("order the journeys by their order number, starting at 1 with no gaps", () => {
-    expect(JOURNEYS.map((journey) => journey.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(JOURNEYS.map((journey) => journey.order)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    ]);
   });
 
   const byName = (name: string) => JOURNEYS.find((journey) => journey.name === name);
@@ -58,13 +66,24 @@ describe("the registered journeys", () => {
   it("give the people and Mass Times journeys a Community Admin, who alone holds their permissions", () => {
     // Family Records: only a guardian or the Community Admin may view a minor (ADR 0017). All
     // Contacts add and delete, and Mass Times, need permissions that Staff does not hold.
-    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+    for (const name of [
+      "list-email",
+      "settings",
+      "people-contacts",
+      "people-family",
+      "people-children",
+      "engagement-mass-times",
+      "engagement-public",
+      "forms-public",
+      "app-member",
+      "giving",
+    ]) {
       expect(byName(name)?.role).toBe("community_admin");
     }
   });
 
   it("run the billing journeys as the owner, because invites and accepts are refused when read-only", () => {
-    for (const name of ["billing", "billing-readonly", "billing-checkout"]) {
+    for (const name of ["billing-readonly", "billing-checkout"]) {
       expect(byName(name)?.role).toBe("owner");
     }
   });
@@ -76,9 +95,19 @@ describe("the registered journeys", () => {
   it("run the billing chain before the People and Mass Times journeys, which need billing-checkout", () => {
     const names = JOURNEYS.map((journey) => journey.name);
     const checkout = names.indexOf("billing-checkout");
-    expect(names.indexOf("billing")).toBeLessThan(names.indexOf("billing-readonly"));
     expect(names.indexOf("billing-readonly")).toBeLessThan(checkout);
-    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+    for (const name of [
+      "list-email",
+      "settings",
+      "people-contacts",
+      "people-family",
+      "people-children",
+      "engagement-mass-times",
+      "engagement-public",
+      "forms-public",
+      "app-member",
+      "giving",
+    ]) {
       expect(names.indexOf(name)).toBeGreaterThan(checkout);
       expect(byName(name)?.needs).toBe("billing-checkout");
     }
@@ -89,32 +118,41 @@ describe("the registered journeys", () => {
     const flagged = JOURNEYS.filter((journey) => journey.needsSelfServe === true).map(
       (journey) => journey.name,
     );
-    expect(flagged).toEqual(["billing", "billing-readonly", "billing-checkout"]);
+    expect(flagged).toEqual(["billing-readonly", "billing-checkout"]);
     // Invitations and acceptances are writes, so the steps before the first flagged journey must
     // all run while the organisation can still write.
-    expect(JOURNEYS[3]?.name).toBe("billing");
+    expect(JOURNEYS[3]?.name).toBe("billing-readonly");
   });
 
   it("keep the owner at exactly the four email-code starts the server allows in an hour", () => {
-    const owner = JOURNEYS.filter((journey) => journey.role === "owner");
-    expect(owner.map((journey) => [journey.name, journey.emailCodeBudget])).toEqual([
+    const starts = JOURNEYS.flatMap((journey) => {
+      const count = journey.role === "owner" ? journey.emailCodeBudget : (journey.ownerStarts ?? 0);
+      return count === 0 ? [] : [[journey.name, count] as const];
+    });
+    expect(starts).toEqual([
       ["auth-owner", 1],
-      ["billing", 1],
       ["billing-readonly", 1],
       ["billing-checkout", 1],
+      ["settings", 1],
     ]);
-    expect(owner.reduce((total, journey) => total + journey.emailCodeBudget, 0)).toBe(
-      MAX_STARTS_PER_HOUR,
-    );
-    // Every other journey signs in as its own invitee address, never as the owner.
-    for (const journey of JOURNEYS.filter((j) => j.role !== "owner")) {
-      expect(journey.role).not.toBe("owner");
-    }
+    expect(starts.reduce((total, [, count]) => total + count, 0)).toBe(MAX_STARTS_PER_HOUR);
   });
 
   it("give each invitee journey one email-code start, because it signs in once", () => {
-    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+    for (const name of [
+      "list-email",
+      "people-contacts",
+      "people-family",
+      "engagement-mass-times",
+      "engagement-public",
+    ]) {
       expect(byName(name)?.emailCodeBudget).toBe(1);
+    }
+  });
+
+  it("give two email-code starts to the journeys in which a second person signs in", () => {
+    for (const name of ["people-children", "forms-public", "app-member", "giving"]) {
+      expect(byName(name)?.emailCodeBudget).toBe(2);
     }
   });
 
@@ -141,9 +179,32 @@ describe("the registered journeys", () => {
       { path: "/logo.png", status: 0, method: "GET", screen: "/g/pay/:id" },
     ]);
     expect(checkout?.console).toEqual([]);
+    // Each refusal these journeys set out to see, and nothing beside it.
+    const refusals = (paths: readonly string[]) => ({
+      console: paths.map((path) => ({ path, status: 403 })),
+      requests: paths.map((path) => ({ path, status: 403, method: "POST" })),
+    });
+    expect(byName("people-children")?.allow).toEqual(refusals(["/v1/people/minors/view"]));
+    expect(byName("forms-public")?.allow).toEqual(refusals(["/v1/enquiries/child-field/view"]));
+    expect(byName("giving")?.allow).toEqual(
+      refusals([
+        "/v1/giving/settings/onboarding-link",
+        "/v1/giving/recurring/cancel",
+        "/v1/giving/donations/refund",
+        "/v1/giving/donations/export",
+      ]),
+    );
     // No other journey allows anything.
+    const allowing = [
+      "people-family",
+      "people-children",
+      "billing-checkout",
+      "settings",
+      "forms-public",
+      "giving",
+    ];
     for (const journey of JOURNEYS) {
-      if (!["people-family", "billing-checkout"].includes(journey.name)) {
+      if (!allowing.includes(journey.name)) {
         expect(journey.allow).toEqual({ console: [], requests: [] });
       }
     }

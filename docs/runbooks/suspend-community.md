@@ -32,12 +32,12 @@ Write the ticket system's id on the ticket. Use only that id as the ticket refer
 4. Read the dialog. It says whether Stripe collection will pause. Choose **Suspend and check my passkey** and approve the prompt.
 5. Read the answer:
 
-| Answer                                  | What it means and what to do                                                                                  |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Suspended.                              | Done. Collection did not change, because another community is not suspended or there is no live subscription. |
-| Suspended. Stripe collection is paused. | Done.                                                                                                         |
-| Stripe collection could not be updated. | The suspension stands. Use **Reconcile billing** (below).                                                     |
-| This community is already suspended.    | Nothing was written. Reload the page. Someone else suspended it first.                                        |
+| Answer                                    | What it means and what to do                                                                                      |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Suspended.                                | Done. Collection did not change, because another community is not suspended or there is no live subscription.     |
+| Suspended. Stripe collection is paused.   | Done.                                                                                                             |
+| Stripe billing may not have been updated. | The suspension stands. Check the organisation page, and use **Reconcile billing** (below) if it shows a mismatch. |
+| This community is already suspended.      | Nothing was written. Reload the page. Someone else suspended it first.                                            |
 
 ## Unsuspend
 
@@ -48,11 +48,11 @@ Write the ticket system's id on the ticket. Use only that id as the ticket refer
 
 ## Reconcile billing
 
-Use it when the organisation page shows a **Stripe collection** line where expected and actual differ, or after "Stripe collection could not be updated".
+Use it when the organisation page shows a **Stripe collection** line where expected and actual differ, or a billing mismatch, for example after "Stripe billing may not have been updated".
 
 1. Open the organisation and check the line. Expected `paused` means every community is suspended. Expected `active` means at least one is not.
 2. Choose **Reconcile billing**, enter the ticket reference, and choose **Reconcile and check my passkey**.
-3. "Done. Stripe collection is paused." or "Done. Stripe collection has resumed." means actual now matches expected.
+3. "Done. Stripe collection is paused." or "Done. Stripe collection has resumed." means actual now matches expected. "Done. The number of communities billed has been updated." means only the number billed was wrong.
 4. If Stripe still fails, check the Stripe Dashboard status, then try again. The line shows `unknown` when Stripe cannot be read. An organisation with no live self-serve subscription shows no line: there is nothing to reconcile.
 
 ## If you see a 409

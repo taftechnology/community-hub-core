@@ -32,7 +32,7 @@ Core had no record of which store apps exist or which communities each one lists
 - **A lapse shows within six minutes**, not at once. That is the cache, and it is named in the spec.
 - **White-label apps, other regions and per-app branding are deferred.** The checks on `mode` and `region` are widened by a later migration.
 - **The coordinates are coarse by design.** An operator who types more digits sees the rounded value after saving.
-- **Not verified on the staging hostname.** Staging stays parked. The next lane A milestone proof covers it.
+- **Verified on the staging hostname on 2026-12-26,** in the milestone proof `day-one-proof`: an app and its listing were made in the console, and the app's routes answered for the listed parish. Logos were not visible in the admin, because its content policy refused them; that has its own fix.
 - **No new AWS resource, vendor or cost.**
 - **Rollback.** Revert the merge. Migration `0050` is expand-only. A hand rollback drops only the two tables and the function; the audit column and widened check values stay, because operator events are append-only and old code accepts them.
 

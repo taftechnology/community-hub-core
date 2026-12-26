@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { InboxTimeout, readMessage, type InboxDeps } from "./inbox.js";
+import { InboxTimeout, readAccepted, readMessage, type InboxDeps } from "./inbox.js";
 
 const ZONE = "staging.example.invalid";
 const SEND = `mail.${ZONE}`;
@@ -233,5 +233,66 @@ describe("inbox reader: timeout", () => {
     }
     expect(state.clock).toBeGreaterThanOrEqual(60_000);
     expect(state.clock).toBeLessThan(64_000);
+  });
+});
+
+describe("the code that proves a new sign-in address", () => {
+  const changeMail = () =>
+    mime({
+      subject: "Confirm your new Community Hub email",
+      text: "Your code to confirm this address is 87654321. It expires in 10 minutes.",
+    });
+
+  it("is read under its own subject, and not as a sign-in code", () => {
+    expect(readAccepted(changeMail(), ZONE, TO, "email-change")).toBe("87654321");
+    expect(readAccepted(changeMail(), ZONE, TO, "sign-in")).toBeUndefined();
+    expect(readAccepted(mime({}), ZONE, TO, "email-change")).toBeUndefined();
+  });
+
+  it("is the sink's eight-digit code locally", async () => {
+    const sink = {
+      records: () => [{ kind: "otp" as const, to: TO, code: "87654321", at: new Date(0) }],
+    };
+    let now = 0;
+    await expect(
+      readMessage(
+        { sink, now: () => now, sleep: async (ms) => void (now += ms) },
+        { recipient: TO, kind: "email-change" },
+      ),
+    ).resolves.toBe("87654321");
+  });
+});
+
+describe("a member's sign-in code", () => {
+  const code = "135790";
+  const memberMail = (subject = "Your Parish Hub sign-in code") =>
+    mime({
+      subject,
+      text: `Your Parish Hub sign-in code for Parish 246810 is ${code}. It expires in 10 minutes.`,
+    });
+
+  it("is the six digits after is, under the member's subject only", () => {
+    expect(readAccepted(memberMail(), ZONE, TO, "member-sign-in")).toBe(code);
+    expect(
+      readAccepted(memberMail("Your sign-in code"), ZONE, TO, "member-sign-in"),
+    ).toBeUndefined();
+    expect(readAccepted(memberMail(), ZONE, TO, "sign-in")).toBeUndefined();
+  });
+
+  it("is read from the local sink as the six-digit code, not a staff code", async () => {
+    const at = new Date();
+    const records = [
+      { kind: "otp", to: TO, code, at },
+      { kind: "otp", to: TO, code: CODE, at },
+    ] as const;
+    let clock = 0;
+    const source = {
+      sink: { records: () => records },
+      now: () => (clock += 1_000),
+      sleep: async () => undefined,
+    };
+    await expect(readMessage(source, { recipient: TO, kind: "member-sign-in" })).resolves.toBe(
+      code,
+    );
   });
 });

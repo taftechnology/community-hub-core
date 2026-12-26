@@ -9,10 +9,16 @@ import {
 } from "./diagnostics.js";
 import type { JourneyResult } from "./evidence.js";
 import type { Journey, JourneyContext } from "./journey.js";
+import type { MissingPart } from "./owner-pause.js";
 import { refusedKinds } from "./filter.js";
 import { describeError, type Out } from "./out.js";
 
 export const OWNER_JOURNEY = "auth-owner";
+
+/** The two journeys that need the owner: the pause comes before the first of them that runs. */
+const APP_MEMBER_JOURNEY = "app-member";
+const GIVING_JOURNEY = "giving";
+const GIVING_PARTS: readonly MissingPart[] = ["giving set-up", "Stripe emails off"];
 
 /** Shown once, before the first journey that needs the organisation to be self-serve. */
 export const SELF_SERVE_STEP =
@@ -36,6 +42,11 @@ export interface RunnerDeps {
   makeContext(journey: Journey, page: Page): JourneyContext;
   /** Prints the message and waits for the owner to confirm the step is done. */
   pause(message: string): Promise<void>;
+  /** `go` only. Waits for the owner's parts and returns what is still missing. */
+  ownerPause?(wanted: { secondParish: boolean; giving: boolean }): Promise<MissingPart[]>;
+  /** A rehearsal's own work just before a journey, and just after it, given how it ended. */
+  beforeJourney?(name: string): Promise<void>;
+  afterJourney?(name: string, status: JourneyResult["status"]): Promise<void>;
 }
 
 /**
@@ -74,6 +85,8 @@ export interface RunnerOptions {
   priorFinished?: readonly string[];
   /** True when the saved run shows the self-serve step is already done. */
   skipSelfServe?: boolean;
+  /** `--without giving`: that journey is reported as `left out` and nothing waits for it. */
+  without?: "giving" | undefined;
   /** Called as each journey ends (or is skipped), with whether its flow ran to its end. */
   onJourney?(result: JourneyResult, finished: boolean): void;
 }
@@ -109,6 +122,25 @@ function problemNote(names: readonly string[], diagnostics: Diagnostics): string
     return head;
   }
   return `${head} (${detail})`;
+}
+
+function problemNames(ctx: JourneyContext): string[] {
+  return Object.entries(ctx.checks)
+    .filter(([name, value]) => name !== "screens" && value > 0)
+    .map(([name]) => name);
+}
+
+/** A journey that was not run, printed and recorded with why. */
+function notRun(
+  deps: RunnerDeps,
+  name: string,
+  status: JourneyResult["status"],
+  note: string,
+): JourneyResult {
+  deps.out.log(
+    note === status ? `journey ${name}: ${status}` : `journey ${name}: ${status} (${note})`,
+  );
+  return { name, status, durationMs: 0, checks: {}, note };
 }
 
 /** `finished` is true when the flow ran to its end, whatever the problems it recorded. */
@@ -147,24 +179,34 @@ async function runOne(
     const watched = opened.counts();
     ctx.checks.console = watched.console;
     ctx.checks.requests = watched.requests;
-    const problems = Object.entries(ctx.checks).filter(
-      ([name, value]) => name !== "screens" && value > 0,
-    );
+    const problems = problemNames(ctx);
     if (problems.length > 0) {
       status = "failed";
-      note = problemNote(
-        problems.map(([name]) => name),
-        collect(ctx, opened),
-      );
+      note = problemNote(problems, collect(ctx, opened));
     }
   } catch (error) {
     status = "failed";
     note = describeError(error, journey.name);
+    // The journey did all it could without the owner's part. Problems it recorded still count.
+    if (error instanceof Error && error.name === "NeedsSetUp") {
+      const watched = opened.counts();
+      ctx.checks.console = watched.console;
+      ctx.checks.requests = watched.requests;
+      const problems = problemNames(ctx);
+      if (problems.length === 0) {
+        status = "needs set-up";
+        note = error.message;
+      } else {
+        note = `${error.message}; ${problemNote(problems, collect(ctx, opened))}`;
+      }
+    }
     deps.out.error(error, journey.name);
-    try {
-      await deps.screenshot(opened.page, journey);
-    } catch (shotError) {
-      deps.out.error(shotError, `${journey.name}-screenshot`);
+    if (status === "failed") {
+      try {
+        await deps.screenshot(opened.page, journey);
+      } catch (shotError) {
+        deps.out.error(shotError, `${journey.name}-screenshot`);
+      }
     }
   } finally {
     diagnostics = collect(ctx, opened);
@@ -201,16 +243,19 @@ export async function runJourneys(
   const finished = new Set<string>(options.priorFinished ?? []);
   let selfServe: "unconfirmed" | "confirmed" | "failed" =
     options.skipSelfServe === true ? "confirmed" : "unconfirmed";
+  // Undefined until the owner's pause has happened.
+  let missing: readonly MissingPart[] | undefined;
+  const wanted = (name: string): boolean =>
+    name !== options.without && journeys.some((journey) => journey.name === name);
   for (const journey of journeys) {
+    if (journey.name === options.without) {
+      const leftOut = notRun(deps, journey.name, "left out", "left out");
+      results.push(leftOut);
+      options.onJourney?.(leftOut, false);
+      continue;
+    }
     if (journey.needs !== undefined && !finished.has(journey.needs)) {
-      deps.out.log(`journey ${journey.name}: skipped (needs ${journey.needs})`);
-      const skipped: JourneyResult = {
-        name: journey.name,
-        status: "skipped",
-        durationMs: 0,
-        checks: {},
-        note: `needs ${journey.needs}`,
-      };
+      const skipped = notRun(deps, journey.name, "skipped", `needs ${journey.needs}`);
       results.push(skipped);
       options.onJourney?.(skipped, false);
       continue;
@@ -225,25 +270,49 @@ export async function runJourneys(
       }
     }
     if (journey.needsSelfServe === true && selfServe === "failed") {
-      deps.out.log(`journey ${journey.name}: skipped (self-serve step failed)`);
-      const skipped: JourneyResult = {
-        name: journey.name,
-        status: "skipped",
-        durationMs: 0,
-        checks: {},
-        note: "self-serve step failed",
-      };
+      const skipped = notRun(deps, journey.name, "skipped", "self-serve step failed");
       results.push(skipped);
       options.onJourney?.(skipped, false);
       continue;
     }
+    const ownerNeeded = journey.name === APP_MEMBER_JOURNEY || journey.name === GIVING_JOURNEY;
+    if (ownerNeeded && missing === undefined && deps.ownerPause !== undefined) {
+      try {
+        missing = await deps.ownerPause({
+          secondParish: wanted(APP_MEMBER_JOURNEY),
+          giving: wanted(GIVING_JOURNEY),
+        });
+      } catch (error) {
+        // The journeys then find out for themselves, and report what they could not do.
+        deps.out.error(error, "owner-pause");
+        missing = [];
+      }
+    }
+    if (journey.name === GIVING_JOURNEY) {
+      const parts = (missing ?? []).filter((part) => GIVING_PARTS.includes(part));
+      if (parts.length > 0) {
+        const note = `needs set-up: ${parts.join(", ")}`;
+        const waiting = notRun(deps, journey.name, "needs set-up", note);
+        results.push(waiting);
+        options.onJourney?.(waiting, false);
+        continue;
+      }
+    }
+    // A hook that fails is printed; the journey then reports what it could not do.
+    const hook = (run: Promise<void> | undefined) =>
+      Promise.resolve(run).catch((error: unknown) => deps.out.error(error, `${journey.name}-hook`));
+    await hook(deps.beforeJourney?.(journey.name));
     const ran = await runOne(journey, deps);
+    await hook(deps.afterJourney?.(journey.name, ran.result.status));
     if (ran.finished) {
       finished.add(journey.name);
     }
     results.push(ran.result);
     options.onJourney?.(ran.result, ran.finished);
   }
-  const failed = selfServe === "failed" || results.some((result) => result.status === "failed");
+  // A part the owner did not add is never a pass. A journey left out on purpose is not a failure.
+  const failed =
+    selfServe === "failed" ||
+    results.some((result) => result.status === "failed" || result.status === "needs set-up");
   return { results, exitCode: failed ? 1 : 0 };
 }

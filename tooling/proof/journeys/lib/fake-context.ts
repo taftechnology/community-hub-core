@@ -13,6 +13,7 @@ export function fakeContext(overrides: Partial<JourneyContext> = {}): JourneyCon
   const store = new SecretStore();
   return {
     runId: "abcdefgh",
+    tryId: "abcdefgh",
     zone: "staging.example.test",
     adminUrl: FAKE_ADMIN_URL,
     ownerEmail: "proof-owner-abcdefgh@inbox.staging.example.test",

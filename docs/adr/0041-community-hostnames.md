@@ -27,7 +27,7 @@ Core serves four regional hostnames (`au.api`, `auth.au`, `webhooks.au`, `ops.au
 
 - One certificate and one wildcard domain serve every community, so moving a parish needs no infrastructure change.
 - A missing explicit record would send a Laravel parish's whole site to core, which answers 404 off the legacy paths. Production DNS stays unattached until the cutover runbook has listed every Laravel record.
-- The gate trusts API Gateway's overwritten host header, `$context.domainName`, for wildcard domains as it does for named ones. The milestone proof checks the value on staging.
+- The gate trusts API Gateway's overwritten host header, `$context.domainName`, for wildcard domains as it does for named ones. The milestone proof checks the value on staging. It did on 2026-12-26, in the milestone proof `day-one-proof`: a parish's own address answered for that parish, and a member of one parish was refused on another's.
 - The router is a thin translation layer. When a later app build calls core's `/v1` routes directly, the router can be retired path by path.
 - The public reads reuse the website projections (§15.5), so the app shows exactly what a parish publishes, and children never appear.
 

@@ -3,14 +3,13 @@ import { describe, expect, it } from "vitest";
 import { fakePage } from "./fake-page.js";
 import { openSignIn, signOut } from "./sign-in.js";
 
-const SIGN_IN_LINK = 'role(link,"Sign in to your account",exact)';
 const EMAIL_FIELD = 'label("Email",exact)';
 
 describe("openSignIn", () => {
-  it("clicks the shell's Sign in link by its accessible name, then waits for the Email field", async () => {
+  it("waits for the sign-in form the admin itself opens, and clicks nothing", async () => {
     const { page, log } = fakePage();
     await openSignIn(page);
-    expect(log).toEqual([`click ${SIGN_IN_LINK}`, `waitFor ${EMAIL_FIELD}`]);
+    expect(log).toEqual([`waitFor ${EMAIL_FIELD}`]);
   });
 });
 

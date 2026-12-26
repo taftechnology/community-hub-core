@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { runProvisionOwner } from "@community-hub/api/local-seams";
 import { deriveState, setMode } from "@community-hub/billing";
-import { findOrganisationBySlug } from "@community-hub/tenancy";
+import { findOrganisationBySlug, recordStripeEmailsOff } from "@community-hub/tenancy";
 import { createRehearsalCerts } from "@community-hub/local-stack/certs";
 import { assertPortFree, startPostgres } from "@community-hub/local-stack/compose";
 import { startLocalStack } from "@community-hub/local-stack/server";
@@ -94,7 +95,11 @@ export async function startRealStack(cleanup: Cleanup, out: Out): Promise<Rehear
   const identitySql = stack.openSql("identity");
 
   return {
-    target: createLocalTarget({ sink: stack.sink }),
+    target: createLocalTarget({
+      sink: stack.sink,
+      publicObjects: stack.bucket.store.publicObjects,
+      checkoutLineItems: (id) => stack.stripe.port.checkoutSessionLineItems(id),
+    }),
     inputs: {
       accountId: "",
       zone: LOCAL_ZONE,
@@ -134,5 +139,26 @@ export async function startRealStack(cleanup: Cleanup, out: Out): Promise<Rehear
       const updated = await setMode(stack.platform, organisation.id, "self_serve");
       return deriveState(updated, new Date());
     },
+    async addSecondParish(organisationSlug: string, communitySlug: string): Promise<void> {
+      await stack.addCommunity({ organisationSlug, communitySlug, name: "Second Parish" });
+    },
+    giving: {
+      async recordStripeEmailsOff(communityId: string): Promise<void> {
+        // No operator is signed in locally. The record's id refers to nothing.
+        const made = await recordStripeEmailsOff(stack.platform, {
+          communityId,
+          operatorUserId: randomUUID(),
+          now: new Date(),
+        });
+        if (!made.ok) {
+          throw new Error(`the Stripe emails record was refused: ${made.error}`);
+        }
+      },
+      async refundInStripe(sessionId: string, cents: number): Promise<void> {
+        await stack.giving.refundInStripe(sessionId, cents);
+        await stack.giving.idle();
+      },
+    },
+    emailCounts: () => stack.sink.counts(),
   };
 }

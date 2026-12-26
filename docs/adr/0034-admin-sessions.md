@@ -79,6 +79,7 @@ The API has no field masking today. A caller either gets the real value or is re
 - A new tenant route is closed to operators until someone adds it to the list. The test fails if any route outside the list accepts a support token.
 - Communities are not told when a session starts, by the owner's decision. The client terms need a clause that Community Hub staff may access a community to handle its requests. This is the project owner's step, outside the build.
 - The community's audit log records every session and action. There is no audit log screen in the admin yet, so a community sees it only on request until one is built.
+- **Verified on the staging hostname on 2026-12-26,** in the milestone proof `day-one-proof`: started from the organisation's page, the banner showed, every people screen stayed closed, and it ended.
 
 ## Alternatives
 

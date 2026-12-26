@@ -104,7 +104,9 @@ describe("Stripe test mode only", () => {
     function fakeRoute(body: unknown, status = 200) {
       const calls: string[] = [];
       const route: CheckoutRoute = {
-        async fetch() {
+        async fetch(options) {
+          // A redirect is never followed on the page's behalf.
+          expect(options).toEqual({ maxRedirects: 0 });
           calls.push("fetch");
           return {
             status: () => status,
@@ -140,6 +142,10 @@ describe("Stripe test mode only", () => {
     const ok = fakeRoute({ url: TEST_URL });
     await handleCheckoutRoute(ok.route);
     expect(ok.calls).toEqual(["fetch", "fulfill"]);
+
+    const redirect = fakeRoute({}, 302);
+    await handleCheckoutRoute(redirect.route);
+    expect(redirect.calls).toEqual(["fetch", "abort"]);
   });
 
   const FRAME = 'iframe[title="Secure embedded form frame"]';

@@ -198,6 +198,8 @@ export function createWatch(allow: Allow): Watch {
   let consoleErrors = 0;
   let failedRequests = 0;
   const found = createCollector();
+  // Requests that got a success or redirect answer.
+  const answered = new WeakSet<object>();
   return {
     attach(page) {
       const screen = (): string => (typeof page.url === "function" ? screenOf(page) : "");
@@ -216,6 +218,10 @@ export function createWatch(allow: Allow): Watch {
         }
       });
       page.on("requestfailed", (request) => {
+        // Answered, and only the unread body dropped by a later page load: not a failed request.
+        if (answered.has(request) && request.failure()?.errorText === "net::ERR_ABORTED") {
+          return;
+        }
         const observed = {
           path: pathOf(request.url()),
           status: 0,
@@ -230,6 +236,7 @@ export function createWatch(allow: Allow): Watch {
       });
       page.on("response", (response) => {
         if (response.status() < 400) {
+          answered.add(response.request());
           return;
         }
         const request = response.request();

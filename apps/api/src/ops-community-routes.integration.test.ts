@@ -166,13 +166,16 @@ describe("the ops community routes (create, edit and the type list) against Post
   let support: Operator;
   const tag = newId().replaceAll("-", "").slice(-8);
 
-  // A Stripe that keeps pause state per subscription and never touches the network. A test sets
-  // failPause or failRetrieve to make the next call fail.
+  // A Stripe that keeps pause state and quantity per subscription and never touches the network. A
+  // test sets failPause, failRetrieve or failQuantity to make the next call fail.
   const stripeState = {
     pause: new Map<string, PauseBehavior | null>(),
     calls: [] as { subscriptionId: string; behavior: PauseBehavior | null; key: string }[],
     failPause: false,
     failRetrieve: false,
+    quantity: new Map<string, number>(),
+    quantityCalls: [] as Parameters<StripeBilling["updateQuantity"]>[0][],
+    failQuantity: false,
   };
   const stripePort = {
     retrieveSubscription: async (id: string) => {
@@ -184,7 +187,7 @@ describe("the ops community routes (create, edit and the type list) against Post
         customerId: "cus_fake",
         status: "active",
         lookupKey: "starter_monthly",
-        quantity: 1,
+        quantity: stripeState.quantity.get(id) ?? 1,
         currentPeriodEnd: null,
         trialEnd: null,
         taxRateId: null,
@@ -200,6 +203,14 @@ describe("the ops community routes (create, edit and the type list) against Post
       }
       stripeState.calls.push({ subscriptionId: id, behavior, key });
       stripeState.pause.set(id, behavior);
+    },
+    updateQuantity: async (input: Parameters<StripeBilling["updateQuantity"]>[0]) => {
+      if (stripeState.failQuantity) {
+        stripeState.failQuantity = false;
+        throw new BillingUnavailable("STRIPE_API");
+      }
+      stripeState.quantityCalls.push(input);
+      stripeState.quantity.set(input.subscriptionId, input.quantity);
     },
   } as unknown as StripeBilling;
 
@@ -593,6 +604,9 @@ describe("the ops community routes (create, edit and the type list) against Post
     stripeState.calls.length = 0;
     stripeState.failPause = false;
     stripeState.failRetrieve = false;
+    stripeState.quantity.clear();
+    stripeState.quantityCalls.length = 0;
+    stripeState.failQuantity = false;
   });
 
   afterEach(async () => {
@@ -1677,6 +1691,59 @@ describe("the ops community routes (create, edit and the type list) against Post
         actual: "active",
         scheduleDrift: "none",
       });
+    });
+
+    async function addCommunity(organisationId: string, label: string): Promise<Answer> {
+      return create(admin, {
+        organisation: { existingId: organisationId },
+        community: {
+          name: label,
+          slug: `oc-qty-${tag}-${newId().replaceAll("-", "").slice(-8)}`,
+          typeKey: "church",
+        },
+      });
+    }
+
+    it("a second community is billed at once, with prorations", async () => {
+      const made = await liveBilling("billed");
+
+      const added = await addCommunity(made.organisationId, "Second");
+
+      expect(added.status).toBe(200);
+      expect(JSON.parse(added.text)).not.toHaveProperty("billing");
+      expect(stripeState.quantityCalls).toHaveLength(1);
+      expect(stripeState.quantityCalls[0]).toMatchObject({
+        subscriptionId: made.subscriptionId,
+        quantity: 2,
+        prorationBehavior: "create_prorations",
+      });
+      expect((await detailOf(made.organisationId)).billingCollection).toEqual({
+        expected: "active",
+        actual: "active",
+        scheduleDrift: "none",
+      });
+    });
+
+    it("a Stripe failure leaves the community created and says so, the page shows it, and Reconcile billing fixes it", async () => {
+      const made = await liveBilling("unbilled");
+      stripeState.failQuantity = true;
+
+      const added = await addCommunity(made.organisationId, "Second");
+
+      expect(added.status).toBe(200);
+      expect(JSON.parse(added.text)).toMatchObject({ billing: "failed" });
+      const detail = await detailOf(made.organisationId);
+      expect(detail.communities).toHaveLength(2);
+      expect(detail.billingCollection).toMatchObject({
+        quantityMismatch: { communities: 2, billed: 1 },
+      });
+
+      const fixed = await reconcileRoute(admin, made.organisationId);
+      expect(fixed.status).toBe(200);
+      expect(JSON.parse(fixed.text)).toEqual({ billing: "updated" });
+      expect((await detailOf(made.organisationId)).billingCollection).not.toHaveProperty(
+        "quantityMismatch",
+      );
     });
 
     it("an organisation with no live self-serve subscription never reaches Stripe", async () => {

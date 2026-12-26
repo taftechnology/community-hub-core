@@ -3,6 +3,7 @@
 // schedule. Stripe is the in-memory fake from the harness; nothing here touches the network.
 import {
   applySubscription,
+  BillingUnavailable,
   insertSettings,
   readCollectionState,
   reconcileCollection,
@@ -210,6 +211,54 @@ describe("special pricing at Checkout and in the webhook", () => {
     expect((await h.account(t.orgId))?.stripe_schedule_id).toBeNull();
   });
 
+  it("corrects the quantity when a community is added while its Checkout session is unpaid", async () => {
+    const t = await tenant("added-mid-checkout", "growth");
+    expect((await checkoutOf(tenantRoutes(), t.slug, "growth", t.token)).status).toBe(200);
+    const session = lastSession();
+    expect(session.quantity).toBe(1);
+
+    await h.newCommunity(t.orgId);
+    h.stripe.calls = [];
+    const { status, subscription } = await payAndDeliver(t.orgId, session.id);
+
+    expect(status).toBe(200);
+    expect(h.stripe.calls).toEqual(["updateQuantity:2"]);
+    expect(subscription.quantity).toBe(2);
+  });
+
+  it("schedules a waiting custom price for the communities there are, not a stored count", async () => {
+    const t = await tenant("stale-attach", "growth");
+    expect(
+      (
+        await h.write(
+          admin,
+          SET,
+          setBody(t.orgId, {
+            kind: "custom_price",
+            percentOff: null,
+            amountMinor: 9000,
+            duration: "months",
+            durationMonths: 6,
+            invoiceLabel: "Partner price",
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect((await checkoutOf(tenantRoutes(), t.slug, "growth", t.token)).status).toBe(200);
+    const session = lastSession();
+    await h.newCommunity(t.orgId);
+    // As a subscription that ended earlier leaves it.
+    await h.direct`
+      update platform.billing_accounts set quantity = 1 where organisation_id = ${t.orgId}::uuid
+    `;
+
+    expect((await payAndDeliver(t.orgId, session.id)).status).toBe(200);
+
+    const phases = (await h.scheduleOf(t.orgId))?.phases ?? [];
+    expect(phases.length).toBeGreaterThan(1);
+    expect(phases.map((p) => p.quantity)).toEqual(phases.map(() => 2));
+  });
+
   it("puts no coupon on a trialing session, then the webhook attaches a schedule that adds it at the trial end (S5)", async () => {
     const t = await tenant("trial", "starter");
     expect((await h.write(admin, SET, setBody(t.orgId))).status).toBe(200);
@@ -361,6 +410,73 @@ describe("special pricing at Checkout and in the webhook", () => {
     expect(schedule?.phases[1]?.couponId).toBeTruthy();
     expect((await h.specialPrices(t.orgId))[0]?.state).toBe("scheduled");
   });
+
+  // A webhook whose schedule write fails, then Stripe delivering again.
+  async function payThenRedeliver(
+    label: string,
+    price: Record<string, unknown>,
+    addBetween: boolean,
+  ) {
+    const startedAt = h.clock.now;
+    const t = await tenant(label, "growth");
+    expect((await h.write(admin, SET, setBody(t.orgId, price))).status).toBe(200);
+    expect((await checkoutOf(tenantRoutes(), t.slug, "growth", t.token)).status).toBe(200);
+    const sessionId = lastSession().id;
+    h.stripe.scheduleWrites.length = 0;
+    h.stripe.failNext.set("updateSchedulePhases", new BillingUnavailable("STRIPE_API"));
+    const { subscription } = await payAndDeliver(t.orgId, sessionId);
+    if (addBetween) {
+      await h.newCommunity(t.orgId);
+    }
+    expect(
+      await deliver({
+        id: `evt_${newId()}`,
+        type: "checkout.session.completed",
+        data: {
+          object: {
+            id: sessionId,
+            client_reference_id: t.orgId,
+            customer: subscription.customerId,
+            subscription: subscription.id,
+            payment_status: "paid",
+          },
+        },
+      }),
+    ).toBe(200);
+    const [first, second] = h.stripe.scheduleWrites;
+    // Each payment moves the clock on; later tests keep their operator's session.
+    h.clock.now = startedAt;
+    return { first: first!, second: second! };
+  }
+
+  it.each([
+    [
+      "a start date",
+      { starts: "on_date", startsOn: "2027-02-10", duration: "forever", durationMonths: null },
+    ],
+    [
+      "a custom price that returns to the list Price",
+      {
+        kind: "custom_price",
+        percentOff: null,
+        amountMinor: 9000,
+        duration: "months",
+        durationMonths: 6,
+        invoiceLabel: "Partner price",
+      },
+    ],
+  ])(
+    "retries the schedule for %s under a new key once a community has been added, else the same key",
+    async (_name, price) => {
+      const added = await payThenRedeliver("key-added", price, true);
+      expect(new Set(added.first.quantities)).toEqual(new Set([1]));
+      expect(new Set(added.second.quantities)).toEqual(new Set([2]));
+      expect(added.second.key).not.toBe(added.first.key);
+
+      const same = await payThenRedeliver("key-same", price, false);
+      expect(same.second).toEqual(same.first);
+    },
+  );
 
   it("a special price set against another plan is not applied, and is marked failed", async () => {
     const t = await tenant("mismatch", "growth");

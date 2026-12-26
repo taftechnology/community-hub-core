@@ -15,7 +15,6 @@ type AppSql = Parameters<typeof withUnscopedAppTransaction>[0];
 type PlatformSql = Parameters<typeof listEntitledCommunities>[0];
 
 export const DIRECTORY_ENTITLEMENT = "mobile.listing";
-export const COMMUNITY_HOST_SUFFIX = "communityhub.one";
 
 export type DirectoryEntry = {
   id: string;
@@ -46,6 +45,9 @@ export type AppDirectoryDeps = {
   readonly now: () => Date;
   // The media CDN base URL (ADR 0025). Empty when the files service is not configured.
   readonly publicBaseUrl: string;
+  // The zone community hosts sit under (`COMMUNITY_HOST_ZONE`). Unset, there is no community
+  // address to give, so every read fails and the route answers 503.
+  readonly communityHostZone: string | undefined;
   // How long a computed list is reused. A change or a lapse shows within this and the route's
   // `max-age`.
   readonly cacheMs?: number;
@@ -77,6 +79,10 @@ export function createDirectoryReader(deps: AppDirectoryDeps): DirectoryReader {
   const base = deps.publicBaseUrl.replace(/\/+$/, "");
 
   async function compute(name: string): Promise<AppDirectory | null> {
+    const zone = deps.communityHostZone;
+    if (zone === undefined) {
+      throw new Error("community_host_zone_unset");
+    }
     const now = deps.now();
     const app = await deps.checkout("platform", (sql) =>
       findAppByKeyOrAlias(sql as PlatformSql, name),
@@ -128,7 +134,7 @@ export function createDirectoryReader(deps: AppDirectoryDeps): DirectoryReader {
           verified: row.verified,
           featured: row.featured,
           sortOrder: row.sortOrder,
-          siteUrl: `https://${row.slug}.${COMMUNITY_HOST_SUFFIX}`,
+          siteUrl: `https://${row.slug}.${zone}`,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
         };

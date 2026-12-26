@@ -58,13 +58,14 @@ import {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// For these three, `userId` is the person the grant belongs to and `actorUserId` is who did it from
-// the console; an empty actor was not done from the operator page. For every other action `userId` is the
-// actor (spec "ops-operators", Audit page).
+// For these, `userId` is the person it was done to (a grant's holder, or who an enrolment link was
+// sent to) and `actorUserId` is who did it from the console; an empty actor was not done from the
+// operator page. For every other action `userId` is the actor (spec "ops-operators", Audit page).
 export const GRANT_ACTIONS: ReadonlySet<string> = new Set([
   "granted",
   "revoked",
   "recovery_regrant",
+  "enrolment_link_sent",
 ]);
 
 type Filters = {

@@ -7,6 +7,7 @@ import { realGoAws, realPreflightDeps } from "./aws.js";
 import { registerSecretValue, setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
 import { goCommand, type GoDeps } from "./go.js";
+import { CLEANUP_CAP_MS } from "./evidence.js";
 import type { Cleanup, RehearsalStack, RehearseDeps } from "./rehearse.js";
 import type { DevBrowser, DevDeps, DevLauncher, DevStack, RawWriter } from "./dev-local.js";
 import { JOURNEYS } from "../journeys/index.js";
@@ -14,6 +15,7 @@ import { parseCommunitySlug, parseGoArgs, parseRunArgs, runLive } from "./live.j
 import { reportFromKeptRun } from "./report.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
 import { LOCAL_ZONE } from "./local-names.js";
+import { openOwnerWindow } from "./owner-steps.js";
 import { launchBrowser, stagingTarget, type ProofTarget } from "./target.js";
 import { loadState, planResume } from "./state.js";
 import { readZones } from "./zones.js";
@@ -195,9 +197,21 @@ function realGoDeps(): GoDeps {
         saveState: true,
         ...(run.resume === undefined ? {} : { resume: run.resume }),
         only: run.only,
+        without: run.without,
         keep: run.keep,
         out: run.out,
         pause: run.pause,
+        owner: {
+          openWindow: (url, adminOrigin) =>
+            openOwnerWindow(url, adminOrigin, async () => {
+              const { chromium } = await import("@playwright/test");
+              return chromium.launch({ headless: false });
+            }),
+          // Past the filter on purpose: the owner has to read the run's own community slugs.
+          tell: (line) => {
+            process.stdout.write(`${line}\n`);
+          },
+        },
       }),
   };
 }
@@ -228,6 +242,8 @@ export function realRehearseDeps(
         keep: run.keep,
         out: run.out,
         pause: run.pause,
+        secondParish: run.secondParish,
+        giving: run.giving,
         exitSource: run.exitSource,
       }),
     loadResume: (dir, from) => {
@@ -405,7 +421,7 @@ export async function main(argv: readonly string[], hooks: MainHooks = {}): Prom
     command !== "selftest"
   ) {
     out.log(
-      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--keep] | go --resume name --out folder [--keep] | rehearse [--only name] [--keep] | dev | report",
+      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--without giving] [--keep] | go --resume name --out folder [--without giving] [--keep] | rehearse [--only name] [--keep] | dev | report",
     );
     return 2;
   }
@@ -490,7 +506,54 @@ export async function main(argv: readonly string[], hooks: MainHooks = {}): Prom
   }
 }
 
+/** The part of `process` the crash guard uses, so a test can give it a fake. */
+export interface CrashSource {
+  on(
+    event: "unhandledRejection" | "uncaughtException",
+    listener: (reason: unknown) => void,
+  ): unknown;
+  emit(event: "SIGTERM", signal: "SIGTERM"): boolean;
+  exit(code: number): unknown;
+  exitCode?: number | string | null | undefined;
+}
+
+/**
+ * Without this, Node prints an error nothing caught, message and stack, past the output filter,
+ * and ends with the stack still up. It prints through the filter instead and then does what a
+ * terminate signal does, so that every clean-up listening for one runs.
+ */
+export function guardCrashes(proc: CrashSource, out: Out): void {
+  let stopping = false;
+  const stop = (reason: unknown): void => {
+    try {
+      out.error(reason, "unexpected");
+    } catch {
+      // Nothing safe to say about it.
+    }
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+    proc.exitCode = 1;
+    if (!proc.emit("SIGTERM", "SIGTERM")) {
+      proc.exit(1);
+      return;
+    }
+    // For a listener that cleans up and leaves the process running.
+    setTimeout(() => proc.exit(1), CLEANUP_CAP_MS + 1_000).unref();
+  };
+  proc.on("unhandledRejection", stop);
+  proc.on("uncaughtException", stop);
+}
+
+/** A crash has already set a failing code, which a later success must not replace. */
+export function settleExitCode(proc: Pick<CrashSource, "exitCode">, code: number): void {
+  proc.exitCode ||= code;
+}
+
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
-  process.exitCode = await main(process.argv.slice(2));
+  guardCrashes(process as unknown as CrashSource, createOut());
+  const code = await main(process.argv.slice(2));
+  settleExitCode(process, code);
 }

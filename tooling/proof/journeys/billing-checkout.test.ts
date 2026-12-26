@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { billingCheckout } from "./billing-checkout.js";
 import { fakeContext } from "./lib/fake-context.js";
 import { fakePage } from "./lib/fake-page.js";
-import { payWithTestCard } from "./lib/stripe.js";
+import { assertStripeSetupFee, payWithTestCard } from "./lib/stripe.js";
 
 // Only the steps around the Stripe guard are replaced. The guard and the URL check are the real ones.
 vi.mock("./lib/invitee.js", () => ({ signInAsOwner: async () => undefined }));
@@ -13,6 +13,7 @@ vi.mock("./lib/sign-in.js", () => ({ openSettingsScreen: async () => undefined }
 vi.mock("./lib/stripe.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lib/stripe.js")>()),
   payWithTestCard: vi.fn(async () => undefined),
+  assertStripeSetupFee: vi.fn(async () => undefined),
 }));
 
 const START = 'role(button,"Start subscription",exact) > first';
@@ -21,6 +22,7 @@ const LIVE_URL = "https://checkout.stripe.com/c/pay/cs_live_a1B2c3";
 
 beforeEach(() => {
   vi.mocked(payWithTestCard).mockClear();
+  vi.mocked(assertStripeSetupFee).mockClear();
 });
 
 describe("billing-checkout journey", () => {
@@ -59,5 +61,23 @@ describe("billing-checkout journey", () => {
     page.waitForURL = async () => undefined;
     await billingCheckout.run(page, fakeContext());
     expect(payWithTestCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks the setup fee on the test Checkout before it pays", async () => {
+    const { page, setUrl } = fakePage({ onClick: { [START]: () => setUrl(TEST_URL) } });
+    page.waitForURL = async () => undefined;
+    await billingCheckout.run(page, fakeContext());
+    expect(assertStripeSetupFee).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(assertStripeSetupFee).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(payWithTestCard).mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("does not pay when the sign-up does not carry the setup fee once", async () => {
+    const { page, setUrl } = fakePage({ onClick: { [START]: () => setUrl(TEST_URL) } });
+    page.waitForURL = async () => undefined;
+    vi.mocked(assertStripeSetupFee).mockRejectedValueOnce(new Error("setup fee"));
+    await expect(billingCheckout.run(page, fakeContext())).rejects.toThrow("setup fee");
+    expect(payWithTestCard).not.toHaveBeenCalled();
   });
 });

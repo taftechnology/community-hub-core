@@ -15,6 +15,8 @@ import {
   type GoRun,
 } from "./go.js";
 import { createLimiter } from "./limits.js";
+import { createCollector } from "./diagnostics.js";
+import { runJourneys } from "./runner.js";
 import { runIdFromOwner } from "./live.js";
 import type { Out } from "./out.js";
 import type { PreflightDeps } from "./preflight.js";
@@ -736,5 +738,58 @@ describe("pnpm proof go --resume", () => {
     expect(text).not.toContain("@");
     expect(text).not.toContain(TOTP.toLowerCase());
     expect(refusedKinds(TOTP)).toContain("secret-value");
+  });
+});
+
+describe("go: giving left out, or a part still missing, is never reported as passed", () => {
+  const passes = async () => undefined;
+  const giving = {
+    name: "giving",
+    order: 13,
+    identity: "giving",
+    role: "community_admin" as const,
+    emailCodeBudget: 2,
+    allow: { console: [], requests: [] },
+    timeLimitMs: 5_000,
+    run: passes,
+  };
+
+  async function goWith(without: "giving" | undefined, missing: "giving set-up" | undefined) {
+    const world = makeWorld();
+    const { out, lines } = recordingOut();
+    const statuses: string[] = [];
+    world.deps.runJourneys = async (run) => {
+      const { results, exitCode } = await runJourneys(
+        [giving],
+        {
+          out: run.out,
+          now: () => 0,
+          openPage: async () => ({
+            page: {} as never,
+            counts: () => ({ console: 0, requests: 0 }),
+            close: passes,
+          }),
+          screenshot: passes,
+          makeContext: () => ({ checks: {}, diagnostics: createCollector() }) as never,
+          pause: passes,
+          ownerPause: async () => (missing === undefined ? [] : [missing]),
+        },
+        { without: run.without },
+      );
+      statuses.push(...results.map((result) => result.status));
+      return exitCode;
+    };
+    const code = await goCommand({ keep: false, without }, world.deps, out);
+    return { code, statuses, text: lines.join("\n") };
+  }
+
+  it.each([
+    ["left out", "giving" as const, undefined, 0],
+    ["needs set-up", undefined, "giving set-up" as const, 1],
+  ])("says %s", async (status, without, missing, code) => {
+    const ran = await goWith(without, missing);
+    expect(ran.statuses).toEqual([status]);
+    expect(ran.code).toBe(code);
+    expect(ran.text).not.toContain("giving: passed");
   });
 });

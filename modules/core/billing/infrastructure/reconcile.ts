@@ -2,18 +2,26 @@ import { isUuid, organisationSuspensionState } from "@community-hub/tenancy";
 import type { Sql, TransactionSql } from "postgres";
 
 import type { StripeBilling } from "../domain/port.js";
-import { advanceChanges } from "./apply.js";
+import { advanceChanges, syncQuantity } from "./apply.js";
 
-// Keeps the organisation's Stripe collection in step with its communities' suspension (spec
-// "Billing reconcile"). One function for every caller: suspend, unsuspend, community create, the
-// checkout webhook and the operator's Reconcile billing button.
+// Keeps the organisation's Stripe subscription in step with its communities: collection with their
+// suspension (spec "Billing reconcile") and the quantity with their number (stripe-billing D1 and
+// D2). One function for every caller: suspend, unsuspend, community create, the checkout webhook
+// and the operator's Reconcile billing button.
 //
 // Desired: collection is paused exactly when the organisation has at least one community and every
 // one of them is suspended. Actual: the subscription's pause_collection, read from Stripe. When
-// they differ it sets pause_collection to keep_as_draft, or clears it. It never writes the billing
-// columns: a paused collection leaves the status `active` and the billing state as it was.
+// they differ it sets pause_collection to keep_as_draft, or clears it.
+//
+// Desired: the quantity is the number of communities, suspended ones included. When Stripe's differs
+// it is set with prorations. An organisation with no community is left as it is.
+//
+// It never writes the billing columns: a paused collection leaves the status `active` and the
+// billing state as it was, and the webhook mirrors a changed quantity.
 
-export type ReconcileOutcome = "paused" | "resumed" | "unchanged" | "failed";
+// `updated`: only the quantity changed. When collection changed too, the answer says what happened
+// to collection.
+export type ReconcileOutcome = "paused" | "resumed" | "updated" | "unchanged" | "failed";
 
 export type CollectionState = {
   readonly expected: "paused" | "active";
@@ -22,16 +30,22 @@ export type CollectionState = {
   // agree, `released_in_stripe` when we hold an id and Stripe has no schedule on the subscription,
   // `unrecorded` when Stripe has a schedule we hold no id for. Absent when Stripe could not be read.
   readonly scheduleDrift?: "none" | "released_in_stripe" | "unrecorded";
+  // Present only when Stripe bills a number that is not the number of communities.
+  readonly quantityMismatch?: { readonly communities: number; readonly billed: number };
 };
 
 export interface ReconcileDeps {
   readonly sql: Sql;
-  readonly port: Pick<StripeBilling, "retrieveSubscription" | "setPauseCollection">;
+  readonly port: Pick<
+    StripeBilling,
+    "retrieveSubscription" | "setPauseCollection" | "updateQuantity"
+  >;
 }
 
 export interface ReconcileOptions {
   // Makes the Stripe idempotency key: the operator event for an operator action, the Stripe event
-  // for the checkout webhook. A repeat of the same action carries the same key.
+  // for the checkout webhook. A repeat of the same action carries the same key, and a later action
+  // never reuses one, so writing the same quantity again is not swallowed.
   readonly eventId: string;
   // Runs after the billing account row is locked. For tests, as in applySubscription.
   readonly afterLock?: () => Promise<void>;
@@ -45,6 +59,17 @@ type LockedAccountRow = {
   stripe_status: string | null;
   stripe_schedule_id: string | null;
 };
+
+// The communities billed, when that is not the number there are. Nothing is compared when there
+// are none, or when Stripe reports no quantity.
+function quantityMismatch(
+  communities: number,
+  billed: number | null,
+): { communities: number; billed: number } | null {
+  return communities > 0 && billed !== null && billed !== communities
+    ? { communities, billed }
+    : null;
+}
 
 // A subscription that has ended has no collection to pause.
 const ENDED_STATUSES: ReadonlySet<string> = new Set(["canceled", "incomplete_expired"]);
@@ -106,16 +131,35 @@ export async function reconcileCollection(
         options.now ?? new Date(),
       );
       const isPaused = (subscription.pauseCollection ?? null) !== null;
-      if (wantPaused === isPaused) {
-        return "unchanged";
+      let outcome: ReconcileOutcome = "unchanged";
+      if (wantPaused !== isPaused) {
+        await deps.port.setPauseCollection(
+          account.stripe_subscription_id,
+          wantPaused ? "keep_as_draft" : null,
+          `${wantPaused ? "pause" : "resume"}:${organisationId}:${options.eventId}`,
+        );
+        outcome = wantPaused ? "paused" : "resumed";
       }
 
-      await deps.port.setPauseCollection(
-        account.stripe_subscription_id,
-        wantPaused ? "keep_as_draft" : null,
-        `${wantPaused ? "pause" : "resume"}:${organisationId}:${options.eventId}`,
-      );
-      return wantPaused ? "paused" : "resumed";
+      // The count was read after the lock, so it has every community committed before an
+      // earlier reconcile of this organisation finished.
+      if (quantityMismatch(state.communities, subscription.quantity) !== null) {
+        try {
+          await syncQuantity(
+            tx as unknown as Sql,
+            deps.port,
+            organisationId,
+            `qty:${account.stripe_subscription_id}:${state.communities}:${options.eventId}`,
+          );
+        } catch {
+          // Answered here, not thrown, so what advanceChanges recorded still commits.
+          return "failed";
+        }
+        if (outcome === "unchanged") {
+          outcome = "updated";
+        }
+      }
+      return outcome;
     });
   } catch {
     // Stripe or the database failed. Nothing was changed here: the caller reports it, and the
@@ -125,7 +169,7 @@ export async function reconcileCollection(
 }
 
 // What the organisation page shows on every load. Null when the organisation has no live
-// self-serve subscription, so there is no collection to compare. A Stripe failure answers
+// self-serve subscription, so there is nothing to compare. A Stripe failure answers
 // `unknown` for the actual state instead of failing the page.
 export async function readCollectionState(
   deps: ReconcileDeps,
@@ -153,7 +197,9 @@ export async function readCollectionState(
     }
     const inStripe = (subscription.scheduleId ?? null) !== null;
     const recorded = account.stripe_schedule_id !== null;
+    const mismatch = quantityMismatch(state.communities, subscription.quantity);
     return {
+      ...(mismatch === null ? {} : { quantityMismatch: mismatch }),
       expected,
       actual: (subscription.pauseCollection ?? null) !== null ? "paused" : "active",
       scheduleDrift:

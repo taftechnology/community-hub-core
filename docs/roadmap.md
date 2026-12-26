@@ -20,13 +20,13 @@ A current Laravel parish leaves self-hosted Community Hub in **one window**: ten
 
 ## Where we are
 
-|              |                                                                   |
-| ------------ | ----------------------------------------------------------------- |
-| Phase        | 2 — Engagement and mobile (Phase 1 complete)                      |
-| Last shipped | `contact-search-full-name`: contacts are found by full name       |
-| Next chunk   | each lane's next row in [`work-split.md`](work-split.md)          |
-| Phase 0      | 26 rows: 25 done, 1 superseded (`api-au-hostname`), 0 not started |
-| Later phases | not started                                                       |
+|              |                                                                                                                |
+| ------------ | -------------------------------------------------------------------------------------------------------------- |
+| Phase        | 2 — Engagement and mobile (Phase 1 complete)                                                                   |
+| Last shipped | `day-one-proof`: the staging proof of everything a first parish needs on day one, apart from phones and giving |
+| Next chunk   | each lane's next row in [`work-split.md`](work-split.md)                                                       |
+| Phase 0      | 26 rows: 25 done, 1 superseded (`api-au-hostname`), 0 not started                                              |
+| Later phases | not started                                                                                                    |
 
 Update the snapshot and the row in the **same PR**, last commit on the chunk branch, before the PR opens. Do not defer to a follow-up chore after merge. Do not put implementer reports here ([AGENTS.md](../AGENTS.md) §5).
 
@@ -504,7 +504,7 @@ The `HostCollection` JSON Schema and query shape for a one-item collection belon
 
 The trailing empty paragraph the editor can leave after a final list or heading (cosmetic; revisit if staff notice).
 
-The behaviour of `all-contacts-parity` was verified by tests and a local browser check against a stub API, not on the staging hostname (staging stayed parked), and the next proof chunk that unparks should check All Contacts there.
+The behaviour of `all-contacts-parity` was verified by tests and a local browser check against a stub API, and on the staging hostname on 2026-12-26 (`day-one-proof`).
 
 `ageOn` throws for a date of birth in the future, which creation refuses, so the list never meets one.
 
@@ -546,7 +546,7 @@ An invitation to `community_admin` is void on acceptance when the inviter is a C
 
 `Staff 2FA set-up code` was verified by tests and a local browser check against a stub API, and then on the staging hostname in `people-and-2fa-proof`: a support operator issued a code for the first owner and an owner issued one for a reset member, and each signed in with it; a code still worked after four wrong tries. Nothing remains open.
 
-The behaviour of `Users & Roles parity` was verified by tests and a local browser check against a stand-in API with synthetic data (2026-12-09, 1280px and 375px, light and dark). It has not run on the staging hostname; the next milestone proof covers edit role, deactivate, reactivate and remove there.
+The behaviour of `Users & Roles parity` was verified by tests and a local browser check against a stand-in API with synthetic data (2026-12-09, 1280px and 375px, light and dark). Edit role, deactivate, reactivate and remove passed on the staging hostname on 2026-12-26 (`day-one-proof`).
 
 `hasGuardianView` (`modules/core/people/infrastructure/access-facts.ts`) has no caller. The first caller must ignore a deactivated member, as every grant reader does ([ADR 0029](../docs/adr/0029-member-status-and-removal.md)); the reader scan names `user_links` and `guardian_links`, so a new reader fails it until it is classified.
 
@@ -556,7 +556,19 @@ The Edit, Revoke and Delete buttons on Settings → Users & Roles are named with
 
 `apps/admin/src/groups.test.tsx` failed once in the `Users & Roles parity` merge run ("shows four count cards", could not find the link "Youth Group"). It passed alone and in the gate. It looks like a timing flake under load.
 
-The behaviour of `Profile Settings` was verified by tests and a local browser check against a stub API with synthetic data (2026-12-10, 1280px and 375px, light and dark). It has not run on the staging hostname; the next milestone proof covers account name, sign-in email change, sign out of all devices and the Users & Roles fallback there.
+The staging proof `day-one-proof` (26 December 2026) left these open. Each has its own pull request or row:
+
+- Adding a parish did not raise the number of parishes billed in Stripe (branch `fix/2026-12-26-billed-community-count`).
+- Printing an enquiry, saved logos and upload previews were blocked by the admin's content policy. Fixed in the `fix/2026-12-26-admin-content-policy` pull request; pictures need the next staging apply. `forms-public` failed on it and has not run on staging since.
+- Links to a parish in the app directory used the production address on staging, the Audit page named the wrong person for a sent enrolment link, and passkeys were hard to tell apart (branch `fix/2026-12-26-proof-findings`).
+- Staff are signed out after 15 minutes, even while working (spec `staff-session-length`).
+- A special price cannot be set for a client who has never had a billing record.
+- A new client without a plan sees every menu item, and is told to ask their administrator although they are the owner.
+- While a community is suspended its save buttons still show, and a refused save says only "Could not save. Try again."
+- The Dashboard says "happening at Community Hub" and not the parish's name.
+- Not run: removing a factor and making new backup codes in Settings, Security.
+
+The behaviour of `Profile Settings` was verified by tests and a local browser check against a stub API with synthetic data (2026-12-10, 1280px and 375px, light and dark). Account name, sign-in email change and sign out of all devices passed on the staging hostname on 2026-12-26 (`day-one-proof`). The Users & Roles fallback was not checked there.
 
 Across the admin, `packages/ui`'s `Field` links an error message to its input with `aria-describedby` and `aria-invalid` without a live region, and submit buttons keep focus on failure; noted during the Profile Settings browser check as an admin-wide follow-up.
 

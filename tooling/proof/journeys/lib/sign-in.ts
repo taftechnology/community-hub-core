@@ -10,17 +10,12 @@ import { goToScreen } from "../../src/screens.js";
 
 const STEP_TIMEOUT_MS = 30_000;
 
-// The shell's top-right control when nobody is signed in. Its visible text is "Sign in", but the
-// admin gives the link the accessible name below (apps/admin/src/shell-layout.tsx, renderLink).
-const SIGN_IN_LINK = "Sign in to your account";
-
 /**
- * From the signed-out admin root, opens the sign-in form by clicking the shell's "Sign in" link.
- * That is an in-app move, so it needs no deep link. An invitation link does not need this: the
- * admin sends a visitor holding an invitation straight to the sign-in form.
+ * Waits for the sign-in form after opening the signed-out admin. The admin sends a signed-out
+ * visitor there from every staff page by itself (apps/admin/src/shell-layout.tsx), so there is
+ * nothing to click.
  */
 export async function openSignIn(page: Page): Promise<void> {
-  await page.getByRole("link", { name: SIGN_IN_LINK, exact: true }).click();
   await page.getByLabel("Email", { exact: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
 }
 

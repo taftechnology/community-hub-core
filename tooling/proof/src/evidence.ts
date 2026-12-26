@@ -9,7 +9,8 @@ import type { Out } from "./out.js";
 
 export interface JourneyResult {
   name: string;
-  status: "passed" | "failed" | "skipped";
+  /** `needs set-up`: the owner's part was not there. `left out`: asked for with `--without`. */
+  status: "passed" | "failed" | "skipped" | "needs set-up" | "left out";
   durationMs: number;
   checks: Record<string, number>;
   note?: string;

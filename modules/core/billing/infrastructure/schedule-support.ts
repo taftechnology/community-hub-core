@@ -73,14 +73,29 @@ export function hasLiveSubscription(account: BillingAccount): boolean {
   );
 }
 
+// What a schedule or a notice is written with: the number of communities, suspended ones included
+// (stripe-billing D1), and never under one. billing_accounts.quantity is not used: the webhook
+// refreshes it, so it is behind just after a community is added.
 export async function communityCount(
   sql: Sql | TransactionSql,
-  account: BillingAccount,
+  organisationId: string,
 ): Promise<number> {
-  if (account.quantity !== null && account.quantity >= 1) {
-    return account.quantity;
-  }
-  return Math.max((await listCommunityIds(sql as Sql, account.organisationId)).length, 1);
+  return Math.max((await listCommunityIds(sql as Sql, organisationId)).length, 1);
+}
+
+// The same, read once the billing account row is free, so a reconcile in flight finishes first. For
+// the count a Stripe write is about to carry.
+export async function lockedCommunityCount(
+  sql: Sql | TransactionSql,
+  organisationId: string,
+): Promise<number> {
+  return transact(sql, async (tx) => {
+    await tx`
+      select 1 from platform.billing_accounts
+      where organisation_id = ${organisationId}::uuid for update
+    `;
+    return communityCount(tx, organisationId);
+  });
 }
 
 export type StripeFailureCode =

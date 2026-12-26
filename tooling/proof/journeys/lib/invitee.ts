@@ -5,6 +5,7 @@ import { openAdmin } from "../../src/screens.js";
 import { setCommunity } from "./community.js";
 import { acceptInvitation, openInvitation } from "./invite.js";
 import {
+  openSettingsScreen,
   openSignIn,
   secondFactorWithAuthenticator,
   setUpAuthenticator,
@@ -13,26 +14,64 @@ import {
 
 const STEP_TIMEOUT_MS = 30_000;
 
+// What Users & Roles asks for when it opens (apps/admin/src/users-roles.tsx, invitations.tsx). Both
+// invitee roles may view users and roles, so all three are asked for.
+const USERS_SCREEN_CALLS = [
+  "/v1/access/grants/list",
+  "/v1/access/users/list",
+  "/v1/access/invitations/list",
+];
+
+/** Call before the step that opens Users & Roles; the returned step waits for its answers. */
+function watchUsersScreen(page: Page): () => Promise<void> {
+  const answered = Promise.all(
+    USERS_SCREEN_CALLS.map((path) =>
+      page.waitForResponse((response) => new URL(response.url()).pathname === path, {
+        timeout: STEP_TIMEOUT_MS,
+      }),
+    ),
+  );
+  // Awaited later: a step that fails in between must not leave an unhandled rejection.
+  answered.catch(() => undefined);
+  return async () => {
+    await answered;
+  };
+}
+
 /**
  * An invitee's first visit, in the order the admin enforces: open the invitation, sign in with an
  * email code, set up two-step sign-in, and only then accept (the "Accept invitation" button is on
  * the screen the admin shows once sign-in has finished).
+ *
+ * `usersLoaded` is for a journey that signs out next: it ends on Users & Roles with that screen's
+ * lists answered, so signing out does not refuse or abort one.
  */
-export async function startAsInvitee(page: Page, ctx: JourneyContext): Promise<void> {
+export async function startAsInvitee(
+  page: Page,
+  ctx: JourneyContext,
+  options: { usersLoaded?: boolean } = {},
+): Promise<void> {
   if (ctx.store.getSecret(ctx.email, "totpSecret") !== undefined) {
     // A resumed identity: it set up two-step sign-in and accepted in the run being resumed, so
     // it signs in again with an email code and its saved authenticator secret.
     await signInAsOwner(page, ctx);
+    if (options.usersLoaded === true) {
+      const loaded = watchUsersScreen(page);
+      await openSettingsScreen(page, "Users & Roles");
+      await loaded();
+    }
     return;
   }
   await openInvitation(page, ctx);
   await signInWithEmailCode(page, ctx);
   await setUpAuthenticator(page, ctx);
+  const loaded = options.usersLoaded === true ? watchUsersScreen(page) : undefined;
   await acceptInvitation(page);
   // The admin moves to Users & Roles once the accept request has been answered. Picking the
   // community earlier makes its providers ask for access before this person is a member.
   await page.waitForURL((url) => url.pathname === "/settings/users", { timeout: STEP_TIMEOUT_MS });
   await setCommunity(page, ctx);
+  await loaded?.();
 }
 
 /**

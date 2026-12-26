@@ -38,10 +38,13 @@ import {
   AUDIT_FAILED_NOTE,
   BAD_REQUEST_MESSAGE,
   BILLING_ACTUAL_LABEL,
+  BILLING_BILLED_LABEL,
+  BILLING_COMMUNITIES_LABEL,
   BILLING_EXPECTED_LABEL,
   BILLING_FAILED_NOTE,
   BILLING_HEADING,
   BILLING_MISMATCH_MESSAGE,
+  BILLING_QUANTITY_MISMATCH_MESSAGE,
   BILLING_STATE_LABELS,
   COMMUNITY_NAME_LABEL,
   COMMUNITY_PACK_LABEL,
@@ -80,6 +83,7 @@ import {
   ORGANISATION_TERM_SLUG,
   PACK_UNKNOWN_MESSAGE,
   PASSKEY_FAILED_MESSAGE,
+  RECONCILE_ALSO_UPDATED_NOTE,
   RECONCILE_BUTTON_LABEL,
   RECONCILE_DIALOG_CONFIRM_LABEL,
   RECONCILE_DIALOG_DESCRIPTION,
@@ -88,6 +92,7 @@ import {
   RECONCILE_PAUSED_MESSAGE,
   RECONCILE_RESUMED_MESSAGE,
   RECONCILE_UNCHANGED_MESSAGE,
+  RECONCILE_UPDATED_MESSAGE,
   SAVE_NOT_FOUND_MESSAGE,
   SAVED_MESSAGE,
   SUSPEND_BUTTON_LABEL,
@@ -492,7 +497,9 @@ function BillingSection({
   canReconcile: boolean;
   shared: Shared;
 }) {
-  const mismatch = billing.expected !== billing.actual;
+  const stateMismatch = billing.expected !== billing.actual;
+  const { quantityMismatch } = billing;
+  const mismatch = stateMismatch || quantityMismatch !== undefined;
   const [ticket, setTicket] = useState("");
   const [ticketError, setTicketError] = useState<string | undefined>(undefined);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -548,10 +555,16 @@ function BillingSection({
         setTicket("");
         if (outcome === "failed") {
           shared.say(RECONCILE_FAILED_MESSAGE, "error");
-        } else if (outcome === "paused") {
-          shared.say(RECONCILE_PAUSED_MESSAGE, "success");
-        } else if (outcome === "resumed") {
-          shared.say(RECONCILE_RESUMED_MESSAGE, "success");
+        } else if (outcome === "paused" || outcome === "resumed") {
+          // The answer names only collection. A number that was wrong on this page was set too:
+          // had that failed, the answer would be `failed`.
+          shared.say(
+            outcome === "paused" ? RECONCILE_PAUSED_MESSAGE : RECONCILE_RESUMED_MESSAGE,
+            "success",
+            quantityMismatch === undefined ? undefined : { detail: [RECONCILE_ALSO_UPDATED_NOTE] },
+          );
+        } else if (outcome === "updated") {
+          shared.say(RECONCILE_UPDATED_MESSAGE, "success");
         } else {
           shared.say(RECONCILE_UNCHANGED_MESSAGE, "success");
         }
@@ -584,11 +597,22 @@ function BillingSection({
         items={[
           { term: BILLING_EXPECTED_LABEL, value: BILLING_STATE_LABELS[billing.expected] },
           { term: BILLING_ACTUAL_LABEL, value: BILLING_STATE_LABELS[billing.actual] },
+          ...(quantityMismatch === undefined
+            ? []
+            : [
+                { term: BILLING_COMMUNITIES_LABEL, value: quantityMismatch.communities },
+                { term: BILLING_BILLED_LABEL, value: quantityMismatch.billed },
+              ]),
         ]}
       />
-      {mismatch && (
+      {stateMismatch && (
         <Alert role="alert" variant="warning">
           {BILLING_MISMATCH_MESSAGE}
+        </Alert>
+      )}
+      {quantityMismatch !== undefined && (
+        <Alert role="alert" variant="warning">
+          {BILLING_QUANTITY_MISMATCH_MESSAGE}
         </Alert>
       )}
       {mismatch && canReconcile && (

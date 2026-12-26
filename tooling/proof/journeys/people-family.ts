@@ -25,8 +25,8 @@ async function createHousehold(page: Page, label: string): Promise<void> {
   await page.getByRole("heading", { name: "Household Details" }).waitFor({ timeout: STEP_MS });
 }
 
-async function addGuardian(page: Page, runId: string): Promise<string> {
-  const { given, family } = guardianNames(runId);
+async function addGuardian(page: Page, tryId: string): Promise<string> {
+  const { given, family } = guardianNames(tryId);
   await page.getByRole("button", { name: "Add adult", exact: true }).click();
   await page.getByRole("button", { name: "Create new adult", exact: true }).click();
   await page.getByLabel("Given name", { exact: true }).fill(given);
@@ -36,8 +36,8 @@ async function addGuardian(page: Page, runId: string): Promise<string> {
   return `${given} ${family}`;
 }
 
-async function addMinor(page: Page, runId: string, guardian: string): Promise<void> {
-  const { given, family } = minorNames(runId);
+async function addMinor(page: Page, tryId: string, guardian: string): Promise<void> {
+  const { given, family } = minorNames(tryId);
   await page.getByRole("button", { name: "Add minor", exact: true }).click();
   await page.getByLabel("Given name", { exact: true }).fill(given);
   await page.getByLabel("Family name", { exact: true }).fill(family);
@@ -110,14 +110,14 @@ async function hideAndRestoreFamily(page: Page, label: string): Promise<void> {
 }
 
 /**
- * Journey 8: Family Records. A family with one adult guardian and one minor, two emergency
+ * Journey 9: Family Records. A family with one adult guardian and one minor, two emergency
  * contacts, the minor's field View with a fresh second factor, then hide and restore a family.
  * The user is a Community Admin, because only a guardian or the Community Admin may view a
  * minor's details (ADR 0017).
  */
 export const peopleFamily: Journey = {
   name: "people-family",
-  order: 8,
+  order: 9,
   needs: "billing-checkout",
   identity: "family",
   role: "community_admin",
@@ -130,15 +130,15 @@ export const peopleFamily: Journey = {
   },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
-    const labels = householdLabels(ctx.runId);
+    const labels = householdLabels(ctx.tryId);
     await startAsInvitee(page, ctx);
     await waitForPlan(page, ctx, { label: "Family Records" });
     await openNavScreen(page, undefined, "Family Records");
     await page.getByRole("heading", { name: "Family Records" }).waitFor({ timeout: STEP_MS });
 
     await createHousehold(page, labels.main);
-    const guardian = await addGuardian(page, ctx.runId);
-    await addMinor(page, ctx.runId, guardian);
+    const guardian = await addGuardian(page, ctx.tryId);
+    await addMinor(page, ctx.tryId, guardian);
     await addEmergencyContacts(page);
     await ctx.checkScreens(page);
 

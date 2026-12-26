@@ -780,6 +780,13 @@ describe("ops support set-up code schemas", () => {
       const answer = { organisationId: ORG, communityId: COMMUNITY, owner: "marked" };
       expect(opsCommunityCreateResponse.safeParse(answer).success).toBe(true);
       expect(opsCommunityCreateResponse.safeParse({ ...answer, owner: "none" }).success).toBe(true);
+      // The one thing a create says about billing is that it could not be updated.
+      expect(opsCommunityCreateResponse.safeParse({ ...answer, billing: "failed" }).success).toBe(
+        true,
+      );
+      expect(opsCommunityCreateResponse.safeParse({ ...answer, billing: "updated" }).success).toBe(
+        false,
+      );
       expect(opsCommunityCreateResponse.safeParse({ ...answer, owner: "other" }).success).toBe(
         false,
       );
@@ -913,6 +920,15 @@ describe("ops support set-up code schemas", () => {
           billingCollection: { expected: "paused", actual: "paused", extra: 1 },
         }).success,
       ).toBe(false);
+      const collection = { expected: "active", actual: "active" };
+      const withMismatch = (quantityMismatch: unknown) =>
+        opsOrganisationDetailResponse.safeParse({
+          ...detail,
+          billingCollection: { ...collection, quantityMismatch },
+        }).success;
+      expect(withMismatch({ communities: 2, billed: 1 })).toBe(true);
+      expect(withMismatch({ communities: 2 })).toBe(false);
+      expect(withMismatch({ communities: 2, billed: 1, amount: 5 })).toBe(false);
       const withoutCollection: Record<string, unknown> = { ...detail };
       delete withoutCollection.billingCollection;
       expect(opsOrganisationDetailResponse.safeParse(withoutCollection).success).toBe(false);
@@ -932,7 +948,7 @@ describe("ops support set-up code schemas", () => {
         delete without[missing];
         expect(opsOrganisationBillingReconcileBody.safeParse(without).success, missing).toBe(false);
       }
-      for (const billing of ["paused", "resumed", "unchanged", "failed"]) {
+      for (const billing of ["paused", "resumed", "updated", "unchanged", "failed"]) {
         expect(opsOrganisationBillingReconcileResponse.safeParse({ billing }).success).toBe(true);
       }
       expect(opsOrganisationBillingReconcileResponse.safeParse({ billing: "maybe" }).success).toBe(
