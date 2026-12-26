@@ -14,6 +14,8 @@ import {
   writeCustomRoleGrant,
   writeRoleGrant,
   writeUserLink,
+  type ActorGrants,
+  type RoleToGrant,
 } from "./grants.js";
 import { insertMembership, lockOrganisation } from "./membership.js";
 
@@ -60,6 +62,8 @@ export type InvitationListItem = {
   readonly customRoleId: string | null;
   readonly linksContact: boolean;
   readonly expiresAt: Date;
+  /** Whether this actor may resend the invitation, and so be shown a new code. */
+  readonly canResend: boolean;
 };
 
 export type ResendInvitationInput = {
@@ -93,11 +97,73 @@ async function purgeOldInvitations(tx: AppTransaction, now: Date): Promise<void>
   `;
 }
 
+type InvitedAccess = {
+  readonly roleKey: string | null;
+  readonly customRoleId: string | null;
+  readonly linksContact: boolean;
+};
+
+/**
+ * Why this actor may not resend the invitation, as the purpose of the denial, or null when they may.
+ * A resend shows a new code, so it needs what creating the same invitation needs, checked against a
+ * custom role's permissions as they are now.
+ */
+async function resendRefusal(
+  tx: AppTransaction,
+  actor: ActorGrants,
+  invited: InvitedAccess,
+): Promise<"access.users.manage" | "access.roles.manage" | "people.person.view" | null> {
+  if (!allows(actor, "access.users.manage")) {
+    return "access.users.manage";
+  }
+  if (invited.roleKey !== null || invited.customRoleId !== null) {
+    if (!allows(actor, "access.roles.manage")) {
+      return "access.roles.manage";
+    }
+    const role = await invitedRole(tx, invited);
+    if (role === null || !roleGrantAllowed(actor, role)) {
+      return "access.roles.manage";
+    }
+  }
+  if (invited.linksContact && !allows(actor, "people.view")) {
+    return "people.person.view";
+  }
+  return null;
+}
+
+// Null for a custom role that is not there: no permissions to check must not read as all allowed.
+async function invitedRole(
+  tx: AppTransaction,
+  invited: InvitedAccess,
+): Promise<RoleToGrant | null> {
+  if (invited.roleKey !== null) {
+    return { kind: "builtin", roleKey: invited.roleKey };
+  }
+  const roles = await tx<{ id: string }[]>`
+    select id::text as id
+    from app.custom_roles
+    where id = ${invited.customRoleId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+  `;
+  if (roles[0] === undefined) {
+    return null;
+  }
+  const permissions = await tx<{ permission: string }[]>`
+    select permission
+    from app.custom_role_permissions
+    where custom_role_id = ${invited.customRoleId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+  `;
+  return { kind: "custom", permissions: permissions.map((row) => row.permission) };
+}
+
 export async function createInvitation(
   tx: AppTransaction,
   addresses: Pick<InvitationAddresses, "sweep" | "create">,
   input: CreateInvitationInput,
-): Promise<{ invitationId: string; token: string; expiresAt: Date }> {
+): Promise<{ invitationId: string; token: string; expiresAt: Date; code: string }> {
   const invitationId = parseUuid(input.invitationId);
   const actorUserId = parseUuid(input.actorUserId);
 
@@ -268,12 +334,10 @@ export async function createInvitation(
     expiresAt,
   });
   if (!created.ok) {
-    if (created.reason === "already_invited") {
-      throw new AccessError("already_invited");
-    }
+    throw new AccessError("already_invited");
   }
 
-  return { invitationId, token, expiresAt };
+  return { invitationId, token, expiresAt, code: created.code };
 }
 
 export async function listInvitations(
@@ -323,14 +387,21 @@ export async function listInvitations(
   const ids = rows.map((r) => r.id);
   const openMap = await addresses.open(ids);
 
-  const invitations: InvitationListItem[] = rows.map((r) => ({
-    id: r.id,
-    email: openMap.get(r.id) ?? null,
-    roleKey: r.role_key,
-    customRoleId: r.custom_role_id,
-    linksContact: r.person_id !== null,
-    expiresAt: r.expires_at,
-  }));
+  const invitations: InvitationListItem[] = [];
+  for (const r of rows) {
+    const invited = {
+      roleKey: r.role_key,
+      customRoleId: r.custom_role_id,
+      linksContact: r.person_id !== null,
+    };
+    invitations.push({
+      id: r.id,
+      email: openMap.get(r.id) ?? null,
+      ...invited,
+      expiresAt: r.expires_at,
+      canResend: (await resendRefusal(tx, actor, invited)) === null,
+    });
+  }
 
   await appendAuditEvent(tx, {
     actorKind: "user",
@@ -347,7 +418,7 @@ export async function resendInvitation(
   tx: AppTransaction,
   addresses: Pick<InvitationAddresses, "sweep" | "refresh">,
   input: ResendInvitationInput,
-): Promise<{ token: string; expiresAt: Date }> {
+): Promise<{ token: string; expiresAt: Date; code: string }> {
   const invitationId = parseUuid(input.invitationId);
   const actorUserId = parseUuid(input.actorUserId);
   const now = input.now ?? new Date();
@@ -364,6 +435,9 @@ export async function resendInvitation(
       id: string;
       org_id: string;
       community_id: string;
+      role_key: string | null;
+      custom_role_id: string | null;
+      person_id: string | null;
       resend_count: number;
       last_sent_at: Date;
     }[]
@@ -372,6 +446,9 @@ export async function resendInvitation(
       id::text as id,
       org_id::text as org_id,
       community_id::text as community_id,
+      role_key,
+      custom_role_id::text as custom_role_id,
+      person_id::text as person_id,
       resend_count,
       last_sent_at
     from app.invitations
@@ -386,6 +463,15 @@ export async function resendInvitation(
   const row = rows[0];
   if (row === undefined) {
     throw new AccessError("invitation_not_found");
+  }
+
+  const refusal = await resendRefusal(tx, actor, {
+    roleKey: row.role_key,
+    customRoleId: row.custom_role_id,
+    linksContact: row.person_id !== null,
+  });
+  if (refusal !== null) {
+    await deny(tx, actorUserId, refusal);
   }
 
   const is24hOld = now.getTime() - row.last_sent_at.getTime() >= 24 * 60 * 60 * 1000;
@@ -412,8 +498,8 @@ export async function resendInvitation(
       and community_id = current_setting('app.community_id')::uuid
   `;
 
-  const refreshed = await addresses.refresh({ invitationId, expiresAt });
-  if (!refreshed) {
+  const code = await addresses.refresh({ invitationId, expiresAt });
+  if (code === null) {
     throw new AccessError("invitation_not_found");
   }
 
@@ -425,7 +511,7 @@ export async function resendInvitation(
     targetIds: [invitationId],
   });
 
-  return { token, expiresAt };
+  return { token, expiresAt, code };
 }
 
 export async function revokeInvitation(

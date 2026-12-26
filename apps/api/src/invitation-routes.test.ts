@@ -6,6 +6,7 @@ import {
   accessErrorBody,
   createInvitationResponse,
   listInvitationsResponse,
+  resendInvitationResponse,
 } from "@community-hub/contracts/access";
 import { withRequest } from "@community-hub/kernel";
 
@@ -149,6 +150,8 @@ const CREATE_IDENTITY_ALLOW_LIST = [
   "readSession",
   "sweepInvitationEmails",
   "createInvitationEmail",
+  // Pure: it only groups the code for showing.
+  "formatSetupCode",
 ] as const;
 
 function calledIdentityExports(): string[] {
@@ -187,6 +190,9 @@ const COMMUNITY = "00000000-0000-4000-8000-000000000011";
 const INVITATION_ID = "00000000-0000-4000-8000-000000000099";
 const PERSON_ID = "00000000-0000-4000-8000-000000000012";
 const REQUEST_ID = "66666666-6666-4666-8666-666666666666";
+
+const SAMPLE_CODE = "A".repeat(16);
+const SHOWN_CODE = ["AAAA", "AAAA", "AAAA", "AAAA"].join("-");
 
 const validSampleToken = buildInvitationToken({
   orgId: ORG,
@@ -308,7 +314,7 @@ describe("invitation routes", () => {
     });
 
     identity.readSession.mockResolvedValue({ userId: USER });
-    identity.createInvitationEmail.mockResolvedValue({ ok: true });
+    identity.createInvitationEmail.mockResolvedValue({ ok: true, code: SAMPLE_CODE });
     identity.refreshInvitationEmail.mockResolvedValue("A".repeat(16));
     identity.closeInvitationEmail.mockResolvedValue(undefined);
     identity.openInvitationEmails.mockResolvedValue(
@@ -345,6 +351,7 @@ describe("invitation routes", () => {
         invitationId: input.invitationId,
         token: validSampleToken,
         expiresAt: new Date("2026-11-22T00:00:00.000Z"),
+        code: SAMPLE_CODE,
       };
     });
     access.listInvitations.mockResolvedValue([
@@ -355,11 +362,13 @@ describe("invitation routes", () => {
         customRoleId: null,
         linksContact: false,
         expiresAt: new Date("2026-11-22T00:00:00.000Z"),
+        canResend: true,
       },
     ]);
     access.resendInvitation.mockResolvedValue({
       token: validSampleToken,
       expiresAt: new Date("2026-11-22T00:00:00.000Z"),
+      code: SAMPLE_CODE,
     });
     access.revokeInvitation.mockResolvedValue(undefined);
     access.proveInvitation.mockResolvedValue("ok");
@@ -568,7 +577,7 @@ describe("invitation routes", () => {
     });
 
     it("pin 41 (d): resend and revoke require access.users.manage, while access.roles.manage alone gives 403", async () => {
-      // Caller with only access.users.manage succeeds (204)
+      // Caller with only access.users.manage succeeds (200)
       access.holdsPermission.mockImplementation(
         async (_tx: unknown, _userId: string, perm: string) => perm === "access.users.manage",
       );
@@ -588,7 +597,7 @@ describe("invitation routes", () => {
           },
         ),
       );
-      expect(resendOk.status).toBe(204);
+      expect(resendOk.status).toBe(200);
 
       const revokeOk = await withRequest({ requestId: REQUEST_ID }, () =>
         route("/v1/access/invitations/revoke").handle(
@@ -944,7 +953,7 @@ describe("invitation routes", () => {
   });
 
   describe("Handler flows and edge cases", () => {
-    it("create: success returns 201 with invitationId and sends email", async () => {
+    it("create: success returns 201 with invitationId and the code, and sends email", async () => {
       const res = await withRequest({ requestId: REQUEST_ID }, () =>
         route("/v1/access/invitations/create").handle(
           request(
@@ -964,6 +973,7 @@ describe("invitation routes", () => {
       expect(res.status).toBe(201);
       const data = createInvitationResponse.parse(await res.json());
       expect(data.invitationId).toBe(INVITATION_ID);
+      expect(data.code).toBe(SHOWN_CODE);
       expect(mail.send).toHaveBeenCalledWith({
         to: "new-user@example.test",
         communitySlug: "parish",
@@ -1005,7 +1015,7 @@ describe("invitation routes", () => {
       );
     });
 
-    it("resend: success returns 204 and sends email", async () => {
+    it("resend: success returns 200 with the new code and sends email", async () => {
       const res = await withRequest({ requestId: REQUEST_ID }, () =>
         route("/v1/access/invitations/resend").handle(
           request(
@@ -1022,7 +1032,8 @@ describe("invitation routes", () => {
           },
         ),
       );
-      expect(res.status).toBe(204);
+      expect(res.status).toBe(200);
+      expect(resendInvitationResponse.parse(await res.json())).toEqual({ code: SHOWN_CODE });
       expect(identity.openInvitationEmails).toHaveBeenCalledWith(
         expect.anything(),
         expect.anything(),
@@ -1381,6 +1392,7 @@ describe("invitation routes", () => {
           customRoleId: null,
           linksContact: false,
           expiresAt: new Date("2026-11-22T00:00:00.000Z"),
+          canResend: false,
         },
       ]);
       const res = await postInvitation("/v1/access/invitations/list", {
@@ -1517,6 +1529,92 @@ describe("invitation routes", () => {
       expect(rendered).not.toContain(fixtureEmail);
       expect(rendered).not.toContain(validSampleToken);
     });
+  });
+
+  describe("cache-control", () => {
+    const CREATE = "/v1/access/invitations/create";
+    const RESEND = "/v1/access/invitations/resend";
+    const bodies = {
+      [CREATE]: { communitySlug: "parish", email: "user@example.test", roleKey: "staff" },
+      [RESEND]: { communitySlug: "parish", invitationId: INVITATION_ID },
+    };
+
+    type Case = { name: string; status: number; arrange?: () => void; body?: unknown };
+
+    function cases(path: typeof CREATE | typeof RESEND): Case[] {
+      const repository = path === CREATE ? access.createInvitation : access.resendInvitation;
+      return [
+        { name: "success", status: path === CREATE ? 201 : 200 },
+        { name: "bad body", status: 400, body: {} },
+        {
+          name: "no session",
+          status: 401,
+          arrange: () => identity.readSession.mockResolvedValueOnce(null),
+        },
+        {
+          name: "unknown community",
+          status: 403,
+          arrange: () => tenancy.findCommunityBySlug.mockResolvedValueOnce(null),
+        },
+        {
+          name: "no permission",
+          status: 403,
+          arrange: () => access.holdsPermission.mockResolvedValueOnce(false),
+        },
+        {
+          name: "billing read-only",
+          status: 402,
+          arrange: () =>
+            billing.assertWritable.mockRejectedValueOnce(new BillingReadOnly("read_only")),
+        },
+        {
+          name: "refused inside the transaction",
+          status: 409,
+          arrange: () => repository.mockRejectedValueOnce(new access.AccessError("too_many")),
+        },
+        {
+          name: "mail failure",
+          status: 503,
+          arrange: () => vi.mocked(mail.send).mockRejectedValueOnce(new Error("rejected")),
+        },
+        {
+          name: "internal error",
+          status: 500,
+          arrange: () => repository.mockRejectedValueOnce(new Error("failure")),
+        },
+      ];
+    }
+
+    for (const path of [CREATE, RESEND] as const) {
+      it(`carries no-store on every answer of ${path}`, async () => {
+        const answers: { name: string; status: number; cache: string | null }[] = [];
+        for (const item of cases(path)) {
+          item.arrange?.();
+          const res = await postInvitation(path, item.body ?? bodies[path]);
+          answers.push({
+            name: item.name,
+            status: res.status,
+            cache: res.headers.get("cache-control"),
+          });
+        }
+        const foreign = await withRequest({ requestId: REQUEST_ID }, () =>
+          route(path).handle(request(path, "other.example.test", bodies[path])),
+        );
+        answers.push({
+          name: "foreign host",
+          status: foreign.status,
+          cache: foreign.headers.get("cache-control"),
+        });
+
+        expect(answers).toEqual(
+          [...cases(path), { name: "foreign host", status: 404 }].map(({ name, status }) => ({
+            name,
+            status,
+            cache: "no-store",
+          })),
+        );
+      });
+    }
   });
 
   describe("resend compensation", () => {
@@ -1855,13 +1953,14 @@ describe("invitation routes", () => {
         return {
           token: validSampleToken,
           expiresAt: new Date("2026-11-22T00:00:00.000Z"),
+          code: SAMPLE_CODE,
         };
       });
       const res = await postInvitation("/v1/access/invitations/resend", {
         communitySlug: "parish",
         invitationId: INVITATION_ID,
       });
-      expect(res.status).toBe(204);
+      expect(res.status).toBe(200);
       expect(identity.closeInvitationEmail).not.toHaveBeenCalled();
       expect(access.voidInvitationAfterMailFailure).not.toHaveBeenCalled();
       const compensationLogs = logCalls.filter((c) => c.message === "compensation");

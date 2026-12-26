@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import type { AppTransaction } from "@community-hub/db";
 
 import type { InvitationAddresses } from "../domain/invitation-addresses.js";
@@ -29,6 +31,13 @@ export type RecordedAddressCall =
   | { method: "open"; invitationIds: readonly string[] }
   | { method: "matches"; input: { invitationId: string; userId: string } };
 
+const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+// A different code every time, in the shape identity makes them.
+function memoryCode(): string {
+  return Array.from(randomBytes(16), (byte) => CODE_ALPHABET[byte % 32]).join("");
+}
+
 export class MemoryInvitationAddresses implements InvitationAddresses {
   readonly entries = new Map<
     string,
@@ -38,14 +47,15 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
       address: string;
       expiresAt: Date;
       closed: boolean;
+      code: string;
     }
   >();
 
   readonly userAddresses = new Map<string, string>();
   readonly calls: RecordedAddressCall[] = [];
 
-  createAnswer?: { ok: true } | { ok: false; reason: "already_invited" };
-  refreshAnswer?: boolean;
+  createAnswer?: { ok: true; code: string } | { ok: false; reason: "already_invited" };
+  refreshAnswer?: string | null;
   matchesAnswer?: boolean;
 
   constructor(private readonly now: () => Date = () => new Date()) {}
@@ -67,7 +77,7 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
     communityId: string;
     address: string;
     expiresAt: Date;
-  }): Promise<{ ok: true } | { ok: false; reason: "already_invited" }> {
+  }): Promise<{ ok: true; code: string } | { ok: false; reason: "already_invited" }> {
     this.calls.push({ method: "create", input });
     if (this.createAnswer !== undefined) {
       return this.createAnswer;
@@ -82,17 +92,19 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
         return { ok: false, reason: "already_invited" };
       }
     }
+    const code = memoryCode();
     this.entries.set(input.invitationId, {
       invitationId: input.invitationId,
       communityId: input.communityId,
       address: input.address,
       expiresAt: input.expiresAt,
       closed: false,
+      code,
     });
-    return { ok: true };
+    return { ok: true, code };
   }
 
-  async refresh(input: { invitationId: string; expiresAt: Date }): Promise<boolean> {
+  async refresh(input: { invitationId: string; expiresAt: Date }): Promise<string | null> {
     this.calls.push({ method: "refresh", input });
     if (this.refreshAnswer !== undefined) {
       return this.refreshAnswer;
@@ -100,12 +112,13 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
     const entry = this.entries.get(input.invitationId);
     if (entry) {
       if (entry.closed) {
-        return false;
+        return null;
       }
       entry.expiresAt = input.expiresAt;
-      return true;
+      entry.code = memoryCode();
+      return entry.code;
     }
-    return true;
+    return memoryCode();
   }
 
   async close(invitationId: string): Promise<void> {

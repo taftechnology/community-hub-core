@@ -21,7 +21,7 @@ import {
   type InvitationAddresses,
   type InvitationMail,
 } from "@community-hub/access";
-import { IdentityError, readSession } from "@community-hub/identity";
+import { formatSetupCode, IdentityError, readSession } from "@community-hub/identity";
 import { findCommunityById, findCommunityBySlug } from "@community-hub/tenancy";
 import {
   acceptInvitationBody,
@@ -296,86 +296,140 @@ export function invitationRoutes(deps: InvitationRouteDeps): GateRoute[] {
       surface: "tenant",
       billing: "write",
       handle: async (request, context) => {
-        let createdInvitationId: string | undefined;
-        let addressCreated = false;
-        const baseAddresses = identityInvitationAddresses({
-          checkout: deps.checkout,
-          kms: deps.kms,
-          keyArn: deps.keyArn,
-        });
+        const answer = async (): Promise<Response> => {
+          let createdInvitationId: string | undefined;
+          let addressCreated = false;
+          const baseAddresses = identityInvitationAddresses({
+            checkout: deps.checkout,
+            kms: deps.kms,
+            keyArn: deps.keyArn,
+          });
 
-        try {
-          const hidden = foreignHost(request);
-          if (hidden !== undefined) {
-            return hidden;
-          }
+          try {
+            const hidden = foreignHost(request);
+            if (hidden !== undefined) {
+              return hidden;
+            }
 
-          const body = await parse(request, createInvitationBody);
-          if (body === undefined) {
-            return empty(400);
-          }
-          const { communitySlug, email, roleKey, customRoleId, personId } = body;
+            const body = await parse(request, createInvitationBody);
+            if (body === undefined) {
+              return empty(400);
+            }
+            const { communitySlug, email, roleKey, customRoleId, personId } = body;
 
-          const actor = await sessionUser(request);
-          if (actor instanceof Response) {
-            return actor;
-          }
+            const actor = await sessionUser(request);
+            if (actor instanceof Response) {
+              return actor;
+            }
 
-          const scope = await communityScope(communitySlug, context, actor.userId);
-          if (scope === null) {
-            return empty(403);
-          }
-          if (scope instanceof Response) {
-            return scope;
-          }
+            const scope = await communityScope(communitySlug, context, actor.userId);
+            if (scope === null) {
+              return empty(403);
+            }
+            if (scope instanceof Response) {
+              return scope;
+            }
 
-          const requiredPerms: InvitationPermission[] = ["access.users.manage"];
-          if (roleKey !== undefined || customRoleId !== undefined) {
-            requiredPerms.push("access.roles.manage");
-          }
-          if (personId !== undefined) {
-            requiredPerms.push("people.view");
-          }
+            const requiredPerms: InvitationPermission[] = ["access.users.manage"];
+            if (roleKey !== undefined || customRoleId !== undefined) {
+              requiredPerms.push("access.roles.manage");
+            }
+            if (personId !== undefined) {
+              requiredPerms.push("people.view");
+            }
 
-          const hasPerms = await checkActorPermissions(scope, actor.userId, requiredPerms);
-          if (!hasPerms) {
-            return empty(403);
-          }
+            const hasPerms = await checkActorPermissions(scope, actor.userId, requiredPerms);
+            if (!hasPerms) {
+              return empty(403);
+            }
 
-          if (!isMailConfigured()) {
-            return empty(503);
-          }
+            if (!isMailConfigured()) {
+              return empty(503);
+            }
 
-          createdInvitationId = newId();
-          const targetInvitationId = createdInvitationId;
+            createdInvitationId = newId();
+            const targetInvitationId = createdInvitationId;
 
-          const addresses: InvitationAddresses = {
-            ...baseAddresses,
-            async create(input) {
-              const res = await baseAddresses.create(input);
-              if (res.ok) {
-                addressCreated = true;
+            const addresses: InvitationAddresses = {
+              ...baseAddresses,
+              async create(input) {
+                const res = await baseAddresses.create(input);
+                if (res.ok) {
+                  addressCreated = true;
+                }
+                return res;
+              },
+            };
+
+            const outcome = await transactInvitation(scope, (tx) =>
+              createInvitation(tx, addresses, {
+                invitationId: targetInvitationId,
+                actorUserId: actor.userId,
+                address: email,
+                roleKey: roleKey ?? null,
+                customRoleId: customRoleId ?? null,
+                personId: personId ?? null,
+                now: deps.now(),
+              }),
+            );
+
+            if (outcome instanceof AccessError) {
+              if (addressCreated) {
+                try {
+                  await baseAddresses.close(targetInvitationId);
+                } catch (compErr) {
+                  deps.log("compensation", {
+                    route: "invitations.create",
+                    errorClass: errorClassFor(compErr),
+                    requestId: getRequestContext().requestId,
+                  });
+                }
               }
-              return res;
-            },
-          };
+              const mapped = invitationStatus(outcome);
+              if (mapped !== undefined) {
+                return mapped;
+              }
+              logInternalError(request, outcome);
+              return empty(500);
+            }
 
-          const outcome = await transactInvitation(scope, (tx) =>
-            createInvitation(tx, addresses, {
-              invitationId: targetInvitationId,
-              actorUserId: actor.userId,
-              address: email,
-              roleKey: roleKey ?? null,
-              customRoleId: customRoleId ?? null,
-              personId: personId ?? null,
-              now: deps.now(),
-            }),
-          );
-
-          if (outcome instanceof AccessError) {
-            if (addressCreated) {
+            const link = `${deps.adminOrigin}/#invite=${outcome.token}`;
+            try {
+              await deps.mail.send({
+                to: email,
+                communitySlug,
+                link,
+                expiresAt: outcome.expiresAt,
+              });
+            } catch {
               try {
-                await baseAddresses.close(targetInvitationId);
+                await deps.checkout("app", (sql) =>
+                  withAppTransaction(sql, scope, (tx) =>
+                    deleteInvitationAfterMailFailure(tx, baseAddresses, {
+                      invitationId: targetInvitationId,
+                      actorUserId: actor.userId,
+                      now: deps.now(),
+                    }),
+                  ),
+                );
+              } catch (cleanupErr) {
+                deps.log("mail_cleanup", {
+                  route: "invitations.create",
+                  errorClass: errorClassFor(cleanupErr),
+                  requestId: getRequestContext().requestId,
+                });
+              }
+              return empty(503);
+            }
+
+            return Response.json(
+              { invitationId: targetInvitationId, code: formatSetupCode(outcome.code) },
+              { status: 201 },
+            );
+          } catch (error) {
+            if (addressCreated && createdInvitationId !== undefined) {
+              try {
+                await baseAddresses.close(createdInvitationId);
               } catch (compErr) {
                 deps.log("compensation", {
                   route: "invitations.create",
@@ -384,74 +438,26 @@ export function invitationRoutes(deps: InvitationRouteDeps): GateRoute[] {
                 });
               }
             }
-            const mapped = invitationStatus(outcome);
-            if (mapped !== undefined) {
-              return mapped;
+            if (error instanceof IdentityError && error.code === "invalid_email") {
+              return empty(400);
             }
-            logInternalError(request, outcome);
+            if (error instanceof AccessError) {
+              const mapped = invitationStatus(error);
+              if (mapped !== undefined) {
+                return mapped;
+              }
+            }
+            const errorClass = errorClassFor(error);
+            deps.log("request", {
+              path: new URL(request.url).pathname,
+              status: 500,
+              requestId: getRequestContext().requestId,
+              errorClass,
+            });
             return empty(500);
           }
-
-          const link = `${deps.adminOrigin}/#invite=${outcome.token}`;
-          try {
-            await deps.mail.send({
-              to: email,
-              communitySlug,
-              link,
-              expiresAt: outcome.expiresAt,
-            });
-          } catch {
-            try {
-              await deps.checkout("app", (sql) =>
-                withAppTransaction(sql, scope, (tx) =>
-                  deleteInvitationAfterMailFailure(tx, baseAddresses, {
-                    invitationId: targetInvitationId,
-                    actorUserId: actor.userId,
-                    now: deps.now(),
-                  }),
-                ),
-              );
-            } catch (cleanupErr) {
-              deps.log("mail_cleanup", {
-                route: "invitations.create",
-                errorClass: errorClassFor(cleanupErr),
-                requestId: getRequestContext().requestId,
-              });
-            }
-            return empty(503);
-          }
-
-          return Response.json({ invitationId: targetInvitationId }, { status: 201 });
-        } catch (error) {
-          if (addressCreated && createdInvitationId !== undefined) {
-            try {
-              await baseAddresses.close(createdInvitationId);
-            } catch (compErr) {
-              deps.log("compensation", {
-                route: "invitations.create",
-                errorClass: errorClassFor(compErr),
-                requestId: getRequestContext().requestId,
-              });
-            }
-          }
-          if (error instanceof IdentityError && error.code === "invalid_email") {
-            return empty(400);
-          }
-          if (error instanceof AccessError) {
-            const mapped = invitationStatus(error);
-            if (mapped !== undefined) {
-              return mapped;
-            }
-          }
-          const errorClass = errorClassFor(error);
-          deps.log("request", {
-            path: new URL(request.url).pathname,
-            status: 500,
-            requestId: getRequestContext().requestId,
-            errorClass,
-          });
-          return empty(500);
-        }
+        };
+        return noStore(await answer());
       },
     },
     {
@@ -522,6 +528,7 @@ export function invitationRoutes(deps: InvitationRouteDeps): GateRoute[] {
             customRoleId: item.customRoleId,
             linksContact: item.linksContact,
             expiresAt: item.expiresAt.toISOString(),
+            canResend: item.canResend,
           }));
 
           return noStore(Response.json({ invitations: items }));
@@ -549,197 +556,200 @@ export function invitationRoutes(deps: InvitationRouteDeps): GateRoute[] {
       surface: "tenant",
       billing: "write",
       handle: async (request, context) => {
-        let scope: Scope | undefined;
-        let actorId: string | undefined;
-        let validatedInvitationId: string | undefined;
-        let refreshed = false;
-        let compensated = false;
+        const answer = async (): Promise<Response> => {
+          let scope: Scope | undefined;
+          let actorId: string | undefined;
+          let validatedInvitationId: string | undefined;
+          let refreshed = false;
+          let compensated = false;
 
-        const baseAddresses = identityInvitationAddresses({
-          checkout: deps.checkout,
-          kms: deps.kms,
-          keyArn: deps.keyArn,
-        });
+          const baseAddresses = identityInvitationAddresses({
+            checkout: deps.checkout,
+            kms: deps.kms,
+            keyArn: deps.keyArn,
+          });
 
-        const logCompensation = (fields: Record<string, unknown>) => {
-          try {
-            deps.log("compensation", fields);
-          } catch {
-            // Keep compensation running even if the logger throws.
-          }
-        };
-
-        const compensate = async () => {
-          if (!refreshed || compensated) {
-            return;
-          }
-          compensated = true;
-          if (validatedInvitationId === undefined) {
-            return;
-          }
-
-          try {
-            await baseAddresses.close(validatedInvitationId);
-          } catch (e) {
-            logCompensation({
-              route: "invitations.resend",
-              step: "close",
-              errorClass: errorClassFor(e),
-              requestId: getRequestContext().requestId,
-            });
-          }
-
-          if (scope !== undefined && actorId !== undefined) {
-            const targetScope = scope;
-            const targetActorId = actorId;
-            const targetInvitationId = validatedInvitationId;
+          const logCompensation = (fields: Record<string, unknown>) => {
             try {
-              await deps.checkout("app", (sql) =>
-                withAppTransaction(sql, targetScope, (tx) =>
-                  voidInvitationAfterMailFailure(tx, baseAddresses, {
-                    invitationId: targetInvitationId,
-                    actorUserId: targetActorId,
-                    now: deps.now(),
-                  }),
-                ),
-              );
+              deps.log("compensation", fields);
+            } catch {
+              // Keep compensation running even if the logger throws.
+            }
+          };
+
+          const compensate = async () => {
+            if (!refreshed || compensated) {
+              return;
+            }
+            compensated = true;
+            if (validatedInvitationId === undefined) {
+              return;
+            }
+
+            try {
+              await baseAddresses.close(validatedInvitationId);
             } catch (e) {
               logCompensation({
                 route: "invitations.resend",
-                step: "void",
+                step: "close",
                 errorClass: errorClassFor(e),
                 requestId: getRequestContext().requestId,
               });
             }
-          }
-        };
 
-        try {
-          const hidden = foreignHost(request);
-          if (hidden !== undefined) {
-            return hidden;
-          }
-
-          const body = await parse(request, invitationActionBody);
-          if (body === undefined) {
-            return empty(400);
-          }
-          const { communitySlug, invitationId } = body;
-          validatedInvitationId = invitationId;
-
-          const actor = await sessionUser(request);
-          if (actor instanceof Response) {
-            return actor;
-          }
-          actorId = actor.userId;
-
-          const scopeOutcome = await communityScope(communitySlug, context, actor.userId);
-          if (scopeOutcome === null) {
-            return empty(403);
-          }
-          if (scopeOutcome instanceof Response) {
-            return scopeOutcome;
-          }
-          const activeScope = scopeOutcome;
-          scope = activeScope;
-
-          const hasPerms = await checkActorPermissions(activeScope, actor.userId, [
-            "access.users.manage",
-          ]);
-          if (!hasPerms) {
-            return empty(403);
-          }
-
-          if (!isMailConfigured()) {
-            return empty(503);
-          }
-
-          const addresses: InvitationAddresses = {
-            ...baseAddresses,
-            async refresh(input) {
+            if (scope !== undefined && actorId !== undefined) {
+              const targetScope = scope;
+              const targetActorId = actorId;
+              const targetInvitationId = validatedInvitationId;
               try {
-                const res = await baseAddresses.refresh(input);
-                if (res) {
-                  refreshed = true;
-                }
-                return res;
+                await deps.checkout("app", (sql) =>
+                  withAppTransaction(sql, targetScope, (tx) =>
+                    voidInvitationAfterMailFailure(tx, baseAddresses, {
+                      invitationId: targetInvitationId,
+                      actorUserId: targetActorId,
+                      now: deps.now(),
+                    }),
+                  ),
+                );
               } catch (e) {
-                refreshed = true;
-                throw e;
+                logCompensation({
+                  route: "invitations.resend",
+                  step: "void",
+                  errorClass: errorClassFor(e),
+                  requestId: getRequestContext().requestId,
+                });
               }
-            },
+            }
           };
 
-          const outcome = await transactInvitation(activeScope, (tx) =>
-            resendInvitation(tx, addresses, {
-              invitationId,
-              actorUserId: actor.userId,
-              now: deps.now(),
-            }),
-          );
-
-          if (outcome instanceof AccessError) {
-            await compensate();
-            const mapped = invitationStatus(outcome);
-            if (mapped !== undefined) {
-              return mapped;
+          try {
+            const hidden = foreignHost(request);
+            if (hidden !== undefined) {
+              return hidden;
             }
-            logInternalError(request, outcome);
+
+            const body = await parse(request, invitationActionBody);
+            if (body === undefined) {
+              return empty(400);
+            }
+            const { communitySlug, invitationId } = body;
+            validatedInvitationId = invitationId;
+
+            const actor = await sessionUser(request);
+            if (actor instanceof Response) {
+              return actor;
+            }
+            actorId = actor.userId;
+
+            const scopeOutcome = await communityScope(communitySlug, context, actor.userId);
+            if (scopeOutcome === null) {
+              return empty(403);
+            }
+            if (scopeOutcome instanceof Response) {
+              return scopeOutcome;
+            }
+            const activeScope = scopeOutcome;
+            scope = activeScope;
+
+            const hasPerms = await checkActorPermissions(activeScope, actor.userId, [
+              "access.users.manage",
+            ]);
+            if (!hasPerms) {
+              return empty(403);
+            }
+
+            if (!isMailConfigured()) {
+              return empty(503);
+            }
+
+            const addresses: InvitationAddresses = {
+              ...baseAddresses,
+              async refresh(input) {
+                try {
+                  const res = await baseAddresses.refresh(input);
+                  if (res !== null) {
+                    refreshed = true;
+                  }
+                  return res;
+                } catch (e) {
+                  refreshed = true;
+                  throw e;
+                }
+              },
+            };
+
+            const outcome = await transactInvitation(activeScope, (tx) =>
+              resendInvitation(tx, addresses, {
+                invitationId,
+                actorUserId: actor.userId,
+                now: deps.now(),
+              }),
+            );
+
+            if (outcome instanceof AccessError) {
+              await compensate();
+              const mapped = invitationStatus(outcome);
+              if (mapped !== undefined) {
+                return mapped;
+              }
+              logInternalError(request, outcome);
+              return empty(500);
+            }
+
+            const link = `${deps.adminOrigin}/#invite=${outcome.token}`;
+            try {
+              const openMap = await baseAddresses.open([invitationId]);
+              const to = openMap.get(invitationId);
+              if (to === undefined) {
+                throw new Error("invitation address unavailable");
+              }
+              await deps.mail.send({
+                to,
+                communitySlug,
+                link,
+                expiresAt: outcome.expiresAt,
+              });
+            } catch {
+              try {
+                await deps.checkout("app", (sql) =>
+                  withAppTransaction(sql, activeScope, (tx) =>
+                    voidInvitationAfterMailFailure(tx, baseAddresses, {
+                      invitationId,
+                      actorUserId: actor.userId,
+                      now: deps.now(),
+                    }),
+                  ),
+                );
+              } catch (cleanupErr) {
+                deps.log("mail_cleanup", {
+                  route: "invitations.resend",
+                  errorClass: errorClassFor(cleanupErr),
+                  requestId: getRequestContext().requestId,
+                });
+              }
+              return empty(503);
+            }
+
+            return Response.json({ code: formatSetupCode(outcome.code) });
+          } catch (error) {
+            await compensate();
+            if (error instanceof AccessError) {
+              const mapped = invitationStatus(error);
+              if (mapped !== undefined) {
+                return mapped;
+              }
+            }
+            const errorClass = errorClassFor(error);
+            deps.log("request", {
+              path: new URL(request.url).pathname,
+              status: 500,
+              requestId: getRequestContext().requestId,
+              errorClass,
+            });
             return empty(500);
           }
-
-          const link = `${deps.adminOrigin}/#invite=${outcome.token}`;
-          try {
-            const openMap = await baseAddresses.open([invitationId]);
-            const to = openMap.get(invitationId);
-            if (to === undefined) {
-              throw new Error("invitation address unavailable");
-            }
-            await deps.mail.send({
-              to,
-              communitySlug,
-              link,
-              expiresAt: outcome.expiresAt,
-            });
-          } catch {
-            try {
-              await deps.checkout("app", (sql) =>
-                withAppTransaction(sql, activeScope, (tx) =>
-                  voidInvitationAfterMailFailure(tx, baseAddresses, {
-                    invitationId,
-                    actorUserId: actor.userId,
-                    now: deps.now(),
-                  }),
-                ),
-              );
-            } catch (cleanupErr) {
-              deps.log("mail_cleanup", {
-                route: "invitations.resend",
-                errorClass: errorClassFor(cleanupErr),
-                requestId: getRequestContext().requestId,
-              });
-            }
-            return empty(503);
-          }
-
-          return empty(204);
-        } catch (error) {
-          await compensate();
-          if (error instanceof AccessError) {
-            const mapped = invitationStatus(error);
-            if (mapped !== undefined) {
-              return mapped;
-            }
-          }
-          const errorClass = errorClassFor(error);
-          deps.log("request", {
-            path: new URL(request.url).pathname,
-            status: 500,
-            requestId: getRequestContext().requestId,
-            errorClass,
-          });
-          return empty(500);
-        }
+        };
+        return noStore(await answer());
       },
     },
     {

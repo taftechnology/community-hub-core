@@ -24,6 +24,7 @@ import {
   listGrantsBody,
   listInvitationsBody,
   listInvitationsResponse,
+  resendInvitationResponse,
   listUsersBody,
   listUsersResponse,
   memberActionBody,
@@ -1404,29 +1405,39 @@ describe("access bodies", () => {
     });
 
     describe("createInvitationResponse", () => {
+      const valid = { invitationId: GRANT, code: "x".repeat(19) };
+
       it("parses valid response", () => {
-        expect(
-          createInvitationResponse.safeParse({
-            invitationId: GRANT,
-          }).success,
-        ).toBe(true);
+        expect(createInvitationResponse.safeParse(valid).success).toBe(true);
       });
 
       it("strictly rejects extra keys", () => {
-        expect(
-          createInvitationResponse.safeParse({
-            invitationId: GRANT,
-            extra: "forbidden",
-          }).success,
-        ).toBe(false);
+        expect(createInvitationResponse.safeParse({ ...valid, extra: "forbidden" }).success).toBe(
+          false,
+        );
       });
 
       it("rejects invalid invitationId", () => {
         expect(
-          createInvitationResponse.safeParse({
-            invitationId: "not-a-uuid",
-          }).success,
+          createInvitationResponse.safeParse({ ...valid, invitationId: "not-a-uuid" }).success,
         ).toBe(false);
+      });
+
+      it("rejects a missing or empty code", () => {
+        expect(createInvitationResponse.safeParse({ invitationId: GRANT }).success).toBe(false);
+        expect(createInvitationResponse.safeParse({ ...valid, code: "" }).success).toBe(false);
+      });
+    });
+
+    describe("resendInvitationResponse", () => {
+      it("takes exactly a code", () => {
+        const code = "x".repeat(19);
+        expect(resendInvitationResponse.safeParse({ code }).success).toBe(true);
+        expect(resendInvitationResponse.safeParse({}).success).toBe(false);
+        expect(resendInvitationResponse.safeParse({ code: "" }).success).toBe(false);
+        expect(resendInvitationResponse.safeParse({ code, extra: "forbidden" }).success).toBe(
+          false,
+        );
       });
     });
 
@@ -1455,6 +1466,7 @@ describe("access bodies", () => {
         customRoleId: null,
         linksContact: true,
         expiresAt: "2026-11-21T00:00:00.000Z",
+        canResend: true,
       };
 
       it("parses valid response with items including nullable email", () => {
@@ -1469,6 +1481,7 @@ describe("access bodies", () => {
                 customRoleId: CUSTOM,
                 linksContact: false,
                 expiresAt: "2026-11-21T00:00:00.000Z",
+                canResend: false,
               },
               {
                 id: "00000000-0000-4000-8000-000000000012",
@@ -1477,6 +1490,7 @@ describe("access bodies", () => {
                 customRoleId: null,
                 linksContact: false,
                 expiresAt: "2026-11-21T00:00:00.000Z",
+                canResend: false,
               },
             ],
           }).success,
@@ -1506,6 +1520,12 @@ describe("access bodies", () => {
         expect(
           listInvitationsResponse.safeParse({
             invitations: [{ ...validItem, linksContact: "true" }],
+          }).success,
+        ).toBe(false);
+
+        expect(
+          listInvitationsResponse.safeParse({
+            invitations: [{ ...validItem, canResend: undefined }],
           }).success,
         ).toBe(false);
 

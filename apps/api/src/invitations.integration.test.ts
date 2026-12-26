@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bootstrapOwner, parseInvitationToken, type InvitationMail } from "@community-hub/access";
+import {
+  bootstrapOwner,
+  grantRole,
+  parseInvitationToken,
+  type InvitationMail,
+} from "@community-hub/access";
 import { addMember } from "@community-hub/access/testing";
 import { listUsersResponse, type ListUsersResponse } from "@community-hub/contracts/access";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
@@ -19,13 +24,22 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
-import { rejectingSecondFactorNotice, type OtpMail } from "@community-hub/identity";
+import {
+  claimSupportHandoff,
+  findOrCreateUserByEmail,
+  proveInvitationCode,
+  rejectingSecondFactorNotice,
+  startSupportSession,
+  type InvitationCodeProof,
+  type OtpMail,
+} from "@community-hub/identity";
 import * as identity from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import { createPerson } from "@community-hub/people";
 import { catalogue } from "@community-hub/policy";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { createSession as createIdentitySession } from "../../../modules/core/identity/infrastructure/session.js";
 import { accessRoutes } from "./access-routes.js";
 import { authRoutes } from "./auth-routes.js";
 import type { Role } from "./checkout.js";
@@ -120,6 +134,8 @@ class MemoryMail implements OtpMail {
 
 class RecordingMail implements InvitationMail {
   readonly sent: { to: string; link: string }[] = [];
+  // Everything the route handed to the mailer, so a test can look for what must not be in it.
+  readonly inputs: string[] = [];
   fail = false;
 
   send(input: { to: string; communitySlug: string; link: string; expiresAt: Date }): Promise<void> {
@@ -127,6 +143,7 @@ class RecordingMail implements InvitationMail {
       return Promise.reject(new Error("mail unavailable"));
     }
     this.sent.push({ to: input.to, link: input.link });
+    this.inputs.push(JSON.stringify(input));
     return Promise.resolve();
   }
 }
@@ -396,8 +413,8 @@ describe("invitations and members-only access", () => {
     org: Org,
     bearer: string,
     email: string,
-    extra: { roleKey?: string; personId?: string } = {},
-  ): Promise<{ invitationId: string; token: string }> {
+    extra: { roleKey?: string; customRoleId?: string; personId?: string } = {},
+  ): Promise<{ invitationId: string; token: string; code: string }> {
     const created = await api(
       "/v1/access/invitations/create",
       {
@@ -408,12 +425,115 @@ describe("invitations and members-only access", () => {
       bearer,
     );
     expect(created.status, created.text).toBe(201);
-    const body = JSON.parse(created.text) as { invitationId: string };
+    const body = JSON.parse(created.text) as { invitationId: string; code: string };
     const last = invitationMail.sent.at(-1);
     if (last === undefined || last.to !== email) {
       throw new Error("invitation mail was not recorded");
     }
-    return { invitationId: body.invitationId, token: remember(tokenFrom(last.link)) };
+    return {
+      invitationId: body.invitationId,
+      token: remember(tokenFrom(last.link)),
+      code: rememberCode(body.code),
+    };
+  }
+
+  const CODE_SHAPE = /^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/;
+
+  // As shown and as stored: neither may reach a log line or an audit row.
+  function rememberCode(code: string): string {
+    expect(code).toMatch(CODE_SHAPE);
+    remember(code.replaceAll("-", ""));
+    return remember(code);
+  }
+
+  async function prove(
+    invitationId: string,
+    userId: string,
+    code: string,
+  ): Promise<InvitationCodeProof> {
+    return proveInvitationCode(identitySql, kms, KEY_ARN, { invitationId, userId, code });
+  }
+
+  async function staffWith(
+    org: Org,
+    owner: Session,
+    permissions: readonly string[],
+  ): Promise<Session> {
+    const slug = org.communities[0]!.slug;
+    const role = await api(
+      "/v1/access/custom-roles",
+      {
+        communitySlug: slug,
+        key: uniqueSlug("role"),
+        name: uniqueSlug("Role"),
+        description: "Test role",
+        permissions,
+      },
+      owner.bearer,
+    );
+    expect(role.status, role.text).toBe(200);
+    const customRoleId = (JSON.parse(role.text) as { customRoleId: string }).customRoleId;
+    const member = await createSession(uniqueEmail("staff"));
+    await inScope(scopeOf(org), (tx) => addMember(tx, member.userId));
+    const granted = await api(
+      "/v1/access/grants",
+      { communitySlug: slug, userId: member.userId, customRoleId },
+      owner.bearer,
+    );
+    expect(granted.status, granted.text).toBe(200);
+    return member;
+  }
+
+  function resend(org: Org, bearer: string, invitationId: string): Promise<Answer> {
+    return api(
+      "/v1/access/invitations/resend",
+      { communitySlug: org.communities[0]!.slug, invitationId },
+      bearer,
+    );
+  }
+
+  async function canResend(org: Org, bearer: string): Promise<Record<string, boolean>> {
+    const listed = await api(
+      "/v1/access/invitations/list",
+      { communitySlug: org.communities[0]!.slug },
+      bearer,
+    );
+    expect(listed.status, listed.text).toBe(200);
+    const body = JSON.parse(listed.text) as {
+      invitations: { id: string; canResend: boolean }[];
+    };
+    return Object.fromEntries(body.invitations.map((row) => [row.id, row.canResend]));
+  }
+
+  async function denials(scope: Scope, userId: string): Promise<string[]> {
+    const rows = await inScope(
+      scope,
+      (tx) => tx<{ purpose: string }[]>`
+        select purpose from app.audit_events
+        where action = 'access.permission.denied' and actor_id = ${userId}::uuid
+        order by seq
+      `,
+    );
+    return rows.map((row) => row.purpose);
+  }
+
+  async function tokenHash(scope: Scope, invitationId: string): Promise<string> {
+    const rows = await inScope(
+      scope,
+      (tx) => tx<{ token_hash: Uint8Array }[]>`
+        select token_hash from app.invitations where id = ${invitationId}::uuid
+      `,
+    );
+    return Buffer.from(rows[0]!.token_hash).toString("hex");
+  }
+
+  async function storedCodeHash(invitationId: string): Promise<Uint8Array | null> {
+    const rows = await identitySql<{ code_hash: Uint8Array | null }[]>`
+      select code_hash from identity.invitation_emails
+      where invitation_id = ${invitationId}::uuid
+    `;
+    expect(rows).toHaveLength(1);
+    return rows[0]!.code_hash;
   }
 
   async function auditCount(scope: Scope): Promise<number> {
@@ -1170,13 +1290,23 @@ describe("invitations and members-only access", () => {
     );
     const sentBefore = invitationMail.sent.length;
 
+    await expect(canResend(org, owner.bearer)).resolves.toEqual({ [created.invitationId]: true });
+    await expect(prove(created.invitationId, invitee.userId, created.code)).resolves.toBe("ok");
+
     const resent = await api(
       "/v1/access/invitations/resend",
       { communitySlug: slug, invitationId: created.invitationId },
       owner.bearer,
     );
-    expect(resent.status).toBe(204);
-    expect(resent.text).toBe("");
+    expect(resent.status, resent.text).toBe(200);
+    const answer = JSON.parse(resent.text) as { code: string };
+    expect(Object.keys(answer)).toEqual(["code"]);
+    const code = rememberCode(answer.code);
+    expect(code).not.toBe(created.code);
+    await expect(prove(created.invitationId, invitee.userId, created.code)).resolves.toBe(
+      "code_invalid",
+    );
+    await expect(prove(created.invitationId, invitee.userId, code)).resolves.toBe("ok");
     expect(invitationMail.sent.length).toBe(sentBefore + 1);
     const resentToken = remember(tokenFrom(invitationMail.sent.at(-1)!.link));
     expect(resentToken).not.toBe(created.token);
@@ -1269,6 +1399,7 @@ describe("invitations and members-only access", () => {
       }
       expect(row.email).toBeNull();
       expect(row.closed_at).not.toBeNull();
+      await expect(storedCodeHash(row.id)).resolves.toBeNull();
     }
 
     const liveEmail = uniqueEmail("live");
@@ -1285,6 +1416,7 @@ describe("invitations and members-only access", () => {
     } finally {
       invitationMail.fail = false;
     }
+    await expect(storedCodeHash(live.invitationId)).resolves.toBeNull();
     const voided = await inScope(
       scope,
       (tx) =>
@@ -1454,6 +1586,10 @@ describe("invitations and members-only access", () => {
     );
     expect(res.status).toBe(404);
     expect(JSON.parse(res.text)).toEqual({ error: "invitation_not_found" });
+    const unknown = await resend(orgB, ownerB.bearer, newId());
+    expect(res).toEqual(unknown);
+    const invitee = await createSession(emailA);
+    await expect(prove(createdA.invitationId, invitee.userId, createdA.code)).resolves.toBe("ok");
 
     const addressA = await identitySql<
       {
@@ -1612,6 +1748,303 @@ describe("invitations and members-only access", () => {
       where invitation_id = ${createdA2.invitationId}::uuid
     `;
     expect(remainingA2).toHaveLength(1);
+  }, 60_000);
+
+  it("R1: the create answer is the same whatever account the invited address has", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+
+    const unused = uniqueEmail("new");
+    const noFactor = uniqueEmail("plain");
+    await findOrCreateUserByEmail(identitySql, kms, KEY_ARN, { email: noFactor });
+    const enrolled = uniqueEmail("enrolled");
+    await createSession(enrolled);
+    const appOnly = uniqueEmail("app");
+    const appUser = await findOrCreateUserByEmail(identitySql, kms, KEY_ARN, { email: appOnly });
+    await inScope(
+      scopeOf(org),
+      (tx) => tx`
+        insert into app.organisation_members (org_id, user_id, source, created_at)
+        values (current_setting('app.org_id')::uuid, ${appUser.userId}::uuid, 'mobile_app', now())
+      `,
+    );
+
+    const shapes: unknown[] = [];
+    for (const email of [unused, noFactor, enrolled, appOnly]) {
+      const answer = await api(
+        "/v1/access/invitations/create",
+        { communitySlug: org.communities[0]!.slug, email, roleKey: "member" },
+        owner.bearer,
+      );
+      const body = JSON.parse(answer.text) as Record<string, string>;
+      shapes.push({
+        status: answer.status,
+        keys: Object.keys(body).sort(),
+        code: CODE_SHAPE.test(body.code ?? ""),
+      });
+      if (body.code !== undefined && body.code !== "") {
+        rememberCode(body.code);
+      }
+    }
+    expect(shapes).toEqual(
+      [1, 2, 3, 4].map(() => ({ status: 201, keys: ["code", "invitationId"], code: true })),
+    );
+  }, 60_000);
+
+  it("the invitation email never carries the code", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const from = invitationMail.inputs.length;
+    const created = await invite(org, owner.bearer, uniqueEmail("mailed"), { roleKey: "member" });
+    const resent = await resend(org, owner.bearer, created.invitationId);
+    expect(resent.status, resent.text).toBe(200);
+    const next = rememberCode((JSON.parse(resent.text) as { code: string }).code);
+
+    const inputs = invitationMail.inputs.slice(from);
+    expect(inputs).toHaveLength(2);
+    for (const input of inputs) {
+      for (const code of [created.code, next]) {
+        expect(input.includes(code), "a mail input holds the code").toBe(false);
+        expect(input.includes(code.replaceAll("-", "")), "a mail input holds the code").toBe(false);
+      }
+    }
+  }, 60_000);
+
+  it("resend and canResend refuse a person with access.users.manage but not access.roles.manage", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const scope = scopeOf(org);
+    const actor = await staffWith(org, owner, [
+      "access.users.manage",
+      "access.users.view",
+      "access.roles.view",
+      "people.view",
+    ]);
+    const personId = await createAdult(org, owner.userId);
+    const adminEmail = uniqueEmail("admin");
+    const admin = await invite(org, owner.bearer, adminEmail, { roleKey: "community_admin" });
+    // A role the actor covers, so only the missing access.roles.manage can refuse it.
+    const covered = await staffWith(org, owner, ["access.users.view"]);
+    const small = await inScope(
+      scope,
+      (tx) => tx<{ id: string }[]>`
+        select custom_role_id::text as id from app.community_role_grants
+        where user_id = ${covered.userId}::uuid
+      `,
+    );
+    const custom = await invite(org, owner.bearer, uniqueEmail("small"), {
+      customRoleId: small[0]!.id,
+    });
+    const contact = await invite(org, owner.bearer, uniqueEmail("contact"), { personId });
+
+    await expect(canResend(org, actor.bearer)).resolves.toEqual({
+      [admin.invitationId]: false,
+      [custom.invitationId]: false,
+      [contact.invitationId]: true,
+    });
+    // The list only reads the rule: it records no refusal.
+    await expect(denials(scope, actor.userId)).resolves.toEqual([]);
+
+    const hashes = [
+      await tokenHash(scope, admin.invitationId),
+      await tokenHash(scope, custom.invitationId),
+    ];
+    const mails = invitationMail.sent.length;
+    for (const invitationId of [admin.invitationId, custom.invitationId]) {
+      await expect(resend(org, actor.bearer, invitationId)).resolves.toEqual({
+        status: 403,
+        text: "",
+      });
+    }
+    expect(invitationMail.sent).toHaveLength(mails);
+    await expect(denials(scope, actor.userId)).resolves.toEqual([
+      "access.roles.manage",
+      "access.roles.manage",
+    ]);
+    expect([
+      await tokenHash(scope, admin.invitationId),
+      await tokenHash(scope, custom.invitationId),
+    ]).toEqual(hashes);
+    const invitee = await createSession(adminEmail);
+    await expect(prove(admin.invitationId, invitee.userId, admin.code)).resolves.toBe("ok");
+
+    // The control: what this person could create, they can resend.
+    const allowed = await resend(org, actor.bearer, contact.invitationId);
+    expect(allowed.status, allowed.text).toBe(200);
+    rememberCode((JSON.parse(allowed.text) as { code: string }).code);
+  }, 90_000);
+
+  it("resend applies the role rule to a person with both permissions", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const scope = scopeOf(org);
+    const actor = await staffWith(org, owner, [
+      "access.users.manage",
+      "access.users.view",
+      "access.roles.manage",
+      "access.roles.view",
+    ]);
+    const email = uniqueEmail("admin");
+    const admin = await invite(org, owner.bearer, email, { roleKey: "community_admin" });
+    const hash = await tokenHash(scope, admin.invitationId);
+    const mails = invitationMail.sent.length;
+
+    await expect(canResend(org, actor.bearer)).resolves.toEqual({ [admin.invitationId]: false });
+    await expect(resend(org, actor.bearer, admin.invitationId)).resolves.toEqual({
+      status: 403,
+      text: "",
+    });
+    expect(invitationMail.sent).toHaveLength(mails);
+    await expect(denials(scope, actor.userId)).resolves.toEqual(["access.roles.manage"]);
+    await expect(tokenHash(scope, admin.invitationId)).resolves.toBe(hash);
+    const invitee = await createSession(email);
+    await expect(prove(admin.invitationId, invitee.userId, admin.code)).resolves.toBe("ok");
+  }, 60_000);
+
+  it("resend of an invitation that links a contact needs people.view", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const scope = scopeOf(org);
+    const actor = await staffWith(org, owner, [
+      "access.users.manage",
+      "access.users.view",
+      "access.roles.view",
+    ]);
+    const personId = await createAdult(org, owner.userId);
+    const email = uniqueEmail("contact");
+    const contact = await invite(org, owner.bearer, email, { personId });
+    const hash = await tokenHash(scope, contact.invitationId);
+    const mails = invitationMail.sent.length;
+
+    await expect(canResend(org, actor.bearer)).resolves.toEqual({ [contact.invitationId]: false });
+    await expect(resend(org, actor.bearer, contact.invitationId)).resolves.toEqual({
+      status: 403,
+      text: "",
+    });
+    expect(invitationMail.sent).toHaveLength(mails);
+    await expect(denials(scope, actor.userId)).resolves.toEqual(["people.person.view"]);
+    await expect(tokenHash(scope, contact.invitationId)).resolves.toBe(hash);
+    const invitee = await createSession(email);
+    await expect(prove(contact.invitationId, invitee.userId, contact.code)).resolves.toBe("ok");
+  }, 60_000);
+
+  it("resend of an expired invitation whose custom role was deleted answers as unknown", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const scope = scopeOf(org);
+    const slug = org.communities[0]!.slug;
+    const role = await api(
+      "/v1/access/custom-roles",
+      {
+        communitySlug: slug,
+        key: "short_lived",
+        name: "Short lived",
+        description: "Deleted after the invitation expires",
+        permissions: ["access.users.view"],
+      },
+      owner.bearer,
+    );
+    expect(role.status, role.text).toBe(200);
+    const customRoleId = (JSON.parse(role.text) as { customRoleId: string }).customRoleId;
+    const created = await invite(org, owner.bearer, uniqueEmail("gone"), { customRoleId });
+    await inScope(
+      scope,
+      (tx) => tx`
+        update app.invitations set expires_at = now() - interval '1 minute'
+        where id = ${created.invitationId}::uuid
+      `,
+    );
+    const deleted = await api(
+      "/v1/access/custom-roles/delete",
+      { communitySlug: slug, customRoleId },
+      owner.bearer,
+    );
+    expect(deleted.status, deleted.text).toBe(200);
+
+    await expect(resend(org, owner.bearer, created.invitationId)).resolves.toEqual({
+      status: 404,
+      text: '{"error":"invitation_not_found"}',
+    });
+  }, 60_000);
+
+  it("refuses an operator's admin session on create and resend", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const scope = scopeOf(org);
+    const slug = org.communities[0]!.slug;
+    const pending = await invite(org, owner.bearer, uniqueEmail("waiting"), { roleKey: "member" });
+
+    const operator = await findOrCreateUserByEmail(identitySql, kms, KEY_ARN, {
+      email: uniqueEmail("operator"),
+    });
+    const now = new Date();
+    const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    try {
+      await direct`
+        insert into identity.operator_grants (
+          id, user_id, role_key, enrolment_code_hash, granted_at,
+          enrolment_expires_at, activated_at, revoked_at
+        ) values (
+          ${newId()}, ${operator.userId}, 'platform_support', ${Buffer.from(newId())},
+          ${hourAgo}::timestamptz, ${hourAgo}::timestamptz, ${hourAgo}::timestamptz, ${null}
+        )
+      `;
+      await createIdentitySession(identitySql, kms, KEY_ARN, {
+        userId: operator.userId,
+        now,
+        kind: "operator",
+        absoluteExpiresAt: new Date(now.getTime() + 8 * 3_600_000),
+      });
+      const family = await direct<{ refresh_family: string }[]>`
+        select refresh_family::text as refresh_family from identity.sessions
+        where user_id = ${operator.userId} and kind = 'operator'
+      `;
+      const started = await startSupportSession(identitySql, kms, KEY_ARN, {
+        operatorFamily: family[0]!.refresh_family,
+        operatorUserId: operator.userId,
+        orgId: scope.orgId,
+        communityId: scope.communityId,
+        now,
+      });
+      const claimed = await claimSupportHandoff(identitySql, kms, KEY_ARN, {
+        code: started.handoffCode,
+        now,
+      });
+      expect(claimed).not.toBeNull();
+      const bearer = `Bearer ${claimed!.accessToken}`;
+      // The operator's account is also an owner here, so no permission check refuses it.
+      await inScope(scope, async (tx) => {
+        await addMember(tx, operator.userId);
+        await grantRole(tx, {
+          now,
+          userId: operator.userId,
+          roleKey: "org_owner",
+          customRoleId: null,
+          actorUserId: owner.userId,
+        });
+      });
+      const hash = await tokenHash(scope, pending.invitationId);
+      const mails = invitationMail.sent.length;
+
+      const created = await api(
+        "/v1/access/invitations/create",
+        { communitySlug: slug, email: uniqueEmail("by-operator"), roleKey: "member" },
+        bearer,
+      );
+      expect(created).toEqual({ status: 401, text: "" });
+      await expect(resend(org, bearer, pending.invitationId)).resolves.toEqual({
+        status: 401,
+        text: "",
+      });
+      expect(invitationMail.sent).toHaveLength(mails);
+      await expect(tokenHash(scope, pending.invitationId)).resolves.toBe(hash);
+    } finally {
+      await direct`delete from identity.support_handoffs`;
+      await direct`delete from identity.operator_events where user_id = ${operator.userId}`;
+      await direct`delete from identity.operator_grants where user_id = ${operator.userId}`;
+      await direct.end({ timeout: 1 });
+    }
   }, 60_000);
 
   it("no leaks: no log line and no audit row contains a fixture address or an issued token", async () => {

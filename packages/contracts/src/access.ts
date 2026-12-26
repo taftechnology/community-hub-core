@@ -381,6 +381,7 @@ export type CreateInvitationBody = z.infer<typeof createInvitationBody>;
 export const createInvitationResponse = z
   .object({
     invitationId: uuid,
+    code: z.string().min(1),
   })
   .strict();
 
@@ -402,6 +403,7 @@ const invitationListItem = z
     customRoleId: uuid.nullable(),
     linksContact: z.boolean(),
     expiresAt: z.string(),
+    canResend: z.boolean(),
   })
   .strict();
 
@@ -421,6 +423,14 @@ export const invitationActionBody = z
   .strict();
 
 export type InvitationActionBody = z.infer<typeof invitationActionBody>;
+
+export const resendInvitationResponse = z
+  .object({
+    code: z.string().min(1),
+  })
+  .strict();
+
+export type ResendInvitationResponse = z.infer<typeof resendInvitationResponse>;
 
 export const acceptInvitationBody = z
   .object({

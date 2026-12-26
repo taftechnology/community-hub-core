@@ -31,19 +31,16 @@ export function identityInvitationAddresses(
       communityId: string;
       address: string;
       expiresAt: Date;
-    }): Promise<{ ok: true } | { ok: false; reason: "already_invited" }> {
-      const created = await deps.checkout("identity", (sql) =>
+    }): Promise<{ ok: true; code: string } | { ok: false; reason: "already_invited" }> {
+      return deps.checkout("identity", (sql) =>
         createInvitationEmail(sql, deps.kms, deps.keyArn, input),
       );
-      // The port does not carry the code yet.
-      return created.ok ? { ok: true } : created;
     },
 
-    async refresh(input: { invitationId: string; expiresAt: Date }): Promise<boolean> {
-      const code = await deps.checkout("identity", (sql) =>
+    async refresh(input: { invitationId: string; expiresAt: Date }): Promise<string | null> {
+      return deps.checkout("identity", (sql) =>
         refreshInvitationEmail(sql, deps.kms, deps.keyArn, input),
       );
-      return code !== null;
     },
 
     async close(invitationId: string): Promise<void> {
