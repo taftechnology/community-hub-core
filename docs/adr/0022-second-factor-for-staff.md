@@ -34,6 +34,7 @@ ADR 0017 point 6 requires every admin user to set up a second factor (an authent
 - Ten wrong answers lock the real user out of the second step for an hour, so someone who can read the inbox can lock the user out. No HTTP rate limiter exists on the sign-in routes, and this chunk does not add one. Both are accepted.
 - `ADMIN_ORIGIN` now reaches the service without a billing secret, and the image from before this chunk refuses to start in that state. So the new image is deployed before the Terraform change, and the runbook says so.
 - To roll back, revert the code. The new tables and columns are unused by older code and can stay. If the Terraform change was already applied, revert it first.
+- **A staff passkey is named after the person's own sign-in email** (project owner, 2026-12-25), as a parent's already is in the app. Before that it showed a long id nobody could recognise. Apple, Google or another password manager may store that name outside Australia when it syncs the passkey. It is the person's own address, in their own store, and only the signed-in person is ever sent it. An operator's passkey never carries the address: it is named "Community Hub operator" and the short id the ops console shows.
 
 ## Alternatives considered
 
