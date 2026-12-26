@@ -1,6 +1,3 @@
-/** How many characters of an ID the console shows. The full ID stays in `title` and copy values. */
-const SHORT_ID_LENGTH = 12;
-
-export function shortId(id: string): string {
-  return id.slice(0, SHORT_ID_LENGTH);
-}
+// The full ID stays in `title` and copy values. One helper with the API, which puts the same short
+// form in an operator's passkey label.
+export { shortId } from "@community-hub/contracts/ops";
