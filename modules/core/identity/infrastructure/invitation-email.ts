@@ -6,14 +6,20 @@ import {
   unwrapKmsRoot,
   type KmsPort,
 } from "@community-hub/crypto";
+import { timingSafeEqual } from "node:crypto";
 import type { Sql, TransactionSql } from "postgres";
 
 import { normaliseEmail } from "../domain/email.js";
 import { IdentityError } from "../domain/error.js";
+import { generateSetupCode, normaliseSetupCode } from "../domain/setup-code.js";
 import { emailBlindIndex } from "./email-lookup.js";
+import { hmac } from "./hmac.js";
 
 const CONTEXT = { key_kind: "identity", region: "au", key_version: "1" } as const;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Its own label, so an invitation code and a set-up code never have the same stored bytes.
+const INVITATION_CODE_LABEL = "identity.invitation_code";
+const MAX_CODE_FAILED_ATTEMPTS = 5;
 
 function uuidToBytes(uuid: string): Uint8Array {
   const hex = uuid.replaceAll("-", "");
@@ -42,6 +48,11 @@ function isDedupeConflict(error: unknown): boolean {
   return false;
 }
 
+/** The stored form of a normalised invitation code. */
+function invitationCodeHash(bidx: Parameters<typeof hmac>[0], code: string): Promise<Uint8Array> {
+  return hmac(bidx, INVITATION_CODE_LABEL, new TextEncoder().encode(code));
+}
+
 async function loadIdentityKeys(sql: Sql, kms: KmsPort, keyArn: string) {
   const keys = await sql<{ id: string; wrapped: Uint8Array }[]>`
     select id, wrapped from identity.identity_keys where region = 'au' limit 1
@@ -66,7 +77,7 @@ export async function createInvitationEmail(
     address: string;
     expiresAt: Date;
   },
-): Promise<{ ok: true } | { ok: false; reason: "already_invited" }> {
+): Promise<{ ok: true; code: string } | { ok: false; reason: "already_invited" }> {
   const normalised = normaliseEmail(input.address);
   if (!UUID_REGEX.test(input.invitationId) || !UUID_REGEX.test(input.communityId)) {
     throw new IdentityError("invalid_input");
@@ -90,24 +101,28 @@ export async function createInvitationEmail(
   const dedupeIndex = await blindIndex(bidx, "identity.invitation_emails.dedupe", dedupePayload);
   const dedupeKey: Uint8Array = dedupeIndex;
 
+  const code = generateSetupCode();
+  const codeHash = await invitationCodeHash(bidx, code);
+
   try {
     await sql.begin(async (tx) => {
       await tx`
         update identity.invitation_emails
-        set email = null, email_bidx = null, dedupe_key = null
+        set email = null, email_bidx = null, dedupe_key = null, code_hash = null
         where dedupe_key = ${dedupeKey}
           and (expires_at <= now() or closed_at is not null)
       `;
       await tx`
         insert into identity.invitation_emails (
-          invitation_id, region, email, email_bidx, dedupe_key, expires_at, created_at
+          invitation_id, region, email, email_bidx, dedupe_key, expires_at, created_at, code_hash
         )
         values (
-          ${input.invitationId}, 'au', ${emailBytes}, ${emailBidx}, ${dedupeKey}, ${input.expiresAt}, now()
+          ${input.invitationId}, 'au', ${emailBytes}, ${emailBidx}, ${dedupeKey}, ${input.expiresAt}, now(),
+          ${codeHash}
         )
       `;
     });
-    return { ok: true };
+    return { ok: true, code };
   } catch (error) {
     if (isDedupeConflict(error)) {
       return { ok: false, reason: "already_invited" };
@@ -116,19 +131,31 @@ export async function createInvitationEmail(
   }
 }
 
+/**
+ * Gives a live invitation a new expiry and a new code with no wrong tries, and returns the code;
+ * null when the row is not live. The earlier code stops working.
+ */
 export async function refreshInvitationEmail(
   sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
   input: { invitationId: string; expiresAt: Date },
-): Promise<boolean> {
+): Promise<string | null> {
+  const { bidx } = await loadIdentityKeys(sql, kms, keyArn);
+  const code = generateSetupCode();
+  const codeHash = await invitationCodeHash(bidx, code);
+
   const result = await sql`
     update identity.invitation_emails
-    set expires_at = ${input.expiresAt}
+    set expires_at = ${input.expiresAt},
+        code_hash = ${codeHash},
+        code_failed_attempts = 0
     where invitation_id = ${input.invitationId}
       and closed_at is null
       and expires_at > now()
       and email is not null
   `;
-  return result.count > 0;
+  return result.count > 0 ? code : null;
 }
 
 export async function openInvitationEmails(
@@ -200,6 +227,64 @@ export async function invitationAddressMatches(
   return Boolean(rows[0]?.matches);
 }
 
+export type InvitationCodeProof = "ok" | "wrong_address" | "code_invalid";
+
+/**
+ * Whether this account may accept the invitation with this code. One transaction with the row
+ * locked. A missing, closed, expired or code-less row is `code_invalid` and another account's
+ * address is `wrong_address`; neither writes. A wrong code adds one try and the fifth erases the
+ * code. A right code is not used up: closing the invitation erases it.
+ */
+export async function proveInvitationCode(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  input: { invitationId: string; userId: string; code: string },
+): Promise<InvitationCodeProof> {
+  if (!UUID_REGEX.test(input.invitationId) || !UUID_REGEX.test(input.userId)) {
+    return "code_invalid";
+  }
+
+  // Keys are unwrapped before the transaction, so no lock is held across a KMS call.
+  const { bidx } = await loadIdentityKeys(sql, kms, keyArn);
+  const normalised = normaliseSetupCode(input.code);
+  const entered = normalised === null ? null : await invitationCodeHash(bidx, normalised);
+
+  return sql.begin(async (tx): Promise<InvitationCodeProof> => {
+    const rows = await tx<{ code_hash: Uint8Array; address_matches: boolean | null }[]>`
+      select ie.code_hash, ie.email_bidx = u.email_bidx as address_matches
+      from identity.invitation_emails ie
+      left join identity.users u on u.id = ${input.userId}::uuid
+      where ie.invitation_id = ${input.invitationId}::uuid
+        and ie.closed_at is null
+        and ie.expires_at > now()
+        and ie.code_hash is not null
+      for update of ie
+    `;
+    const row = rows[0];
+    if (row === undefined) {
+      return "code_invalid";
+    }
+    if (row.address_matches !== true) {
+      return "wrong_address";
+    }
+    if (entered !== null && timingSafeEqual(row.code_hash, entered)) {
+      return "ok";
+    }
+
+    await tx`
+      update identity.invitation_emails
+      set code_failed_attempts = code_failed_attempts + 1,
+          code_hash = case
+            when code_failed_attempts + 1 >= ${MAX_CODE_FAILED_ATTEMPTS} then null
+            else code_hash
+          end
+      where invitation_id = ${input.invitationId}::uuid
+    `;
+    return "code_invalid";
+  });
+}
+
 export async function closeInvitationEmail(sql: Sql, invitationId: string): Promise<void> {
   if (!UUID_REGEX.test(invitationId)) {
     throw new IdentityError("invalid_input");
@@ -210,6 +295,7 @@ export async function closeInvitationEmail(sql: Sql, invitationId: string): Prom
     set email = null,
         email_bidx = null,
         dedupe_key = null,
+        code_hash = null,
         closed_at = coalesce(closed_at, now())
     where invitation_id = ${invitationId}::uuid
   `;
@@ -230,6 +316,7 @@ export async function closeInvitationEmailsForAddress(
     set email = null,
         email_bidx = null,
         dedupe_key = null,
+        code_hash = null,
         closed_at = coalesce(closed_at, ${closedAt}::timestamptz, now())
     where email_bidx = ${emailBidx}
   `;
@@ -265,7 +352,7 @@ export async function sweepInvitationEmails(
     ),
     erased as (
       update identity.invitation_emails
-      set email = null, email_bidx = null, dedupe_key = null
+      set email = null, email_bidx = null, dedupe_key = null, code_hash = null
       where invitation_id in (select invitation_id from to_erase)
       returning 1
     )

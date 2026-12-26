@@ -309,7 +309,7 @@ describe("invitation routes", () => {
 
     identity.readSession.mockResolvedValue({ userId: USER });
     identity.createInvitationEmail.mockResolvedValue({ ok: true });
-    identity.refreshInvitationEmail.mockResolvedValue(true);
+    identity.refreshInvitationEmail.mockResolvedValue("A".repeat(16));
     identity.closeInvitationEmail.mockResolvedValue(undefined);
     identity.openInvitationEmails.mockResolvedValue(
       new Map([[INVITATION_ID, "invitee@example.test"]]),
@@ -1618,7 +1618,7 @@ describe("invitation routes", () => {
       let refreshed = false;
       identity.refreshInvitationEmail.mockImplementation(async () => {
         refreshed = true;
-        return true;
+        return "A".repeat(16);
       });
       db.withAppTransaction.mockImplementation(async (_sql, _scope, callback) => {
         const result = await callback({} as never);
@@ -1673,7 +1673,7 @@ describe("invitation routes", () => {
     });
 
     it("resend does not compensate when refresh returned false", async () => {
-      identity.refreshInvitationEmail.mockResolvedValueOnce(false);
+      identity.refreshInvitationEmail.mockResolvedValueOnce(null);
       access.resendInvitation.mockImplementationOnce(async (_tx, addresses, input) => {
         const refreshed = await addresses.refresh({
           invitationId: input.invitationId,

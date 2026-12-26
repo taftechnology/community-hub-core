@@ -32,13 +32,18 @@ export function identityInvitationAddresses(
       address: string;
       expiresAt: Date;
     }): Promise<{ ok: true } | { ok: false; reason: "already_invited" }> {
-      return deps.checkout("identity", (sql) =>
+      const created = await deps.checkout("identity", (sql) =>
         createInvitationEmail(sql, deps.kms, deps.keyArn, input),
       );
+      // The port does not carry the code yet.
+      return created.ok ? { ok: true } : created;
     },
 
     async refresh(input: { invitationId: string; expiresAt: Date }): Promise<boolean> {
-      return deps.checkout("identity", (sql) => refreshInvitationEmail(sql, input));
+      const code = await deps.checkout("identity", (sql) =>
+        refreshInvitationEmail(sql, deps.kms, deps.keyArn, input),
+      );
+      return code !== null;
     },
 
     async close(invitationId: string): Promise<void> {

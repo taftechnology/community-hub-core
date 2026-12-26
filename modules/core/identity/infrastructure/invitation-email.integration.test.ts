@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId } from "@community-hub/db";
 import { createPlaintextDirectSql, createPlaintextIdentitySql } from "@community-hub/db/plaintext";
-import type { Sql } from "postgres";
+import postgres, { type Sql } from "postgres";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -12,6 +12,7 @@ import {
   emailBlindIndex,
   insertIdentityUserWithKeys,
 } from "./email-lookup.js";
+import { hmac } from "./hmac.js";
 import { ensureIdentityKey } from "./identity-key.js";
 import {
   closeInvitationEmail,
@@ -19,9 +20,13 @@ import {
   createInvitationEmail,
   invitationAddressMatches,
   openInvitationEmails,
+  proveInvitationCode,
   refreshInvitationEmail,
   sweepInvitationEmails,
 } from "./invitation-email.js";
+import { lockSecondFactor } from "./second-factor-lock.js";
+import { createSession } from "./session.js";
+import { enterSetupCode, storeSetupCodeTx } from "./setup-code.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 
@@ -56,6 +61,7 @@ beforeAll(async () => {
 
 async function clearIdentity(sql: ReturnType<typeof createPlaintextIdentitySql>): Promise<void> {
   await sql`delete from identity.invitation_emails`;
+  await sql`delete from identity.setup_codes`;
   await sql`delete from identity.sessions`;
   await sql`delete from identity.passkey_credentials`;
   await sql`delete from identity.passkey_challenges`;
@@ -93,7 +99,7 @@ describe("invitation-email integration tests", () => {
         address: "ada@example.test",
         expiresAt: future,
       });
-      expect(r1).toEqual({ ok: true });
+      expect(r1).toEqual({ ok: true, code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
       const r2 = await createInvitationEmail(sql, kms, KEY_ARN, {
         invitationId: id2,
@@ -101,7 +107,7 @@ describe("invitation-email integration tests", () => {
         address: "grace@example.test",
         expiresAt: future,
       });
-      expect(r2).toEqual({ ok: true });
+      expect(r2).toEqual({ ok: true, code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
       // Reverse id order
       const opened = await openInvitationEmails(sql, kms, KEY_ARN, [id2, id1]);
@@ -256,7 +262,7 @@ describe("invitation-email integration tests", () => {
         address: "alex@example.test",
         expiresAt: future,
       });
-      expect(rA1).toEqual({ ok: true });
+      expect(rA1).toEqual({ ok: true, code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
       const rB1 = await createInvitationEmail(sql, kms, KEY_ARN, {
         invitationId: idB1,
@@ -264,7 +270,7 @@ describe("invitation-email integration tests", () => {
         address: "alex@example.test",
         expiresAt: future,
       });
-      expect(rB1).toEqual({ ok: true });
+      expect(rB1).toEqual({ ok: true, code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
       // Second pending create in the same community gives already_invited
       const rA2 = await createInvitationEmail(sql, kms, KEY_ARN, {
@@ -283,7 +289,7 @@ describe("invitation-email integration tests", () => {
         address: "alex@example.test",
         expiresAt: future,
       });
-      expect(rA3).toEqual({ ok: true });
+      expect(rA3).toEqual({ ok: true, code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
       // After expiring idA3, a new create in community A succeeds and erases old row
       await sql`
@@ -298,7 +304,7 @@ describe("invitation-email integration tests", () => {
         address: "alex@example.test",
         expiresAt: future,
       });
-      expect(rA4).toEqual({ ok: true });
+      expect(rA4).toEqual({ ok: true, code: expect.stringMatching(/^[A-Z2-7]{16}$/) });
 
       // The expired row's payload was erased
       const [oldRow] = await sql<{ email: Uint8Array | null; dedupe_key: Uint8Array | null }[]>`
@@ -634,7 +640,7 @@ describe("invitation-email integration tests", () => {
     });
   });
 
-  it("refreshInvitationEmail updates expires_at for open row and returns true, returns false otherwise", async () => {
+  it("refreshInvitationEmail updates expires_at for open row and returns a code, returns null otherwise", async () => {
     const kms = createLocalKmsPort();
     await withSql(async (sql) => {
       await ensureIdentityKey(sql, kms, KEY_ARN);
@@ -659,34 +665,34 @@ describe("invitation-email integration tests", () => {
       });
       await closeInvitationEmail(sql, idClosed);
 
-      const okActive = await refreshInvitationEmail(sql, {
+      const okActive = await refreshInvitationEmail(sql, kms, KEY_ARN, {
         invitationId: idActive,
         expiresAt: newExpiry,
       });
-      expect(okActive).toBe(true);
+      expect(okActive).toEqual(expect.stringMatching(/^[A-Z2-7]{16}$/));
 
       const [rowActive] = await sql<{ expires_at: Date }[]>`
         select expires_at from identity.invitation_emails where invitation_id = ${idActive}::uuid
       `;
       expect(rowActive?.expires_at.getTime()).toBe(newExpiry.getTime());
 
-      // Closed row returns false
-      const okClosed = await refreshInvitationEmail(sql, {
+      // Closed row returns null
+      const okClosed = await refreshInvitationEmail(sql, kms, KEY_ARN, {
         invitationId: idClosed,
         expiresAt: newExpiry,
       });
-      expect(okClosed).toBe(false);
+      expect(okClosed).toBeNull();
 
-      // Non-existent id returns false
-      const okMissing = await refreshInvitationEmail(sql, {
+      // Non-existent id returns null
+      const okMissing = await refreshInvitationEmail(sql, kms, KEY_ARN, {
         invitationId: newId(),
         expiresAt: newExpiry,
       });
-      expect(okMissing).toBe(false);
+      expect(okMissing).toBeNull();
     });
   });
 
-  it("L1 pin: refreshInvitationEmail returns false and leaves expires_at unchanged for expired unswept row", async () => {
+  it("L1 pin: refreshInvitationEmail returns null and leaves expires_at unchanged for expired unswept row", async () => {
     const kms = createLocalKmsPort();
     await withSql(async (sql) => {
       await ensureIdentityKey(sql, kms, KEY_ARN);
@@ -703,11 +709,11 @@ describe("invitation-email integration tests", () => {
       });
 
       // No sweep has run, so the expired row still holds an address
-      const refreshed = await refreshInvitationEmail(sql, {
+      const refreshed = await refreshInvitationEmail(sql, kms, KEY_ARN, {
         invitationId: idExpired,
         expiresAt: newExpiry,
       });
-      expect(refreshed).toBe(false);
+      expect(refreshed).toBeNull();
 
       const [row] = await sql<{ expires_at: Date }[]>`
         select expires_at from identity.invitation_emails where invitation_id = ${idExpired}::uuid
@@ -791,6 +797,320 @@ describe("invitation-email integration tests", () => {
 
       const openedOther = await openInvitationEmails(sql, kms, KEY_ARN, [idOther]);
       expect(openedOther.get(idOther)).toBe("other@example.test");
+    });
+  });
+});
+
+type IdentitySql = ReturnType<typeof createPlaintextIdentitySql>;
+
+const inOneHour = () => new Date(Date.now() + 3600_000);
+
+function wrongCode(code: string): string {
+  return `${code.startsWith("A") ? "B" : "A"}${code.slice(1)}`;
+}
+
+describe("invitation code", () => {
+  const kms = createLocalKmsPort();
+
+  async function invite(sql: IdentitySql, address = "invitee@example.test") {
+    await ensureIdentityKey(sql, kms, KEY_ARN);
+    const keys = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+    const user = await insertIdentityUserWithKeys(sql, keys, address);
+    const invitationId = newId();
+    const communityId = newId();
+    const created = await createInvitationEmail(sql, kms, KEY_ARN, {
+      invitationId,
+      communityId,
+      address,
+      expiresAt: inOneHour(),
+    });
+    if (!created.ok) {
+      throw new Error("the invitation was not created");
+    }
+    const prove = (code: string, userId: string = user.userId) =>
+      proveInvitationCode(sql, kms, KEY_ARN, { invitationId, userId, code });
+    return { keys, userId: user.userId, invitationId, communityId, code: created.code, prove };
+  }
+
+  async function stored(sql: IdentitySql, invitationId: string) {
+    const [row] = await sql<{ code_hash: Uint8Array | null; code_failed_attempts: number }[]>`
+      select code_hash, code_failed_attempts
+      from identity.invitation_emails
+      where invitation_id = ${invitationId}::uuid
+    `;
+    return { hash: row!.code_hash, attempts: row!.code_failed_attempts };
+  }
+
+  it("answers ok for the right code, and again, because it is not used up", async () => {
+    await withSql(async (sql) => {
+      const { prove, code, invitationId } = await invite(sql);
+      expect(code).toMatch(/^[A-Z2-7]{16}$/);
+      await expect(prove(code)).resolves.toBe("ok");
+      await expect(prove(code)).resolves.toBe("ok");
+      expect((await stored(sql, invitationId)).attempts).toBe(0);
+    });
+  });
+
+  it("accepts the code in lower case with spaces and hyphens", async () => {
+    await withSql(async (sql) => {
+      const { prove, code } = await invite(sql);
+      const groups = code.toLowerCase().match(/.{4}/g)!;
+      await expect(prove(` ${groups.join("-")} `)).resolves.toBe("ok");
+      await expect(prove(groups.join(" "))).resolves.toBe("ok");
+    });
+  });
+
+  it("stores only an HMAC of the code, never the code", async () => {
+    await withSql(async (sql) => {
+      const { keys, code, invitationId } = await invite(sql);
+      const hash = Buffer.from((await stored(sql, invitationId)).hash!);
+      expect(hash).toHaveLength(32);
+      expect(hash.toString("latin1")).not.toContain(code);
+      const expected = await hmac(
+        keys.bidx,
+        "identity.invitation_code",
+        new TextEncoder().encode(code),
+      );
+      expect(hash.equals(Buffer.from(expected))).toBe(true);
+    });
+  });
+
+  it("counts a wrong code as one try, a badly formed one too", async () => {
+    await withSql(async (sql) => {
+      const { prove, code, invitationId } = await invite(sql);
+      await expect(prove(wrongCode(code))).resolves.toBe("code_invalid");
+      expect((await stored(sql, invitationId)).attempts).toBe(1);
+      await expect(prove("not a code")).resolves.toBe("code_invalid");
+      expect((await stored(sql, invitationId)).attempts).toBe(2);
+      await expect(prove(code)).resolves.toBe("ok");
+    });
+  });
+
+  it("erases the code on the fifth wrong try and then refuses the right one", async () => {
+    await withSql(async (sql) => {
+      const { prove, code, invitationId } = await invite(sql);
+      for (let i = 0; i < 4; i += 1) {
+        await expect(prove(wrongCode(code))).resolves.toBe("code_invalid");
+      }
+      expect((await stored(sql, invitationId)).hash).not.toBeNull();
+      await expect(prove(wrongCode(code))).resolves.toBe("code_invalid");
+      expect(await stored(sql, invitationId)).toEqual({ hash: null, attempts: 5 });
+      await expect(prove(code)).resolves.toBe("code_invalid");
+      expect(await stored(sql, invitationId)).toEqual({ hash: null, attempts: 5 });
+    });
+  });
+
+  it("answers wrong_address to another account and adds no try, whatever the code", async () => {
+    await withSql(async (sql) => {
+      const { keys, prove, code, invitationId } = await invite(sql);
+      const other = await insertIdentityUserWithKeys(sql, keys, "someone-else@example.test");
+      await expect(prove(wrongCode(code), other.userId)).resolves.toBe("wrong_address");
+      await expect(prove(code, other.userId)).resolves.toBe("wrong_address");
+      expect((await stored(sql, invitationId)).attempts).toBe(0);
+    });
+  });
+
+  it("refuses a missing row and a row with no code, and writes nothing", async () => {
+    await withSql(async (sql) => {
+      const { userId, prove, code, invitationId } = await invite(sql);
+      await expect(
+        proveInvitationCode(sql, kms, KEY_ARN, { invitationId: newId(), userId, code }),
+      ).resolves.toBe("code_invalid");
+      // A row made before the code existed.
+      await sql`
+        update identity.invitation_emails set code_hash = null
+        where invitation_id = ${invitationId}::uuid
+      `;
+      await expect(prove(code)).resolves.toBe("code_invalid");
+      expect(await stored(sql, invitationId)).toEqual({ hash: null, attempts: 0 });
+    });
+  });
+
+  it("refuses an expired row and writes nothing", async () => {
+    await withSql(async (sql) => {
+      const { prove, code, invitationId } = await invite(sql);
+      await sql`
+        update identity.invitation_emails set expires_at = now() - interval '1 minute'
+        where invitation_id = ${invitationId}::uuid
+      `;
+      await expect(prove(code)).resolves.toBe("code_invalid");
+      await expect(prove(wrongCode(code))).resolves.toBe("code_invalid");
+      expect((await stored(sql, invitationId)).attempts).toBe(0);
+    });
+  });
+
+  it("refuses a closed row that still holds a code, as an old task leaves it", async () => {
+    await withSql(async (sql) => {
+      const { prove, code, invitationId } = await invite(sql);
+      // The close the code before this change runs: it does not know code_hash.
+      await sql`
+        update identity.invitation_emails
+        set email = null, email_bidx = null, dedupe_key = null, closed_at = now()
+        where invitation_id = ${invitationId}::uuid
+      `;
+      await expect(prove(code)).resolves.toBe("code_invalid");
+      const row = await stored(sql, invitationId);
+      expect(row.hash).not.toBeNull();
+      expect(row.attempts).toBe(0);
+    });
+  });
+
+  it("replaces the code and sets the tries back to 0 on refresh", async () => {
+    await withSql(async (sql) => {
+      const { prove, code, invitationId } = await invite(sql);
+      await expect(prove(wrongCode(code))).resolves.toBe("code_invalid");
+      const next = await refreshInvitationEmail(sql, kms, KEY_ARN, {
+        invitationId,
+        expiresAt: inOneHour(),
+      });
+      expect(next).toMatch(/^[A-Z2-7]{16}$/);
+      expect(next).not.toBe(code);
+      expect((await stored(sql, invitationId)).attempts).toBe(0);
+      await expect(prove(code)).resolves.toBe("code_invalid");
+      await expect(prove(next!)).resolves.toBe("ok");
+    });
+  });
+
+  it("erases the code when the invitation is closed", async () => {
+    await withSql(async (sql) => {
+      const { invitationId } = await invite(sql);
+      await closeInvitationEmail(sql, invitationId);
+      expect((await stored(sql, invitationId)).hash).toBeNull();
+    });
+  });
+
+  it("erases the code when every invitation to an address is closed", async () => {
+    await withSql(async (sql) => {
+      const { keys, invitationId } = await invite(sql);
+      const bidx = await emailBlindIndex(keys.bidx, "invitee@example.test");
+      await closeInvitationEmailsForAddress(sql, bidx);
+      expect((await stored(sql, invitationId)).hash).toBeNull();
+    });
+  });
+
+  it("erases the code when the sweep erases an expired address", async () => {
+    await withSql(async (sql) => {
+      const { invitationId } = await invite(sql);
+      await sql`
+        update identity.invitation_emails set expires_at = now() - interval '1 minute'
+        where invitation_id = ${invitationId}::uuid
+      `;
+      await expect(sweepInvitationEmails(sql, new Date())).resolves.toEqual({
+        erased: 1,
+        deleted: 0,
+      });
+      expect((await stored(sql, invitationId)).hash).toBeNull();
+    });
+  });
+
+  it("erases an expired row's code when the same address is invited again", async () => {
+    await withSql(async (sql) => {
+      const { invitationId, communityId } = await invite(sql);
+      await sql`
+        update identity.invitation_emails set expires_at = now() - interval '1 minute'
+        where invitation_id = ${invitationId}::uuid
+      `;
+      await createInvitationEmail(sql, kms, KEY_ARN, {
+        invitationId: newId(),
+        communityId,
+        address: "invitee@example.test",
+        expiresAt: inOneHour(),
+      });
+      expect((await stored(sql, invitationId)).hash).toBeNull();
+    });
+  });
+
+  it("counts two wrong tries made at the same time as two", async () => {
+    await withSql(async (sql) => {
+      const { userId, code, invitationId } = await invite(sql);
+      const runtime = loadRuntime();
+      const options = { max: 1, prepare: true, onnotice: () => undefined };
+      const holder = postgres(identityUrl(runtime), options);
+      const first = postgres(identityUrl(runtime), options);
+      const second = postgres(identityUrl(runtime), options);
+      const observer = createPlaintextDirectSql(runtime.productOnlyUrl);
+      const input = { invitationId, userId, code: wrongCode(code) };
+      let pending: Promise<unknown> = Promise.resolve();
+      try {
+        let locked: () => void = () => undefined;
+        const lockHeld = new Promise<void>((resolve) => {
+          locked = resolve;
+        });
+        const gate = holder.begin(async (tx) => {
+          await tx`select invitation_id from identity.invitation_emails for update`;
+          locked();
+          const started = Date.now();
+          while (Date.now() - started < 5_000) {
+            const waiting = await observer<{ n: number }[]>`
+              select count(*)::int as n
+              from pg_stat_activity
+              where datname = current_database()
+                and wait_event_type = 'Lock'
+                and query like '%identity.invitation_emails%'
+            `;
+            if ((waiting[0]?.n ?? 0) >= 2) {
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 15));
+          }
+          throw new Error("the two tries did not wait on the row");
+        });
+        await lockHeld;
+        const tries = Promise.all([
+          proveInvitationCode(first, kms, KEY_ARN, input),
+          proveInvitationCode(second, kms, KEY_ARN, input),
+        ]);
+        pending = tries;
+        await gate;
+        await expect(tries).resolves.toEqual(["code_invalid", "code_invalid"]);
+        expect((await stored(sql, invitationId)).attempts).toBe(2);
+      } finally {
+        await pending.catch(() => undefined);
+        await Promise.all(
+          [holder, first, second, observer].map((client) => client.end({ timeout: 1 })),
+        );
+      }
+    });
+  }, 20_000);
+
+  it("keeps the invitation code and the set-up code apart for the same characters", async () => {
+    await withSql(async (sql) => {
+      const { keys, userId, prove, code, invitationId } = await invite(sql);
+      const now = new Date();
+      await sql.begin(async (tx) => {
+        await lockSecondFactor(tx, userId);
+        await storeSetupCodeTx(tx, keys, { userId, issuedBy: userId, code, now });
+      });
+      const session = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const invitationHash = (await stored(sql, invitationId)).hash!;
+      const [setup] = await sql<{ code_hash: Uint8Array }[]>`
+        select code_hash from identity.setup_codes where user_id = ${userId}
+      `;
+      const direct = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+      try {
+        // The set-up code's stored bytes do not open the invitation.
+        await sql`
+          update identity.invitation_emails set code_hash = ${setup!.code_hash}
+          where invitation_id = ${invitationId}::uuid
+        `;
+        await expect(prove(code)).resolves.toBe("code_invalid");
+
+        // The invitation code's stored bytes do not open set-up.
+        await direct`
+          update identity.setup_codes set code_hash = ${invitationHash}
+          where user_id = ${userId}
+        `;
+        await expect(
+          enterSetupCode(sql, kms, KEY_ARN, { accessToken: session.accessToken, code, now }),
+        ).resolves.toEqual({ outcome: "invalid" });
+      } finally {
+        await direct`delete from identity.second_factor_events where user_id = ${userId}`;
+        await direct.end({ timeout: 1 });
+      }
     });
   });
 });
