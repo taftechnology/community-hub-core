@@ -17,3 +17,8 @@ output "publish_policy" {
   description = "IAM policy for the admin publish role."
   value       = local.publish_policy
 }
+
+output "content_security_policy" {
+  description = "The policy the admin site is served with."
+  value       = local.content_security_policy
+}

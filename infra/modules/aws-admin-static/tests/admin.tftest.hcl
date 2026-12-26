@@ -60,7 +60,8 @@ run "happy" {
     zone_name   = "example.net"
     zone_id     = "ZMOCKZONE"
 
-    upload_origin = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
+    upload_origin       = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
+    public_files_origin = "https://files.example.net"
   }
 
   assert {
@@ -134,7 +135,7 @@ run "happy" {
 
   assert {
     condition = (
-      aws_cloudfront_response_headers_policy.admin.security_headers_config[0].content_security_policy[0].content_security_policy == "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://au.api.example.net https://auth.au.example.net https://ch-staging-files.s3.ap-southeast-2.amazonaws.com" &&
+      aws_cloudfront_response_headers_policy.admin.security_headers_config[0].content_security_policy[0].content_security_policy == "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://files.example.net; font-src 'self'; connect-src 'self' https://au.api.example.net https://auth.au.example.net https://ch-staging-files.s3.ap-southeast-2.amazonaws.com" &&
       aws_cloudfront_response_headers_policy.admin.security_headers_config[0].content_security_policy[0].override &&
       aws_cloudfront_response_headers_policy.admin.security_headers_config[0].strict_transport_security[0].access_control_max_age_sec == 31536000 &&
       aws_cloudfront_response_headers_policy.admin.security_headers_config[0].strict_transport_security[0].include_subdomains &&
@@ -148,6 +149,14 @@ run "happy" {
       one(aws_cloudfront_response_headers_policy.admin.custom_headers_config[0].items).override
     )
     error_message = "the response headers match the five required values"
+  }
+
+  assert {
+    condition = [
+      for directive in split("; ", aws_cloudfront_response_headers_policy.admin.security_headers_config[0].content_security_policy[0].content_security_policy) :
+      directive if startswith(directive, "img-src ")
+    ] == ["img-src 'self' blob: https://files.example.net"]
+    error_message = "img-src is self, blob: and the public files origin: nothing wider, and the origin is not missing"
   }
 
   assert {
@@ -210,8 +219,117 @@ run "upload_origin_must_be_one_sydney_bucket" {
     zone_name   = "example.net"
     zone_id     = "ZMOCKZONE"
 
-    upload_origin = "https://*.amazonaws.com"
+    upload_origin       = "https://*.amazonaws.com"
+    public_files_origin = "https://files.example.net"
   }
 
   expect_failures = [var.upload_origin]
+}
+
+run "public_files_origin_refuses_a_wildcard" {
+  command = plan
+
+  variables {
+    name        = "ch-staging"
+    environment = "staging"
+    project     = "community-hub"
+    aws_region  = "ap-southeast-2"
+    zone_name   = "example.net"
+    zone_id     = "ZMOCKZONE"
+
+    upload_origin       = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
+    public_files_origin = "https://*.example.net"
+  }
+
+  expect_failures = [var.public_files_origin]
+}
+
+run "public_files_origin_refuses_a_path" {
+  command = plan
+
+  variables {
+    name        = "ch-staging"
+    environment = "staging"
+    project     = "community-hub"
+    aws_region  = "ap-southeast-2"
+    zone_name   = "example.net"
+    zone_id     = "ZMOCKZONE"
+
+    upload_origin       = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
+    public_files_origin = "https://files.example.net/files"
+  }
+
+  expect_failures = [var.public_files_origin]
+}
+
+run "public_files_origin_refuses_a_trailing_slash" {
+  command = plan
+
+  variables {
+    name        = "ch-staging"
+    environment = "staging"
+    project     = "community-hub"
+    aws_region  = "ap-southeast-2"
+    zone_name   = "example.net"
+    zone_id     = "ZMOCKZONE"
+
+    upload_origin       = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
+    public_files_origin = "https://files.example.net/"
+  }
+
+  expect_failures = [var.public_files_origin]
+}
+
+run "public_files_origin_refuses_plain_http" {
+  command = plan
+
+  variables {
+    name        = "ch-staging"
+    environment = "staging"
+    project     = "community-hub"
+    aws_region  = "ap-southeast-2"
+    zone_name   = "example.net"
+    zone_id     = "ZMOCKZONE"
+
+    upload_origin       = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
+    public_files_origin = "http://files.example.net"
+  }
+
+  expect_failures = [var.public_files_origin]
+}
+
+run "public_files_origin_refuses_the_private_bucket" {
+  command = plan
+
+  variables {
+    name        = "ch-staging"
+    environment = "staging"
+    project     = "community-hub"
+    aws_region  = "ap-southeast-2"
+    zone_name   = "example.net"
+    zone_id     = "ZMOCKZONE"
+
+    upload_origin       = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
+    public_files_origin = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
+  }
+
+  expect_failures = [var.public_files_origin]
+}
+
+run "public_files_origin_refuses_a_second_source" {
+  command = plan
+
+  variables {
+    name        = "ch-staging"
+    environment = "staging"
+    project     = "community-hub"
+    aws_region  = "ap-southeast-2"
+    zone_name   = "example.net"
+    zone_id     = "ZMOCKZONE"
+
+    upload_origin       = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
+    public_files_origin = "https://files.example.net https:"
+  }
+
+  expect_failures = [var.public_files_origin]
 }

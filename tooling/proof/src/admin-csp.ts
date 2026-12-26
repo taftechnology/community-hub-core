@@ -11,6 +11,9 @@ const LOCAL_ORIGINS: ReadonlyArray<readonly [string, string]> = [
   ["https://auth.au.${var.zone_name}", "https://auth.localhost"],
   // The bucket stand-in listens on a loopback port that is picked after the admin server starts.
   ["${var.upload_origin}", "http://127.0.0.1:*"],
+  // The local API's public files address (tooling/local-stack). Nothing answers there, so a saved
+  // picture does not load locally, but the policy is not what refuses it.
+  ["${var.public_files_origin}", "https://files.invalid"],
 ];
 
 export function localPolicy(terraform: string): string {
