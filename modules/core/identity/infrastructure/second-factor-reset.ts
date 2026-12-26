@@ -3,6 +3,7 @@ import type { Sql, TransactionSql } from "postgres";
 
 import { normaliseEmail } from "../domain/email.js";
 import { IdentityError } from "../domain/error.js";
+import { deriveIdentityEmailKeys } from "./email-lookup.js";
 import { appendOperatorEvent, lockOperatorUser } from "./operator.js";
 import {
   appendSecondFactorEvent,
@@ -44,12 +45,15 @@ export type RunSupportResetS1Input = {
   operatorUserId: string;
   targetUserId: string;
   ticketReference: string;
+  adminRpId: string | null;
   now: Date;
   requestId?: string | undefined;
 };
 
 export type RunSupportResetS1Result =
-  { outcome: "recorded"; eventId: string } | { outcome: "operator_target" };
+  | { outcome: "recorded"; eventId: string }
+  | { outcome: "operator_target" }
+  | { outcome: "other_passkey_remains" };
 
 export type RunSupportResetS3Input = {
   operatorUserId: string;
@@ -57,12 +61,12 @@ export type RunSupportResetS3Input = {
   eventId: string;
   adminRpId: string | null;
   now: Date;
-  /** Marks the person for a set-up code in the same transaction, when no factor remains. */
-  markForSetupCode?: boolean | undefined;
 };
 
 export type RunSupportResetS3Result =
-  { outcome: "reset" } | { outcome: "reset_mark_skipped" } | { outcome: "operator_target" };
+  | { outcome: "reset"; code: string }
+  | { outcome: "operator_target" }
+  | { outcome: "factor_remains" };
 
 export type ResetNoticeKind = "reset_by_admin" | "reset_by_support";
 
@@ -72,9 +76,9 @@ export type SendResetNoticeInput = {
 };
 
 class ResetRollbackOutcome extends Error {
-  readonly outcome: "fresh_required" | "recovery_session";
+  readonly outcome: "fresh_required" | "recovery_session" | "factor_remains";
 
-  constructor(outcome: "fresh_required" | "recovery_session") {
+  constructor(outcome: "fresh_required" | "recovery_session" | "factor_remains") {
     super(outcome);
     this.outcome = outcome;
   }
@@ -293,14 +297,17 @@ export async function runAdminResetB(
       return { outcome: "reset", code };
     });
   } catch (error) {
-    if (error instanceof ResetRollbackOutcome) {
+    if (error instanceof ResetRollbackOutcome && error.outcome !== "factor_remains") {
       return { outcome: error.outcome };
     }
     throw error;
   }
 }
 
-/** Records the operator event for step S1 of a support reset after checking that the target holds no live operator grant. */
+/**
+ * Records the operator event for step S1 of a support reset, after checking that the target holds no
+ * live operator grant and no leftover passkey on another site. A refusal writes nothing.
+ */
 export async function runSupportResetS1(
   sql: Sql,
   input: RunSupportResetS1Input,
@@ -311,6 +318,9 @@ export async function runSupportResetS1(
 
     if (await hasLiveOperatorGrant(tx, input.targetUserId, input.now)) {
       return { outcome: "operator_target" };
+    }
+    if (await hasLeftoverPasskey(tx, input.targetUserId, input.adminRpId)) {
+      return { outcome: "other_passkey_remains" };
     }
 
     const eventId = await appendOperatorEvent(tx, {
@@ -326,44 +336,62 @@ export async function runSupportResetS1(
 }
 
 /**
- * Completes step S3 of a support reset by deleting tenant factors and tenant/second_factor sessions
- * and recording reset_by_support. With `markForSetupCode` it also marks the person for a set-up code
- * in the same transaction, unless a factor on another rp_id survives (`reset_mark_skipped`).
+ * Completes step S3 of a support reset in one transaction: deletes the tenant factors and the
+ * tenant/second_factor sessions, marks the person, writes their set-up code and records
+ * `reset_by_support` and `setup_code_issued_by_support` with S1's operator event. If the mark is
+ * refused because a factor remains, everything here rolls back (`factor_remains`). The plain code is
+ * returned once.
  */
 export async function runSupportResetS3(
   sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
   input: RunSupportResetS3Input,
 ): Promise<RunSupportResetS3Result> {
-  return sql.begin(async (tx) => {
-    await lockSecondFactor(tx, input.targetUserId);
-    await lockOperatorUser(tx, input.targetUserId);
+  const keys = await deriveIdentityEmailKeys(sql, kms, keyArn);
+  try {
+    return await sql.begin(async (tx): Promise<RunSupportResetS3Result> => {
+      await lockSecondFactor(tx, input.targetUserId);
+      await lockOperatorUser(tx, input.targetUserId);
 
-    if (await hasLiveOperatorGrant(tx, input.targetUserId, input.now)) {
-      return { outcome: "operator_target" };
-    }
+      if (await hasLiveOperatorGrant(tx, input.targetUserId, input.now)) {
+        return { outcome: "operator_target" };
+      }
 
-    await clearTenantFactorsAndSessions(tx, {
-      userId: input.targetUserId,
-      adminRpId: input.adminRpId,
-      now: input.now,
-    });
-    await appendSecondFactorEvent(tx, input.targetUserId, "reset_by_support", input.now, {
-      actorUserId: input.operatorUserId,
-      operatorEventId: input.eventId,
-    });
-    if (input.markForSetupCode === true) {
-      // Same transaction, under the locks held above, so the factor removal and the mark commit
-      // together. A factor on another rp_id survives the delete; then nothing is marked.
+      await clearTenantFactorsAndSessions(tx, {
+        userId: input.targetUserId,
+        adminRpId: input.adminRpId,
+        now: input.now,
+      });
       const marked = await markUserForSetupCodeInTx(tx, {
         userId: input.targetUserId,
         now: input.now,
       });
       if (marked === "in_use") {
-        return { outcome: "reset_mark_skipped" };
+        throw new ResetRollbackOutcome("factor_remains");
       }
+      const code = await writeSetupCodeTx(tx, keys, {
+        userId: input.targetUserId,
+        issuedBy: input.operatorUserId,
+        now: input.now,
+      });
+      const actor = { actorUserId: input.operatorUserId, operatorEventId: input.eventId };
+      await appendSecondFactorEvent(tx, input.targetUserId, "reset_by_support", input.now, actor);
+      await appendSecondFactorEvent(
+        tx,
+        input.targetUserId,
+        "setup_code_issued_by_support",
+        input.now,
+        actor,
+      );
+      return { outcome: "reset", code };
+    });
+  } catch (error) {
+    if (error instanceof ResetRollbackOutcome && error.outcome === "factor_remains") {
+      return { outcome: error.outcome };
     }
-    return { outcome: "reset" };
-  });
+    throw error;
+  }
 }
 
 export type CheckEmailFormatResult = { ok: true; email: string } | { ok: false };

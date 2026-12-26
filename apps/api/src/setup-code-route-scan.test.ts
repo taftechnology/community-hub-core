@@ -13,7 +13,6 @@ const REQUIRE_SETUP_CODE = "requireSetupCode";
 const FIND_OR_CREATE_USER = "findOrCreateUserByEmail";
 const SETUP_CODE_REQUIRED_OPT = "setupCodeRequired";
 const SUPPORT_RESET_S3 = "runSupportResetS3";
-const MARK_FOR_SETUP_CODE_OPT = "markForSetupCode";
 const SETUP_CODE_REQUIRED_AT_COL = "setup_code_required_at";
 
 const FIRST_OWNER_FILE = "apps/api/src/first-owner.ts";
@@ -102,7 +101,6 @@ type ScanResult = {
   findOrCreateWithOption: Site[];
   findOrCreateInRoutes: Site[];
   supportResetS3Uses: Site[];
-  markForSetupCodeInRoutes: Site[];
   setupCodeRequiredAtWrites: Site[];
 };
 
@@ -198,15 +196,6 @@ function scanFile(relPath: string, text: string, into: ScanResult): void {
         into.findOrCreateWithOption.push(siteOf(node, "option"));
       }
     } else if (
-      (ts.isPropertyAssignment(node) &&
-        ts.isIdentifier(node.name) &&
-        node.name.text === MARK_FOR_SETUP_CODE_OPT) ||
-      (ts.isShorthandPropertyAssignment(node) && node.name.text === MARK_FOR_SETUP_CODE_OPT)
-    ) {
-      if (isRouteFile(relPath)) {
-        into.markForSetupCodeInRoutes.push(siteOf(node, "option"));
-      }
-    } else if (
       ts.isStringLiteralLike(node) ||
       ts.isTemplateHead(node) ||
       ts.isTemplateMiddle(node) ||
@@ -244,7 +233,6 @@ function scanFiles(files: readonly { rel: string; text: string }[]): ScanResult 
     findOrCreateWithOption: [],
     findOrCreateInRoutes: [],
     supportResetS3Uses: [],
-    markForSetupCodeInRoutes: [],
     setupCodeRequiredAtWrites: [],
   };
   for (const file of files) {
@@ -263,7 +251,6 @@ function productionSources(): { rel: string; text: string }[] {
           text.includes(REQUIRE_SETUP_CODE) ||
           text.includes(FIND_OR_CREATE_USER) ||
           text.includes(SUPPORT_RESET_S3) ||
-          text.includes(MARK_FOR_SETUP_CODE_OPT) ||
           text.includes(SETUP_CODE_REQUIRED_AT_COL)),
     );
 }
@@ -338,7 +325,7 @@ describe("set-up code marking route scan (pin 42)", () => {
     ]);
     expect(scan.findOrCreateInRoutes).toEqual([]);
 
-    // 4. runSupportResetS3 and markForSetupCode in route files appear only on POST /v1/ops/second-factor/reset.
+    // 4. runSupportResetS3 in route files appears only on POST /v1/ops/second-factor/reset.
     expect(scan.supportResetS3Uses).toEqual([
       {
         file: OPS_ROUTES_FILE,
@@ -351,14 +338,6 @@ describe("set-up code marking route scan (pin 42)", () => {
         fn: "opsRoutes",
         route: SUPPORT_RESET_PATTERN,
         kind: "call",
-      },
-    ]);
-    expect(scan.markForSetupCodeInRoutes).toEqual([
-      {
-        file: OPS_ROUTES_FILE,
-        fn: "opsRoutes",
-        route: SUPPORT_RESET_PATTERN,
-        kind: "option",
       },
     ]);
 
@@ -401,7 +380,7 @@ describe("set-up code marking route scan (pin 42)", () => {
       });
     });
 
-    it("catches markUserForSetupCodeInTx, setupCodeRequired, runSupportResetS3, or markForSetupCode outside their two callers", () => {
+    it("catches markUserForSetupCodeInTx, setupCodeRequired, or runSupportResetS3 outside their two callers", () => {
       const offendingRoute = `
         import { findOrCreateUserByEmail, runSupportResetS3 } from "@community-hub/identity";
         import { markUserForSetupCodeInTx } from "./setup-code.js";
@@ -411,7 +390,7 @@ describe("set-up code marking route scan (pin 42)", () => {
           handle: async () => {
             await markUserForSetupCodeInTx(tx, { userId: "id", now: new Date() });
             await findOrCreateUserByEmail(sql, kms, keyArn, { email, setupCodeRequired: true });
-            await runSupportResetS3(sql, { ...input, markForSetupCode: true });
+            await runSupportResetS3(sql, input);
           },
         }];
       `;
@@ -421,11 +400,6 @@ describe("set-up code marking route scan (pin 42)", () => {
       expect(scan.findOrCreateWithOption).toHaveLength(1);
       expect(
         scan.supportResetS3Uses.some((use) => use.route === "/v1/ops/second-factor/setup-code"),
-      ).toBe(true);
-      expect(
-        scan.markForSetupCodeInRoutes.some(
-          (use) => use.route === "/v1/ops/second-factor/setup-code",
-        ),
       ).toBe(true);
     });
 

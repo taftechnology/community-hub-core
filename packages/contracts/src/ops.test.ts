@@ -74,6 +74,7 @@ import {
   opsRolesResponse,
   opsSecondFactorResetBody,
   opsSecondFactorResetOptionsBody,
+  opsSecondFactorResetResponse,
   opsSecondFactorSetupCodeBody,
   opsSecondFactorSetupCodeOptionsBody,
   opsSecondFactorSetupCodeResponse,
@@ -616,25 +617,19 @@ describe("ops support reset schemas", () => {
     }
   });
 
-  it("the reset body accepts optional boolean markForSetupCode and stays strict", () => {
-    expect(opsSecondFactorResetBody.safeParse({ ...valid, markForSetupCode: true }).success).toBe(
-      true,
-    );
-    expect(opsSecondFactorResetBody.safeParse({ ...valid, markForSetupCode: false }).success).toBe(
-      true,
-    );
-    expect(
-      opsSecondFactorResetBody.safeParse({ ...valid, markForSetupCode: undefined }).success,
-    ).toBe(true);
-
-    for (const markForSetupCode of ["true", 1, null, {}]) {
+  it("the reset body no longer takes markForSetupCode: every reset marks", () => {
+    for (const markForSetupCode of [true, false, "true", null]) {
       expect(opsSecondFactorResetBody.safeParse({ ...valid, markForSetupCode }).success).toBe(
         false,
       );
     }
-    expect(
-      opsSecondFactorResetBody.safeParse({ ...valid, markForSetupCode: true, extra: 1 }).success,
-    ).toBe(false);
+  });
+
+  it("the reset answer is the set-up code alone", () => {
+    expect(opsSecondFactorResetResponse.safeParse({ code: "x" }).success).toBe(true);
+    for (const answer of [{}, { code: "" }, { code: "x", extra: 1 }]) {
+      expect(opsSecondFactorResetResponse.safeParse(answer).success).toBe(false);
+    }
   });
 });
 

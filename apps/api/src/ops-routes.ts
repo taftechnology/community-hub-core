@@ -721,12 +721,16 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
               operatorUserId: operator.userId,
               targetUserId: person.userId,
               ticketReference: body.ticketReference,
+              adminRpId,
               now: deps.now(),
               requestId,
             }),
           );
           if (recorded.outcome === "operator_target") {
             return jsonResponse(422, { error: "operator_target" });
+          }
+          if (recorded.outcome === "other_passkey_remains") {
+            return jsonResponse(409, { error: "other_passkey_remains" });
           }
 
           // S2: the one use of the unscoped app transaction and of the record function (pin 40).
@@ -741,20 +745,22 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
 
           stage = "s3";
           const finished = await deps.checkout("identity", (sql) =>
-            runSupportResetS3(sql, {
+            runSupportResetS3(sql, deps.kms, deps.keyArn, {
               operatorUserId: operator.userId,
               targetUserId: person.userId,
               eventId: recorded.eventId,
               adminRpId,
               now: deps.now(),
-              markForSetupCode: body.markForSetupCode,
             }),
           );
           if (finished.outcome === "operator_target") {
             return jsonResponse(422, { error: "operator_target" });
           }
-          if (finished.outcome === "reset_mark_skipped") {
-            deps.log("setup_code_mark_skipped_factor_remains:reset_by_support");
+          // A factor appeared after S1 and S3 rolled back, so this is a failure of S3 like any
+          // other: the next attempt stops at S1 with its own answer.
+          if (finished.outcome === "factor_remains") {
+            deps.log(`ops_second_factor_reset_failed:${stage}`);
+            return empty(500);
           }
 
           // After the commit. A send failure never changes the answer and is logged by kind only.
@@ -767,7 +773,7 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
               { userId: person.userId, kind: "reset_by_support" },
             ),
           );
-          return empty(204);
+          return jsonResponse(200, { code: formatSetupCode(finished.code) });
         } catch {
           deps.log(`ops_second_factor_reset_failed:${stage}`);
           return empty(500);
