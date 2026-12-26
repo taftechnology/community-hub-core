@@ -34,8 +34,11 @@ import {
   createSessionWithoutRecord,
   createSessionInTransaction,
   endOtherSessions,
+  extendStaffSession,
+  insertSession,
   sessionAccessHash,
   type RefreshCheck,
+  type SessionKind,
 } from "./session.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
@@ -3574,6 +3577,210 @@ describe("how long a staff session lasts (ADR 0049)", () => {
         refresh_expires_at: at(8 * HOUR),
         absolute_expires_at: at(8 * HOUR),
       });
+    });
+  });
+
+  const ABSOLUTE = at(12 * HOUR);
+
+  // The extension as a read that passed before something else changed the row would call it.
+  async function extend(
+    sql: Sql,
+    sessionId: string,
+    accessExpiresAt: Date,
+    absoluteExpiresAt: Date | null,
+    now: Date,
+  ): Promise<void> {
+    await extendStaffSession(sql, { sessionId, accessExpiresAt, absoluteExpiresAt, now });
+  }
+
+  async function sessionId(sql: Sql, accessToken: string, kinds?: SessionKind[]): Promise<string> {
+    const found = await readSession(sql, kms, KEY_ARN, {
+      accessToken,
+      now: start,
+      ...(kinds === undefined ? {} : { kinds }),
+    });
+    return found!.sessionId;
+  }
+
+  it("used at 1 h 59 min, it still works at 3 h 50 min", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId);
+      expect(await read(sql, session.accessToken, at(119 * MINUTE))).not.toBeNull();
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(119 * MINUTE + 2 * HOUR),
+        refresh_expires_at: at(119 * MINUTE + 2 * HOUR),
+        absolute_expires_at: ABSOLUTE,
+      });
+      expect(await read(sql, session.accessToken, at(230 * MINUTE))).not.toBeNull();
+    });
+  });
+
+  it("a refused request does not extend an unused session", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId);
+      expect(await read(sql, session.accessToken, at(2 * HOUR))).toBeNull();
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(2 * HOUR),
+        refresh_expires_at: at(2 * HOUR),
+      });
+    });
+  });
+
+  it("used all day, the stored time never passes 12 hours and it is refused then", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId);
+      for (let hours = 1; hours <= 11; hours += 1) {
+        // On the half hour, so the write near the limit has something to cut off.
+        const now = hours * HOUR + 30 * MINUTE;
+        expect(await read(sql, session.accessToken, at(now))).not.toBeNull();
+        const end = at(Math.min(now + 2 * HOUR, 12 * HOUR));
+        expect(await row(sql, session.accessToken)).toMatchObject({
+          access_expires_at: end,
+          refresh_expires_at: end,
+          absolute_expires_at: ABSOLUTE,
+        });
+      }
+      expect(await read(sql, session.accessToken, ABSOLUTE)).toBeNull();
+    });
+  });
+
+  it("two reads a minute apart make one write", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId);
+      const id = await sessionId(sql, session.accessToken);
+      await read(sql, session.accessToken, at(HOUR));
+      await read(sql, session.accessToken, at(HOUR + MINUTE));
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(3 * HOUR),
+      });
+
+      // A second request that read the row before the first one wrote.
+      await extend(sql, id, at(2 * HOUR), ABSOLUTE, at(HOUR + MINUTE));
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(3 * HOUR),
+      });
+
+      await read(sql, session.accessToken, at(HOUR + 5 * MINUTE));
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(3 * HOUR + 5 * MINUTE),
+      });
+    });
+  });
+
+  it("a signed-out row's times don't change", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId);
+      const id = await sessionId(sql, session.accessToken);
+      await endSession(sql, kms, KEY_ARN, { accessToken: session.accessToken, now: at(MINUTE) });
+      await extend(sql, id, at(2 * HOUR), ABSOLUTE, at(HOUR));
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(2 * HOUR),
+        refresh_expires_at: at(2 * HOUR),
+      });
+      expect(await read(sql, session.accessToken, at(HOUR))).toBeNull();
+    });
+  });
+
+  it("an expired row's times don't change", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId);
+      const id = await sessionId(sql, session.accessToken);
+      await extend(sql, id, at(2 * HOUR), ABSOLUTE, at(2 * HOUR));
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(2 * HOUR),
+        refresh_expires_at: at(2 * HOUR),
+      });
+    });
+  });
+
+  it("an old row isn't extended", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId);
+      const id = await sessionId(sql, session.accessToken);
+      const hash = await sessionAccessHash(sql, kms, KEY_ARN, session.accessToken);
+      await sql`
+        update identity.sessions
+        set absolute_expires_at = null, access_expires_at = ${at(15 * MINUTE)},
+          refresh_expires_at = ${at(30 * 24 * HOUR)}
+        where access_hash = ${hash}
+      `;
+      expect(await read(sql, session.accessToken, at(10 * MINUTE))).not.toBeNull();
+      await extend(sql, id, at(15 * MINUTE), null, at(10 * MINUTE));
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(15 * MINUTE),
+        refresh_expires_at: at(30 * 24 * HOUR),
+      });
+    });
+  });
+
+  it("reading a backup-code session does not extend it", async () => {
+    await withStaff(async (sql, userId) => {
+      const session = await signIn(sql, userId, "otp_backup_code");
+      expect(await read(sql, session.accessToken, at(10 * MINUTE))).not.toBeNull();
+      expect(await row(sql, session.accessToken)).toMatchObject({
+        access_expires_at: at(15 * MINUTE),
+        refresh_expires_at: at(15 * MINUTE),
+      });
+    });
+  });
+
+  it("a member, a support and an operator session keep their stored times", async () => {
+    await withStaff(async (sql, userId) => {
+      const operator = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: start,
+        kind: "operator",
+        absoluteExpiresAt: at(8 * HOUR),
+      });
+      const member = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now: start,
+        kind: "member",
+        member: { orgId: newId(), communityId: newId() },
+      });
+      const supportToken = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+        "base64url",
+      );
+      const { bidx } = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+      await insertSession(sql, {
+        id: newId(),
+        userId,
+        refreshFamily: newId(),
+        accessHash: await hmac(bidx, "identity.access", Buffer.from(supportToken, "base64url")),
+        refreshHash: crypto.getRandomValues(new Uint8Array(32)),
+        accessExpiresAt: at(8 * HOUR),
+        refreshExpiresAt: at(8 * HOUR),
+        kind: "support",
+        absoluteExpiresAt: at(8 * HOUR),
+        factor: null,
+        freshFactorAt: null,
+        recoveryUntil: null,
+        support: { orgId: newId(), communityId: newId(), operatorFamily: newId() },
+      });
+
+      for (const [token, kind] of [
+        [operator.accessToken, "operator"],
+        [member.accessToken, "member"],
+        [supportToken, "support"],
+      ] as const) {
+        const before = await row(sql, token);
+        const id = await sessionId(sql, token, [kind]);
+        expect(
+          await readSession(sql, kms, KEY_ARN, {
+            accessToken: token,
+            now: at(10 * MINUTE),
+            kinds: [kind],
+          }),
+        ).not.toBeNull();
+        await extend(
+          sql,
+          id,
+          before.access_expires_at,
+          before.absolute_expires_at,
+          at(10 * MINUTE),
+        );
+        expect(await row(sql, token)).toEqual(before);
+      }
     });
   });
 });

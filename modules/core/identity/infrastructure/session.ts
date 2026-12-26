@@ -21,6 +21,8 @@ const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
 // the latest (ADR 0049).
 const STAFF_IDLE_MS = 2 * 60 * 60 * 1000;
 const STAFF_MAX_MS = 12 * 60 * 60 * 1000;
+// Using a staff session writes to it at most this often.
+const STAFF_WRITE_MS = 5 * 60 * 1000;
 // A member session lasts 30 days from sign-in and never refreshes (ADR 0039).
 export const MEMBER_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -316,11 +318,16 @@ export async function readSession(
     {
       id: string;
       user_id: string;
+      kind: SessionKind;
+      access_expires_at: Date;
+      absolute_expires_at: Date | null;
       member_org_id: string | null;
       member_community_id: string | null;
     }[]
   >`
-    select id, user_id, member_org_id, member_community_id from identity.sessions
+    select id, user_id, kind, access_expires_at, absolute_expires_at, member_org_id,
+      member_community_id
+    from identity.sessions
     where access_hash = ${accessHash}
       and revoked_at is null
       and access_expires_at > ${now}::timestamptz
@@ -332,11 +339,50 @@ export async function readSession(
   if (row === undefined) {
     return null;
   }
+  if (row.kind === "tenant" && row.absolute_expires_at !== null) {
+    await extendStaffSession(sql, {
+      sessionId: row.id,
+      accessExpiresAt: row.access_expires_at,
+      absoluteExpiresAt: row.absolute_expires_at,
+      now: input.now,
+    });
+  }
   const read: ReadSessionResult = { userId: row.user_id, sessionId: row.id };
   if (row.member_org_id !== null && row.member_community_id !== null) {
     read.member = { orgId: row.member_org_id, communityId: row.member_community_id };
   }
   return read;
+}
+
+// Internal helper; not exported from public/. It takes the row as the read saw it, and the update
+// repeats the read's conditions, so it can't bring back a session that ended in between (ADR 0049).
+export async function extendStaffSession(
+  sql: Sql,
+  input: {
+    sessionId: string;
+    accessExpiresAt: Date;
+    absoluteExpiresAt: Date | null;
+    now: Date;
+  },
+): Promise<void> {
+  const idleEnd = input.now.getTime() + STAFF_IDLE_MS;
+  const end = Math.min(idleEnd, input.absoluteExpiresAt?.getTime() ?? idleEnd);
+  if (end - input.accessExpiresAt.getTime() < STAFF_WRITE_MS) {
+    return;
+  }
+  const until = new Date(idleEnd).toISOString();
+  // The stored time is compared again here, so requests that read the row together write it once.
+  await sql`
+    update identity.sessions
+    set access_expires_at = least(${until}::timestamptz, absolute_expires_at),
+      refresh_expires_at = least(${until}::timestamptz, absolute_expires_at)
+    where id = ${input.sessionId}
+      and kind = 'tenant'
+      and absolute_expires_at is not null
+      and revoked_at is null
+      and access_expires_at > ${input.now.toISOString()}::timestamptz
+      and access_expires_at <= ${new Date(end - STAFF_WRITE_MS).toISOString()}::timestamptz
+  `;
 }
 
 export async function readSessionWithKind(

@@ -892,6 +892,31 @@ describe("account routes integration", () => {
     expect((await apiPost("/v1/account/profile/read", {}, userB.accessToken)).status).toBe(200);
   });
 
+  it("using a staff session extends it up to 12 hours, and gives no fresh factor", async () => {
+    const user = await signUpTotp(`extend-${newId().slice(-8)}@example.test`);
+    await passFreshCheck(user.accessToken, user.secret);
+    const minutes = (count: number) => new Date(BASE_NOW.getTime() + count * 60_000);
+    const read = async () =>
+      (await apiPost("/v1/account/profile/read", {}, user.accessToken)).status;
+
+    clock.now = minutes(119);
+    await expectNoStoreError(
+      await apiPost(
+        "/v1/account/email/start",
+        { newEmail: `extend-new-${newId().slice(-8)}@example.test` },
+        user.accessToken,
+      ),
+      403,
+      "fresh_required",
+    );
+    for (const at of [230, 340, 450, 560, 670]) {
+      clock.now = minutes(at);
+      expect(await read()).toBe(200);
+    }
+    clock.now = minutes(12 * 60 + 1);
+    expect(await read()).toBe(401);
+  });
+
   it("sessions/end-all with an expired access token answers 401 and ends nothing", async () => {
     const email = `endall-expired-${newId().slice(-8)}@example.test`;
     const userA = await signUpTotp(email);
