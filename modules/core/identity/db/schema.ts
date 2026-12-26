@@ -322,6 +322,9 @@ export function identityTables(identity: PgSchema) {
       expiresAt: tz("expires_at").notNull(),
       closedAt: tz("closed_at"),
       createdAt: tz("created_at").notNull(),
+      // An HMAC of the invitation code with the identity key. The code is never stored in clear.
+      codeHash: bytea("code_hash"),
+      codeFailedAttempts: smallint("code_failed_attempts").notNull().default(0),
     },
     (t) => [
       uniqueIndex("invitation_emails_dedupe_key_unique").on(t.dedupeKey),
@@ -337,6 +340,19 @@ export function identityTables(identity: PgSchema) {
       check(
         "invitation_emails_dedupe_key_len",
         sql`${t.dedupeKey} is null or octet_length(${t.dedupeKey}) = 32`,
+      ),
+      check(
+        "invitation_emails_code_hash_len",
+        sql`${t.codeHash} is null or octet_length(${t.codeHash}) = 32`,
+      ),
+      check(
+        "invitation_emails_code_failed_attempts",
+        sql`${t.codeFailedAttempts} >= 0 and ${t.codeFailedAttempts} <= 5`,
+      ),
+      // No live code after the fifth wrong try.
+      check(
+        "invitation_emails_code_live",
+        sql`${t.codeHash} is null or ${t.codeFailedAttempts} < 5`,
       ),
     ],
   );

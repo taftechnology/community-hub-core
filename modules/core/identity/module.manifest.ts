@@ -101,6 +101,8 @@ export default defineModule({
     "invitation_emails.expires_at": "internal",
     "invitation_emails.closed_at": "internal",
     "invitation_emails.created_at": "internal",
+    "invitation_emails.code_hash": "internal",
+    "invitation_emails.code_failed_attempts": "internal",
     "totp_credentials.id": "internal",
     "totp_credentials.user_id": "internal",
     "totp_credentials.secret": "confidential",

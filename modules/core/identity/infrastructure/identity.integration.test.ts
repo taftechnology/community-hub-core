@@ -164,6 +164,8 @@ describe("identity key and email", () => {
         "dedupe_key",
         "expires_at",
         "closed_at",
+        "code_hash",
+        "code_failed_attempts",
       ] as const;
 
       const forbiddenColumns = ["invitation_id", "region", "created_at"] as const;
