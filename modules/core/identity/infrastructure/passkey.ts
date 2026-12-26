@@ -44,6 +44,17 @@ export type PasskeyBeforeStore = (
   input: { userId: string },
 ) => Promise<void> | void;
 
+/**
+ * The name a device shows for a passkey: the account's own address, so the person can tell two
+ * apart. It goes only into the options answered to that signed-in person. The user id is unchanged.
+ */
+export function withAccountLabel(
+  options: PasskeyRegistrationOptions,
+  email: string,
+): PasskeyRegistrationOptions {
+  return { ...options, user: { id: options.user.id, name: email, displayName: email } };
+}
+
 export async function beginPasskeyRegistration(
   sql: Sql | TransactionSql,
   input: {

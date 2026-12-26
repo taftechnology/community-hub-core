@@ -631,6 +631,16 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   app_listing_set: "Mobile app listing changed",
 };
 
+/**
+ * How many characters of an ID the console shows. The passkey label of an operator uses the same
+ * short form, so the two can be matched.
+ */
+const SHORT_ID_LENGTH = 12;
+
+export function shortId(id: string): string {
+  return id.slice(0, SHORT_ID_LENGTH);
+}
+
 export function operatorActionLabel(action: string): string {
   return Object.hasOwn(OPERATOR_ACTION_LABELS, action) ? OPERATOR_ACTION_LABELS[action]! : action;
 }

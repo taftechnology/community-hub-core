@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServiceEnv } from "../env.js";
 import type { MemberHandlers } from "../member-routes.js";
 import { startServer } from "../server.js";
-import { PASSKEY_BODY_MAX_BYTES, compatSecondStepRoutes } from "./second-step-routes.js";
+import {
+  PASSKEY_BODY_MAX_BYTES,
+  compatSecondStepRoutes,
+  secondStepSpecs,
+} from "./second-step-routes.js";
 
 // The body limit of the two passkey answers, through the real server. No database: the community
 // lookup and the handlers are stand-ins.
@@ -69,5 +73,43 @@ describe("the passkey calls' body limit", () => {
       expect(over.headers.get("cache-control")).toBe("no-store");
     }
     expect(handled).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the passkey set-up options answer", () => {
+  it("carries the parent's address, so it is sent with no-store", async () => {
+    const handlers = {
+      secondStepSetUpOptions: () =>
+        Promise.resolve({
+          kind: "options" as const,
+          options: {
+            challenge: new Uint8Array(32),
+            rp: { id: "example.test" },
+            user: {
+              id: new Uint8Array(16),
+              name: "parent@example.test",
+              displayName: "parent@example.test",
+            },
+            pubKeyCredParams: [{ type: "public-key" as const, alg: -7 as const }],
+            authenticatorSelection: {
+              userVerification: "required" as const,
+              residentKey: "required" as const,
+            },
+          },
+        }),
+    } as unknown as MemberHandlers;
+    const spec = secondStepSpecs(handlers).find(
+      (entry) => entry.path === "/mobile-app/second-step/set-up/options",
+    )!;
+
+    const response = await spec.run({
+      request: new Request("https://stmary.example.test/", { method: "POST" }),
+      community: { id: "11111111-1111-4111-8111-111111111111" },
+      address: "203.0.113.1",
+    } as unknown as Parameters<typeof spec.run>[0]);
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("parent@example.test");
+    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 });

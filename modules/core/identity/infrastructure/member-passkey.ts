@@ -10,6 +10,7 @@ import {
   verifyPasskeyAssertionInTx,
   type PasskeyAuthenticationOptions,
   type PasskeyRegistrationOptions,
+  withAccountLabel,
 } from "./passkey.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
 import { appendSecondFactorEvent } from "./second-factor.js";
@@ -263,11 +264,7 @@ export async function beginMemberPasskeySetUp(
     excludeExisting: true,
     forMember: true,
   });
-  // The label on the phone is the account's own address, so the parent can recognise it.
-  return {
-    outcome: "started",
-    options: { ...options, user: { id: options.user.id, name: email, displayName: email } },
-  };
+  return { outcome: "started", options: withAccountLabel(options, email) };
 }
 
 class SetUpRefused extends Error {
