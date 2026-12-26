@@ -1448,6 +1448,13 @@ export async function beginTenantPasskeyRegistration(
     return { outcome: "refused" };
   }
 
+  // Only a live admin or set-up session may cause the address to be read. The locked transaction
+  // below checks the session again.
+  const live = await sql.begin((tx) => readActiveSessionInTx(tx, resolved.sessionId, input.now));
+  if (live === null || (live.kind !== "tenant" && live.kind !== "second_factor")) {
+    return { outcome: "refused" };
+  }
+
   // Read before the lock, so no key call is made while it is held.
   const email = (await readUserEmails(sql, kms, keyArn, [resolved.userId])).get(resolved.userId);
   if (email === undefined) {
