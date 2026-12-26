@@ -11,5 +11,13 @@ export interface InvitationAddresses {
   refresh(input: { invitationId: string; expiresAt: Date }): Promise<string | null>;
   close(invitationId: string): Promise<void>;
   open(invitationIds: readonly string[]): Promise<Map<string, string>>;
-  matches(input: { invitationId: string; userId: string }): Promise<boolean>;
+  /**
+   * Whether this account may accept with this code. A wrong code counts as a try and stays counted
+   * whatever becomes of the caller's transaction.
+   */
+  prove(input: {
+    invitationId: string;
+    userId: string;
+    code: string;
+  }): Promise<"ok" | "wrong_address" | "code_invalid">;
 }

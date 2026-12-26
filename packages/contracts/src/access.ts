@@ -435,6 +435,7 @@ export type ResendInvitationResponse = z.infer<typeof resendInvitationResponse>;
 export const acceptInvitationBody = z
   .object({
     token: z.string().max(120),
+    code: z.string().min(1).max(64),
   })
   .strict();
 
@@ -451,6 +452,7 @@ export type AcceptInvitationResponse = z.infer<typeof acceptInvitationResponse>;
 export const ACCESS_ERROR_CODES = [
   "user_not_member",
   "wrong_address",
+  "invitation_code_invalid",
   "role_not_found",
   "person_not_found",
   "invitation_invalid",

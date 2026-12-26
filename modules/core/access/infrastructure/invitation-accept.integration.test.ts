@@ -226,6 +226,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       await runInCommunity(app, scope, (tx) =>
         acceptInvitation(tx, stub, {
           token: created.token,
+          code: created.code,
           userId: acceptingUser,
           now: NOW,
         }),
@@ -329,6 +330,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         try {
           await acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           });
@@ -435,6 +437,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       await runInCommunity(app, scope, (tx) =>
         acceptInvitation(tx, stub, {
           token: created.token,
+          code: created.code,
           userId: acceptingUser,
           now: NOW,
         }),
@@ -528,6 +531,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         try {
           await acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           });
@@ -583,12 +587,17 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
 
       const stub = new MemoryInvitationAddresses();
       const accept = async (
-        created: { token: string },
+        created: { token: string; code: string },
         userId: string,
       ): Promise<"accepted" | "void"> =>
         // invitation_void is returned, not thrown, so that the void is committed.
         runInCommunity(app, scope, (tx) =>
-          acceptInvitation(tx, stub, { token: created.token, userId, now: NOW }).then(
+          acceptInvitation(tx, stub, {
+            token: created.token,
+            code: created.code,
+            userId,
+            now: NOW,
+          }).then(
             () => "accepted" as const,
             (e) => {
               if (e instanceof AccessError && e.code === "invitation_void") {
@@ -753,6 +762,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         try {
           await acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           });
@@ -884,6 +894,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         await runInCommunity(app, scope, (tx) =>
           acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           }),
@@ -969,6 +980,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         await runInCommunity(app, scope, (tx) =>
           acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           }),
@@ -980,7 +992,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       expect((acceptErr as AccessError).code).toBe("invitation_invalid");
 
       expect(stub.calls.filter((c) => c.method === "close")).toHaveLength(0);
-      expect(stub.calls.filter((c) => c.method === "matches")).toHaveLength(0);
+      expect(stub.calls.filter((c) => c.method === "prove")).toHaveLength(0);
 
       await runInCommunity(app, scope, async (tx) => {
         const auditCountAfter = (
@@ -1068,6 +1080,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         await runInCommunity(app, scope, (tx) =>
           acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           }),
@@ -1079,7 +1092,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       expect((acceptErr as AccessError).code).toBe("invitation_invalid");
 
       expect(stub.calls.filter((c) => c.method === "close")).toHaveLength(0);
-      expect(stub.calls.filter((c) => c.method === "matches")).toHaveLength(0);
+      expect(stub.calls.filter((c) => c.method === "prove")).toHaveLength(0);
 
       await runInCommunity(app, scope, async (tx) => {
         const auditCountAfter = (
@@ -1153,6 +1166,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         await runInCommunity(app, scope, (tx) =>
           acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: otherUser,
             now: NOW,
           }),
@@ -1253,6 +1267,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         const p1 = runInCommunity(app, scope, (tx) =>
           acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           }),
@@ -1263,6 +1278,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         const p2 = runInCommunity(app, scope, (tx) =>
           acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           }),
@@ -1414,6 +1430,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         try {
           await acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           });
@@ -1492,6 +1509,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       const result = await runInCommunity(app, scope, (tx) =>
         acceptInvitation(tx, stub, {
           token: created.token,
+          code: created.code,
           userId: acceptingUser,
           now: NOW,
         }),
@@ -1575,6 +1593,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         try {
           await acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           });
@@ -1642,6 +1661,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         try {
           await acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           });
@@ -1778,6 +1798,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
           try {
             await acceptInvitation(tx, stub, {
               token: created.token,
+              code: created.code,
               userId: acceptingUser,
               now: NOW,
             });
@@ -1936,6 +1957,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
           try {
             await acceptInvitation(tx, stub, {
               token: created.token,
+              code: created.code,
               userId: acceptingUser,
               now: NOW,
             });
@@ -2061,6 +2083,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         try {
           await acceptInvitation(tx, stub, {
             token: forged1.token,
+            code: "unused-code",
             userId: user1,
             now: NOW,
           });
@@ -2095,6 +2118,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         try {
           await acceptInvitation(tx, stub, {
             token: forged2.token,
+            code: "unused-code",
             userId: user1,
             now: NOW,
           });
@@ -2167,6 +2191,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         await runInCommunity(app, scopeB, (tx) =>
           acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: userB,
             now: NOW,
           }),
@@ -2177,8 +2202,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       expect(acceptErr).toBeInstanceOf(AccessError);
       expect((acceptErr as AccessError).code).toBe("invitation_invalid");
 
-      const matchCalls = stub.calls.filter((c) => c.method === "matches");
-      expect(matchCalls).toHaveLength(0);
+      const proveCalls = stub.calls.filter((c) => c.method === "prove");
+      expect(proveCalls).toHaveLength(0);
 
       await runInCommunity(app, scopeA, async (tx) => {
         const auditCountAfter = (
@@ -2252,6 +2277,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       await runInCommunity(app, scope, (tx) =>
         acceptInvitation(tx, stub, {
           token: created.token,
+          code: created.code,
           userId: acceptingUser,
           now: NOW,
         }),
@@ -2259,14 +2285,54 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
 
       const methods = stub.calls.map((c) => c.method);
       expect(methods[0]).toBe("sweep");
-      expect(methods).toContain("matches");
+      expect(methods).toContain("prove");
       expect(methods).toContain("close");
-      expect(methods.indexOf("sweep")).toBeLessThan(methods.indexOf("matches"));
-      expect(methods.indexOf("matches")).toBeLessThan(methods.indexOf("close"));
+      expect(methods.indexOf("sweep")).toBeLessThan(methods.indexOf("prove"));
+      expect(methods.indexOf("prove")).toBeLessThan(methods.indexOf("close"));
 
       await runInCommunity(app, scope, (tx) =>
         assertNoSensitiveDataInAudit(tx, [address, created.token]),
       );
+    });
+  });
+
+  it("a wrong code is invitation_code_invalid before the organisation is touched", async () => {
+    await withTwoOrgs(async ({ app, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = newId();
+      await runInCommunity(app, scope, (tx) =>
+        bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner }),
+      );
+      const stub = new MemoryInvitationAddresses();
+      const address = "wrong-code@example.test";
+      const created = await runInCommunity(app, scope, (tx) =>
+        createInvitation(tx, stub, {
+          invitationId: newId(),
+          actorUserId: owner,
+          address,
+          roleKey: "member",
+          now: NOW,
+        }),
+      );
+      const userId = newId();
+      stub.userAddresses.set(userId, address);
+      const wrong = (created.code.startsWith("A") ? "B" : "A") + created.code.slice(1);
+
+      await expect(
+        runInCommunity(app, scope, (tx) =>
+          acceptInvitation(tx, stub, { token: created.token, code: wrong, userId, now: NOW }),
+        ),
+      ).rejects.toThrow(new AccessError("invitation_code_invalid"));
+
+      await runInCommunity(app, scope, async (tx) => {
+        const members = await tx<{ n: number }[]>`
+          select count(*)::int as n from app.organisation_members where user_id = ${userId}::uuid
+        `;
+        expect(members[0]!.n).toBe(0);
+        const rows = await tx<{ status: string }[]>`select status from app.invitations`;
+        expect(rows).toEqual([{ status: "pending" }]);
+      });
+      expect(stub.calls.filter((c) => c.method === "close")).toHaveLength(0);
     });
   });
 
@@ -2299,6 +2365,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       const res = await runInCommunity(app, scope, (tx) =>
         acceptInvitation(tx, stub, {
           token: created.token,
+          code: created.code,
           userId: acceptingUser,
           now: NOW,
         }),
@@ -2375,6 +2442,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       await runInCommunity(app, scope, (tx) =>
         acceptInvitation(tx, stub, {
           token: created.token,
+          code: created.code,
           userId: acceptingUser,
           now: NOW,
         }),
@@ -2448,6 +2516,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         try {
           await acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           });
@@ -2501,6 +2570,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       await runInCommunity(app, scope, (tx) =>
         acceptInvitation(tx, stub, {
           token: created.token,
+          code: created.code,
           userId: acceptingUser,
           now: NOW,
         }),
@@ -2512,6 +2582,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         await runInCommunity(app, scope, (tx) =>
           acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           }),
@@ -2568,6 +2639,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         await runInCommunity(app, scope2, (tx) =>
           acceptInvitation(tx, stub, {
             token: created.token,
+            code: created.code,
             userId: acceptingUser,
             now: NOW,
           }),
@@ -2629,6 +2701,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       const call = runInCommunity(app, scopeA1, (tx) =>
         acceptInvitation(tx, stub, {
           token: wrongToken,
+          code: "unused-code",
           userId: user,
           now: NOW,
         }),
@@ -2745,6 +2818,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       const outcome = await runInCommunity(app, here, (tx) =>
         acceptInvitation(tx, stub, {
           token: hereInv.token,
+          code: hereInv.code,
           userId: refusedUser,
           now: NOW,
         }).then(
@@ -2820,6 +2894,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       await runInCommunity(app, there, (tx) =>
         acceptInvitation(tx, stub, {
           token: thereInv.token,
+          code: thereInv.code,
           userId: keptUser,
           now: NOW,
         }),

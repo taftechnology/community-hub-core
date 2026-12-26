@@ -336,6 +336,7 @@ describe("organisation lock on role writers (pins 21 to 23)", () => {
       const accepted = await assertWaitsOnOrganisationLock(runtime, direct, scope, (tx) =>
         acceptInvitation(tx, stub, {
           token: created.token,
+          code: created.code,
           userId: invitee,
           now,
         }),

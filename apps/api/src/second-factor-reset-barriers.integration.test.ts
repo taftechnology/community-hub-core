@@ -537,7 +537,7 @@ describe(
     // An owner's invitation to org_owner for the person, and the stub that proves the address.
     async function inviteToOwner(
       userId: string,
-    ): Promise<{ stub: MemoryInvitationAddresses; token: string }> {
+    ): Promise<{ stub: MemoryInvitationAddresses; token: string; code: string }> {
       const stub = new MemoryInvitationAddresses(() => now);
       const address = `rb-invite-${newId().slice(-8)}@users.example.test`;
       const created = await inRequest(() =>
@@ -552,7 +552,7 @@ describe(
         ),
       );
       stub.userAddresses.set(userId, address);
-      return { stub, token: created.token };
+      return { stub, token: created.token, code: created.code };
     }
 
     function grantOwner(tx: AppTransaction, userId: string) {
@@ -1011,6 +1011,7 @@ describe(
               withAppTransaction(acceptLane.sql, scopeA, (tx) =>
                 acceptInvitation(tx, invitation.stub, {
                   token: invitation.token,
+                  code: invitation.code,
                   userId: target.userId,
                   now,
                 }),
@@ -1052,6 +1053,7 @@ describe(
         const open = await holdOpenTransaction(acceptLane, (tx) =>
           acceptInvitation(tx, invitation.stub, {
             token: invitation.token,
+            code: invitation.code,
             userId: target.userId,
             now,
           }),

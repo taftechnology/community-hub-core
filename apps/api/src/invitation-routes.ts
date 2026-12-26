@@ -132,8 +132,8 @@ export function invitationStatus(error: AccessError): Response | undefined {
   if (error.code === "forbidden") {
     return empty(403);
   }
-  if (error.code === "wrong_address") {
-    return jsonError(403, "wrong_address");
+  if (error.code === "wrong_address" || error.code === "invitation_code_invalid") {
+    return jsonError(403, error.code);
   }
   if (
     error.code === "role_not_found" ||
@@ -848,7 +848,7 @@ export function invitationRoutes(deps: InvitationRouteDeps): GateRoute[] {
           if (body === undefined) {
             return empty(400);
           }
-          const { token } = body;
+          const { token, code } = body;
 
           const actor = await sessionUser(request);
           if (actor instanceof Response) {
@@ -904,6 +904,7 @@ export function invitationRoutes(deps: InvitationRouteDeps): GateRoute[] {
           const outcome = await transactInvitation(scope, (tx) =>
             acceptInvitation(tx, baseAddresses, {
               token,
+              code,
               userId: actor.userId,
               now: deps.now(),
             }),

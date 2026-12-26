@@ -14,6 +14,7 @@ import {
   totpStartAnswer,
   verifyEmailOtpAnswer,
 } from "@community-hub/contracts";
+import { createInvitationResponse } from "@community-hub/contracts/access";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -1301,6 +1302,7 @@ describe("second-factor HTTP routes", () => {
       const at = link.lastIndexOf(marker);
       expect(at).toBeGreaterThanOrEqual(0);
       const invToken = link.slice(at + marker.length);
+      const { code: invCode } = createInvitationResponse.parse(await createdInv.json());
 
       // Invitee starts email OTP and gets pre-2FA session
       await fetch("http://127.0.0.1:18495/v1/auth/email-otp/start", {
@@ -1332,7 +1334,7 @@ describe("second-factor HTTP routes", () => {
           "x-community-hub-hostname": API_HOSTNAME,
           authorization: `Bearer ${invVerify.accessToken}`,
         },
-        body: JSON.stringify({ token: invToken }),
+        body: JSON.stringify({ token: invToken, code: invCode }),
       });
       expect(acceptPre.status).toBe(401);
 
@@ -1372,7 +1374,7 @@ describe("second-factor HTTP routes", () => {
           "x-community-hub-hostname": API_HOSTNAME,
           authorization: `Bearer ${invAdmin.accessToken}`,
         },
-        body: JSON.stringify({ token: invToken }),
+        body: JSON.stringify({ token: invToken, code: invCode }),
       });
       expect(acceptAdmin.status).toBe(200);
       expect(await acceptAdmin.json()).toEqual({ communitySlug });

@@ -3,8 +3,8 @@ import type { InvitationAddresses } from "@community-hub/access";
 import {
   closeInvitationEmail,
   createInvitationEmail,
-  invitationAddressMatches,
   openInvitationEmails,
+  proveInvitationCode,
   refreshInvitationEmail,
   sweepInvitationEmails,
 } from "@community-hub/identity";
@@ -53,8 +53,14 @@ export function identityInvitationAddresses(
       );
     },
 
-    async matches(input: { invitationId: string; userId: string }): Promise<boolean> {
-      return deps.checkout("identity", (sql) => invitationAddressMatches(sql, input));
+    async prove(input: {
+      invitationId: string;
+      userId: string;
+      code: string;
+    }): Promise<"ok" | "wrong_address" | "code_invalid"> {
+      return deps.checkout("identity", (sql) =>
+        proveInvitationCode(sql, deps.kms, deps.keyArn, input),
+      );
     },
   };
 }

@@ -20,6 +20,7 @@ export type AccessErrorCode =
   | "not_member"
   | "already_invited"
   | "invitation_invalid"
+  | "invitation_code_invalid"
   | "wrong_address"
   | "invitation_void"
   | "invitation_not_found"

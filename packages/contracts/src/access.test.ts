@@ -1602,19 +1602,34 @@ describe("access bodies", () => {
     });
 
     describe("acceptInvitationBody", () => {
+      const code = "x".repeat(19);
+
       it("parses valid token of at most 120 characters", () => {
-        expect(acceptInvitationBody.safeParse({ token: "v1.valid-token" }).success).toBe(true);
-        expect(acceptInvitationBody.safeParse({ token: "a".repeat(120) }).success).toBe(true);
+        expect(acceptInvitationBody.safeParse({ token: "v1.valid-token", code }).success).toBe(
+          true,
+        );
+        expect(acceptInvitationBody.safeParse({ token: "a".repeat(120), code }).success).toBe(true);
+      });
+
+      it("needs a code of 1 to 64 characters", () => {
+        const token = "v1.valid-token";
+        expect(acceptInvitationBody.safeParse({ token }).success).toBe(false);
+        expect(acceptInvitationBody.safeParse({ token, code: "" }).success).toBe(false);
+        expect(acceptInvitationBody.safeParse({ token, code: "x".repeat(64) }).success).toBe(true);
+        expect(acceptInvitationBody.safeParse({ token, code: "x".repeat(65) }).success).toBe(false);
       });
 
       it("rejects token exceeding 120 characters", () => {
-        expect(acceptInvitationBody.safeParse({ token: "a".repeat(121) }).success).toBe(false);
+        expect(acceptInvitationBody.safeParse({ token: "a".repeat(121), code }).success).toBe(
+          false,
+        );
       });
 
       it("strictly rejects extra keys", () => {
         expect(
           acceptInvitationBody.safeParse({
             token: "v1.valid-token",
+            code,
             extra: "forbidden",
           }).success,
         ).toBe(false);
@@ -1659,9 +1674,10 @@ describe("access bodies", () => {
         "person_linked",
         "invitation_void",
         "person_minor",
+        "invitation_code_invalid",
       ] as const;
 
-      it("parses each of the 11 error codes", () => {
+      it("parses each of the 12 error codes", () => {
         for (const code of allowedCodes) {
           expect(accessErrorBody.safeParse({ error: code }).success).toBe(true);
         }

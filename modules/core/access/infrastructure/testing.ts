@@ -29,7 +29,7 @@ export type RecordedAddressCall =
     }
   | { method: "close"; invitationId: string }
   | { method: "open"; invitationIds: readonly string[] }
-  | { method: "matches"; input: { invitationId: string; userId: string } };
+  | { method: "prove"; input: { invitationId: string; userId: string; code: string } };
 
 const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -47,7 +47,8 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
       address: string;
       expiresAt: Date;
       closed: boolean;
-      code: string;
+      code: string | null;
+      failedAttempts: number;
     }
   >();
 
@@ -56,7 +57,7 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
 
   createAnswer?: { ok: true; code: string } | { ok: false; reason: "already_invited" };
   refreshAnswer?: string | null;
-  matchesAnswer?: boolean;
+  proveAnswer?: "ok" | "wrong_address" | "code_invalid";
 
   constructor(private readonly now: () => Date = () => new Date()) {}
 
@@ -100,6 +101,7 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
       expiresAt: input.expiresAt,
       closed: false,
       code,
+      failedAttempts: 0,
     });
     return { ok: true, code };
   }
@@ -115,8 +117,10 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
         return null;
       }
       entry.expiresAt = input.expiresAt;
-      entry.code = memoryCode();
-      return entry.code;
+      const code = memoryCode();
+      entry.code = code;
+      entry.failedAttempts = 0;
+      return code;
     }
     return memoryCode();
   }
@@ -142,19 +146,30 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
     return result;
   }
 
-  async matches(input: { invitationId: string; userId: string }): Promise<boolean> {
-    this.calls.push({ method: "matches", input });
-    if (this.matchesAnswer !== undefined) {
-      return this.matchesAnswer;
+  async prove(input: {
+    invitationId: string;
+    userId: string;
+    code: string;
+  }): Promise<"ok" | "wrong_address" | "code_invalid"> {
+    this.calls.push({ method: "prove", input });
+    if (this.proveAnswer !== undefined) {
+      return this.proveAnswer;
     }
     const entry = this.entries.get(input.invitationId);
-    if (!entry || entry.closed || entry.expiresAt <= this.now()) {
-      return false;
+    if (!entry || entry.closed || entry.expiresAt <= this.now() || entry.code === null) {
+      return "code_invalid";
     }
     const userAddress = this.userAddresses.get(input.userId);
-    if (!userAddress) {
-      return false;
+    if (!userAddress || entry.address.toLowerCase() !== userAddress.toLowerCase()) {
+      return "wrong_address";
     }
-    return entry.address.toLowerCase() === userAddress.toLowerCase();
+    if (input.code.replace(/[ -]/g, "").toUpperCase() === entry.code) {
+      return "ok";
+    }
+    entry.failedAttempts += 1;
+    if (entry.failedAttempts >= 5) {
+      entry.code = null;
+    }
+    return "code_invalid";
   }
 }

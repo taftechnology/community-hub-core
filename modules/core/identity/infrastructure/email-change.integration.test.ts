@@ -21,7 +21,6 @@ import {
   createInvitationEmail,
   findUserByEmail,
   grantOperator,
-  invitationAddressMatches,
   openInvitationEmails,
   readOwnProfile,
   readSession,
@@ -38,6 +37,7 @@ import {
 } from "../public/index.js";
 import { waitForAdvisoryLockWaiter } from "./advisory-lock-waiter.js";
 import { confirmEmailChangeWithHooks } from "./email-change.js";
+import { invitationAddressMatches } from "./invitation-email.js";
 import { deriveIdentityEmailKeys, uuidToBytes } from "./email-lookup.js";
 import { hmac } from "./hmac.js";
 import { insertIdentityUser } from "./identity-user.js";

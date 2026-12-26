@@ -19,7 +19,7 @@ const identity = vi.hoisted(() => ({
   refreshInvitationEmail: vi.fn(),
   closeInvitationEmail: vi.fn(),
   openInvitationEmails: vi.fn(),
-  invitationAddressMatches: vi.fn(),
+  proveInvitationCode: vi.fn(),
   sweepInvitationEmails: vi.fn(),
 }));
 
@@ -78,7 +78,7 @@ vi.mock("@community-hub/identity", async () => {
     refreshInvitationEmail: identity.refreshInvitationEmail,
     closeInvitationEmail: identity.closeInvitationEmail,
     openInvitationEmails: identity.openInvitationEmails,
-    invitationAddressMatches: identity.invitationAddressMatches,
+    proveInvitationCode: identity.proveInvitationCode,
     sweepInvitationEmails: identity.sweepInvitationEmails,
   };
   const wrapped: Record<string, unknown> = {};
@@ -320,7 +320,7 @@ describe("invitation routes", () => {
     identity.openInvitationEmails.mockResolvedValue(
       new Map([[INVITATION_ID, "invitee@example.test"]]),
     );
-    identity.invitationAddressMatches.mockResolvedValue(true);
+    identity.proveInvitationCode.mockResolvedValue("ok");
     identity.sweepInvitationEmails.mockResolvedValue({ erased: 0, deleted: 0 });
 
     tenancy.findCommunityBySlug.mockResolvedValue({
@@ -433,7 +433,7 @@ describe("invitation routes", () => {
           request(
             "/v1/invitations/accept",
             API_HOSTNAME,
-            { token: forgedToken },
+            { token: forgedToken, code: SAMPLE_CODE },
             `Bearer ${TOKEN}`,
           ),
           {
@@ -459,7 +459,7 @@ describe("invitation routes", () => {
           request(
             "/v1/invitations/accept",
             API_HOSTNAME,
-            { token: forgedToken },
+            { token: forgedToken, code: SAMPLE_CODE },
             `Bearer ${TOKEN}`,
           ),
           {
@@ -484,7 +484,7 @@ describe("invitation routes", () => {
           request(
             "/v1/invitations/accept",
             API_HOSTNAME,
-            { token: "v1.forged_token_that_fails_parsing_or_proof" },
+            { token: "v1.forged_token_that_fails_parsing_or_proof", code: SAMPLE_CODE },
             `Bearer ${TOKEN}`,
           ),
           {
@@ -876,7 +876,7 @@ describe("invitation routes", () => {
           request(
             "/v1/invitations/accept",
             API_HOSTNAME,
-            { token: validSampleToken },
+            { token: validSampleToken, code: SAMPLE_CODE },
             `Bearer ${TOKEN}`,
           ),
           {
@@ -1133,7 +1133,7 @@ describe("invitation routes", () => {
           request(
             "/v1/invitations/accept",
             API_HOSTNAME,
-            { token: validSampleToken },
+            { token: validSampleToken, code: SAMPLE_CODE },
             `Bearer ${TOKEN}`,
           ),
           {
@@ -1157,7 +1157,7 @@ describe("invitation routes", () => {
           request(
             "/v1/invitations/accept",
             API_HOSTNAME,
-            { token: validSampleToken },
+            { token: validSampleToken, code: SAMPLE_CODE },
             `Bearer ${TOKEN}`,
           ),
           {
@@ -1180,7 +1180,7 @@ describe("invitation routes", () => {
           request(
             "/v1/invitations/accept",
             API_HOSTNAME,
-            { token: validSampleToken },
+            { token: validSampleToken, code: SAMPLE_CODE },
             `Bearer ${TOKEN}`,
           ),
           {
@@ -1208,7 +1208,7 @@ describe("invitation routes", () => {
           request(
             "/v1/invitations/accept",
             API_HOSTNAME,
-            { token: validSampleToken },
+            { token: validSampleToken, code: SAMPLE_CODE },
             `Bearer ${TOKEN}`,
           ),
           {
@@ -1231,7 +1231,7 @@ describe("invitation routes", () => {
           request(
             "/v1/invitations/accept",
             API_HOSTNAME,
-            { token: validSampleToken },
+            { token: validSampleToken, code: SAMPLE_CODE },
             `Bearer ${TOKEN}`,
           ),
           {
@@ -1244,6 +1244,19 @@ describe("invitation routes", () => {
       );
       expect(res.status).toBe(403);
       expect(accessErrorBody.parse(await res.json())).toEqual({ error: "wrong_address" });
+    });
+
+    it("accept: a refused code returns 403 and rolls the tenant transaction back", async () => {
+      access.acceptInvitation.mockRejectedValueOnce(
+        new access.AccessError("invitation_code_invalid"),
+      );
+      const res = await postInvitation("/v1/invitations/accept", {
+        token: validSampleToken,
+        code: SAMPLE_CODE,
+      });
+      expect(res.status).toBe(403);
+      expect(accessErrorBody.parse(await res.json())).toEqual({ error: "invitation_code_invalid" });
+      expect(lastTx()).toEqual({ committed: false, rolledBack: true });
     });
 
     it("create: a 403 appends exactly one access.permission.denied event and the repository is not called", async () => {
@@ -1477,6 +1490,7 @@ describe("invitation routes", () => {
       tenancy.findCommunityById.mockResolvedValueOnce(null);
       const missing = await postInvitation("/v1/invitations/accept", {
         token: validSampleToken,
+        code: SAMPLE_CODE,
       });
       expect(missing.status).toBe(404);
       expect(accessErrorBody.parse(await missing.json())).toEqual({ error: "invitation_invalid" });
@@ -1489,6 +1503,7 @@ describe("invitation routes", () => {
       });
       const otherOrg = await postInvitation("/v1/invitations/accept", {
         token: validSampleToken,
+        code: SAMPLE_CODE,
       });
       expect(otherOrg.status).toBe(404);
       expect(accessErrorBody.parse(await otherOrg.json())).toEqual({

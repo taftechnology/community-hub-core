@@ -178,7 +178,6 @@ export {
 export {
   closeInvitationEmail,
   createInvitationEmail,
-  invitationAddressMatches,
   openInvitationEmails,
   proveInvitationCode,
   refreshInvitationEmail,

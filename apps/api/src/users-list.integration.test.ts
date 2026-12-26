@@ -1854,6 +1854,7 @@ describe("users list integration", () => {
       withAppTransaction(app, scope, (tx) =>
         acceptInvitation(tx, addresses, {
           token: created.token,
+          code: created.code,
           userId: invitee.userId,
           now: wall,
         }),

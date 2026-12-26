@@ -46,6 +46,8 @@ export type ProveInvitationInput = {
 
 export type AcceptInvitationInput = {
   readonly token: string;
+  /** The invitation code the inviter was shown. */
+  readonly code: string;
   readonly userId: string;
   readonly now?: Date;
 };
@@ -736,7 +738,7 @@ async function voidInvitation(
 
 export async function acceptInvitation(
   tx: AppTransaction,
-  addresses: Pick<InvitationAddresses, "sweep" | "matches" | "close">,
+  addresses: Pick<InvitationAddresses, "sweep" | "prove" | "close">,
   input: AcceptInvitationInput,
 ): Promise<{ invitationId: string; communityId: string }> {
   const parsed = parseInvitationToken(input.token);
@@ -807,15 +809,19 @@ export async function acceptInvitation(
 
   await addresses.sweep(now);
 
-  const matched = await addresses.matches({
+  const proof = await addresses.prove({
     invitationId: row.id,
     userId,
+    code: input.code,
   });
-  if (!matched) {
+  if (proof === "wrong_address") {
     throw new AccessError("wrong_address");
   }
+  if (proof !== "ok") {
+    throw new AccessError("invitation_code_invalid");
+  }
 
-  // Acquire the organisation lock after the invitation row FOR UPDATE and address match so
+  // Acquire the organisation lock after the invitation row FOR UPDATE and the proof so
   // concurrent accepts still serialise on FOR UPDATE while role checks and writes share the org lock.
   await lockOrganisation(tx);
 
