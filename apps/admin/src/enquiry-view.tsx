@@ -1,4 +1,5 @@
 import { Alert, Button, ConfirmDialog, Panel, PrintSheet, Skeleton } from "@community-hub/ui";
+import "@community-hub/ui/print-sheet.css";
 import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { useCommunity } from "./community";

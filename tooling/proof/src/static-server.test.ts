@@ -83,6 +83,18 @@ describe("the rehearsal's static server", () => {
     expect(server.url.startsWith("http://127.0.0.1:")).toBe(true);
   });
 
+  // Staging's admin refuses inline styles. Without the same header here a rehearsal cannot see it.
+  it.each(["/", "/contacts", "/assets/app.js", "/assets/missing.js"])(
+    "sends the hosted admin's content security policy with %s",
+    async (path) => {
+      const res = await fetch(`${server.url}${path}`);
+      const policy = res.headers.get("content-security-policy") ?? "";
+      expect(policy.split("; ")).toContain("style-src 'self'");
+      expect(policy.split("; ")).toContain("script-src 'self'");
+      expect(policy).not.toContain("unsafe-");
+    },
+  );
+
   it("never names a file outside the folder", () => {
     expect(fileFor(root, "/../outside.txt")).toBeUndefined();
     expect(fileFor(root, "/%2e%2e/outside.txt")).toBeUndefined();
