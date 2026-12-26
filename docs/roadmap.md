@@ -561,7 +561,7 @@ The staging proof `day-one-proof` (26 December 2026) left these open. Each has i
 
 - Adding a parish did not raise the number of parishes billed in Stripe. Fixed on 26 December 2026; not yet seen on staging.
 - Printing an enquiry, saved logos and upload previews were blocked by the admin's content policy. Fixed in the `fix/2026-12-26-admin-content-policy` pull request; pictures need the next staging apply. `forms-public` failed on it and has not run on staging since.
-- Links to a parish in the app directory used the production address on staging, the Audit page named the wrong person for a sent enrolment link, and passkeys were hard to tell apart. The first two are fixed. The passkey names are in the `fix/2026-12-26-passkey-names` pull request.
+- Links to a parish in the app directory used the production address on staging, the Audit page named the wrong person for a sent enrolment link, and passkeys were hard to tell apart. All three are fixed; not yet seen on staging.
 - Staff were signed out after 15 minutes, even while working. Fixed by `staff-session-length` (A21); not yet seen on staging.
 - A special price cannot be set for a client who has never had a billing record.
 - A new client without a plan sees every menu item, and is told to ask their administrator although they are the owner.
