@@ -231,6 +231,14 @@ Two commits after Task 10. Files: `docs/runbooks/ops-second-factor-reset.md`; `A
 - While an invitation is being sent or resent, its button says "Sending…" and the other send buttons are inactive (pin 44).
 - When a reset, an invitation or a resend succeeded but its answer holds no code, the message says that it succeeded and how to get a new code (pin 45). This replaces the failure text of Task 8.
 
+## Amendment A6 (2026-12-26, after the review of Tasks 9 and 10)
+
+Two commits after amendment A5. Files: `apps/api/src/setup-code-resets-invitees.integration.test.ts`; in `tooling/proof`: `src/state.ts`, `src/secrets.ts`, `src/totp.ts`, `journeys/lib/invitee.ts` and their tests.
+
+- The leak search of Task 9 reads a printed error, and is proven for every place it searches (pins 46 and 47). The inbox-only session also tries the other routes that take a session.
+- The proof keeps an invitation's link and code until the invitation is accepted, so a run that stops between the set-up and the acceptance can be resumed (pin 49).
+- The proof never types the same authenticator code twice (pin 48). This fault is on main already. It is the likely cause of one refused check in the first rehearsal.
+
 ## Task 11: browser check and documents
 
 - Browser check in the open Brave, on synthetic data, at 1280px and 375px, light and dark: reset and code, sign in with it, invite and code, accept with a wrong code and then the right one, resend, and the ops reset screen.
@@ -289,6 +297,12 @@ Each row: the implementer makes the source change once, sees the named test fail
 | 43  | A wrong secret uses up no try                          | Ask for the code first in `acceptInvitation`                   | Module test "pin 54: accept with ... wrong secret" |
 | 44  | A pending send is shown and is the only one            | Drop the pending state from create, then from resend           | A5                                                 |
 | 45  | A missing code is not reported as a failure            | Show the old failure text, one for each of the three           | A5                                                 |
+| 46  | A code inside a printed error is found                 | Print an error that holds the code                             | A6                                                 |
+| 47  | The leak search covers every place it names            | Leave out one place at a time                                  | A6                                                 |
+| 48  | An authenticator code is never used twice              | Wait once instead of until the step has advanced               | A6                                                 |
+| 49  | The proof keeps an invitation until it is accepted     | Drop it when the secret exists, then never drop it             | A6                                                 |
+| 50  | The proof registers the code before it goes on         | Register it after the click on Done                            | A6                                                 |
+| 51  | An invitation does not disturb the set-up code         | Erase the set-up code when an invitation is made               | A6                                                 |
 
 ## Hard rules for implementers
 
