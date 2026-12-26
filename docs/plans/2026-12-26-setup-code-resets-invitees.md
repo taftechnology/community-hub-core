@@ -96,6 +96,15 @@ Test first:
 
 Rule: §1 rule 2; one answer for wrong, erased and missing codes.
 
+## Amendment A2 (2026-12-26, after the review of Tasks 3 and 4)
+
+One commit before Task 5, tests and dead code only. Files: `API/invitations.integration.test.ts`; `ID/infrastructure/invitation-email.ts` and the identity tests that use `invitationAddressMatches`.
+
+- A link with a real invitation id and a wrong secret answers `404 invitation_invalid` and uses up no try (pin 43). So do an expired and a revoked invitation, and a session that still owes its second factor uses up none either.
+- The invitation list of one organisation holds no row of another.
+- The "no leaks" test makes its own address, token and code, so it means something when it runs alone.
+- `invitationAddressMatches` has no caller left outside tests. It goes, and its cases are asked of `proveInvitationCode` instead.
+
 ## Task 5: the product reset marks and gives a code
 
 Files: `ID/infrastructure/second-factor-reset.ts` and its integration test; `ID/public/index.ts`; `API/access-routes.ts`; `API/second-factor-reset-routes.integration.test.ts` and `second-factor-reset-barriers.integration.test.ts`; `API/setup-code-route-scan.test.ts`; `API/mail/ses-second-factor-notice.ts` and test; `C/access.ts` and test.
@@ -256,6 +265,7 @@ Each row: the implementer makes the source change once, sees the named test fail
 | 40  | Two wrong tries at once are taken in turn              | Remove `for update of ie`                                      | A1                                        |
 | 41  | Only `identity` can reach the table, by column too     | Add a column `UPDATE` grant to `app` in the migration          | A1                                        |
 | 42  | The sweep erases a code left behind                    | Drop the `code_hash` part of the sweep's filter                | A1                                        |
+| 43  | A wrong secret uses up no try                          | Ask for the code before the secret is compared                 | A2                                        |
 
 ## Hard rules for implementers
 
