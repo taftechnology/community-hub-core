@@ -3,11 +3,15 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, resolve, sep } from "node:path";
 
+import { adminContentSecurityPolicy } from "./admin-csp.js";
+
 // A small static server for the rehearsal's admin build. It serves one folder on 127.0.0.1 and
 // follows the same four rules as the hosted admin's CloudFront function
 // (infra/modules/aws-admin-static/spa-rewrite.js), so the rehearsal mirrors staging: a page path
 // answers index.html, and a missing file (an asset, or any name with a dot) answers 404. The rules
 // are written out here, not imported, because that file is a CloudFront script with no modules.
+// Every answer carries the hosted admin's content security policy, so a page that staging would
+// refuse (an inline style, say) logs the same console error in a rehearsal.
 // The server has no dependency and never serves anything outside the folder.
 
 const TYPES: Record<string, string> = {
@@ -74,7 +78,9 @@ export function lookupPath(rawUrl: string): string {
 }
 
 export async function serveStatic(root: string): Promise<StaticServer> {
+  const policy = adminContentSecurityPolicy();
   const server: Server = createServer((req, res) => {
+    res.setHeader("content-security-policy", policy);
     const file = fileFor(root, lookupPath(req.url ?? "/"));
     if (file === undefined) {
       res.writeHead(404).end();

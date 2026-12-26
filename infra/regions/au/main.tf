@@ -506,7 +506,8 @@ module "admin_static" {
   zone_name   = local.zone_name
   zone_id     = coalesce(var.staging_zone_id, "ZUNUSED")
 
-  upload_origin = module.files.upload_origin
+  upload_origin       = module.files.upload_origin
+  public_files_origin = module.files.public_base_url
 }
 
 resource "aws_iam_role" "admin_publish" {
