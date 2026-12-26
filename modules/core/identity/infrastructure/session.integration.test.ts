@@ -394,33 +394,40 @@ describe("the sessions check constraint", () => {
       const accessHash = crypto.getRandomValues(new Uint8Array(32));
       const refreshHash = crypto.getRandomValues(new Uint8Array(32));
 
-      // 1. operator row without absolute_expires_at fails with 23514
-      await expect(
-        sql`
+      // 1. a tenant row is accepted with and without absolute_expires_at, and every other kind
+      // keeps its rule
+      const insert = (kind: string, absolute: Date | null) => {
+        const support = kind === "support" ? newId() : null;
+        const member = kind === "member" ? newId() : null;
+        return sql`
           insert into identity.sessions (
             id, user_id, refresh_family, access_hash, refresh_hash,
-            access_expires_at, refresh_expires_at, kind, absolute_expires_at
+            access_expires_at, refresh_expires_at, kind, absolute_expires_at,
+            support_org_id, support_community_id, operator_family,
+            member_org_id, member_community_id
           ) values (
-            ${newId()}, ${userId}, ${newId()}, ${accessHash}, ${refreshHash},
-            ${now}, ${now}, 'operator', null
+            ${newId()}, ${userId}, ${newId()},
+            ${crypto.getRandomValues(new Uint8Array(32))},
+            ${crypto.getRandomValues(new Uint8Array(32))},
+            ${now}, ${now}, ${kind}, ${absolute},
+            ${support}, ${support}, ${support}, ${member}, ${member}
           )
-        `,
-      ).rejects.toMatchObject({ code: "23514" });
+        `;
+      };
+      const refused = { code: "23514", constraint_name: "sessions_absolute_expiry" };
 
-      // 2. tenant row with absolute_expires_at fails with 23514
-      await expect(
-        sql`
-          insert into identity.sessions (
-            id, user_id, refresh_family, access_hash, refresh_hash,
-            access_expires_at, refresh_expires_at, kind, absolute_expires_at
-          ) values (
-            ${newId()}, ${userId}, ${newId()}, ${accessHash}, ${refreshHash},
-            ${now}, ${now}, 'tenant', ${now}
-          )
-        `,
-      ).rejects.toMatchObject({ code: "23514" });
+      await expect(insert("tenant", now)).resolves.toBeDefined();
+      await expect(insert("tenant", null)).resolves.toBeDefined();
+      for (const kind of ["operator", "support"]) {
+        await expect(insert(kind, now)).resolves.toBeDefined();
+        await expect(insert(kind, null)).rejects.toMatchObject(refused);
+      }
+      for (const kind of ["member", "enrolment", "second_factor"]) {
+        await expect(insert(kind, null)).resolves.toBeDefined();
+        await expect(insert(kind, now)).rejects.toMatchObject(refused);
+      }
 
-      // 3. row with kind = 'admin' fails with 23514
+      // 2. row with kind = 'admin' fails with 23514
       await expect(
         sql`
           insert into identity.sessions (
@@ -433,6 +440,7 @@ describe("the sessions check constraint", () => {
         `,
       ).rejects.toMatchObject({ code: "23514" });
     } finally {
+      await sql`delete from identity.sessions`;
       await sql.end({ timeout: 1 });
     }
   });
