@@ -234,6 +234,7 @@ interface Posted {
 function sender(
   google: (message: { token: string }) => Response = () => new Response("{}"),
   keyRefused: (platform: string) => void = () => {},
+  zone: { communityHostZone: string | undefined } = { communityHostZone: "example.test" },
 ) {
   const posted: Posted[] = [];
   const api = createApiPushSender({
@@ -241,6 +242,7 @@ function sender(
     keys,
     settings: settingsFor(),
     now: () => new Date(),
+    communityHostZone: zone.communityHostZone,
     events: { rsvpPersonIds: async () => [], eventExists: async () => false },
     keyRefused,
     transport: {
@@ -276,10 +278,23 @@ describe("the service's push sender", () => {
     expect(JSON.parse(posted[0]!.body)).toMatchObject({
       message: {
         notification: { title: "Synthetic Parish", body: "New bulletin: Synthetic Bulletin" },
-        data: { site_url: `https://${w.slug}.communityhub.one`, type: "bulletin", id: item },
+        data: { site_url: `https://${w.slug}.example.test`, type: "bulletin", id: item },
       },
     });
     expect(await message(id)).toEqual({ status: "sent", stop_reason: null });
+  });
+
+  it("sends nothing when the service has no community zone", async () => {
+    const w = await world();
+    await phones(w, 1, "android");
+    const id = (await announce(w, await bulletin(w)))!;
+    const { api, posted } = sender(undefined, undefined, { communityHostZone: undefined });
+    await api.pass();
+    api.close();
+
+    expect(posted).toEqual([]);
+    expect(appleSeen).toEqual([]);
+    expect((await message(id))?.status).not.toBe("sent");
   });
 
   it("never sends a published PDF that has no public copy", async () => {

@@ -971,6 +971,7 @@ export function bindServices(
               keys: pushKeys,
               settings: pushSettings,
               now: shared.now,
+              communityHostZone: env.COMMUNITY_HOST_ZONE,
               events: { rsvpPersonIds: eventRsvpPersonIds, eventExists },
               keyRefused: (platform) => {
                 logger.info("push_key_refused", {
@@ -1440,6 +1441,7 @@ export function bindServices(
         checkout: shared.checkout,
         now: shared.now,
         publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
+        communityHostZone: env.COMMUNITY_HOST_ZONE,
       }),
       log: (message: string, fields: { errorClass: string }) => {
         logger.info(message, fields);

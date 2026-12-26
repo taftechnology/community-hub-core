@@ -11,7 +11,6 @@ import { readItemForPush } from "@community-hub/engagement";
 import { activeGroupMemberIds } from "@community-hub/groups";
 import { readCommunitySlug } from "@community-hub/tenancy";
 
-import { COMMUNITY_HOST_SUFFIX } from "./app-directory.js";
 import type { Checkout } from "./checkout.js";
 import { blockedReason, recordedCommunityName } from "./community-gate.js";
 import { savedZoneIn } from "./item-announcer.js";
@@ -46,6 +45,8 @@ export function createApiPushSender(options: {
   readonly keys: PushKeys | null;
   readonly settings: PushSettings;
   readonly now: () => Date;
+  /** `COMMUNITY_HOST_ZONE`. Unset, a push would have no community address: none is sent. */
+  readonly communityHostZone: string | undefined;
   // Engagement's half of the member ports, which no push audience asks. Groups' half is wired here.
   readonly events: Pick<AudienceMembers, "rsvpPersonIds" | "eventExists">;
   readonly keyRefused: PushSenderOptions["keyRefused"];
@@ -55,7 +56,7 @@ export function createApiPushSender(options: {
     readonly googleFetch?: typeof fetch;
   };
 }): ApiPushSender {
-  const { checkout, keys, settings, now, transport } = options;
+  const { checkout, keys, settings, now, communityHostZone: zone, transport } = options;
   const apple =
     keys === null
       ? null
@@ -82,7 +83,7 @@ export function createApiPushSender(options: {
     },
     async routes(scope) {
       const apps = await settings.apps(scope.communityId);
-      if (apple === null || google === null || apps.length === 0) {
+      if (zone === undefined || apple === null || google === null || apps.length === 0) {
         return null;
       }
       const topics = new Map(apps.map((app) => [app.key, app.iosBundleId]));
@@ -105,7 +106,8 @@ export function createApiPushSender(options: {
       );
       return {
         name: await recordedCommunityName(checkout, scope),
-        siteUrl: `https://${slug ?? ""}.${COMMUNITY_HOST_SUFFIX}`,
+        // Never sent when the zone is unset: `routes` answers null then.
+        siteUrl: zone === undefined ? "" : `https://${slug ?? ""}.${zone}`,
       };
     },
     ...(options.keyRefused === undefined ? {} : { keyRefused: options.keyRefused }),
