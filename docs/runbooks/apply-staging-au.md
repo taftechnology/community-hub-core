@@ -1706,7 +1706,7 @@ Output prints fixed words and state indicators only, never secret keys or amount
       --overrides "{\"containerOverrides\":[{\"name\":\"service\",\"command\":[\"node\",\"/app/billing-admin.js\",\"settings\",\"--gst-bps\",\"${GST_BPS}\",\"--inclusive\",\"${INCLUSIVE}\",\"--trial-days\",\"${TRIAL_DAYS}\",\"--grace-days\",\"${GRACE_DAYS}\",\"--note\",\"${NOTE}\"]}]}" \
       --query 'tasks[0].taskArn' --output text) && print ${#TASK_ARN}
 
-**Sync** (`sync <organisation-slug>`): takes an organisation slug and syncs the Stripe subscription quantity to the organisation's active community count.
+**Sync** (`sync <organisation-slug>`): takes an organisation slug and syncs the Stripe subscription quantity to the organisation's community count, suspended communities included.
 
     TASK_ARN=$(aws ecs run-task \
       --profile ${AWS_PROFILE} \

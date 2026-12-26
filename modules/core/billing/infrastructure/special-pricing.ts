@@ -26,6 +26,7 @@ import { planPriceByStripeId, latestPlanPrice } from "./plan-prices.js";
 import {
   checkSubscription,
   communityCount,
+  lockedCommunityCount,
   createAndRecordSchedule,
   hasLiveSubscription,
   loadBillingContext,
@@ -436,7 +437,7 @@ export async function writeSpecialPrice(
     phases,
     changeId: record.id,
     recordedScheduleId: schedule.id,
-    idempotencyKey: `schedule:${record.organisationId}:${record.id}:phases`,
+    idempotencyKey: `schedule:${record.organisationId}:${record.id}:phases:${context.quantity}`,
   });
   await deps.sql`
     update platform.special_prices
@@ -527,7 +528,7 @@ export async function setSpecialPrice(
     }
   }
 
-  const quantity = await communityCount(deps.sql, account);
+  const quantity = await communityCount(deps.sql, account.organisationId);
   let endsOn: string | null = null;
   if (sub !== null && anchorCheck?.ok === true) {
     endsOn = dateOf(
@@ -587,7 +588,8 @@ export async function setSpecialPrice(
       {
         organisationId: input.organisationId,
         stripeScheduleId: account.stripeScheduleId,
-        quantity,
+        // Read again now: a community may have been added while the email was sent.
+        quantity: await lockedCommunityCount(deps.sql, input.organisationId),
       },
       context.listPrice.stripePriceId,
     );
@@ -679,7 +681,7 @@ async function cancelUnderLock(
               ],
               changeId: record.id,
               recordedScheduleId: account.stripeScheduleId,
-              idempotencyKey: `schedule:${input.organisationId}:${record.id}:cancel`,
+              idempotencyKey: `schedule:${input.organisationId}:${record.id}:cancel:${sub.quantity ?? 1}`,
             });
           } catch (thrown) {
             if (thrown instanceof BillingUnavailable && thrown.code === "STRIPE_INVALID_REQUEST") {
@@ -766,7 +768,7 @@ export async function endSpecialPrice(
   if (!checked.ok) {
     return checked;
   }
-  const quantity = await communityCount(deps.sql, account);
+  const quantity = await communityCount(deps.sql, account.organisationId);
 
   // Claim: only the caller whose update returns the row sends, as for a move. A notice already
   // recorded needs no send, so a retry after a Stripe failure goes straight to the schedule. A claim
@@ -866,11 +868,13 @@ export async function endSpecialPrice(
         `;
       },
     });
+    // Read again now: a community may have been added while the notice was sent.
+    const billed = await lockedCommunityCount(deps.sql, input.organisationId);
     const phases = movePhases(
       phaseContext({
         schedule,
         sub,
-        quantity,
+        quantity: billed,
         returnPriceId: checked.priceId,
         now: deps.now,
       }),
@@ -891,7 +895,7 @@ export async function endSpecialPrice(
       phases,
       changeId: record.id,
       recordedScheduleId: schedule.id,
-      idempotencyKey: `schedule:${input.organisationId}:${record.id}:end`,
+      idempotencyKey: `schedule:${input.organisationId}:${record.id}:end:${billed}`,
     });
   } catch (thrown) {
     const code = stripeFailureOf(thrown);

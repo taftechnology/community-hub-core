@@ -192,7 +192,7 @@ export async function attachWaitingSpecialPrice(
       await failRow(tx, record.id, checked.ok ? "no_plan_price" : checked.error);
       return "failed" as const;
     }
-    const quantity = await communityCount(tx, account);
+    const quantity = await communityCount(tx, account.organisationId);
     const trialing = sub.trialEnd !== null && sub.trialEnd.getTime() > deps.now.getTime();
 
     try {
@@ -317,6 +317,6 @@ async function returnToListPrice(
     phases,
     changeId: record.id,
     recordedScheduleId: schedule.id,
-    idempotencyKey: `schedule:${record.organisationId}:${record.id}:phases`,
+    idempotencyKey: `schedule:${record.organisationId}:${record.id}:phases:${account.quantity}`,
   });
 }

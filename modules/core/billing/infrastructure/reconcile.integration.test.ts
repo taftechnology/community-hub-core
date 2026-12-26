@@ -11,6 +11,7 @@ import postgres from "postgres";
 import { BillingUnavailable, type PauseBehavior, type StripeBilling } from "../domain/port.js";
 import { linkSubscription, readAccount, setMode } from "./accounts.js";
 import { readCollectionState, reconcileCollection } from "./reconcile.js";
+import { communityCount, lockedCommunityCount } from "./schedule-support.js";
 
 type Runtime = { productOnlyUrl: string; passwords: { platform: string } };
 
@@ -69,26 +70,37 @@ async function unsuspend(sql: Sql, communityId: string): Promise<void> {
 }
 
 type Call = { subscriptionId: string; behavior: PauseBehavior | null; key: string };
+type QuantityCall = Parameters<StripeBilling["updateQuantity"]>[0];
 
-// A Stripe that keeps its own pause state, so a second reconcile sees what the first one did. It
-// never touches the network.
+// A Stripe that keeps its own pause state and quantity, so a second reconcile sees what the first
+// one did. As Stripe does, it ignores a write that repeats an idempotency key. It never touches the
+// network.
 function fakeStripe(
   subscriptionId: string,
   initial: PauseBehavior | null = null,
   status = "active",
+  quantity = 1,
 ): {
-  port: Pick<StripeBilling, "retrieveSubscription" | "setPauseCollection">;
+  port: Pick<StripeBilling, "retrieveSubscription" | "setPauseCollection" | "updateQuantity">;
   calls: Call[];
+  quantityCalls: QuantityCall[];
+  // Every write, in the order it reached Stripe.
+  order: string[];
   retrieves: { count: number };
-  state: { pause: PauseBehavior | null };
-  failNext: { retrieve: boolean; pause: boolean };
+  state: { pause: PauseBehavior | null; quantity: number };
+  failNext: { retrieve: boolean; pause: boolean; quantity: boolean };
 } {
   const calls: Call[] = [];
+  const quantityCalls: QuantityCall[] = [];
+  const order: string[] = [];
+  const usedKeys = new Set<string>();
   const retrieves = { count: 0 };
-  const state = { pause: initial };
-  const failNext = { retrieve: false, pause: false };
+  const state = { pause: initial, quantity };
+  const failNext = { retrieve: false, pause: false, quantity: false };
   return {
     calls,
+    quantityCalls,
+    order,
     retrieves,
     state,
     failNext,
@@ -104,7 +116,7 @@ function fakeStripe(
           customerId: "cus_fake",
           status,
           lookupKey: "starter_monthly",
-          quantity: 1,
+          quantity: state.quantity,
           currentPeriodEnd: null,
           trialEnd: null,
           taxRateId: null,
@@ -120,7 +132,20 @@ function fakeStripe(
           throw new BillingUnavailable("STRIPE_API");
         }
         calls.push({ subscriptionId: id, behavior, key });
+        order.push("pause");
         state.pause = behavior;
+      },
+      updateQuantity: async (input) => {
+        if (failNext.quantity) {
+          failNext.quantity = false;
+          throw new BillingUnavailable("STRIPE_API");
+        }
+        quantityCalls.push(input);
+        order.push("quantity");
+        if (!usedKeys.has(input.idempotencyKey)) {
+          usedKeys.add(input.idempotencyKey);
+          state.quantity = input.quantity;
+        }
       },
     },
   };
@@ -149,6 +174,8 @@ describe("reconcileCollection against Postgres", () => {
     communities: number,
     status = "active",
     initialPause: PauseBehavior | null = null,
+    // What Stripe bills; by default it agrees with the communities.
+    billed = communities,
   ) {
     const orgId = await createOrg(sql);
     const communityIds: string[] = [];
@@ -164,7 +191,7 @@ describe("reconcileCollection against Postgres", () => {
       subscriptionId,
       status,
     );
-    const stripe = fakeStripe(subscriptionId, initialPause, status);
+    const stripe = fakeStripe(subscriptionId, initialPause, status, billed);
     return { orgId, communityIds, subscriptionId, stripe };
   }
 
@@ -217,12 +244,15 @@ describe("reconcileCollection against Postgres", () => {
   });
 
   it("does not pause an organisation with no communities", async () => {
-    const { orgId, stripe } = await liveOrg(0);
+    // Stripe still bills one.
+    const { orgId, stripe } = await liveOrg(0, "active", null, 1);
     const outcome = await reconcileCollection({ sql, port: stripe.port }, orgId, {
       eventId: "evt-5",
     });
     expect(outcome).toBe("unchanged");
     expect(stripe.calls).toEqual([]);
+    // Nor is its subscription ever set to none.
+    expect(stripe.quantityCalls).toEqual([]);
   });
 
   it("acts only for a live self-serve subscription: invoiced, no account, no subscription, canceled and incomplete_expired answer unchanged without a call", async () => {
@@ -261,6 +291,7 @@ describe("reconcileCollection against Postgres", () => {
       expect(outcome).toBe("unchanged");
       expect(stripe.calls).toEqual([]);
       expect(stripe.retrieves.count).toBe(0);
+      expect(stripe.quantityCalls).toEqual([]);
     }
   });
 
@@ -325,6 +356,180 @@ describe("reconcileCollection against Postgres", () => {
     });
   });
 
+  describe("the number of communities billed (stripe-billing D1 and D2)", () => {
+    it("sets Stripe to the organisation's community count with prorations, once", async () => {
+      const { orgId, subscriptionId, stripe } = await liveOrg(2, "active", null, 1);
+
+      const first = await reconcileCollection({ sql, port: stripe.port }, orgId, {
+        eventId: "evt-q1",
+      });
+      expect(first).toBe("updated");
+      expect(stripe.quantityCalls).toEqual([
+        {
+          subscriptionId,
+          quantity: 2,
+          scheduleId: null,
+          prorationBehavior: "create_prorations",
+          idempotencyKey: `qty:${subscriptionId}:2:evt-q1`,
+        },
+      ]);
+      expect(stripe.calls).toEqual([]);
+
+      const second = await reconcileCollection({ sql, port: stripe.port }, orgId, {
+        eventId: "evt-q2",
+      });
+      expect(second).toBe("unchanged");
+      expect(stripe.quantityCalls).toHaveLength(1);
+    });
+
+    it("counts a suspended community", async () => {
+      const { orgId, communityIds, stripe } = await liveOrg(2, "active", null, 1);
+      await suspend(sql, communityIds[1]!);
+
+      await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-q3" });
+      expect(stripe.state.quantity).toBe(2);
+    });
+
+    it("is not swallowed by an earlier key when the same count is written again", async () => {
+      const { orgId, stripe } = await liveOrg(2, "active", null, 1);
+      await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-q4" });
+      // Someone moves the quantity back in Stripe.
+      stripe.state.quantity = 1;
+
+      expect(
+        await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-q5" }),
+      ).toBe("updated");
+      expect(stripe.state.quantity).toBe(2);
+    });
+
+    it("pauses first and then corrects the quantity, and answers what happened to collection", async () => {
+      const { orgId, communityIds, stripe } = await liveOrg(2, "active", null, 1);
+      await suspend(sql, communityIds[0]!);
+      await suspend(sql, communityIds[1]!);
+
+      expect(
+        await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-q6" }),
+      ).toBe("paused");
+      expect(stripe.order).toEqual(["pause", "quantity"]);
+      expect(stripe.state.quantity).toBe(2);
+    });
+
+    it("answers failed when Stripe refuses the quantity, shows the difference, and a later reconcile fixes it", async () => {
+      const { orgId, stripe } = await liveOrg(2, "active", null, 1);
+      const before = await readAccount(sql, orgId);
+
+      stripe.failNext.quantity = true;
+      expect(
+        await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-q7" }),
+      ).toBe("failed");
+      expect(await readCollectionState({ sql, port: stripe.port }, orgId)).toEqual({
+        expected: "active",
+        actual: "active",
+        scheduleDrift: "none",
+        quantityMismatch: { communities: 2, billed: 1 },
+      });
+
+      expect(
+        await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-q8" }),
+      ).toBe("updated");
+      expect(await readCollectionState({ sql, port: stripe.port }, orgId)).toEqual({
+        expected: "active",
+        actual: "active",
+        scheduleDrift: "none",
+      });
+      expect(await readAccount(sql, orgId)).toEqual(before);
+    });
+
+    it("keeps what it learned about a released schedule when the quantity write fails", async () => {
+      const { orgId, stripe } = await liveOrg(2, "active", null, 1);
+      await sql`
+        update platform.billing_accounts set stripe_schedule_id = 'sub_sched_released'
+        where organisation_id = ${orgId}::uuid
+      `;
+
+      stripe.failNext.quantity = true;
+      expect(
+        await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-q9" }),
+      ).toBe("failed");
+      expect((await readAccount(sql, orgId))?.stripeScheduleId).toBeNull();
+    });
+
+    it("has nothing to do before the subscription is linked, and corrects the count once it is", async () => {
+      const orgId = await createOrg(sql);
+      await createCommunity(sql, orgId);
+      await setMode(sql, orgId, "self_serve");
+      await createCommunity(sql, orgId);
+      const subscriptionId = `sub_${newId().replaceAll("-", "")}`;
+      // Checkout was opened while there was one community.
+      const stripe = fakeStripe(subscriptionId, null, "active", 1);
+
+      expect(
+        await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-q10" }),
+      ).toBe("unchanged");
+      await linkSubscription(
+        sql,
+        orgId,
+        `cus_${newId().replaceAll("-", "")}`,
+        subscriptionId,
+        "active",
+      );
+      expect(
+        await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-q11" }),
+      ).toBe("updated");
+      expect(stripe.state.quantity).toBe(2);
+    });
+  });
+
+  describe("the community count a schedule is written with", () => {
+    it("is the number of communities, suspended ones included, whatever is stored", async () => {
+      const { orgId, communityIds } = await liveOrg(2);
+      await suspend(sql, communityIds[1]!);
+      await sql`
+        update platform.billing_accounts set quantity = 1 where organisation_id = ${orgId}::uuid
+      `;
+
+      expect(await communityCount(sql, orgId)).toBe(2);
+      expect(await lockedCommunityCount(sql, orgId)).toBe(2);
+    });
+
+    it("is one for an organisation with no community", async () => {
+      const { orgId } = await liveOrg(0);
+      expect(await lockedCommunityCount(sql, orgId)).toBe(1);
+    });
+
+    it("is read only once the billing account lock is free", async () => {
+      const { orgId } = await liveOrg(1);
+      const bSql = postgres(platformUrl(runtime), {
+        max: 1,
+        prepare: true,
+        onnotice: () => undefined,
+      });
+      try {
+        const bPid = (await bSql<{ pid: number }[]>`select pg_backend_pid() as pid`)[0]!.pid;
+        let counted: Promise<number> | undefined;
+        await sql.begin(async (tx) => {
+          await tx`
+            select 1 from platform.billing_accounts
+            where organisation_id = ${orgId}::uuid for update
+          `;
+          counted = lockedCommunityCount(bSql, orgId);
+          let waiting = false;
+          for (let i = 0; i < 5000 && !waiting; i += 1) {
+            const rows = await tx<{ wait_event_type: string | null }[]>`
+              select wait_event_type from pg_stat_activity where pid = ${bPid}
+            `;
+            waiting = rows[0]?.wait_event_type === "Lock";
+          }
+          expect(waiting).toBe(true);
+          await createCommunity(sql, orgId);
+        });
+        expect(await counted).toBe(2);
+      } finally {
+        await bSql.end({ timeout: 1 });
+      }
+    });
+  });
+
   describe("concurrency, with the afterLock hook", () => {
     // Holds the first reconcile after it has taken the lock, runs `between` while it is held, then
     // lets it finish. The second reconcile is proved to be waiting on the lock, not working, and
@@ -358,6 +563,7 @@ describe("reconcileCollection against Postgres", () => {
           },
           setPauseCollection: (id, behavior, key) =>
             stripe.port.setPauseCollection(id, behavior, key),
+          updateQuantity: (input) => stripe.port.updateQuantity(input),
         };
 
         const first = reconcileCollection({ sql, port: stripe.port }, orgId, {
@@ -410,6 +616,20 @@ describe("reconcileCollection against Postgres", () => {
       expect(stripe.calls).toHaveLength(1);
       expect(stripe.calls[0]).toMatchObject({ behavior: "keep_as_draft" });
       expect(stripe.state.pause).toBe("keep_as_draft");
+    });
+
+    it("two communities added at nearly the same time end at the final count with one write", async () => {
+      const { orgId, stripe } = await liveOrg(1);
+      await createCommunity(sql, orgId);
+      // The first create's reconcile is held; the second community is added meanwhile.
+      const result = await race(orgId, stripe, async () => {
+        await createCommunity(sql, orgId);
+      });
+      expect(result.secondRetrievesWhileHeld).toBe(0);
+      expect(result.first).toBe("updated");
+      expect(result.second).toBe("unchanged");
+      expect(stripe.quantityCalls.map((call) => call.quantity)).toEqual([3]);
+      expect(stripe.state.quantity).toBe(3);
     });
 
     it("a suspend racing an unsuspend ends in the state the database shows after both commit (active)", async () => {

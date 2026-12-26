@@ -124,6 +124,55 @@ describe("special pricing and the setup fee override against Postgres", () => {
     expect(answer.text).not.toMatch(/@|SUP-9201|sub_|cus_/);
   });
 
+  const customBody = (org: string) =>
+    setBody(org, {
+      kind: "custom_price",
+      percentOff: null,
+      amountMinor: 15000,
+      invoiceLabel: "Hardship",
+      reason: "hardship",
+    });
+
+  // The stored quantity is refreshed only by the webhook, so it is still the old one here.
+  async function addedSinceBilled(label: string): Promise<string> {
+    const org = await h.newOrganisation(label, { subscription: {} });
+    await h.newCommunity(org);
+    await h.newCommunity(org);
+    return org;
+  }
+
+  it("a special price set right after a community is added carries the new count", async () => {
+    const org = await addedSinceBilled("added");
+
+    expect((await h.write(admin, SET, customBody(org))).status).toBe(200);
+
+    expect(h.notices.calls.at(-1)?.notice).toMatchObject({ quantity: 2 });
+    const phases = (await h.scheduleOf(org))?.phases ?? [];
+    expect(phases.length).toBeGreaterThan(1);
+    expect(phases.map((p) => p.quantity)).toEqual(phases.map(() => 2));
+  });
+
+  it("a community added while the set-up email is sent is in the schedule written after it", async () => {
+    const org = await addedSinceBilled("mid-send");
+    h.notices.onSend = async () => {
+      await h.newCommunity(org);
+    };
+
+    expect((await h.write(admin, SET, customBody(org))).status).toBe(200);
+
+    const phases = (await h.scheduleOf(org))?.phases ?? [];
+    expect(phases.map((p) => p.quantity)).toEqual(phases.map(() => 3));
+  });
+
+  it("an organisation with no community is scheduled for one", async () => {
+    const org = await h.newOrganisation("nobody", { subscription: {} });
+
+    expect((await h.write(admin, SET, customBody(org))).status).toBe(200);
+
+    const phases = (await h.scheduleOf(org))?.phases ?? [];
+    expect(phases.map((p) => p.quantity)).toEqual(phases.map(() => 1));
+  });
+
   it("a trial puts the discount at the first paid invoice, on a schedule (S5)", async () => {
     const trialEnd = new Date("2027-01-05T03:00:00Z");
     const org = await h.newOrganisation("trial", {
@@ -643,6 +692,33 @@ describe("special pricing and the setup fee override against Postgres", () => {
       expect((await h.specialPrices(org))[0]?.state).toBe("scheduled");
     });
 
+    it("retries a failed cancel under a new key once the billed count has changed, else the same key", async () => {
+      for (const added of [true, false]) {
+        const org = await h.newOrganisation(added ? "cancel-key-added" : "cancel-key-same", {
+          subscription: {},
+        });
+        await h.newCommunity(org);
+        await h.write(
+          admin,
+          SET,
+          setBody(org, { kind: "custom_price", percentOff: null, amountMinor: 15000 }),
+        );
+        h.stripe.scheduleWrites.length = 0;
+        h.stripe.failNext.set("updateSchedulePhases", new BillingUnavailable("STRIPE_API"));
+        expect((await h.write(admin, CANCEL, { organisationId: org })).status).toBe(502);
+        if (added) {
+          await h.newCommunity(org);
+          const account = await h.account(org);
+          h.stripe.subscriptions.get(account?.stripe_subscription_id ?? "")!.quantity = 2;
+        }
+        expect((await h.write(admin, CANCEL, { organisationId: org })).status).toBe(200);
+
+        const [first, second] = h.stripe.scheduleWrites;
+        expect(second?.quantities).toEqual(added ? [2] : [1]);
+        expect(second?.key === first?.key).toBe(!added);
+      }
+    });
+
     it("a waiting special price is cancelled with no Stripe call; nothing open answers 409", async () => {
       const org = await h.newOrganisation("cancel-wait", {});
       expect((await h.write(admin, CANCEL, { organisationId: org })).json()).toEqual({
@@ -664,6 +740,18 @@ describe("special pricing and the setup fee override against Postgres", () => {
       `;
       return org;
     }
+
+    it("an end right after a community is added carries the new count", async () => {
+      const org = await activeSpecialPrice("end-added");
+      await h.newCommunity(org);
+      h.notices.calls = [];
+
+      expect((await h.write(admin, END, { organisationId: org })).status).toBe(200);
+
+      expect(h.notices.calls.at(-1)?.notice).toMatchObject({ toMonthlyTotalMinor: 150000 });
+      const phases = (await h.scheduleOf(org))?.phases ?? [];
+      expect(phases.map((p) => p.quantity)).toEqual([3, 3]);
+    });
 
     it("sends the notice, then holds the price until a billing date 30 days on, then the list price", async () => {
       const org = await activeSpecialPrice("end");
@@ -710,6 +798,23 @@ describe("special pricing and the setup fee override against Postgres", () => {
       const second = await h.write(admin, END, { organisationId: org });
       expect(second.status).toBe(200);
       expect(h.notices.calls).toHaveLength(1);
+    });
+
+    it("retries a failed end under a new key once a community has been added, else the same key", async () => {
+      for (const added of [true, false]) {
+        const org = await activeSpecialPrice(added ? "end-key-added" : "end-key-same");
+        h.stripe.scheduleWrites.length = 0;
+        h.stripe.failNext.set("updateSchedulePhases", new BillingUnavailable("STRIPE_API"));
+        expect((await h.write(admin, END, { organisationId: org })).status).toBe(502);
+        if (added) {
+          await h.newCommunity(org);
+        }
+        expect((await h.write(admin, END, { organisationId: org })).status).toBe(200);
+
+        const [first, second] = h.stripe.scheduleWrites;
+        expect(second?.quantities).toEqual(added ? [3, 3] : [2, 2]);
+        expect(second?.key === first?.key).toBe(!added);
+      }
     });
 
     it("two callers ending at once send one notice; the other is told a notice is on its way", async () => {

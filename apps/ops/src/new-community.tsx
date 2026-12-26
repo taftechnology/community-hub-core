@@ -15,11 +15,13 @@ import {
   FORBIDDEN_MESSAGE,
   GENERIC_ERROR_MESSAGE,
   LOADING_MESSAGE,
+  NEW_COMMUNITY_BILLING_FAILED_NOTE,
   NEW_COMMUNITY_CREATED_EXISTING_MESSAGE,
   NEW_COMMUNITY_CREATED_NEW_MESSAGE,
   NEW_COMMUNITY_EMAIL_HINT,
   NEW_COMMUNITY_EMAIL_INVALID_MESSAGE,
   NEW_COMMUNITY_EMAIL_LABEL,
+  NEW_COMMUNITY_EXISTING_BILLING_HINT,
   NEW_COMMUNITY_HEADING,
   NEW_COMMUNITY_INCOMPLETE_MESSAGE,
   NEW_COMMUNITY_LOST_MESSAGE,
@@ -291,11 +293,13 @@ export function NewCommunity({ deps }: NewCommunityProps) {
         };
         resetForm();
         setDone(result);
+        const billingFailed = (res.body as { billing?: unknown }).billing === "failed";
         say(
           result.owner === "marked"
             ? NEW_COMMUNITY_CREATED_NEW_MESSAGE
             : NEW_COMMUNITY_CREATED_EXISTING_MESSAGE,
-          "success",
+          billingFailed ? "error" : "success",
+          billingFailed ? { detail: [NEW_COMMUNITY_BILLING_FAILED_NOTE] } : undefined,
         );
         void loadOrganisations();
         return;
@@ -421,7 +425,10 @@ export function NewCommunity({ deps }: NewCommunityProps) {
               {NEW_COMMUNITY_ORGANISATIONS_ERROR_MESSAGE}
             </p>
           )}
-          <Field label={NEW_COMMUNITY_ORGANISATION_LABEL}>
+          <Field
+            label={NEW_COMMUNITY_ORGANISATION_LABEL}
+            {...(isNew ? {} : { help: NEW_COMMUNITY_EXISTING_BILLING_HINT })}
+          >
             <Select
               ref={track("organisation")}
               value={organisation}

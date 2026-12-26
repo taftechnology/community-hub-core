@@ -1462,8 +1462,25 @@ describe("create: billing follows a new community in a suspended organisation", 
     mReconcile.mockRejectedValue(new Error("stripe down at host.internal"));
     const answer = await call("/v1/ops/communities/create", EXISTING_BODY);
     expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({
+      organisationId: ORG,
+      communityId: COMMUNITY,
+      owner: "none",
+      billing: "failed",
+    });
     expect(logged).toContain("ops_community_billing_failed:create");
     expect(logged.join("\n")).not.toContain("host.internal");
+  });
+
+  it("says billing failed when the reconcile answers failed, and nothing when it updated", async () => {
+    mReconcile.mockResolvedValue("failed");
+    const failed = await call("/v1/ops/communities/create", EXISTING_BODY);
+    expect(failed.status).toBe(200);
+    expect(JSON.parse(failed.text)).toMatchObject({ billing: "failed" });
+
+    mReconcile.mockResolvedValue("updated");
+    const updated = await call("/v1/ops/communities/create", EXISTING_BODY);
+    expect(JSON.parse(updated.text)).not.toHaveProperty("billing");
   });
 
   it("a new organisation has nothing to reconcile", async () => {

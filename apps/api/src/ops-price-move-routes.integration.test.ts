@@ -166,6 +166,86 @@ describe("price moves against Postgres", () => {
       expect(answer.text).not.toMatch(/@|SUP-9201|sub_|cus_/);
     });
 
+    it("a move started right after a community is added carries the new count", async () => {
+      // The stored quantity is refreshed only by the webhook, so it is still one here.
+      const org = await growthOrg("added");
+      await h.newCommunity(org);
+      await h.newCommunity(org);
+
+      expect((await h.write(admin, START, { organisationId: org })).status).toBe(200);
+
+      expect((await h.priceMoves(org))[0]).toMatchObject({ quantity: 2 });
+      expect(h.notices.calls.at(-1)?.notice).toMatchObject({ quantity: 2 });
+      const phases = (await h.scheduleOf(org))?.phases ?? [];
+      expect(phases.map((p) => p.quantity)).toEqual([2, 2]);
+    });
+
+    it("a community added while the notice is sent is in the schedule written after it", async () => {
+      const org = await growthOrg("mid-send");
+      await h.newCommunity(org);
+      await h.newCommunity(org);
+      h.notices.onSend = async () => {
+        await h.newCommunity(org);
+      };
+
+      expect((await h.write(admin, START, { organisationId: org })).status).toBe(200);
+
+      const phases = (await h.scheduleOf(org))?.phases ?? [];
+      expect(phases.map((p) => p.quantity)).toEqual([3, 3]);
+      expect((await h.priceMoves(org))[0]).toMatchObject({ quantity: 3 });
+    });
+
+    // The two keys and counts of a write that failed and its retry.
+    async function failThenRetry(path: string, org: string, between: () => Promise<void>) {
+      h.stripe.scheduleWrites.length = 0;
+      h.stripe.failNext.set("updateSchedulePhases", new BillingUnavailable("STRIPE_API"));
+      expect((await h.write(admin, path, { organisationId: org })).status).toBe(502);
+      await between();
+      h.clock.now = new Date(h.clock.now.getTime() + STALE_MS);
+      expect((await h.write(admin, path, { organisationId: org })).status).toBe(200);
+      const [first, second] = h.stripe.scheduleWrites;
+      return { first: first!, second: second! };
+    }
+
+    async function addAndBill(org: string): Promise<void> {
+      await h.newCommunity(org);
+      const account = await h.account(org);
+      h.stripe.subscriptions.get(account?.stripe_subscription_id ?? "")!.quantity = 2;
+    }
+
+    it("retries a failed move under a new key once a community has been added", async () => {
+      const org = await growthOrg("key-added");
+      await h.newCommunity(org);
+
+      const { first, second } = await failThenRetry(START, org, async () => {
+        await h.newCommunity(org);
+      });
+
+      expect(first.quantities).toEqual([1, 1]);
+      expect(second.quantities).toEqual([2, 2]);
+      expect(second.key).not.toBe(first.key);
+    });
+
+    it("retries a failed move under the same key when the count has not changed", async () => {
+      const org = await growthOrg("key-same");
+
+      const { first, second } = await failThenRetry(START, org, async () => undefined);
+
+      expect(second).toEqual(first);
+    });
+
+    it("retries a failed cancel under a new key once the billed count has changed", async () => {
+      const org = await growthOrg("key-cancel");
+      await h.newCommunity(org);
+      expect((await h.write(admin, START, { organisationId: org })).status).toBe(200);
+
+      const { first, second } = await failThenRetry(CANCEL, org, () => addAndBill(org));
+
+      expect(first.quantities).toEqual([1]);
+      expect(second.quantities).toEqual([2]);
+      expect(second.key).not.toBe(first.key);
+    });
+
     it.each([
       ["special pricing", "open_change"],
       ["an invoiced client", "invoiced"],
