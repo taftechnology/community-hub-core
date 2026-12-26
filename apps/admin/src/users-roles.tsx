@@ -28,6 +28,7 @@ import {
   memberName,
   mayUseMemberMenu,
 } from "./member-actions";
+import { OneTimeCodeDialog } from "./one-time-code-dialog";
 import { usePeopleAccess } from "./people-access";
 import {
   type EditableRole,
@@ -68,6 +69,9 @@ type UserDetailView = {
   // Whether the person is a member of this organisation, and whether they may use it. Null: no
   // membership row (a link holder), or an answer without the field.
   status: MemberStatus;
+  // Only uses the app: a role comes by invitation, so the role form leaves them out. False only
+  // when the server says false.
+  appOnly: boolean;
 };
 
 type UsersView = {
@@ -245,6 +249,7 @@ function readUserItem(value: unknown): UserDetailView | undefined {
     awaitingSetupCode: value.minor ? false : value.awaitingSetupCode === true,
     lastSignedInAt: value.minor ? null : value.lastSignedInAt,
     status: value.status === "active" || value.status === "deactivated" ? value.status : null,
+    appOnly: value.appOnly !== false,
   };
 }
 
@@ -348,6 +353,9 @@ function userOptionLabel(user: UserDetailView): string {
   return `User without details · ${user.userId.slice(-4)}`;
 }
 
+const APP_ONLY_NOTE =
+  "People who only use the app are not listed. To give one a role, invite them and leave the contact empty: theirs is already linked.";
+
 function UserSelect({
   rows,
   value,
@@ -406,12 +414,13 @@ function grantLine(grant: GrantView, customRoles: readonly CustomRoleView[]): st
 const RESET_TEXT = {
   title: "Reset two-factor?",
   description:
-    "This removes their authenticator app, passkeys and backup codes, and signs them out of the admin. They set up two-factor again the next time they sign in with an email code. You will not see a code.",
+    "This removes their authenticator app, passkeys and backup codes, and signs them out of the admin. The next time they sign in with an email code, they need a set-up code before they can set up two-factor again. You will see the set-up code once.",
   action: "Reset two-factor",
   cancel: "Cancel",
   ownerNote: "Only an owner or Community Hub support can reset an owner's two-factor.",
   freshReason: "Do this before you reset someone's two-factor.",
   done: "Two-factor was reset. They have been signed out of the admin.",
+  give: "Two-factor was reset. Give this code to the person by phone or in person. It works once and expires in 7 days. It will not be shown again.",
   support: "Only Community Hub support can reset this person's two-factor. Contact support.",
   recovery:
     "You signed in with a backup code. Sign in again with your app or passkey to reset someone's two-factor.",
@@ -428,8 +437,6 @@ const ISSUE_TEXT = {
   title: "Set-up code",
   give: "Give this code to the person by phone or in person. It works once and expires in 7 days. It will not be shown again.",
   done: "A set-up code was issued. It was shown once and will not be shown again.",
-  confirm: "Done",
-  close: "Close",
   freshReason: "Do this before you issue a set-up code.",
   support: "This person must be issued a code by Community Hub support. Contact support.",
   notRequired: "This person no longer needs a set-up code.",
@@ -442,11 +449,12 @@ const ISSUE_TEXT = {
 } as const;
 
 // "sending": the request is on its way. "fresh": the "Confirm it's you" panel is on the page.
-// "retrying": the one retry is on its way. "shown": the dialog holds the code. The code lives in
-// this state only, and closing the dialog replaces the state with null, so nothing keeps it.
+// "retrying": the one retry is on its way. "shown": the dialog holds the code, of an issue or of a
+// reset. The code lives in this state only, and closing the dialog replaces the state with null, so
+// nothing keeps it.
 type IssueState =
   | { userId: string; phase: "sending" | "fresh" | "retrying" }
-  | { userId: string; phase: "shown"; code: string };
+  | { userId: string; phase: "shown"; code: string; from: "issue" | "reset" };
 
 // The code of a successful issue answer, or null when the body has none.
 async function readIssuedCode(response: Response): Promise<string | null> {
@@ -650,6 +658,7 @@ export function UsersRolesPage() {
   function show(outcome: Notice | "signed-out"): void {
     if (outcome === "signed-out") {
       setToken(null);
+      setIssue(null);
       setDirectory(undefined);
       setUsers(undefined);
       setUsersMessage(undefined);
@@ -997,12 +1006,25 @@ export function UsersRolesPage() {
       setResetMessage(message);
       setReset(null);
     };
+    // The reset may have happened without a code reaching this page: the list is read again, so
+    // the row shows that the person is waiting and offers a new one.
     if (response === "unavailable") {
       finish({ kind: "error", text: RESET_TEXT.network });
+      await load(slug, isCurrent);
       return;
     }
-    if (response.status === 204) {
-      finish({ kind: "done", text: RESET_TEXT.done });
+    if (response.status === 200) {
+      const code = await readIssuedCode(response);
+      if (!isCurrent()) {
+        return;
+      }
+      if (code === null) {
+        finish({ kind: "error", text: RESET_TEXT.server });
+      } else {
+        setReset(null);
+        setIssue({ userId, phase: "shown", code, from: "reset" });
+      }
+      await load(slug, isCurrent);
       return;
     }
     if (response.status === 401) {
@@ -1046,6 +1068,7 @@ export function UsersRolesPage() {
       return;
     }
     finish({ kind: "error", text: RESET_TEXT.server });
+    await load(slug, isCurrent);
   }
 
   function askReset(userId: string): void {
@@ -1108,7 +1131,7 @@ export function UsersRolesPage() {
         finish({ kind: "error", text: ISSUE_TEXT.failed });
         return;
       }
-      setIssue({ userId, phase: "shown", code });
+      setIssue({ userId, phase: "shown", code, from: "issue" });
       return;
     }
     if (response.status === 401) {
@@ -1184,14 +1207,17 @@ export function UsersRolesPage() {
     void sendIssue(issue.userId, true);
   }
 
-  // Closing the dialog drops the code: the state goes back to null, and the page says only that a
-  // code was issued.
+  // Closing the dialog drops the code: the state goes back to null, and the page says only what
+  // was done.
   function closeIssued(): void {
     if (issue === null || issue.phase !== "shown") {
       return;
     }
-    focusBack.current = { kind: "issue", userId: issue.userId };
-    setResetMessage({ kind: "done", text: ISSUE_TEXT.done });
+    focusBack.current = { kind: issue.from, userId: issue.userId };
+    setResetMessage({
+      kind: "done",
+      text: issue.from === "reset" ? RESET_TEXT.done : ISSUE_TEXT.done,
+    });
     setIssue(null);
   }
 
@@ -1419,9 +1445,11 @@ export function UsersRolesPage() {
 
   const userRows = users?.users;
   const selectableUsers = userRows ?? [];
-  const grantSelectId = selectableUsers.some((user) => user.userId === grantUserId)
+  // An app-only member gets a role by invitation only, so the role form does not offer them.
+  const roleRows = userRows?.filter((user) => !user.appOnly);
+  const grantSelectId = roleRows?.some((user) => user.userId === grantUserId)
     ? grantUserId
-    : (selectableUsers[0]?.userId ?? "");
+    : (roleRows?.[0]?.userId ?? "");
   const linkSelectId = selectableUsers.some((user) => user.userId === linkUserId)
     ? linkUserId
     : (selectableUsers[0]?.userId ?? "");
@@ -1509,18 +1537,13 @@ export function UsersRolesPage() {
             onCancel={cancelIssueCheck}
           />
         ) : null}
-        <ConfirmDialog
-          open={issue?.phase === "shown"}
-          onOpenChange={(next) => {
-            if (!next) {
-              closeIssued();
-            }
-          }}
+        <OneTimeCodeDialog
           title={ISSUE_TEXT.title}
-          description={issue?.phase === "shown" ? `${issue.code}. ${ISSUE_TEXT.give}` : ""}
-          confirmLabel={ISSUE_TEXT.confirm}
-          cancelLabel={ISSUE_TEXT.close}
-          onConfirm={closeIssued}
+          message={
+            issue?.phase === "shown" && issue.from === "reset" ? RESET_TEXT.give : ISSUE_TEXT.give
+          }
+          code={issue?.phase === "shown" ? issue.code : null}
+          onClose={closeIssued}
         />
         <ConfirmDialog
           open={reset?.phase === "confirm" || reset?.phase === "sending"}
@@ -1853,7 +1876,10 @@ export function UsersRolesPage() {
                     );
                   }}
                 >
-                  <UserSelect rows={userRows} value={grantSelectId} onChange={setGrantUserId} />
+                  <UserSelect rows={roleRows} value={grantSelectId} onChange={setGrantUserId} />
+                  {roleRows !== undefined && roleRows.length < selectableUsers.length ? (
+                    <p className="m-0 text-sm text-muted-foreground">{APP_ONLY_NOTE}</p>
+                  ) : null}
                   <Field
                     label="Role"
                     {...(typedCustom?.name == null

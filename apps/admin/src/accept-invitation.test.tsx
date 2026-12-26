@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { StrictMode } from "react";
 import { afterEach, beforeEach } from "vitest";
 
+import { endSession } from "./api";
 import { clearInviteToken, getInviteToken, setInviteToken } from "./invite-token";
 import { router, Shell } from "./shell";
 import {
@@ -19,6 +20,10 @@ const PRE_SESSION = "pre-session-" + "1";
 const TOTP_CODE = "654321";
 const ADDRESS = "invitee@example.test";
 const CODE = "123456";
+// Built at run time, so no code-shaped literal is committed. Typed with lower case and hyphens:
+// the service normalises it, so the screen sends it as typed.
+const INVITATION_CODE = ["wxyz", "2345", "abcd", "efgh"].join("-");
+const FIELD = "Invitation code";
 const ACCEPT_URL = "https://au.api.example.test/v1/invitations/accept";
 
 const SENTENCE = {
@@ -30,6 +35,8 @@ const SENTENCE = {
   noLongerValid: "This invitation is no longer valid. Ask for a new one.",
   readOnly: "Read-only until billing is settled",
   generic: "Something went wrong. Try again.",
+  codeMissing: "Enter the invitation code.",
+  codeInvalid: "That code is not valid. Check it, or ask the person who invited you for a new one.",
 };
 
 type Call = { url: string; method: string | undefined; body: string | undefined };
@@ -158,7 +165,14 @@ async function mountAccept(strict = false): Promise<HTMLElement> {
   return view.container;
 }
 
+async function typeCode(value: string = INVITATION_CODE): Promise<HTMLInputElement> {
+  const field = (await screen.findByRole("textbox", { name: FIELD })) as HTMLInputElement;
+  fireEvent.change(field, { target: { value } });
+  return field;
+}
+
 async function clickAccept(): Promise<void> {
+  await typeCode();
   fireEvent.click(await screen.findByRole("button", { name: SENTENCE.heading }));
 }
 
@@ -249,7 +263,7 @@ describe("loading from the emailed link", () => {
     installFetch({ accept: () => json({ communitySlug: "parish" }) });
     await loadThroughMain();
 
-    fireEvent.click(await screen.findByRole("button", { name: SENTENCE.heading }));
+    await clickAccept();
     await waitFor(() => {
       expect(sessionStorage.getItem("community-hub.community")).toBe("parish");
     });
@@ -318,7 +332,7 @@ describe("signing in with a token held", () => {
 });
 
 describe("the accept screen", () => {
-  it("sends exactly { token } in the body of a POST to /v1/invitations/accept", async () => {
+  it("sends exactly { token, code } in the body of a POST to /v1/invitations/accept", async () => {
     const calls = installFetch({ accept: () => json({ communitySlug: "parish" }) });
     await mountAccept();
     await clickAccept();
@@ -330,7 +344,7 @@ describe("the accept screen", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.url).toBe(ACCEPT_URL);
     expect(sent[0]?.method).toBe("POST");
-    expect(JSON.parse(sent[0]?.body ?? "null")).toEqual({ token: INVITE });
+    expect(JSON.parse(sent[0]?.body ?? "null")).toEqual({ token: INVITE, code: INVITATION_CODE });
   });
 
   it("200 switches to the returned community, loads capabilities and lands on Users and Roles", async () => {
@@ -638,7 +652,7 @@ describe("the token after an answer", () => {
     });
     const sent = acceptCalls(calls);
     expect(sent).toHaveLength(2);
-    expect(JSON.parse(sent[1]?.body ?? "null")).toEqual({ token: INVITE });
+    expect(JSON.parse(sent[1]?.body ?? "null")).toEqual({ token: INVITE, code: INVITATION_CODE });
     expect(getInviteToken()).toBeUndefined();
   });
 
@@ -774,8 +788,8 @@ describe("signed out", () => {
     });
     const sent = acceptCalls(calls);
     expect(sent).toHaveLength(2);
-    expect(JSON.parse(sent[0]?.body ?? "null")).toEqual({ token: INVITE });
-    expect(JSON.parse(sent[1]?.body ?? "null")).toEqual({ token: INVITE });
+    expect(JSON.parse(sent[0]?.body ?? "null")).toEqual({ token: INVITE, code: INVITATION_CODE });
+    expect(JSON.parse(sent[1]?.body ?? "null")).toEqual({ token: INVITE, code: INVITATION_CODE });
     expect(getInviteToken()).toBeUndefined();
   });
 });
@@ -795,12 +809,13 @@ describe("one request per click", () => {
     const calls = installFetch({ accept: () => pending.promise });
     await mountAccept(true);
     const button = await screen.findByRole("button", { name: SENTENCE.heading });
+    await typeCode();
 
     fireEvent.click(button);
     fireEvent.click(button);
     await act(async () => {});
     expect(acceptCalls(calls)).toHaveLength(1);
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
 
     await act(async () => {
       pending.resolve(json({ error: "invitation_invalid" }, 404));
@@ -826,6 +841,151 @@ describe("accessibility", () => {
     const { container } = render(<Shell />);
     await screen.findByRole("heading", { level: 1, name: SENTENCE.signIn });
 
+    const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(resultIds(results, "violations")).toEqual([]);
+  });
+});
+
+describe("the invitation code", () => {
+  const invalid = () => json({ error: "invitation_code_invalid" }, 403);
+
+  function description(field: HTMLElement): string {
+    return (field.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+  }
+
+  function announced(): string {
+    return Array.from(document.querySelectorAll('[aria-live="assertive"]'))
+      .map((node) => node.textContent ?? "")
+      .join(" ");
+  }
+
+  it.each(["", "   "])(
+    "an empty field (%j) sends nothing, says so on the field and takes focus",
+    async (value) => {
+      const calls = installFetch({ accept: () => json({ communitySlug: "parish" }) });
+      await mountAccept();
+      const field = await typeCode(value);
+      fireEvent.click(screen.getByRole("button", { name: SENTENCE.heading }));
+
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      expect(description(field)).toContain(SENTENCE.codeMissing);
+      expect(announced()).toContain(SENTENCE.codeMissing);
+      expect(document.activeElement).toBe(field);
+      expect(acceptCalls(calls)).toHaveLength(0);
+      expect(getInviteToken()).toBe(INVITE);
+    },
+  );
+
+  it("403 invitation_code_invalid shows the message on the field and keeps the link and the text", async () => {
+    let answers = 0;
+    const calls = installFetch({
+      accept: () => (++answers === 1 ? invalid() : json({ communitySlug: "parish" })),
+    });
+    await mountAccept();
+    const typed = await typeCode("wrong code");
+    fireEvent.click(screen.getByRole("button", { name: SENTENCE.heading }));
+
+    await waitFor(() => {
+      expect(description(typed)).toContain(SENTENCE.codeInvalid);
+    });
+    expect(typed.getAttribute("aria-invalid")).toBe("true");
+    expect(announced()).toContain(SENTENCE.codeInvalid);
+    expect(typed.value).toBe("wrong code");
+    expect(getInviteToken()).toBe(INVITE);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(typed);
+    });
+    expect(screen.queryByText(SENTENCE.generic)).toBeNull();
+
+    // Typing clears the message; the same link is sent again with the new code.
+    await typeCode();
+    expect(typed.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText(SENTENCE.codeInvalid)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: SENTENCE.heading }));
+    await waitFor(() => {
+      expect(acceptCalls(calls)).toHaveLength(2);
+    });
+    expect(JSON.parse(acceptCalls(calls)[1]?.body ?? "")).toEqual({
+      token: INVITE,
+      code: INVITATION_CODE,
+    });
+  });
+
+  it.each([
+    ["a 500", () => new Response(null, { status: 500 })],
+    ["a network failure", () => Promise.reject(new TypeError("network"))],
+  ])("after %s the typed code stays in the field and focus is not lost", async (_name, answer) => {
+    installFetch({ accept: answer });
+    await mountAccept();
+    const field = await typeCode();
+    const button = screen.getByRole("button", { name: SENTENCE.heading });
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByText(SENTENCE.generic)).toBeTruthy();
+    expect(field.value).toBe(INVITATION_CODE);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("the code is in no address, storage, title or console call", async () => {
+    const writes = captureConsole();
+    installFetch({ accept: invalid });
+    await mountAccept();
+    await clickAccept();
+    await screen.findAllByText(SENTENCE.codeInvalid);
+    for (const text of [
+      window.location.href,
+      JSON.stringify(router.state.location),
+      JSON.stringify({ ...sessionStorage }),
+      JSON.stringify({ ...localStorage }),
+      document.title,
+      writes.join("\n"),
+      Array.from(document.querySelectorAll("[title]"))
+        .map((node) => node.getAttribute("title"))
+        .join(" "),
+    ]) {
+      expect(text).not.toContain(INVITATION_CODE);
+    }
+  });
+
+  it("the typed code is gone after signing out from the accept screen", async () => {
+    installFetch({ accept: invalid });
+    await mountAccept();
+    await clickAccept();
+    await screen.findAllByText(SENTENCE.codeInvalid);
+    act(() => {
+      endSession();
+    });
+    await screen.findByRole("textbox", { name: "Email" });
+    expect(document.body.innerHTML).not.toContain(INVITATION_CODE);
+  });
+
+  it.each([
+    ["wrong_address", () => json({ error: "wrong_address" }, 403), SENTENCE.wrongAddress],
+    ["invitation_void", () => json({ error: "invitation_void" }, 409), SENTENCE.noLongerValid],
+    ["402", () => new Response(null, { status: 402 }), SENTENCE.readOnly],
+  ])(
+    "after %s the field goes and focus moves to the message, not the page",
+    async (_name, answer, sentence) => {
+      installFetch({ accept: answer });
+      await mountAccept();
+      await clickAccept();
+      const message = await screen.findByText(sentence);
+      expect(screen.queryByRole("textbox", { name: FIELD })).toBeNull();
+      await waitFor(() => {
+        expect(document.activeElement).not.toBe(document.body);
+        expect(document.activeElement?.contains(message)).toBe(true);
+      });
+    },
+  );
+
+  it("has no axe violations with the field error shown", async () => {
+    installFetch({ accept: invalid });
+    const container = await mountAccept();
+    await clickAccept();
+    await screen.findAllByText(SENTENCE.codeInvalid);
     const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(resultIds(results, "violations")).toEqual([]);
   });

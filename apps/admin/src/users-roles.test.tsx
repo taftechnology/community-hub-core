@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { StrictMode } from "react";
 import { afterEach, beforeEach } from "vitest";
 
+import { endSession } from "./api";
 import { router } from "./shell";
 import {
   chooseCommunity,
@@ -63,6 +64,7 @@ const defaultUserDetail = {
   phone: "+61491570006",
   minor: false,
   lastSignedInAt: null,
+  appOnly: false,
 };
 
 function usersListResponse(users: unknown[] = [defaultUserDetail], phoneVisible = true) {
@@ -434,6 +436,7 @@ it("shows accountName for a member with no contact in the role picker, after a c
                 phone: null,
                 minor: false,
                 lastSignedInAt: null,
+                appOnly: false,
               },
               {
                 userId: account,
@@ -444,6 +447,7 @@ it("shows accountName for a member with no contact in the role picker, after a c
                 phone: null,
                 minor: false,
                 lastSignedInAt: null,
+                appOnly: false,
               },
               {
                 userId: emailed,
@@ -454,6 +458,7 @@ it("shows accountName for a member with no contact in the role picker, after a c
                 phone: null,
                 minor: false,
                 lastSignedInAt: null,
+                appOnly: false,
               },
               {
                 userId: bare,
@@ -464,6 +469,7 @@ it("shows accountName for a member with no contact in the role picker, after a c
                 phone: null,
                 minor: false,
                 lastSignedInAt: null,
+                appOnly: false,
               },
             ],
             false,
@@ -516,6 +522,7 @@ describe("account name in the users list rows", () => {
     phone: null,
     minor: false,
     lastSignedInAt: null,
+    appOnly: false,
   };
 
   function usersList(): HTMLElement {
@@ -534,6 +541,7 @@ describe("account name in the users list rows", () => {
         phone: null,
         minor: false,
         lastSignedInAt: null,
+        appOnly: false,
       },
     ]);
     await showUsers();
@@ -557,6 +565,7 @@ describe("account name in the users list rows", () => {
         phone: null,
         minor: true,
         lastSignedInAt: null,
+        appOnly: false,
       },
     ]);
     await showUsers();
@@ -580,6 +589,7 @@ describe("account name in the users list rows", () => {
         phone: null,
         minor: false,
         lastSignedInAt: null,
+        appOnly: false,
       },
     ]);
     await showUsers();
@@ -2518,6 +2528,7 @@ it("pin 46: grant and link forms have no text input named User and the select li
                 phone: null,
                 minor: false,
                 lastSignedInAt: null,
+                appOnly: false,
               },
               {
                 userId: emailed,
@@ -2527,6 +2538,7 @@ it("pin 46: grant and link forms have no text input named User and the select li
                 phone: null,
                 minor: false,
                 lastSignedInAt: null,
+                appOnly: false,
               },
               {
                 userId: bare,
@@ -2536,6 +2548,7 @@ it("pin 46: grant and link forms have no text input named User and the select li
                 phone: null,
                 minor: false,
                 lastSignedInAt: null,
+                appOnly: false,
               },
             ],
             false,
@@ -2636,6 +2649,7 @@ it("sends the selected user id in the grant body", async () => {
                 phone: null,
                 minor: false,
                 lastSignedInAt: null,
+                appOnly: false,
               },
             ],
             false,
@@ -2835,7 +2849,11 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
   const STAFF = "00000000-0000-4000-8000-0000000000c4";
   const OWNER_NOTE = "Only an owner or Community Hub support can reset an owner's two-factor.";
   const DESCRIPTION =
-    "This removes their authenticator app, passkeys and backup codes, and signs them out of the admin. They set up two-factor again the next time they sign in with an email code. You will not see a code.";
+    "This removes their authenticator app, passkeys and backup codes, and signs them out of the admin. The next time they sign in with an email code, they need a set-up code before they can set up two-factor again. You will see the set-up code once.";
+  // Built at run time, so no code-shaped literal is committed.
+  const CODE = ["WXYZ", "2345", "ABCD", "EFGH"].join("-");
+  const RESET_GIVE =
+    "Two-factor was reset. Give this code to the person by phone or in person. It works once and expires in 7 days. It will not be shown again.";
   const MESSAGES = {
     done: "Two-factor was reset. They have been signed out of the admin.",
     support: "Only Community Hub support can reset this person's two-factor. Contact support.",
@@ -2883,7 +2901,8 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     grants?: ReturnType<typeof grant>[];
     billing?: string;
     // Answers to the reset, in order; the last one repeats.
-    resets?: (Response | "network")[];
+    resets?: (Response | "network" | (() => Promise<Response>))[];
+    communities?: string[];
   };
 
   type Seen = { url: string; init: RequestInit | undefined; body: unknown };
@@ -2948,17 +2967,26 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
         );
       }
       if (path === "/v1/access/users/list") {
-        return Promise.resolve(json(200, usersListResponse(PEOPLE, false)));
+        // Once a person has been reset the list says they are waiting for a set-up code.
+        const reset = resets.map((seen) => (seen.body as { userId: string }).userId);
+        const people = PEOPLE.map((row) => ({
+          ...row,
+          awaitingSetupCode: reset.includes(row.userId),
+        }));
+        return Promise.resolve(json(200, usersListResponse(people, false)));
       }
       if (path === "/v1/access/invitations/list") {
         return Promise.resolve(json(200, { invitations: [] }));
       }
       if (path === "/v1/access/second-factor/reset") {
         resets.push({ url, init, body });
-        const answers = setup.resets ?? [new Response(null, { status: 204 })];
+        const answers = setup.resets ?? [json(200, { code: CODE })];
         const answer = answers[Math.min(resets.length - 1, answers.length - 1)];
         if (answer === "network" || answer === undefined) {
           return Promise.reject(new TypeError("network"));
+        }
+        if (typeof answer === "function") {
+          return answer();
         }
         return Promise.resolve(answer.clone());
       }
@@ -2979,7 +3007,7 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
       }
       return Promise.resolve(new Response(null, { status: 404 }));
     });
-    installCommunitiesList(["parish"]);
+    installCommunitiesList(setup.communities ?? ["parish"]);
     await showUsers();
     await communitiesLoaded();
     await screen.findAllByText("Sasha Staff");
@@ -3008,6 +3036,14 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
       expect(actionsIn(userId).length).toBe(1);
     });
     return actionsIn(userId)[0] as HTMLElement;
+  }
+
+  async function closeCode(name = "Done"): Promise<void> {
+    const dialog = await screen.findByRole("dialog", { name: "Set-up code" });
+    fireEvent.click(within(dialog).getByRole("button", { name }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   }
 
   async function confirmReset(userId: string): Promise<HTMLElement> {
@@ -3196,6 +3232,7 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     const titleBefore = document.title;
     const storageBefore = JSON.stringify({ ...sessionStorage });
     await confirmReset(STAFF);
+    await closeCode();
     await screen.findByText(MESSAGES.done);
 
     expect(resets.length).toBe(1);
@@ -3219,16 +3256,102 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     }
   });
 
-  it("204: the dialog closes, focus returns to the row's action and a status says it is done", async () => {
-    const { resets } = await open();
+  it("200: the code dialog opens with focus inside; Done drops the code, says so and returns focus", async () => {
+    const { resets, consoleSpies } = await open();
     const button = await confirmReset(STAFF);
-    const status = await screen.findByText(MESSAGES.done);
+    const dialog = await screen.findByRole("dialog", { name: "Set-up code" });
+    expect(within(dialog).getByRole("group", { name: "Set-up code" }).textContent).toBe(CODE);
+    expect(within(dialog).getByText(RESET_GIVE)).toBeTruthy();
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    const results = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(resultIds(results, "violations")).toEqual([]);
+    for (const spy of consoleSpies) {
+      const written = spy.mock.calls.filter((args) => !String(args[0]).startsWith("An update to"));
+      expect(written).toEqual([]);
+    }
+
+    await closeCode();
+    expect(document.body.innerHTML).not.toContain(CODE);
+    for (const text of [
+      window.location.href,
+      document.title,
+      JSON.stringify({ ...sessionStorage }),
+      JSON.stringify({ ...localStorage }),
+    ]) {
+      expect(text).not.toContain(CODE);
+    }
+    const status = screen.getByText(MESSAGES.done);
     expect(status.closest('[role="status"]')).not.toBeNull();
-    expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => {
       expect(document.activeElement).toBe(button);
     });
+    // The list was read again: the row now waits for a code and offers a new one.
+    for (const row of rows(STAFF)) {
+      expect(within(row).getByText("Awaiting set-up code")).toBeTruthy();
+    }
+    expect(screen.getByRole("button", { name: "Issue set-up code for Sasha Staff" })).toBeTruthy();
     expect(resets.length).toBe(1);
+  });
+
+  it("Escape drops a reset's code and returns focus to the row's action", async () => {
+    await open();
+    const button = await confirmReset(STAFF);
+    fireEvent.keyDown(await screen.findByRole("dialog", { name: "Set-up code" }), {
+      key: "Escape",
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(document.body.innerHTML).not.toContain(CODE);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+  });
+
+  it("switching community drops a shown reset code", async () => {
+    await open({ communities: ["parish", "cathedral"] });
+    await confirmReset(STAFF);
+    await screen.findByRole("dialog", { name: "Set-up code" });
+    chooseCommunity("cathedral");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(document.body.innerHTML).not.toContain(CODE);
+  });
+
+  it("signing out drops a shown reset code", async () => {
+    await open();
+    await confirmReset(STAFF);
+    await screen.findByRole("dialog", { name: "Set-up code" });
+    act(() => {
+      endSession();
+    });
+    await waitFor(() => {
+      expect(document.body.innerHTML).not.toContain(CODE);
+    });
+  });
+
+  it("a late reset answer for another community shows no code", async () => {
+    let release: (answer: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    await open({ communities: ["parish", "cathedral"], resets: [() => pending] });
+    await confirmReset(STAFF);
+    chooseCommunity("cathedral");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await act(async () => {
+      release(json(200, { code: CODE }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.innerHTML).not.toContain(CODE);
   });
 
   const ANSWERS: [string, () => Response | "network", string][] = [
@@ -3238,6 +3361,8 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     ["404", () => new Response(null, { status: 404 }), MESSAGES.cannot],
     ["422", () => json(422, { error: "self_reset" }), MESSAGES.cannot],
     ["500", () => new Response(null, { status: 500 }), MESSAGES.server],
+    ["a 200 with no code", () => json(200, {}), MESSAGES.server],
+    ["a 204", () => new Response(null, { status: 204 }), MESSAGES.server],
     ["a network error", () => "network", MESSAGES.network],
   ];
 
@@ -3258,9 +3383,9 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     },
   );
 
-  it("403 fresh_required: the check shows on the page, a passing code retries once, and 204 ends it", async () => {
+  it("403 fresh_required: the check shows on the page, a passing code retries once, and the dialog shows the code", async () => {
     const { resets, codes } = await open({
-      resets: [json(403, { error: "fresh_required" }), new Response(null, { status: 204 })],
+      resets: [json(403, { error: "fresh_required" }), json(200, { code: CODE })],
     });
     const button = await confirmReset(STAFF);
     const heading = await screen.findByRole("heading", { name: "Confirm it's you" });
@@ -3275,6 +3400,7 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
 
+    await closeCode();
     await screen.findByText(MESSAGES.done);
     expect(codes.length).toBe(1);
     expect(resets.length).toBe(2);
@@ -3398,6 +3524,7 @@ describe("Issue set-up code (staff 2FA set-up code, task 8)", () => {
     grants?: ReturnType<typeof grant>[];
     people?: unknown[];
     billing?: string;
+    communities?: string[];
     // Answers to the issue, in order; the last one repeats.
     issues?: (Response | "network" | (() => Promise<Response>))[];
   };
@@ -3498,7 +3625,7 @@ describe("Issue set-up code (staff 2FA set-up code, task 8)", () => {
       }
       return Promise.resolve(new Response(null, { status: 404 }));
     });
-    installCommunitiesList(["parish"]);
+    installCommunitiesList(setup.communities ?? ["parish"]);
     await showUsers();
     await communitiesLoaded();
     await screen.findAllByText("Sasha Staff");
@@ -3868,6 +3995,33 @@ describe("Issue set-up code (staff 2FA set-up code, task 8)", () => {
     });
     await screen.findByRole("dialog");
     await closeDialog();
+  });
+
+  it("switching community drops a shown code", async () => {
+    await open({ communities: ["parish", "cathedral"] });
+    await issueTo(STAFF);
+    await screen.findByRole("dialog");
+    chooseCommunity("cathedral");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(document.body.innerHTML).not.toContain(CODE_ONE);
+  });
+
+  it("a late issue answer for another community shows no code", async () => {
+    let release: (answer: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    await open({ communities: ["parish", "cathedral"], issues: [() => pending] });
+    await issueTo(STAFF);
+    chooseCommunity("cathedral");
+    await act(async () => {
+      release(json(200, { code: CODE_ONE }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.innerHTML).not.toContain(CODE_ONE);
   });
 });
 
@@ -5759,5 +5913,70 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
     await act(async () => {});
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(count(calls, "/v1/access/members/remove")).toBe(0);
+  });
+});
+
+describe("the role form and app-only members", () => {
+  const LINE =
+    "People who only use the app are not listed. To give one a role, invite them and leave the contact empty: theirs is already linked.";
+
+  function person(suffix: string, given: string, appOnly: boolean | undefined) {
+    return {
+      ...defaultUserDetail,
+      userId: `00000000-0000-4000-8000-0000000000${suffix}`,
+      name: { given, family: "Finch" },
+      appOnly,
+    };
+  }
+
+  async function open(users: unknown[]): Promise<HTMLSelectElement[]> {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    urlKeyedFetch({
+      grants: () =>
+        new Response(
+          JSON.stringify(
+            directory(
+              0,
+              [ownerGrant],
+              [
+                "access.users.view",
+                "access.roles.view",
+                "access.roles.manage",
+                "access.users.manage",
+              ],
+            ),
+          ),
+          { status: 200 },
+        ),
+      users: () => new Response(JSON.stringify(usersListResponse(users)), { status: 200 }),
+    });
+    installCommunitiesList(["parish"]);
+    await showUsers();
+    await communitiesLoaded();
+    await waitFor(() => {
+      expect(screen.getAllByRole("combobox", { name: "User" })).toHaveLength(2);
+    });
+    return screen.getAllByRole("combobox", { name: "User" }) as HTMLSelectElement[];
+  }
+
+  const names = (select: HTMLSelectElement) =>
+    Array.from(select.options).map((option) => option.textContent?.trim() ?? "");
+
+  it("leaves out app-only members, and anyone the server says nothing about, with the line", async () => {
+    const [grant, link] = await open([
+      person("11", "Staff", false),
+      person("12", "Appy", true),
+      person("13", "Unsaid", undefined),
+    ]);
+    expect(names(grant as HTMLSelectElement)).toEqual(["Staff Finch"]);
+    // Linking a contact gives no permission, so the link form still lists everyone.
+    expect(names(link as HTMLSelectElement)).toEqual(["Staff Finch", "Appy Finch", "Unsaid Finch"]);
+    const line = screen.getByText(LINE);
+    expect(line.closest("form")).toBe((grant as HTMLSelectElement).closest("form"));
+  });
+
+  it("shows no line when nobody is left out", async () => {
+    await open([person("11", "Staff", false)]);
+    expect(screen.queryByText(LINE)).toBeNull();
   });
 });
