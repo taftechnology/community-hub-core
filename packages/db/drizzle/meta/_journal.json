@@ -456,6 +456,13 @@
       "when": 1798133730687,
       "tag": "0065_push_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1798260599845,
+      "tag": "0066_staff_session_length",
+      "breakpoints": true
     }
   ]
 }

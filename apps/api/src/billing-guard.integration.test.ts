@@ -276,7 +276,9 @@ describe("billing guard against a real database", () => {
     // was issued on the suite's fixed clock, so keep it valid for both.
     await identity`
       update identity.sessions
-      set access_expires_at = now() + interval '1 day'
+      set access_expires_at = now() + interval '1 day',
+        -- Only a staff session may hold one, and its daily limit must not end first.
+        absolute_expires_at = case when kind = 'tenant' then now() + interval '1 day' end
       where user_id = ${session.userId}::uuid
     `;
     userIds.push(session.userId);

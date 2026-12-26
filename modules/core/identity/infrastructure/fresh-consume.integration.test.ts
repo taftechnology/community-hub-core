@@ -1016,7 +1016,7 @@ describe("consumeFreshFactor", () => {
   });
 
   // Spec test 1
-  it("a refreshed backup-code session after TOTP setup stays in recovery for freshCheckTotp and consumeFreshFactor", async () => {
+  it("a backup-code session after TOTP setup is not renewed and stays in recovery for freshCheckTotp and consumeFreshFactor", async () => {
     const now = new Date("2026-11-29T00:00:00.000Z");
     const t1 = new Date(now.getTime() + 30_000);
     const t2 = new Date(t1.getTime() + 30_000);
@@ -1062,38 +1062,15 @@ describe("consumeFreshFactor", () => {
       );
       expect(confirmed).toEqual({ outcome: "confirmed" });
 
-      const preId = await sessionIdForToken(sql, kms, recovery.tokens.accessToken);
-      const [preRow] = await sql<{ recovery_until: Date | null; second_factor_attempts: number }[]>`
-        select recovery_until, second_factor_attempts
-        from identity.sessions
-        where id = ${preId}
-      `;
-
       const refreshed = await refreshSession(sql, kms, KEY_ARN, {
         refreshToken: recovery.tokens.refreshToken,
         now: t3,
       });
-      expect(refreshed).not.toBeNull();
-
-      const succId = await sessionIdForToken(sql, kms, refreshed!.accessToken);
-      const [succRow] = await sql<
-        {
-          recovery_until: Date | null;
-          second_factor_attempts: number;
-          fresh_factor_at: Date | null;
-        }[]
-      >`
-        select recovery_until, second_factor_attempts, fresh_factor_at
-        from identity.sessions
-        where id = ${succId}
-      `;
-      expect(succRow?.recovery_until).toEqual(preRow?.recovery_until);
-      expect(succRow?.second_factor_attempts).toBe(preRow?.second_factor_attempts);
-      expect(succRow?.fresh_factor_at).toBeNull();
+      expect(refreshed).toBeNull();
 
       await expect(
         freshCheckTotp(sql, kms, KEY_ARN, {
-          accessToken: refreshed!.accessToken,
+          accessToken: recovery.tokens.accessToken,
           now: t4,
           code: totpCode(newKey, stepAt(t4)),
         }),
@@ -1104,7 +1081,7 @@ describe("consumeFreshFactor", () => {
           sql,
           kms,
           keyArn: KEY_ARN,
-          accessToken: refreshed!.accessToken,
+          accessToken: recovery.tokens.accessToken,
           now: t4,
         }),
       ).resolves.toEqual({ outcome: "recovery" });

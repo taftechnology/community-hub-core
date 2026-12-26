@@ -1031,7 +1031,7 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
     ).toEqual([]);
   });
 
-  it("a backup-code sign-in that sets up TOTP and refreshes still answers 403 recovery_session", async () => {
+  it("a backup-code sign-in that sets up TOTP is not renewed and answers 403 recovery_session", async () => {
     const t0 = new Date(now.getTime() - 120_000);
     const t1 = new Date(now.getTime() - 90_000);
     const t2 = new Date(now.getTime() - 60_000);
@@ -1137,9 +1137,9 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
       refreshToken: recovery.tokens.refreshToken,
       now: t3,
     });
-    expect(refreshed).not.toBeNull();
+    expect(refreshed).toBeNull();
 
-    const response = await viewPerson(refreshed!.accessToken, family.childOneId, "name");
+    const response = await viewPerson(recovery.tokens.accessToken, family.childOneId, "name");
     expect(response.status).toBe(403);
     expect(response.headers.get("cache-control")).toBe("no-store");
     const text = await response.text();
@@ -1172,6 +1172,24 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
         (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === admin.userId),
       ).toEqual([]);
     }
+  });
+
+  it("a View in a session that was just extended still needs a fresh second factor", async () => {
+    const admin = await newAdmin();
+    await setFresh(admin.userId, new Date(now.getTime() - 5 * 60_000 - 1_000));
+    await directSql`
+      update identity.sessions
+      set access_expires_at = ${new Date(now.getTime() + 30 * 60_000).toISOString()}::timestamptz
+      where user_id = ${admin.userId} and revoked_at is null
+    `;
+    const response = await viewPerson(admin.accessToken, family.childOneId, "name");
+    expect(response.status).toBe(403);
+    expect(minorViewErrorBody.parse(await response.json())).toEqual({ code: "fresh_required" });
+    const [row] = await directSql<{ access_expires_at: Date }[]>`
+      select access_expires_at from identity.sessions
+      where user_id = ${admin.userId} and revoked_at is null
+    `;
+    expect(row?.access_expires_at).toEqual(new Date(now.getTime() + 2 * 60 * 60_000));
   });
 
   it("a revoked session answers 401, and never a value", async () => {
