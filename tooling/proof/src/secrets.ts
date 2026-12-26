@@ -3,7 +3,7 @@ import { inspect } from "node:util";
 import { registerSecretValue } from "./filter.js";
 import type { PasskeyCredential } from "./passkey.js";
 
-export type SecretKind = "totpSecret" | "setupCode" | "inviteLink" | "memberSession";
+export type SecretKind = "totpSecret" | "setupCode" | "inviteLink" | "inviteCode" | "memberSession";
 
 const HIDDEN = "[secret store: nothing shown]";
 
@@ -36,6 +36,9 @@ export class SecretStore {
     registerSecretValue(value);
     if (kind === "inviteLink") {
       registerSecretValue(value.replace(/^#invite=/, ""));
+    }
+    if (kind === "inviteCode") {
+      registerSecretValue(value.replaceAll("-", ""));
     }
   }
 

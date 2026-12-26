@@ -13,7 +13,7 @@ vi.mock("../src/capture.js", () => ({
 import { stagingTarget, type SendRequest, type SendResponse } from "../src/target.js";
 import { engagementPublic } from "./engagement-public.js";
 import { fakeContext } from "./lib/fake-context.js";
-import { fakePage, type FakeOptions } from "./lib/fake-page.js";
+import { INVITATION_CODE, fakePage, type FakeOptions } from "./lib/fake-page.js";
 
 const TITLE = "Proof bulletin abcdefgh";
 const PDF_URL = "https://files.example.test/p/00000000-0000-4000-8000-000000000000.pdf";
@@ -56,6 +56,7 @@ function setup({ file = (read) => (read === 1 ? 200 : 403), local, options }: Se
     } as unknown as ReturnType<typeof fakeContext>["out"],
   });
   ctx.store.setSecret(ctx.email, "inviteLink", "#invite=abc-DEF_123");
+  ctx.store.setSecret(ctx.email, "inviteCode", INVITATION_CODE);
   ctx.store.setSecret(ctx.email, "totpSecret", "FAKESECRET");
   return { ...fake, ctx, sent, lines };
 }

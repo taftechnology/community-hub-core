@@ -21,17 +21,30 @@ vi.mock("../../src/capture.js", () => ({
 
 import { refusedKinds } from "../../src/filter.js";
 import { fakeContext } from "./fake-context.js";
-import { fakePage } from "./fake-page.js";
+import { fakePage, INVITATION_CODE } from "./fake-page.js";
 import { startAsInvitee } from "./invitee.js";
-import { inviteUsers, openInvitation } from "./invite.js";
+import { acceptInvitation, inviteUsers, openInvitation } from "./invite.js";
 
 const ACCEPT = 'role(button,"Accept invitation",exact)';
 const READY_LINK = 'role(navigation,"Admin",exact) > role(link) > first';
 const CONTINUE = 'role(button,"Continue",exact)';
+const DIALOG = 'role(dialog,"Invitation code",exact)';
+const CODE_SHOWN = `${DIALOG} > role(group,"Invitation code",exact)`;
+const DONE = `${DIALOG} > role(button,"Done",exact)`;
+const CODE_FIELD = 'label("Invitation code",exact)';
+
+const INVITE_CODE = INVITATION_CODE;
+const INVITED = "proof-staff-abcdefgh@inbox.staging.example.test";
+
+function inviting(texts: Record<string, string> = {}) {
+  const ctx = fakeContext({ invitees: [{ email: INVITED, role: "staff" }] } as never);
+  return { ...fakePage({ texts }), ctx };
+}
 
 function contextWithInvitation() {
   const ctx = fakeContext();
   ctx.store.setSecret(ctx.email, "inviteLink", "#invite=abc-DEF_123");
+  ctx.store.setSecret(ctx.email, "inviteCode", INVITE_CODE);
   return ctx;
 }
 
@@ -55,6 +68,28 @@ describe("startAsInvitee", () => {
     expect(log.indexOf('click role(button,"Verify",exact)')).toBeLessThan(
       log.indexOf('click role(button,"Use an authenticator app",exact)'),
     );
+  });
+
+  it("types the invitation code before accepting", async () => {
+    const { page, log } = inviteePage();
+    await startAsInvitee(page, contextWithInvitation());
+    const fill = log.indexOf(`fill ${CODE_FIELD}`);
+    expect(fill).toBeGreaterThan(-1);
+    expect(fill).toBeLessThan(log.indexOf(`click ${ACCEPT}`));
+  });
+
+  it("with no invitation code, fails with a clear message before it opens anything", async () => {
+    const { page, log } = inviteePage();
+    const ctx = fakeContext();
+    ctx.store.setSecret(ctx.email, "inviteLink", "#invite=abc-DEF_123");
+    await expect(startAsInvitee(page, ctx)).rejects.toThrow(
+      /^this identity has no invitation code$/,
+    );
+    expect(log).toEqual([]);
+    await expect(acceptInvitation(page, ctx)).rejects.toThrow(
+      /^this identity has no invitation code$/,
+    );
+    expect(log).toEqual([]);
   });
 
   it("picks the community after accepting, never before", async () => {
@@ -113,10 +148,7 @@ describe("openInvitation", () => {
 
 describe("inviteUsers", () => {
   it("fills Email and Role inside the Invite user panel, not the grant panel's second Role field", async () => {
-    const { page, log } = fakePage();
-    const ctx = fakeContext({
-      invitees: [{ email: "proof-staff-abcdefgh@inbox.staging.example.test", role: "staff" }],
-    } as never);
+    const { page, log, ctx } = inviting();
     await inviteUsers(page, ctx);
     const panel = "css(#invite-user)";
     expect(log).toContain(`fill ${panel} > label("Email",exact)`);
@@ -125,13 +157,28 @@ describe("inviteUsers", () => {
   });
 
   it("waits for the success message that names the invited address, not any status on the screen", async () => {
-    const { page, log } = fakePage();
-    const ctx = fakeContext({
-      invitees: [{ email: "proof-staff-abcdefgh@inbox.staging.example.test", role: "staff" }],
-    } as never);
+    const { page, log, ctx } = inviting();
     await inviteUsers(page, ctx);
     expect(
       log.some((e) => e.startsWith('waitFor role(status) > filter("Invitation sent to ')),
     ).toBe(true);
+  });
+
+  it("keeps the code from the dialog, then closes it before waiting for the status", async () => {
+    const { page, log, ctx } = inviting();
+    await inviteUsers(page, ctx);
+    expect(ctx.store.getSecret(INVITED, "inviteCode")).toBe(INVITE_CODE);
+    const read = log.indexOf(`read ${CODE_SHOWN}`);
+    const closed = log.indexOf(`click ${DONE}`);
+    expect(read).toBeGreaterThan(-1);
+    expect(closed).toBeGreaterThan(read);
+    expect(log.findIndex((e) => e.startsWith("waitFor role(status)"))).toBeGreaterThan(closed);
+    expect(refusedKinds(`x ${INVITE_CODE} y`)).toContain("secret-value");
+  });
+
+  it("fails without repeating what it read when the dialog shows no code", async () => {
+    const { page, ctx } = inviting({ [CODE_SHOWN]: "not a code" });
+    await expect(inviteUsers(page, ctx)).rejects.toThrow(/^the invitation dialog showed no code$/);
+    expect(ctx.store.getSecret(INVITED, "inviteCode")).toBeUndefined();
   });
 });

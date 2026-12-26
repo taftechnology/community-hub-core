@@ -51,6 +51,8 @@ export interface IdentityState {
   memberSession?: string;
   /** The invitation, while the identity has not set up two-step sign-in with it yet. */
   inviteLink?: string;
+  /** The code shown with that invitation. Kept and dropped with the link. */
+  inviteCode?: string;
   /** The owner changed this identity's role. Its journey cannot be resumed. */
   roleChanged?: true;
 }
@@ -88,6 +90,8 @@ export function buildState(input: {
       identity(who).totpSecret = value;
     } else if (kind === "inviteLink") {
       identity(who).inviteLink = value;
+    } else if (kind === "inviteCode") {
+      identity(who).inviteCode = value;
     } else if (kind === "memberSession") {
       identity(who).memberSession = value;
     }
@@ -106,6 +110,7 @@ export function buildState(input: {
     // An identity with a TOTP secret has used its invitation.
     if (saved.totpSecret !== undefined) {
       delete saved.inviteLink;
+      delete saved.inviteCode;
     }
   }
   return {
@@ -170,6 +175,7 @@ function isRunState(value: unknown): value is RunState {
         (entry.totpSecret === undefined || typeof entry.totpSecret === "string") &&
         (entry.memberSession === undefined || typeof entry.memberSession === "string") &&
         (entry.inviteLink === undefined || typeof entry.inviteLink === "string") &&
+        (entry.inviteCode === undefined || typeof entry.inviteCode === "string") &&
         (entry.roleChanged === undefined || entry.roleChanged === true),
     ) &&
     typeof starts === "object" &&
@@ -224,6 +230,10 @@ export function loadState(dir: string, expected: { zone: string; target: Target 
         registerSecretValue(secret.replace(/^#invite=/, ""));
       }
     }
+    if (saved.inviteCode !== undefined) {
+      registerSecretValue(saved.inviteCode);
+      registerSecretValue(saved.inviteCode.replaceAll("-", ""));
+    }
     for (const passkey of saved.passkeys) {
       registerSecretValue(passkey.privateKey);
     }
@@ -239,6 +249,9 @@ export function restoreState(state: RunState, store: SecretStore, limiter: Limit
     }
     if (saved.inviteLink !== undefined) {
       store.setSecret(who, "inviteLink", saved.inviteLink);
+    }
+    if (saved.inviteCode !== undefined) {
+      store.setSecret(who, "inviteCode", saved.inviteCode);
     }
     if (saved.memberSession !== undefined) {
       store.setSecret(who, "memberSession", saved.memberSession);

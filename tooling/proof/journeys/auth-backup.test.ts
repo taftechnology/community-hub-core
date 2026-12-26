@@ -25,7 +25,7 @@ vi.mock("../src/capture.js", () => ({
 
 import { authBackup } from "./auth-backup.js";
 import { fakeContext } from "./lib/fake-context.js";
-import { fakePage } from "./lib/fake-page.js";
+import { INVITATION_CODE, fakePage } from "./lib/fake-page.js";
 
 const click = (role: string, name: string) => `click role(${role},"${name}",exact)`;
 const ACCEPT = click("button", "Accept invitation");
@@ -62,6 +62,7 @@ function heldRun(resumed: boolean) {
     ctx.store.setBackupCodes(ctx.email, ["AAAA-BBBB", "CCCC-DDDD"]);
   } else {
     ctx.store.setSecret(ctx.email, "inviteLink", "#invite=abc-DEF_123");
+    ctx.store.setSecret(ctx.email, "inviteCode", INVITATION_CODE);
   }
   const run = authBackup.run(result.page, ctx);
   return { ...result, waited, run };

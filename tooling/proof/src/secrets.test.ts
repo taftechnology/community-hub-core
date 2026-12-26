@@ -59,6 +59,7 @@ describe("secret store tells the output filter", () => {
     ["TOTP secret", "totpSecret", "tsecretvalue77"],
     ["set-up code", "setupCode", "setup-code-value"],
     ["invitation fragment", "inviteLink", "#invite=tokenvalue123"],
+    ["invitation code", "inviteCode", "invite-code-value"],
   ] as const)("registers a %s", (_name, kind, value) => {
     new SecretStore().setSecret("owner", kind, value);
     expect(refusedKinds(`fill failed for ${value}`)).toContain("secret-value");
@@ -67,6 +68,18 @@ describe("secret store tells the output filter", () => {
   it("registers the invitation token on its own", () => {
     new SecretStore().setSecret("invitee", "inviteLink", "#invite=tokenvalue123");
     expect(refusedKinds("link tokenvalue123 here")).toContain("secret-value");
+  });
+
+  it("registers the invitation code without its dashes too", () => {
+    new SecretStore().setSecret("invitee", "inviteCode", "half1-half2");
+    expect(refusedKinds("typed half1half2")).toContain("secret-value");
+  });
+
+  it("does not print an invitation code it holds", () => {
+    const store = new SecretStore();
+    store.setSecret("invitee", "inviteCode", "invite-code-value");
+    const shown = [JSON.stringify(store), String(store), inspect(store, { depth: 10 })].join("\n");
+    expect(shown).not.toContain("invite-code-value");
   });
 
   it("registers each backup code", () => {

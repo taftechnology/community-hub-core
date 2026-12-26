@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import type { JourneyContext } from "../../src/journey.js";
 import { openAdmin } from "../../src/screens.js";
 import { setCommunity } from "./community.js";
-import { acceptInvitation, openInvitation } from "./invite.js";
+import { acceptInvitation, invitationCode, openInvitation } from "./invite.js";
 import {
   openSettingsScreen,
   openSignIn,
@@ -40,8 +40,8 @@ function watchUsersScreen(page: Page): () => Promise<void> {
 
 /**
  * An invitee's first visit, in the order the admin enforces: open the invitation, sign in with an
- * email code, set up two-step sign-in, and only then accept (the "Accept invitation" button is on
- * the screen the admin shows once sign-in has finished).
+ * email code, set up two-step sign-in, and only then accept with the invitation code (the "Accept
+ * invitation" button is on the screen the admin shows once sign-in has finished).
  *
  * `usersLoaded` is for a journey that signs out next: it ends on Users & Roles with that screen's
  * lists answered, so signing out does not refuse or abort one.
@@ -62,11 +62,13 @@ export async function startAsInvitee(
     }
     return;
   }
+  // Checked first, so a missing code does not spend an email code.
+  invitationCode(ctx);
   await openInvitation(page, ctx);
   await signInWithEmailCode(page, ctx);
   await setUpAuthenticator(page, ctx);
   const loaded = options.usersLoaded === true ? watchUsersScreen(page) : undefined;
-  await acceptInvitation(page);
+  await acceptInvitation(page, ctx);
   // The admin moves to Users & Roles once the accept request has been answered. Picking the
   // community earlier makes its providers ask for access before this person is a member.
   await page.waitForURL((url) => url.pathname === "/settings/users", { timeout: STEP_TIMEOUT_MS });
