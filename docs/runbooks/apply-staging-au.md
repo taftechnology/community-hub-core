@@ -31,11 +31,13 @@ The service image from before `Two-factor for staff` refuses to start when `ADMI
 
 ### Apply order for `Staff 2FA set-up code`
 
-A task from before `Staff 2FA set-up code` has no gate: it does not read the set-up code mark, so a marked account could set up a first factor with the inbox alone. So nothing may set a mark until every API task runs the build that contains `Staff 2FA set-up code`. That covers `provision-owner`, a support reset with "Mark for set-up code", and the importer.
+A task from before `Staff 2FA set-up code` has no gate: it does not read the set-up code mark, so a marked account could set up a first factor with the inbox alone. So nothing may set a mark until every API task runs the build that contains `Staff 2FA set-up code`. That covers `provision-owner`, a support reset, an admin's reset and the importer. It covers invitations too (below).
 
 1. Deploy the new image, and confirm that the running tasks all report its digest (**SES sign-in proof → Running-task check**). During a rolling deploy, wait until no task from the old image is left.
-2. Only then run `provision-owner`, a marking support reset or an import. Apply the migration that adds the mark columns first, as for any expand-only migration.
+2. Only then run `provision-owner`, a reset of either kind or an import, or let anyone invite. Apply the migration that adds the mark columns first, as for any expand-only migration.
 3. To roll back the image, stop marking first. A marked account on a reverted build is back in the window ADR 0022 point 7 accepted.
+
+Since `Set-up code for resets and invitees` ([ADR 0049](../adr/0049-set-up-codes-for-resets-and-invitees.md)) the same rule covers resets and invitations: no admin reset, support reset or invitation until every API task runs the build that contains it. A task from before it resets without a mark, accepts an invitation without its code, and gives an app-only member a role directly. Apply the migration that adds the invitation code columns first. On a reverted build, accepting needs only the emailed link again, and people already marked stay gated.
 
 ### Apply order for `Settings the public and app routes need`
 
