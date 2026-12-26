@@ -113,6 +113,10 @@ Words only, no source change.
 - D12 also covers a role given in Users & Roles: an older task has no app-only rule.
 - Task 9 also resets one person twice, by two different admins: only the second code works, and the person is marked once.
 
+## Amendment A4 (2026-12-26, after the full test run)
+
+One test commit before Task 9. File: `API/compat/auth-routes.integration.test.ts`. Its test "answers 403 with Laravel's staff text for a community admin, and deletes nothing" gave an app-only member a role directly, which Task 7 now refuses. The person gets the role by an invitation and its code instead. What the test protects does not change.
+
 ## Task 5: the product reset marks and gives a code
 
 Files: `ID/infrastructure/second-factor-reset.ts` and its integration test; `ID/public/index.ts`; `API/access-routes.ts`; `API/second-factor-reset-routes.integration.test.ts` and `second-factor-reset-barriers.integration.test.ts`; `API/setup-code-route-scan.test.ts`; `API/mail/ses-second-factor-notice.ts` and test; `C/access.ts` and test.
