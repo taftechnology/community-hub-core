@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootstrapOwner, type InvitationMail } from "@community-hub/access";
+import { MINOR_LIFE_EVENT_VIEW_FIELDS, MINOR_VIEW_FIELDS } from "@community-hub/contracts/people";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -40,6 +41,10 @@ import { generateTotpCode } from "./test-support/second-factor.js";
 
 // The paths of the set-up code chunk together, over HTTP: a reset, an invitation and a first owner,
 // each tried by someone who holds only the inbox. Everything is synthetic.
+//
+// Some set-up writes a table directly, because no route makes the first operator in a test (the ops
+// suites do the same): the operator's grant, passkey and session, and the passkey challenge that
+// lets `trySetUp` reach the finish route after start has refused. No claim here rests on those rows.
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const API_HOSTNAME = "au.api.example.test";
@@ -176,13 +181,16 @@ function newCredential(): { cose: Uint8Array; credential: Credential } {
   };
 }
 
-// The operator's user-verified answer to an ops passkey challenge.
-function assertionFor(credential: Credential, challenge: string) {
-  const clientData = Buffer.from(
-    JSON.stringify({ type: "webauthn.get", challenge, origin: OPS_ORIGIN }),
-  );
+// A user-verified answer to a passkey challenge, the operator's on the ops host unless named.
+function assertionFor(
+  credential: Credential,
+  challenge: string,
+  rpId = OPS_HOSTNAME,
+  origin = OPS_ORIGIN,
+) {
+  const clientData = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin }));
   const authData = Buffer.concat([
-    createHash("sha256").update(OPS_HOSTNAME).digest(),
+    createHash("sha256").update(rpId).digest(),
     Buffer.from([0x05, 0, 0, 0, 0]),
   ]);
   const signature = credential.sign(
@@ -213,9 +221,14 @@ function sourcesHolding(sources: ReadonlyMap<string, string>, codes: Iterable<st
     .map(([name]) => name);
 }
 
-// A row as text, with bytes read as text, so a code stored raw would show.
+// A row or a log entry as text. Bytes are read as text, so a code stored raw would show, and an
+// error gives its name, message, stack and cause, which JSON alone would drop.
 function asText(value: unknown): string {
   return JSON.stringify(value, (_key, entry: unknown) => {
+    if (entry instanceof Error) {
+      const { name, message, stack, cause } = entry;
+      return { ...entry, name, message, stack, cause };
+    }
     const bytes = entry as { type?: unknown; data?: unknown } | null;
     return bytes?.type === "Buffer" && Array.isArray(bytes.data)
       ? Buffer.from(bytes.data as number[]).toString("utf8")
@@ -284,7 +297,7 @@ describe("set-up codes for resets and invitees, the paths together", { timeout: 
   };
 
   function routeLog(message: string, fields?: unknown): void {
-    logLines.push(JSON.stringify({ message, fields }));
+    logLines.push(asText({ message, fields }));
   }
 
   function captureOutput(): () => void {
@@ -617,6 +630,13 @@ describe("set-up codes for resets and invitees, the paths together", { timeout: 
     return rows[0]!.n;
   }
 
+  const setupCodeRows = async (userId: string): Promise<number> => {
+    const rows = await direct<{ n: number }[]>`
+      select count(*)::int as n from identity.setup_codes where user_id = ${userId}
+    `;
+    return rows[0]!.n;
+  };
+
   const sessionRows = async (userId: string): Promise<string[]> =>
     (
       await direct<{ row: string }[]>`
@@ -655,23 +675,214 @@ describe("set-up codes for resets and invitees, the paths together", { timeout: 
       session,
     );
 
-  async function collectSources(): Promise<Map<string, string>> {
+  async function collectSources(
+    sql: Pick<typeof direct, "unsafe"> = direct,
+  ): Promise<Map<string, string>> {
     const sources = new Map<string, string>([
       ["log lines", [...logLines, asText(member.logs)].join("\n")],
       ["emails", [...mails, asText(member.sent), asText(member.deleted)].join("\n")],
       ["notices", asText(notices)],
     ]);
-    // Every audit row, identity event and operator event, and every other row beside them.
-    const tables = await direct<{ name: string }[]>`
+    // Every audit row, identity event and operator event, every other row beside them, and the
+    // product's invitations, outbox and notices.
+    const tables = await sql.unsafe<{ name: string }[]>(`
       select format('%I.%I', table_schema, table_name) as name
       from information_schema.tables
-      where table_type = 'BASE TABLE'
-        and (table_schema in ('identity', 'platform') or table_name = 'audit_events')
-    `;
+      where table_type = 'BASE TABLE' and (
+        table_schema = 'identity'
+        or table_schema = 'platform'
+        or table_name = 'audit_events'
+        or (table_schema, table_name) = ('app', 'invitations')
+        or (table_schema, table_name) = ('app', 'outbox')
+        or (table_schema, table_name) = ('app', 'notices')
+      )
+    `);
     for (const { name } of tables) {
-      sources.set(name, asText(await direct.unsafe(`select * from ${name}`)));
+      sources.set(name, asText(await sql.unsafe(`select * from ${name}`)));
     }
     return sources;
+  }
+
+  // Puts one row holding the code into a table, whatever the table's rules. Only for use inside a
+  // transaction that is rolled back: it drops checks, turns off triggers and empties the table.
+  async function plantRow(
+    tx: Pick<typeof direct, "unsafe">,
+    table: string,
+    code: string,
+  ): Promise<void> {
+    await tx.unsafe("set local session_replication_role = replica");
+    const checks = await tx.unsafe<{ name: string }[]>(
+      `select quote_ident(conname) as name from pg_constraint
+       where conrelid = $1::text::regclass and contype = 'c'`,
+      [table],
+    );
+    for (const { name } of checks) {
+      await tx.unsafe(`alter table ${table} drop constraint ${name}`);
+    }
+    type Column = {
+      name: string;
+      schema: string;
+      type: string;
+      length: number | null;
+      required: boolean;
+    };
+    const columns = await tx.unsafe<Column[]>(
+      `select quote_ident(column_name) as name, udt_schema as schema, udt_name as type,
+              character_maximum_length as length,
+              (is_nullable = 'NO' and column_default is null and is_identity = 'NO'
+                and is_generated = 'NEVER') as required
+       from information_schema.columns
+       where format('%I.%I', table_schema, table_name) = $1
+       order by ordinal_position`,
+      [table],
+    );
+    let holder = columns.find(
+      (column) =>
+        ["text", "varchar", "bytea", "jsonb"].includes(column.type) &&
+        (column.length === null || column.length >= code.length),
+    );
+    if (holder === undefined) {
+      await tx.unsafe(`alter table ${table} add column leak_probe text`);
+      holder = {
+        name: "leak_probe",
+        schema: "pg_catalog",
+        type: "text",
+        length: null,
+        required: false,
+      };
+    }
+    const filled = [...columns.filter((column) => column.required && column !== holder), holder];
+    const values: string[] = [];
+    for (const column of filled) {
+      values.push(await valueFor(tx, column, code));
+    }
+    await tx.unsafe(`delete from ${table}`);
+    await tx.unsafe(
+      `insert into ${table} (${filled.map((column) => column.name).join(", ")})
+       values (${filled
+         .map((column, i) => `$${i + 1}::text::"${column.schema}"."${column.type}"`)
+         .join(", ")})`,
+      values,
+    );
+  }
+
+  // A value of the column's type, as text. Every type that can hold text holds the code.
+  async function valueFor(
+    tx: Pick<typeof direct, "unsafe">,
+    column: { schema: string; type: string; length: number | null },
+    code: string,
+  ): Promise<string> {
+    if (column.type.startsWith("_")) {
+      return "{}";
+    }
+    switch (column.type) {
+      case "uuid":
+        return newId();
+      case "bytea":
+        return `\\x${Buffer.from(code).toString("hex")}`;
+      case "json":
+      case "jsonb":
+        return JSON.stringify({ code });
+      case "int2":
+      case "int4":
+      case "int8":
+      case "numeric":
+        return "1";
+      case "bool":
+        return "false";
+      case "date":
+      case "timestamp":
+      case "timestamptz":
+        return new Date().toISOString();
+      case "text":
+      case "varchar":
+      case "bpchar":
+      case "citext":
+        return code.slice(0, column.length ?? code.length);
+      default: {
+        const rows = await tx.unsafe<{ first: string }[]>(
+          `select (enum_range(null::"${column.schema}"."${column.type}"))[1]::text as first`,
+        );
+        return rows[0]!.first;
+      }
+    }
+  }
+
+  // A code of the right shape that no route made.
+  function madeUpCode(): string {
+    const letters = [...crypto.getRandomValues(new Uint8Array(16))].map(
+      (byte) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"[byte % 32],
+    );
+    return (letters.join("").match(/.{4}/g) ?? []).join("-");
+  }
+
+  // Every other route that takes a session, and every other way to a child's details, tried with the
+  // session that holds only the inbox. Only the two challenge routes answer: a challenge is no use
+  // without a passkey of the person's, and there is none.
+  async function tryEveryOtherRoute(
+    org: Org,
+    childId: string,
+    token: string,
+    invitationToken: string,
+  ): Promise<void> {
+    const refused = async (hostname: string, pathname: string, body: unknown) => {
+      const answer = await post(hostname, pathname, body, bearer(token));
+      expect({ pathname, status: answer.status }).toEqual({ pathname, status: 401 });
+    };
+    const challengeFrom = async (pathname: string): Promise<string> => {
+      const answer = await auth(pathname, {}, token);
+      expect({ pathname, status: answer.status }).toEqual({ pathname, status: 200 });
+      return (JSON.parse(answer.text) as { challenge: string }).challenge;
+    };
+    const assertion = (challenge: string) =>
+      assertionFor(newCredential().credential, challenge, ADMIN_RP_ID, ADMIN_ORIGIN);
+    const randomText = () =>
+      Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+
+    // This session was given no refresh token, and its access token is not one.
+    await refused(AUTH_HOSTNAME, "/v1/auth/session/refresh", { refreshToken: token });
+
+    await refused(AUTH_HOSTNAME, "/v1/auth/second-factor/verify", {
+      method: "totp",
+      code: "000000",
+    });
+    await refused(AUTH_HOSTNAME, "/v1/auth/second-factor/verify", {
+      method: "backup_code",
+      code: madeUpCode(),
+    });
+    const second = await challengeFrom("/v1/auth/second-factor/passkey/options");
+    await refused(AUTH_HOSTNAME, "/v1/auth/second-factor/passkey/verify", assertion(second));
+    const signIn = await challengeFrom("/v1/auth/passkey/authenticate/options");
+    await refused(AUTH_HOSTNAME, "/v1/auth/passkey/authenticate/verify", assertion(signIn));
+
+    await refused(AUTH_HOSTNAME, "/v1/auth/second-factor/fresh", { code: "000000" });
+    await refused(AUTH_HOSTNAME, "/v1/auth/second-factor/fresh/passkey/options", {});
+    await refused(AUTH_HOSTNAME, "/v1/auth/second-factor/fresh/passkey/verify", assertion(second));
+    await refused(AUTH_HOSTNAME, "/v1/auth/second-factor/backup-codes", {});
+    await refused(AUTH_HOSTNAME, "/v1/auth/second-factor/totp/remove", {});
+    await refused(AUTH_HOSTNAME, "/v1/auth/second-factor/passkeys/remove", { passkeyId: newId() });
+    await refused(AUTH_HOSTNAME, "/v1/auth/support-session/claim", { code: randomText() });
+
+    for (const field of MINOR_VIEW_FIELDS) {
+      await refused(API_HOSTNAME, "/v1/people/minors/view", {
+        communitySlug: org.slug,
+        personId: childId,
+        field,
+      });
+    }
+    for (const field of MINOR_LIFE_EVENT_VIEW_FIELDS) {
+      await refused(API_HOSTNAME, "/v1/people/minors/life-events/view", {
+        communitySlug: org.slug,
+        personId: childId,
+        lifeEventId: newId(),
+        field,
+      });
+    }
+
+    // Accept with no code is a bad request before any session is read.
+    expect((await api("/v1/invitations/accept", { token: invitationToken }, token)).status).toBe(
+      400,
+    );
   }
 
   // The inbox only, then the set-up code only, then both codes. Used for both kinds of reset.
@@ -695,8 +906,11 @@ describe("set-up codes for resets and invitees, the paths together", { timeout: 
       expect((await accept(invitation.token, code, inbox.token)).status).toBe(401);
     }
     expect((await openChildField(org, childId, inbox.token)).status).toBe(401);
+    expect(inbox).not.toHaveProperty("refreshToken");
+    await tryEveryOtherRoute(org, childId, inbox.token, invitation.token);
     expect(await factorCount(person.userId)).toBe(0);
     expect(await grantCount(org)).toBe(before);
+    expect(await markedAt(person.userId)).not.toBeNull();
 
     // The set-up code alone: they can sign in, and cannot accept.
     const again = await emailSignIn(person.email);
@@ -888,6 +1102,7 @@ describe("set-up codes for resets and invitees, the paths together", { timeout: 
     expect(marked).not.toBeNull();
     const second = await productReset(org, admin, person.userId);
     expect(await markedAt(person.userId)).toBe(marked);
+    expect(await setupCodeRows(person.userId)).toBe(1);
 
     const session = await emailSignIn(person.email);
     expect(await enterSetupCode(session.token, first)).toBe(400);
@@ -928,6 +1143,89 @@ describe("set-up codes for resets and invitees, the paths together", { timeout: 
     );
     expect(await enterSetupCode(session.token, code)).toBe(204);
     await setUpApp(email, session.token);
+  });
+
+  it("the search finds a code in every place it looks", async () => {
+    const code = madeUpCode();
+    const found = async (sql?: Pick<typeof direct, "unsafe">) =>
+      sourcesHolding(await collectSources(sql), [code]);
+
+    // The places, listed apart from the search's own query.
+    const rows = await direct<{ name: string }[]>`
+      select format('%I.%I', schemaname, tablename) as name
+      from pg_tables where schemaname in ('identity', 'platform')
+    `;
+    const tables = [
+      "app.audit_events",
+      "app.invitations",
+      "app.outbox",
+      "app.notices",
+      ...rows.map((row) => row.name),
+    ];
+    expect(tables).toEqual(
+      expect.arrayContaining([
+        "identity.second_factor_events",
+        "identity.operator_events",
+        "identity.setup_codes",
+        "platform.organisations",
+      ]),
+    );
+    expect([...(await collectSources()).keys()].sort()).toEqual(
+      ["log lines", "emails", "notices", ...tables].sort(),
+    );
+
+    const lists: [string, unknown[]][] = [
+      ["log lines", logLines],
+      ["log lines", member.logs],
+      ["emails", mails],
+      ["emails", member.sent],
+      ["emails", member.deleted],
+      ["notices", notices],
+    ];
+    for (const [name, list] of lists) {
+      list.push(code);
+      try {
+        expect(await found()).toEqual([name]);
+      } finally {
+        list.pop();
+      }
+    }
+
+    // A code inside an error, and inside its cause: in a route's log fields, then printed. The
+    // print goes to a silenced console, so nothing is shown.
+    const error = new Error("outer", { cause: new Error(code) });
+    routeLog("planted", { error });
+    try {
+      expect(await found()).toEqual(["log lines"]);
+    } finally {
+      logLines.pop();
+    }
+    const debug = console.debug;
+    console.debug = () => undefined;
+    const restore = captureOutput();
+    const before = logLines.length;
+    try {
+      console.debug(error);
+      expect(await found()).toEqual(["log lines"]);
+    } finally {
+      restore();
+      console.debug = debug;
+      logLines.splice(before);
+    }
+
+    const rollback = new Error("roll back");
+    for (const table of tables) {
+      let names: string[] = [];
+      await expect(
+        direct.begin(async (tx) => {
+          await plantRow(tx, table, code);
+          names = await found(tx);
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
+      expect({ table, names }).toEqual({ table, names: [table] });
+    }
+    expect(await found()).toEqual([]);
   });
 
   it("no log line, audit row, identity event, operator event or email holds a code", async () => {
