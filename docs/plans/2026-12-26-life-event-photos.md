@@ -9,19 +9,20 @@ Branch: `feat/2026-12-26-life-event-photos`, from `origin/main`. Six tasks, one 
 ## Task 1: The table, the triggers and the file purpose
 
 - **Files:** the next free migration in `packages/db/drizzle` with its journal and snapshot (0068, or 0069 if set-up codes merges first), `modules/core/people/db/schema.ts` and `module.manifest.ts`, `modules/core/files/db/schema.ts` and `domain/purposes.ts`, their tests.
-- **Test first:** RLS and FORCE RLS; another community and another organisation read nothing. A row without a confirmation, a position of 12 and a file of another community are refused. A photo on a minor's event is refused by the database. The file is marked `discarded` when a photo's row is deleted directly, and by each of `purge_deleted_life_events`, `purge_deleted_persons`, `purge_deleted_households` and `self_delete_member`. The purpose takes a JPEG up to 2 MB and refuses PNG, SVG, a location and a public copy.
-- **Wave:** expand only. `app` gets SELECT, INSERT, DELETE and UPDATE of `position` only.
+- **Test first:** RLS and FORCE RLS; another community and another organisation read nothing. A row without a confirmation, a position of 12 and a file of another community are refused. A photo on a minor's event is refused by the database. The file is marked `discarded` when a photo's row is deleted directly, and by each of `purge_deleted_life_events`, `purge_deleted_persons`, `purge_deleted_households` and `self_delete_member`. The purpose takes a JPEG up to 2 MB and refuses PNG, SVG, a location and a public copy. `app` can't change `file_id`, `event_id` or the confirmation.
+- **Wave:** expand only. New tables give `app` full UPDATE by default, so the migration revokes it and grants UPDATE of `position` only. The foreign keys are validated under a nil scope, as in 0067, and the widened checks list every purpose there is.
+- The delete trigger's shape was proved in a scratch Postgres on 2026-12-26: under FORCE RLS it marks the file for a direct delete and for a cascade inside a definer function.
 
 ## Task 2: Save, list, open and erase photos
 
-- **Files:** `modules/core/people/infrastructure/life-event.ts`, new `life-event-photos.ts` beside it, `domain/error.ts`, `public/index.ts`; `apps/api/src/family-sweep.ts`, a small files port in `apps/api/src` as `forms-files-port.ts` has; `modules/core/files/infrastructure/files-service.ts` for `no-store`; their tests.
-- `core/people` depends on a port and never imports `core/files`. Prepare files outside the transaction and claim them inside it, as events do. After a commit that removes a photo, purge its file. After a purge that erased anything, run the files sweep, as `contact-sweep.ts` does.
-- **Test first:** create, update, reorder, remove, and a left-out key. An unconfirmed new photo is refused; reordering or removing asks for nothing. A child's event refuses photos and shows none. A file of another community, another purpose or another event answers `photo_unusable`, not a database error. A hidden event has a count and no link; a restore brings its photos back. Two saves at once leave one set. After each of the four ways of erasing, the fake store holds no object; a failed delete is done by the next sweep.
+- **Files:** `modules/core/people/infrastructure/life-event.ts`, new `life-event-photos.ts` beside it, `domain/error.ts`, `public/index.ts`; `apps/api/src/family-sweep.ts`, `household-routes.ts` and `index.ts` (the household routes have no files service today), a small files port in `apps/api/src` as `forms-files-port.ts` has; `modules/core/files/infrastructure/files-service.ts`; their tests.
+- `core/people` depends on a port and never imports `core/files`. Prepare files outside the transaction and claim them inside it, as events do. After a commit that removes a photo, purge its file. After a family or life event purge that erased anything, run the files sweep, as `contact-sweep.ts` does; `family-sweep.ts` never does today. In the files service, `no-store` and the need to name the purpose follow the purpose's `restricted` flag, not the form attachment's name, and the purpose fixes its download name.
+- **Test first:** create, update, reorder, remove, and a left-out key. An unconfirmed new photo is refused; reordering or removing asks for nothing. A child's event refuses photos and shows none. A file of another community or purpose, one already on another event, one named twice and one not finished each answer `photo_unusable`; the database's own refusals are mapped too, so none is a 500. A hidden event has a count and no link; a restore brings its photos back. Two saves at once leave one set. After each of the four ways of erasing, through its real route, the fake store holds no object; a failed delete is done by the next sweep. A read-only community's sweep waits. A photo's link is `no-store` even when the caller asks for something else, and a certificate's and a form attachment's links are as before.
 
 ## Task 3: The routes
 
-- **Files:** `packages/contracts/src/life-events.ts`, `apps/api/src/life-event-routes.ts`, `files-routes.ts`, `index.ts`, the production routes snapshot, their tests.
-- **Test first:** the new keys and both 422 codes. Photos need `people.restricted.read` to see and `people.manage` too to add. A child's, hidden, unknown or foreign event answers 404 on the photos route. An answer with links is `no-store`. Audit rows hold ids only. A store failure still answers the list. Upload: this purpose needs `people.households` and both permissions; every other purpose keeps the Engagement check; a support session is refused.
+- **Files:** `packages/contracts/src/life-events.ts`, `apps/api/src/life-event-routes.ts`, `files-routes.ts`, `index.ts`, `modules/core/files/domain/purposes.ts` and `files-service.ts` (a purpose may name several permissions, all of them needed, and its module), the production routes snapshot, their tests.
+- **Test first:** the new keys and the three 422 codes. Photos need `people.restricted.read` to see and `people.manage` too to add. A child's, hidden, unknown or foreign event answers 404 on the photos route. An answer with links is `no-store`. Audit rows hold ids only. A store failure still answers the list. Upload, both to start and to complete: this purpose needs `people.households` and both permissions, and works with Engagement off; one permission alone is refused; every other purpose keeps the Engagement check; a support session is refused, and no permission of this purpose is in the support set. A refused photo upload is audited as `people.permission.denied`, not as an engagement one. An upload id that isn't there answers as today.
 
 ## Task 4: The form
 
@@ -47,12 +48,13 @@ Branch: `feat/2026-12-26-life-event-photos`, from `origin/main`. Six tasks, one 
 | The box is never ticked in advance    | Default it to true in the form            | The box is unticked when the form opens  |
 | No photo on a child's event           | Drop the trigger, then the service's test | A minor's event, in each layer           |
 | Erasing an event erases its files     | Drop the delete trigger                   | Each of the four erasing functions       |
-| The sweep removes the objects         | Skip the files sweep after a purge        | The fake store holds no object           |
+| The sweep removes the objects         | Skip the files sweep in `family-sweep.ts` | A family's and an event's erasing        |
 | Another community's file is refused   | Attach without `claimForAttach`           | A file of another community              |
 | Never a public copy                   | Remove `publicCopy: false`                | The purpose refuses a public copy        |
 | No location in a photo                | Remove `noLocation`                       | A JPEG with a location                   |
 | Only readers of sensitive records see | Ask for `people.view` on the photos route | A caller without the permission          |
-| The upload asks for Family Records    | Keep the Engagement check for it          | A parish without Family Records          |
+| The upload asks for Family Records    | Keep the Engagement check for it          | Start and complete with Engagement off   |
+| The upload asks for both permissions  | Accept any one of them                    | A caller with only one                   |
 | A support session can't upload one    | Skip the permission check                 | A support session's upload               |
 | Links and photos aren't stored        | Drop `no-store`                           | The answer's and the link's cache header |
 

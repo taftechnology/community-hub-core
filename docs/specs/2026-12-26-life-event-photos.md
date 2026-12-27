@@ -47,8 +47,9 @@ Add and Edit life event, for an adult or the family, gain **Photos** (optional) 
 ### Removing
 
 - Taking a photo off an event erases the file right after the save.
-- Deleting an event hides it and its photos. When the event is erased, after 720 hours, its files go in the same sweep. The same holds when a contact or a family is erased, and when a parishioner deletes their own account.
-- If the file store fails, the file stays private and marked for removal, and the next sweep in the community tries again. As with every private file, the store keeps an old version for up to 30 days after that (ADR 0025's bucket rules, AGENTS §1 rule 4).
+- Deleting an event hides it and its photos. When the event is erased, its files go in the same sweep. The same holds when a contact or a family is erased, and when a parishioner deletes their own account.
+- Erasing runs as it does today (ADR 0021): the first time someone opens or changes the community's families after 720 hours, not on a clock. A read-only community's sweep waits. So a hidden event's photos may stay longer than 720 hours, but nobody can see or restore them.
+- If the file store fails, the file stays private and marked for removal, and the next upload or erasing in the community tries again. As with every private file, the store keeps an old version for up to 30 days after that.
 
 ### Errors and states
 
@@ -71,7 +72,7 @@ New table `app.life_event_photos`. RLS and FORCE RLS on `org_id` and `community_
 - **A trigger refuses a row whose event belongs to a minor**, whatever the code does.
 - **A trigger marks the file for removal when a photo's row is deleted**, whichever way it goes: a save, or one of the four existing erasing functions (life events, contacts, families, a member's own account). Those functions keep their bodies.
 - `app.files` gains the purpose `life_event_photo`: JPEG only, 2 MB, no location, restricted, never a public copy. The two checks on purpose and type are widened.
-- **The photo itself is `restricted`.** It is encrypted by the private Sydney bucket's key, as certificates are (ADR 0042), not by the family's key. So erasing a family's key doesn't erase its photos; the sweep does.
+- **The photo itself is `restricted`.** It is encrypted by the private Sydney bucket's key (ADR 0025), as every stored file is, certificate PDFs included. It is not under the family's key, which seals a family event's words. That is a choice: a browser can't open a file sealed by the service, so the service would have to pass every photo through itself. So erasing a family's key doesn't erase its photos; the sweep does. Rule 4's family key is for a child's details, and no child's photo is accepted.
 - No encrypted column is added, so there is no blind index decision.
 
 ## Rules touched
@@ -79,14 +80,14 @@ New table `app.life_event_photos`. RLS and FORCE RLS on `org_id` and `community_
 - **§1 rule 4, children.** No photo on a child's event, in the form, the service and the database. The box on every other event, required by the server and recorded. It is a person's promise, not a check of the picture. No photo is scanned.
 - **§1 rule 1, residency.** Private Sydney bucket only. The purpose refuses a public copy before any store call.
 - **Permissions**, all existing: seeing photos needs `people.restricted.read`; adding or removing needs `people.manage` as well, as editing the event does. Uploading asks for both.
-- **Module.** `people.households`. The upload routes check the Engagement module for every purpose today, so they must ask for the purpose's own module instead: a parish without Engagement can still add a life event photo, and one without Family Records can't.
-- **Support sessions** (ADR 0034) reach no life event route and hold no `people.restricted.read`. They can reach the upload routes, which refuse them this purpose.
+- **Module.** `people.households`. The upload routes check the Engagement module for every purpose today, both to start and to complete an upload. For this purpose they ask for Family Records instead; to complete, they read the purpose from the stored upload: a parish without Engagement can still add a life event photo, and one without Family Records can't.
+- **Support sessions** (ADR 0034) reach no life event route and hold no `people.restricted.read`. They can reach the upload routes, which refuse them this purpose: neither of its permissions is one a support session holds.
 - **Audit**, ids only: opening an event's photos writes `people.life_event.photos_viewed`; a save that confirms photos writes `people.life_event.photos_confirmed`. The list's existing row covers the photo on each card. Never an address or a file name.
 - **§1 rule 5.** No address in a log. The link is a signed address on the file store and holds opaque ids only.
 
 ## Contracts
 
-- `life-events/create` and `/update`: optional `photos`, a list of file ids in order, 12 at most, and optional `noChildrenConfirmed` (true only). Left out, `photos` changes nothing, so an admin page opened before the release can't remove any. An unconfirmed new photo answers 422 `no_children_confirmation`; a file that isn't usable answers 422 `photo_unusable`.
+- `life-events/create` and `/update`: optional `photos`, a list of file ids in order, 12 at most, and optional `noChildrenConfirmed` (true only). Left out, `photos` changes nothing, so an admin page opened before the release can't remove any. An unconfirmed new photo answers 422 `no_children_confirmation`; a file that isn't usable (unknown, not finished, another community's, another purpose's, already on another event, or named twice) answers 422 `photo_unusable`. Photos on a child's event answer 422 `photo_not_allowed` to a Community Admin, and 404 to anyone else, as every write to a child's event does.
 - `life-events/list`: an adult's or family event gains `photoCount` and `firstPhotoUrl`, null when there is none or no link can be made. A child's item is unchanged. Deleted events get the count only.
 - New `POST /v1/people/life-events/photos`, `{ communitySlug, eventId }`: the photos in order, each with `fileId` and a link. A child's, hidden or unknown event answers 404.
 - Answers that hold links are sent `no-store`, and so are the photos.
@@ -94,14 +95,14 @@ New table `app.life_event_photos`. RLS and FORCE RLS on `org_id` and `community_
 
 ## Risks
 
-| Risk                                           | What limits it                                                                             |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| A child in a photo that other staff can see    | The box, the server and database checks, and who confirmed is kept                         |
-| A photo that outlives its event                | One trigger for every way a row can go, with a test for each; the sweep after each purge   |
-| Another parish's file, or another file purpose | `claimForAttach` checks organisation, community and purpose inside the save, and RLS holds |
-| A link passed on by a staff member             | Five minutes, private bucket. Someone who can see a photo can always save it               |
-| A long tab that loads many photos              | One photo a card, loaded near the screen; the list already stops at 200 events             |
-| The upload guard's change weakens another file | The other purposes keep the Engagement check they have today, with a test for each         |
+| Risk                                           | What limits it                                                                                      |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| A child in a photo that other staff can see    | The box, the server and database checks, and who confirmed is kept                                  |
+| A photo that outlives its event                | One trigger for every way a row can go, and a files sweep after every erasing, with a test for each |
+| Another parish's file, or another file purpose | `claimForAttach` checks organisation, community and purpose inside the save, and RLS holds          |
+| A link passed on by a staff member             | Five minutes, private bucket. Someone who can see a photo can always save it                        |
+| A long tab that loads many photos              | One photo a card, loaded near the screen; the list already stops at 200 events                      |
+| The upload guard's change weakens another file | The other purposes keep the Engagement check they have today, with a test for each                  |
 
 ## Laravel parity
 
