@@ -161,13 +161,7 @@ export function AddRsvpDialog({
           <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            type="button"
-            disabled={saving}
-            focusableWhenDisabled
-            className="aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:hover:bg-muted"
-            onClick={() => void save()}
-          >
+          <Button type="button" disabled={saving} focusableWhenDisabled onClick={() => void save()}>
             Add RSVP
           </Button>
         </>

@@ -42,9 +42,6 @@ const TEXT = {
   draftFailed: "The event could not be moved to drafts. Try again.",
 } as const;
 
-const BUSY_CLASSES =
-  "aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:hover:bg-muted";
-
 export function deleteWording(total: number): string {
   if (total === 0) {
     return "Delete this event? This cannot be undone.";
@@ -372,7 +369,6 @@ export function EventPage({
               variant="outline"
               disabled={busy}
               focusableWhenDisabled
-              className={BUSY_CLASSES}
               onClick={() => {
                 ask("duplicate");
               }}
@@ -385,7 +381,6 @@ export function EventPage({
                 variant="outline"
                 disabled={busy}
                 focusableWhenDisabled
-                className={BUSY_CLASSES}
                 onClick={() => void moveToDrafts(event)}
               >
                 Move to drafts
@@ -397,7 +392,6 @@ export function EventPage({
               variant="destructive"
               disabled={busy}
               focusableWhenDisabled
-              className={BUSY_CLASSES}
               onClick={() => {
                 ask("delete");
               }}

@@ -66,4 +66,27 @@ describe("Button classes and variants", () => {
     expect(defaultClasses).toContain("disabled:cursor-not-allowed");
     expect(defaultClasses).not.toContain("disabled:opacity-50");
   });
+
+  it("gives a button that is off but keeps focus the same look, and no press movement", () => {
+    for (const variant of [
+      "default",
+      "outline",
+      "secondary",
+      "ghost",
+      "destructive",
+      "link",
+    ] as const) {
+      const classes = buttonVariants({ variant }).split(" ");
+      for (const look of [
+        "cursor-not-allowed",
+        "bg-muted",
+        "text-muted-foreground",
+        "border-border",
+      ]) {
+        expect(classes).toContain(`disabled:${look}`);
+        expect(classes).toContain(`aria-disabled:${look}`);
+      }
+      expect(classes).toContain("active:not-aria-disabled:not-aria-[haspopup]:translate-y-px");
+    }
+  });
 });
