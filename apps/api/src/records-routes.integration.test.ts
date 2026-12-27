@@ -302,6 +302,28 @@ describe("the records routes", { timeout: 300_000 }, () => {
     expect(read.documents).toEqual([]);
   });
 
+  it("sends no-store on its empty error answers too", async () => {
+    const fileId = await readyUpload();
+    await store.delete(`uploads/${w.scope.orgId}/${w.scope.communityId}/${fileId}`);
+    const gone = {
+      recordId: await newRecord("No store"),
+      files: [{ fileId, name: "a.pdf" }],
+      noChildDetails: true,
+    };
+    const answers = [
+      [400, await call("/read", manager, {})],
+      [401, await call("/list", undefined, {})],
+      [403, await call("/list", outsider, {})],
+      [403, await t.post(`${BASE}/list`, { communitySlug: bareSlug }, admin.accessToken)],
+      [404, await call("/read", manager, { id: newId() })],
+      [409, await call("/documents/add", manager, gone)],
+    ] as const;
+    for (const [status, answer] of answers) {
+      expect([answer.status, answer.text]).toEqual([status, ""]);
+      expect(answer.headers.get("cache-control"), String(status)).toBe("private, no-store");
+    }
+  });
+
   it("writes no title or file name into a log line or an audit row", async () => {
     const audited = JSON.stringify(await t.auditRows(w.scope.orgId, "records.%"));
     for (const value of ["Titlesentinel", "Namesentinel"]) {

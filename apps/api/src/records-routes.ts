@@ -89,9 +89,7 @@ function jsonMediaType(request: Request): boolean {
 }
 
 function answer(body: unknown, status = 200): Response {
-  const response = Response.json(body, { status });
-  response.headers.set("cache-control", "private, no-store");
-  return response;
+  return Response.json(body, { status });
 }
 
 function recordBody(row: RecordRow) {
@@ -115,7 +113,9 @@ function fieldsOf(body: Parameters<typeof parseRecord>[0]): RecordInput {
 // `records.manage` permission (a refusal writes the module's denial row), the billing guard on
 // writes, then the work. Which day it is comes from the community's zone, never from the browser.
 export function recordsRoutes(deps: RecordsRouteDeps): GateRoute[] {
+  // Every answer leaves through here, the empty refusals and the guards' too.
   function finish(request: Request, response: Response): Response {
+    response.headers.set("cache-control", "private, no-store");
     deps.log("request", {
       path: new URL(request.url).pathname,
       status: response.status,
