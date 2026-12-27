@@ -34,6 +34,7 @@ import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { peopleRoutes } from "./people-routes.js";
 import { startServer } from "./server.js";
+import { SUPPORT_SESSION_ROUTES } from "./support-actor.js";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
 
 const KEY_ARN = [
@@ -900,6 +901,140 @@ describe("POST /v1/people/activity", () => {
       detail: { signUpId },
       actorKind: "system",
     });
+  });
+
+  async function family(
+    w: World,
+    token: string,
+    personId: string,
+  ): Promise<{ response: Response; text: string }> {
+    const response = await post("/v1/people/family", { communitySlug: w.slugA, personId }, token);
+    return { response, text: await response.text() };
+  }
+
+  async function household(
+    scope: { orgId: string; communityId: string },
+    actorUserId: string,
+    label: string | null,
+  ): Promise<string> {
+    return inScope(scope, async (tx) => {
+      const created = await createHousehold(tx, kms, KEY_ARN, { now: NOW, label, actorUserId });
+      return created.householdId;
+    });
+  }
+
+  function familyReads(scope: { orgId: string; communityId: string }, actorId: string) {
+    return inScope(
+      scope,
+      (tx) =>
+        tx<{ target_ids: string[] }[]>`
+          select target_ids from app.audit_events
+          where actor_id = ${actorId}::uuid and action = 'people.household.read'
+          order by occurred_at, id
+        `,
+    );
+  }
+
+  const FAMILY = ["people.households"];
+
+  it("family: answers the label, or no label, or no family, and audits a family it opened", async () => {
+    const w = await world(FAMILY);
+    const named = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
+    const unnamed = await household(w.scopeA, w.owner.userId, null);
+    const gone = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
+    const inNamed = await adult(w.scopeA, w.owner.userId, named);
+    const inUnnamed = await adult(w.scopeA, w.owner.userId, unnamed, "Benedetta");
+    const inGone = await adult(w.scopeA, w.owner.userId, gone, "Cosima");
+    const alone = await adult(w.scopeA, w.owner.userId, null, "Delphine");
+    await inScope(
+      w.scopeA,
+      (tx) =>
+        tx`update app.households set deleted_at = now(), deleted_by = ${w.owner.userId}::uuid where id = ${gone}::uuid`,
+    );
+
+    for (const session of [w.owner, w.restricted]) {
+      for (const [personId, expected] of [
+        [inNamed, { family: { label: FAMILY_LABEL } }],
+        [inUnnamed, { family: { label: null } }],
+        [alone, { family: null }],
+        [inGone, { family: null }],
+      ] as const) {
+        const answer = await family(w, session.accessToken, personId);
+        expect(answer.response.status).toBe(200);
+        expect(answer.response.headers.get("cache-control")).toBe("no-store");
+        expect(JSON.parse(answer.text)).toEqual(expected);
+      }
+      expect((await familyReads(w.scopeA, session.userId)).map((row) => row.target_ids)).toEqual([
+        [named, inNamed],
+        [unnamed, inUnnamed],
+      ]);
+    }
+  });
+
+  it("family: a child, another community's contact and an unknown id answer the same empty 404", async () => {
+    const w = await world(FAMILY);
+    const home = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
+    const child = await inScope(w.scopeA, async (tx) => {
+      const created = await createPerson(tx, kms, KEY_ARN, {
+        now: NOW,
+        declaredAdult: false,
+        householdId: home,
+        dateOfBirth: MINOR_DOB,
+        givenName: "Zephyrine",
+        familyName: "Marchetti",
+        email: null,
+        phone: null,
+        actorUserId: w.owner.userId,
+      });
+      return created.personId;
+    });
+    const sibling = await adult(w.scopeA2, w.owner.userId);
+    const foreign = await adult(w.scopeB, w.ownerB.userId);
+
+    for (const session of [w.owner, w.restricted]) {
+      for (const personId of [child, sibling, foreign, newId()]) {
+        const answer = await family(w, session.accessToken, personId);
+        expect(answer.response.status).toBe(404);
+        expect(answer.text).toBe("");
+        expect(answer.response.headers.get("cache-control")).toBe("no-store");
+      }
+      expect(await familyReads(w.scopeA, session.userId)).toEqual([]);
+    }
+  });
+
+  it("family: needs people.restricted.read, and a refusal is audited", async () => {
+    const w = await world(FAMILY);
+    const home = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
+    const person = await adult(w.scopeA, w.owner.userId, home);
+    const manager = await w.roleHolder("family_manager", ["people.view", "people.manage"]);
+
+    for (const session of [w.viewer, manager, w.stranger]) {
+      const answer = await family(w, session.accessToken, person);
+      expect(answer.response.status).toBe(403);
+      expect(answer.text).toBe("");
+      expect(await familyReads(w.scopeA, session.userId)).toEqual([]);
+    }
+    const refused = await inScope(
+      w.scopeA,
+      (tx) =>
+        tx<{ purpose: string }[]>`
+          select purpose from app.audit_events
+          where actor_id = ${manager.userId}::uuid and action = 'people.permission.denied'
+        `,
+    );
+    expect(refused.map((row) => row.purpose)).toEqual(["people.restricted.read"]);
+    expect((await family(w, "not-a-token", person)).response.status).toBe(401);
+  });
+
+  it("family: needs people.households, and no support session may call it", async () => {
+    const w = await world();
+    const home = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
+    const person = await adult(w.scopeA, w.owner.userId, home);
+    const answer = await family(w, w.owner.accessToken, person);
+    expect(answer.response.status).toBe(403);
+    expect(answer.text).not.toContain(FAMILY_LABEL);
+    expect(await familyReads(w.scopeA, w.owner.userId)).toEqual([]);
+    expect(SUPPORT_SESSION_ROUTES.has("POST /v1/people/family")).toBe(false);
   });
 
   it("answers at most 100 entries, newest first", async () => {

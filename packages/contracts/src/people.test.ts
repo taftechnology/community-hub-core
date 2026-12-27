@@ -14,6 +14,8 @@ import {
   peopleSummaryResponse,
   personActivityBody,
   personActivityResponse,
+  personFamilyBody,
+  personFamilyResponse,
   personDeleteBody,
   personDeleteResponse,
   personRestoreBody,
@@ -1116,6 +1118,23 @@ describe("the activity contracts", () => {
         }).success,
         JSON.stringify(detail),
       ).toBe(false);
+    }
+  });
+
+  it("the family body and answer are strict", () => {
+    const body = { communitySlug: "a", personId: VALID_UUID };
+    expect(personFamilyBody.safeParse(body).success).toBe(true);
+    expect(personFamilyBody.safeParse({ ...body, householdId: VALID_UUID }).success).toBe(false);
+    expect(personFamilyBody.safeParse({ ...body, personId: "x" }).success).toBe(false);
+    for (const answer of [
+      { family: null },
+      { family: { label: null } },
+      { family: { label: "Example Family" } },
+    ]) {
+      expect(personFamilyResponse.safeParse(answer).success).toBe(true);
+    }
+    for (const answer of [{}, { family: { label: "x", householdId: VALID_UUID } }]) {
+      expect(personFamilyResponse.safeParse(answer).success).toBe(false);
     }
   });
 

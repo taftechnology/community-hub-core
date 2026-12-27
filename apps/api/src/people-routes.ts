@@ -13,6 +13,7 @@ import {
   peopleSummaryBody,
   type PeopleSummaryResponse,
   personActivityBody,
+  personFamilyBody,
   type PersonActivityEntry,
   type PersonActivityResponse,
   personDeleteBody,
@@ -40,6 +41,7 @@ import {
   hidePerson,
   listDeletedPersons,
   listPersonActivity,
+  readPersonFamily,
   listPersons,
   lockPersonForDelete,
   PeopleError,
@@ -488,6 +490,54 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
   // minor, a person in another community or organisation and one that does not exist all answer an
   // empty 404. Entries carry kinds, ids, field names and who, never a value or a family label. A
   // submitted form is named only to a holder of enquiries.view, in a community with module.forms.
+  // The family an adult contact is in, by name (the old site's "Member in <family>"). A family name
+  // is restricted, so it needs what Family Records needs: people.households in the plan and
+  // people.restricted.read. A child, and a contact that is not here, answer an empty 404.
+  async function family(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, personFamilyBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    const blockedEntitlement = await guardEntitlement(
+      { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog },
+      scope,
+      HOUSEHOLDS_ENTITLEMENT,
+    );
+    if (blockedEntitlement !== null) {
+      return finish(request, noStore(blockedEntitlement));
+    }
+
+    try {
+      return await deps.checkout("app", (sql) =>
+        withAppTransaction(sql, scope, async (tx) => {
+          const allowed = await holdsPermission(tx, actor.userId, RESTRICTED);
+          if (!allowed) {
+            await appendAuditEvent(tx, {
+              actorKind: "user",
+              actorId: actor.userId,
+              action: DENIED,
+              purpose: RESTRICTED,
+              targetIds: [scope.orgId, scope.communityId],
+            });
+            return finish(request, noStore(empty(403)));
+          }
+          const result = await readPersonFamily(tx, deps.kms, deps.keyArn, {
+            personId: body.personId,
+            actorUserId: actor.userId,
+          });
+          if (result === null) {
+            return finish(request, noStore(empty(404)));
+          }
+          return finish(request, noStore(Response.json(result)));
+        }),
+      );
+    } catch {
+      return finish(request, noStore(empty(500)));
+    }
+  }
+
   async function activity(request: Request, context: RouteContext): Promise<Response> {
     const prep = await prepare(request, context, personActivityBody);
     if (!prep.ok) {
@@ -1083,6 +1133,13 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
       surface: "tenant",
       billing: "read",
       handle: activity,
+    },
+    {
+      method: "POST",
+      pattern: "/v1/people/family",
+      surface: "tenant",
+      billing: "read",
+      handle: family,
     },
     {
       method: "POST",

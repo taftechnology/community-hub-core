@@ -90,6 +90,7 @@ export {
   createHousehold,
   readHousehold,
   readHouseholdDetail,
+  readPersonFamily,
   renameHousehold,
   type HouseholdAdultMember,
   type HouseholdChildren,
