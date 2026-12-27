@@ -26,6 +26,7 @@ import {
   LOCATION_LABELS,
   unpublishEvent,
 } from "./events-api";
+import { PrivatePicture, usePrivateLinks } from "./event-pictures";
 
 // The page of one event. Opening it from the list hands it the event the `view` route returned;
 // reading it again (after a save or a refused write) uses `get`, which counts no view.
@@ -248,6 +249,24 @@ export function EventPage({
     setCancelled(null);
   }, [cancelled, asked]);
 
+  // New links only, with `get`: reading the pictures again is not another view.
+  const links = usePrivateLinks(async () => {
+    const outcome = await getEvent(
+      communitySlug,
+      eventId,
+      browserTimeZone(),
+      () => mounted.current,
+    );
+    if (outcome.kind === "ok") {
+      const { banner, gallery } = outcome.data;
+      setLoad((current) =>
+        current.kind === "ready"
+          ? { kind: "ready", event: { ...current.event, banner, gallery } }
+          : current,
+      );
+    }
+  });
+
   function readAgain() {
     focusOwed.current = true;
     setAttempt((value) => value + 1);
@@ -386,11 +405,38 @@ export function EventPage({
               Delete
             </Button>
           </div>
+          {event.banner !== null ? (
+            <PrivatePicture
+              id={event.banner.fileId}
+              url={event.banner.url}
+              alt={event.banner.alt ?? "Event banner"}
+              links={links}
+              className="max-h-80 w-full rounded-lg object-cover"
+            />
+          ) : null}
           <Panel title={event.title} headingRef={headingRef} headingTabIndex={-1}>
             <div>
               <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
             </div>
             <DescriptionList items={itemsOf(event)} />
+            {event.gallery.length > 0 ? (
+              <ul
+                aria-label="Gallery"
+                className="m-0 grid list-none grid-cols-2 gap-2 p-0 sm:grid-cols-4"
+              >
+                {event.gallery.map((picture, index) => (
+                  <li key={picture.fileId}>
+                    <PrivatePicture
+                      id={picture.fileId}
+                      url={picture.url}
+                      alt={picture.alt ?? `Gallery picture ${String(index + 1)}`}
+                      links={links}
+                      className="aspect-square w-full rounded-md object-cover"
+                    />
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </Panel>
           {canSeeRsvps ? (
             <Panel title="RSVPs">

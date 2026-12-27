@@ -1930,8 +1930,8 @@ run "staging_image_publish" {
   }
 
   assert {
-    condition     = module.admin_static[0].content_security_policy == "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://files.communityhub-staging.net; font-src 'self'; connect-src 'self' https://au.api.communityhub-staging.net https://auth.au.communityhub-staging.net ${module.files.upload_origin}"
-    error_message = "the admin loads images from itself, blob: previews and the public files origin only"
+    condition     = module.admin_static[0].content_security_policy == "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://files.communityhub-staging.net ${module.files.upload_origin}; font-src 'self'; connect-src 'self' https://au.api.communityhub-staging.net https://auth.au.communityhub-staging.net ${module.files.upload_origin}"
+    error_message = "the admin loads images from itself, blob: previews, the public files origin and the private files bucket only"
   }
 
   assert {
