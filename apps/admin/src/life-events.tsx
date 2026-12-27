@@ -27,7 +27,16 @@ import {
 import { ChildValue } from "./child-view";
 import { useCommunity } from "./community";
 import { readErrorCode } from "./duplicate-deleted";
-import { LifeEventPhotosField, useLifeEventPhotos } from "./life-event-photos";
+import {
+  LifeEventCardPhoto,
+  LifeEventPhotoDialog,
+  LifeEventPhotosField,
+  photoCountText,
+  PrivateLinksScope,
+  useLifeEventPhotos,
+  useLifeEventViewer,
+} from "./life-event-photos";
+import type { PrivateLinks } from "./private-uploads";
 
 export type LifeEventsPanelProps = {
   // Person mode: one person's events, under their name.
@@ -48,8 +57,9 @@ export type LifeEventsPanelProps = {
 
 type ChildRow = { eventId: string; version?: number; deletedAt?: string };
 
-// The rows on screen, and which of the two lists they came from.
+// The rows on screen, which of the two lists they came from, and which read of it.
 type Loaded = {
+  turn: number;
   deleted: boolean;
   events: LifeEvent[];
   childRows: ChildRow[];
@@ -192,6 +202,7 @@ export function LifeEventsPanel({
   const [formPlace, setFormPlace] = useState("");
   const [formNotes, setFormNotes] = useState("");
   const photos = useLifeEventPhotos(slug);
+  const viewer = useLifeEventViewer(slug);
   const formRef = useRef<HTMLFormElement>(null);
   const photosBoxId = `life-event-photos-box-${subjectId}`;
   // Where a refused save puts focus among the photos, once its message is on screen.
@@ -231,6 +242,7 @@ export function LifeEventsPanel({
     }
     if (!subjectId) {
       setLoaded({
+        turn: 0,
         deleted: deletedView,
         events: [],
         childRows: [],
@@ -275,6 +287,7 @@ export function LifeEventsPanel({
       }
       const childRows = child ? items.flatMap(childRow) : [];
       setLoaded({
+        turn: currentGen,
         deleted: deletedView,
         events: child ? [] : (items as LifeEvent[]),
         childRows,
@@ -316,8 +329,41 @@ export function LifeEventsPanel({
     setStatus("");
     setFocusPending(false);
     closeForm();
+    viewer.close();
     setDeleteTarget(null);
   }, [slug, subjectId]);
+
+  // New links for the photos on screen, read quietly: the table, an open form and focus stay.
+  async function renewPhotoLinks() {
+    const mine = generation.current;
+    const subject: LifeEventSubject =
+      householdId !== undefined ? { householdId } : { personId: subjectId };
+    const response = await listLifeEvents(slug, subject, false);
+    if (generation.current !== mine || response === "unavailable" || !response.ok) {
+      return;
+    }
+    let items: LifeEvent[];
+    try {
+      items = (await listItems(response)).items as LifeEvent[];
+    } catch {
+      return;
+    }
+    if (generation.current !== mine) {
+      return;
+    }
+    const urls = new Map(items.map((item) => [item.eventId, item.firstPhotoUrl]));
+    setLoaded((current) =>
+      current === null
+        ? null
+        : {
+            ...current,
+            events: current.events.map((event) => ({
+              ...event,
+              firstPhotoUrl: urls.get(event.eventId) ?? event.firstPhotoUrl,
+            })),
+          },
+    );
+  }
 
   // After a change the control that was used is often gone. Once the list is back, focus goes to
   // the message that says what happened or, where there is none, to the heading.
@@ -741,7 +787,9 @@ export function LifeEventsPanel({
   ];
 
   const hasActions = deletedView ? canRemove : canWrite || canRemove;
-  const columns: DataTableColumn<LifeEvent>[] = [
+  // The column is there only when an event has photos.
+  const withPhotos = events.some((event) => event.photoCount > 0);
+  const columns = (links: PrivateLinks): DataTableColumn<LifeEvent>[] => [
     {
       key: "title",
       header: "Title",
@@ -765,6 +813,30 @@ export function LifeEventsPanel({
     { key: "place", header: "Place", render: (event) => event.place ?? none() },
     { key: "notes", header: "Notes", render: (event) => event.notes ?? none() },
     ...(family ? [{ key: "who", header: "Who", render: whoName }] : []),
+    ...(withPhotos
+      ? [
+          {
+            key: "photos",
+            header: "Photos",
+            render: (event: LifeEvent) => {
+              if (!(event.photoCount > 0)) return null;
+              // A hidden event's photos are counted and not shown.
+              if (deletedView) return photoCountText(event.photoCount);
+              return (
+                <LifeEventCardPhoto
+                  eventId={event.eventId}
+                  count={event.photoCount}
+                  url={event.firstPhotoUrl}
+                  name={eventName(event)}
+                  who={whoName(event)}
+                  links={links}
+                  onOpen={(opener) => viewer.open(event.eventId, eventName(event), opener)}
+                />
+              );
+            },
+          },
+        ]
+      : []),
     ...(deletedView
       ? [
           {
@@ -1016,14 +1088,21 @@ export function LifeEventsPanel({
         ) : null}
 
         {ready && !child && rowCount > 0 ? (
-          <DataTable
-            aria-label={tableLabel}
-            rowKey={(event) => event.eventId}
-            columns={columns}
-            rows={events}
-          />
+          // Keyed by the read, so each new list starts with fresh links.
+          <PrivateLinksScope key={shown.turn} reload={renewPhotoLinks}>
+            {(links) => (
+              <DataTable
+                aria-label={tableLabel}
+                rowKey={(event) => event.eventId}
+                columns={columns(links)}
+                rows={events}
+              />
+            )}
+          </PrivateLinksScope>
         ) : null}
       </Panel>
+
+      <LifeEventPhotoDialog viewer={viewer} fallback={headingRef} />
 
       <ConfirmDialog
         open={deleteTarget !== null}

@@ -507,7 +507,8 @@ describe("Photos on the life event form", () => {
     await settle();
     expect(sources()).toEqual([signed(1, 2)]);
     fireEvent.error(within(tiles()[0]!).getByRole("img"));
-    await waitFor(() => expect(screen.getByText("This photo can't be shown.")).toBeTruthy());
+    const tile = within(tiles()[0]!);
+    await waitFor(() => expect(tile.getByText("This photo can't be shown.")).toBeTruthy());
     expect(api.count(PHOTOS)).toBe(2);
   });
 

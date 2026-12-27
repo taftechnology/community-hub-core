@@ -1,10 +1,12 @@
-import { Alert, Button } from "@community-hub/ui";
-import { useId, useRef, useState } from "react";
+import { Alert, Button, Dialog } from "@community-hub/ui";
+import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
 
 import { type LifeEventPhoto, type LifeEventPhotoChanges, listLifeEventPhotos } from "./api";
 import {
   ConfirmBox,
+  LinkedPicture,
   moved,
+  type PrivateLinks,
   UploadCard,
   type UploadItem,
   UploadList,
@@ -13,8 +15,9 @@ import {
   useUploads,
 } from "./private-uploads";
 
-// The photos of an adult's or a family's life event, in the Add and Edit forms. A child's event has
-// none. A photo is redrawn and uploaded when it is chosen and attached when the form is saved.
+// The photos of an adult's or a family's life event: in the Add and Edit forms, on the event in the
+// list and in the dialog that shows them all. A child's event has none. A photo is redrawn and
+// uploaded when it is chosen and attached when the form is saved.
 
 const PHOTO_MAX = 12;
 const PURPOSE = "life_event_photo";
@@ -27,6 +30,8 @@ const TEXT = {
   full: "You can add up to 12 photos.",
   uploadFailed: "The photo could not be uploaded. Try again.",
   notLoaded: "The photos could not be loaded. Try again.",
+  loading: "Loading photos",
+  none: "There are no photos to show.",
   broken: "This photo can't be shown.",
   box: "I confirm that no child can be seen in these photos.",
   boxHint: "Children's photos can't be kept on life events.",
@@ -237,7 +242,7 @@ export function LifeEventPhotosField({
         {photos.status}
       </p>
       {photos.phase === "loading" ? (
-        <p className="m-0 text-[13px] text-muted-foreground">Loading photos</p>
+        <p className="m-0 text-[13px] text-muted-foreground">{TEXT.loading}</p>
       ) : null}
       {photos.phase === "failed" ? (
         <Alert variant="destructive" role="alert">
@@ -293,5 +298,270 @@ export function LifeEventPhotosField({
         />
       ) : null}
     </div>
+  );
+}
+
+export function photoCountText(count: number): string {
+  return count === 1 ? "1 photo" : `${String(count)} photos`;
+}
+
+/** One set of private links for everything inside: the first that fails renews them all, once. */
+export function PrivateLinksScope(props: {
+  reload: () => Promise<void>;
+  children: (links: PrivateLinks) => ReactNode;
+}) {
+  return <>{props.children(usePrivateLinks(props.reload))}</>;
+}
+
+/**
+ * The first photo of an event in the list. With one photo it is the button that opens the dialog;
+ * with more, a button under it does.
+ */
+export function LifeEventCardPhoto(props: {
+  eventId: string;
+  count: number;
+  url: string | null;
+  /** The event's title, or its type. */
+  name: string;
+  /** Who it is about, to tell one event's "3 photos" from another's. */
+  who: string;
+  links: PrivateLinks;
+  onOpen: (opener: HTMLElement) => void;
+}) {
+  const { eventId, count, url, name, who, links, onOpen } = props;
+  const alt = `Photo 1 of ${String(count)}, ${name}`;
+  const picture = (
+    <span className="flex h-24 w-32 items-center justify-center text-center">
+      <LinkedPicture
+        id={eventId}
+        url={url}
+        alt={alt}
+        links={links}
+        words={{ broken: TEXT.broken }}
+        loading="lazy"
+        inline
+        className="h-24 w-32 rounded-md object-cover"
+      />
+    </span>
+  );
+  if (count === 1) {
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        className="h-auto whitespace-normal p-0"
+        onClick={(click) => {
+          onOpen(click.currentTarget);
+        }}
+      >
+        {picture}
+        {url === null || links.broken(eventId) ? (
+          <>
+            {" "}
+            <span className="sr-only">{alt}</span>
+          </>
+        ) : null}
+      </Button>
+    );
+  }
+  return (
+    <div className="grid justify-items-start gap-1">
+      {picture}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label={`${photoCountText(count)} of ${name} for ${who}`}
+        onClick={(click) => {
+          onOpen(click.currentTarget);
+        }}
+      >
+        {photoCountText(count)}
+      </Button>
+    </div>
+  );
+}
+
+interface Viewed {
+  readonly eventId: string;
+  readonly name: string;
+  readonly phase: Phase;
+  readonly photos: readonly LifeEventPhoto[];
+  readonly index: number;
+}
+
+/** The dialog's state. The photos route is asked when it opens, never before: each call is audited. */
+export function useLifeEventViewer(communitySlug: string) {
+  const [viewed, setViewed] = useState<Viewed | null>(null);
+  // An answer belongs to the opening that asked: opening another event or closing moves it on.
+  const turn = useRef(0);
+  const opener = useRef<HTMLElement | null>(null);
+
+  async function read(eventId: string) {
+    const mine = ++turn.current;
+    const photos = await readPhotos(communitySlug, eventId);
+    if (turn.current !== mine) {
+      return;
+    }
+    setViewed((current) =>
+      current === null
+        ? null
+        : photos === null
+          ? { ...current, phase: "failed" }
+          : { ...current, phase: "ready", photos, index: 0 },
+    );
+  }
+
+  return {
+    viewed,
+    opener,
+    open: (eventId: string, name: string, from: HTMLElement) => {
+      opener.current = from;
+      setViewed({ eventId, name, phase: "loading", photos: [], index: 0 });
+      void read(eventId);
+    },
+    close: () => {
+      turn.current += 1;
+      setViewed(null);
+    },
+    retry: () => {
+      if (viewed !== null) {
+        setViewed({ ...viewed, phase: "loading" });
+        void read(viewed.eventId);
+      }
+    },
+    relink: async () => {
+      const mine = turn.current;
+      const photos = viewed === null ? null : await readPhotos(communitySlug, viewed.eventId);
+      if (photos === null || turn.current !== mine) {
+        return;
+      }
+      setViewed((current) =>
+        current === null
+          ? null
+          : { ...current, photos, index: Math.max(0, Math.min(current.index, photos.length - 1)) },
+      );
+    },
+    step: (by: -1 | 1) => {
+      setViewed((current) => {
+        const index = (current?.index ?? 0) + by;
+        return current === null || index < 0 || index >= current.photos.length
+          ? current
+          : { ...current, index };
+      });
+    },
+  };
+}
+
+export type LifeEventViewer = ReturnType<typeof useLifeEventViewer>;
+
+function ViewerBody({ viewer, viewed }: { viewer: LifeEventViewer; viewed: Viewed }) {
+  const links = usePrivateLinks(viewer.relink);
+  const status = useRef<HTMLParagraphElement>(null);
+  const { phase, photos, index, name } = viewed;
+  const photo = phase === "ready" ? photos[index] : undefined;
+  const position = `${String(index + 1)} of ${String(photos.length)}`;
+
+  return (
+    <>
+      {phase === "loading" ? <p className="m-0 text-sm">{TEXT.loading}</p> : null}
+      {phase === "failed" ? (
+        <Alert variant="destructive" role="alert">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{TEXT.notLoaded}</span>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                // This button leaves the dialog while the photos are read.
+                status.current?.focus();
+                viewer.retry();
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        </Alert>
+      ) : null}
+      {phase === "ready" && photos.length === 0 ? <p className="m-0 text-sm">{TEXT.none}</p> : null}
+      {photo ? (
+        <div className="flex h-[50vh] min-h-0 items-center justify-center">
+          <LinkedPicture
+            key={photo.fileId}
+            id={photo.fileId}
+            url={photo.url}
+            alt={`Photo ${position}, ${name}`}
+            links={links}
+            words={{ broken: TEXT.broken }}
+            className="max-h-full max-w-full rounded-md object-contain"
+          />
+        </div>
+      ) : null}
+      <p
+        ref={status}
+        role="status"
+        aria-live="polite"
+        tabIndex={-1}
+        className="m-0 text-center text-sm text-muted-foreground"
+      >
+        {photo ? `Photo ${position}` : ""}
+      </p>
+      {photo ? (
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={index === 0}
+            focusableWhenDisabled
+            onClick={() => {
+              viewer.step(-1);
+            }}
+          >
+            Previous
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={index === photos.length - 1}
+            focusableWhenDisabled
+            onClick={() => {
+              viewer.step(1);
+            }}
+          >
+            Next
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** Closing returns focus to what opened the dialog, or to `fallback` when that has gone. */
+export function LifeEventPhotoDialog({
+  viewer,
+  fallback,
+}: {
+  viewer: LifeEventViewer;
+  fallback: RefObject<HTMLElement | null>;
+}) {
+  const { viewed, opener } = viewer;
+  return (
+    <Dialog
+      open={viewed !== null}
+      onOpenChange={(next) => {
+        if (!next) {
+          viewer.close();
+        }
+      }}
+      title={viewed === null ? "" : `Photos of ${viewed.name}`}
+      finalFocus={() => (opener.current?.isConnected ? opener.current : fallback.current)}
+      footer={
+        <Button type="button" variant="outline" onClick={viewer.close}>
+          Close
+        </Button>
+      }
+    >
+      {viewed === null ? null : <ViewerBody viewer={viewer} viewed={viewed} />}
+    </Dialog>
   );
 }

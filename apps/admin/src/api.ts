@@ -100,10 +100,10 @@ export type LifeEvent = {
   notes: string | null;
   // In a family's list: "family", or the id of the adult it is about.
   subject?: string;
-  // How many photos an adult's or family event has, and a short-lived link to the first. The link
-  // is null when there is none or none can be made. A child's event has neither key.
-  photoCount?: number;
-  firstPhotoUrl?: string | null;
+  // How many photos the event has, and a short-lived link to the first. The link is null when
+  // there is none or none can be made. A child's item is not a LifeEvent: it has neither key.
+  photoCount: number;
+  firstPhotoUrl: string | null;
   // In the deleted list only.
   deletedAt?: string;
 };

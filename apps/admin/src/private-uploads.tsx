@@ -178,15 +178,22 @@ export function LinkedPicture(props: {
   links: PrivateLinks;
   className: string;
   words: PictureWords;
+  loading?: "lazy";
+  /** Inside a button the words can't be a paragraph. */
+  inline?: boolean;
 }) {
-  const { id, url, alt, links, className, words } = props;
+  const { id, url, alt, links, className, words, loading, inline } = props;
   if (url === null || links.broken(id)) {
     const hidden = url === null ? words.hidden : undefined;
-    return <p className="m-0 text-[13px] text-muted-foreground">{hidden ?? words.broken}</p>;
+    const Words = inline === true ? "span" : "p";
+    return (
+      <Words className="m-0 text-[13px] text-muted-foreground">{hidden ?? words.broken}</Words>
+    );
   }
   return (
     <img
       key={links.turn}
+      {...(loading === undefined ? {} : { loading })}
       src={url}
       alt={alt}
       className={className}
