@@ -84,8 +84,11 @@ The code works once and expires in 7 days. If it is lost, issue another with **I
 The screen says: "This person has a passkey on another site. Nothing was changed. Ask the project owner to clear it first." The route answered `409 other_passkey_remains`.
 
 1. This attempt changed nothing. No operator event was written, no role was removed, and their factors and sessions are as before. The screen's "Nothing was changed" is about this attempt only: if an earlier attempt for this person stopped part-way (query (b)), the roles it removed stay removed.
-2. Ask the project owner to clear the passkey, by ticket reference.
-3. Do not run the reset again to force it. Run it again only after the project owner says the passkey is cleared.
+2. Stop, and send the ticket to the project owner. Do not run the reset again to force it.
+3. The project owner runs [Revoke an operator](ops-operator.md#revoke-an-operator) for that person. Only the project owner runs it. It works for a person who holds no operator role, and it does not touch their parish access.
+4. The project owner answers on the ticket. Then run the reset again.
+
+The revoke deletes only passkeys made for the ops console's present address. If the screen still shows the same message after it, stop and tell the project owner. For a person with no operator role the revoke writes no operator event, so the ticket is the record.
 
 The admin's own reset follows the same rule. An owner or admin who tries gets "Only Community Hub support can reset this person's two-factor. Contact support.", so they send the person to support.
 

@@ -241,11 +241,12 @@ Two commits after amendment A5. Files: `apps/api/src/setup-code-resets-invitees.
 
 ## Amendment A7 (2026-12-27, main moved; after the browser check and the check of A5)
 
-Three commits after amendment A6.
+Four commits after amendment A6.
 
 - Merge main. It took migration 0066 and ADR 0049 for the staff session length, so this chunk's migration becomes 0067 and its ADR becomes 0050 (`docs/work-split.md`).
 - `ADM/users-roles.tsx`: the message for a reset with no code is also true for an API that resets without a mark (pin 45 again).
 - `ADM/invitations.tsx`: a test submits the form while an invitation is pending (pin 52); a successful resend clears the message of an earlier missing code (pin 53).
+- Documents only (project owner, 2026-12-27): the reset runbook says how a passkey on another site is cleared, by the project owner running "Revoke an operator", and `ops-operator.md` links back.
 
 ## Task 11: browser check and documents
 
