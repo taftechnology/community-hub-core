@@ -62,7 +62,12 @@ export interface EventPictureSet {
 }
 
 type Scope = { readonly orgId: string; readonly communityId: string };
-type Log = (event: { event: string; outcome: string; errorClass: string }) => void;
+type Log = (event: {
+  event: string;
+  eventId?: string;
+  outcome: string;
+  errorClass: string;
+}) => void;
 
 interface PictureRow {
   id: string;
@@ -395,12 +400,32 @@ export function createEventPictures(sql: Sql, deps: EventPicturesDeps, log: Log)
     return made;
   }
 
-  /** Fills in the private links, each good for five minutes. */
-  async function linked(scope: Scope, set: EventPictureSet): Promise<EventPictureSet> {
-    const link = async (picture: EventPictureDetail): Promise<EventPictureDetail> => ({
-      ...picture,
-      url: await files.openUrl(scope, picture.fileId, "inline", { purpose: PURPOSE }),
-    });
+  /**
+   * Fills in the private links, each good for five minutes. It runs after the save has committed,
+   * so a link that can't be made is left null: it must not make the save look failed.
+   */
+  async function linked(
+    scope: Scope & { readonly linkConfirmedOnly?: boolean },
+    eventId: string,
+    set: EventPictureSet,
+  ): Promise<EventPictureSet> {
+    const link = async (picture: EventPictureDetail): Promise<EventPictureDetail> => {
+      if (scope.linkConfirmedOnly === true && !picture.confirmed) {
+        return picture;
+      }
+      try {
+        const url = await files.openUrl(scope, picture.fileId, "inline", { purpose: PURPOSE });
+        return { ...picture, url };
+      } catch (error) {
+        log({
+          event: "events.pictures.link_failed",
+          eventId,
+          outcome: "error",
+          errorClass: errorClass(error),
+        });
+        return picture;
+      }
+    };
     return {
       banner: set.banner === null ? null : await link(set.banner),
       gallery: await Promise.all(set.gallery.map(link)),

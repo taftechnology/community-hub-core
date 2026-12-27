@@ -8,6 +8,8 @@ export type JpegLocation = "none" | "location" | "unreadable";
 const GPS_DIRECTORY_TAG = 0x8825;
 const APP1 = 0xe1;
 const START_OF_SCAN = 0xda;
+// A camera writes two directories. Far more than that is not walked.
+const MAX_DIRECTORIES = 16;
 const EXIF = "Exif\0\0";
 const XMP = ["http://ns.adobe.com/xap/1.0/\0", "http://ns.adobe.com/xmp/extension/\0"];
 
@@ -20,19 +22,35 @@ function exif(tiff: Uint8Array): JpegLocation {
   }
   const little = order === "II";
   const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
-  const directory = view.getUint32(4, little);
-  if (view.getUint16(2, little) !== 42 || directory + 2 > tiff.length) {
+  if (view.getUint16(2, little) !== 42) {
     return "unreadable";
   }
-  const entries = view.getUint16(directory, little);
-  if (directory + 2 + entries * 12 > tiff.length) {
-    return "unreadable";
-  }
-  for (let i = 0; i < entries; i += 1) {
-    if (view.getUint16(directory + 2 + i * 12, little) === GPS_DIRECTORY_TAG) {
-      return "location";
+  // Each directory names the next: a camera's thumbnail has its own, after the main one.
+  const seen = new Set<number>();
+  let directory = view.getUint32(4, little);
+  do {
+    if (
+      directory < 8 ||
+      directory + 2 > tiff.length ||
+      seen.has(directory) ||
+      seen.size === MAX_DIRECTORIES
+    ) {
+      return "unreadable";
     }
-  }
+    seen.add(directory);
+    const entries = view.getUint16(directory, little);
+    const after = directory + 2 + entries * 12;
+    if (after > tiff.length) {
+      return "unreadable";
+    }
+    for (let i = 0; i < entries; i += 1) {
+      if (view.getUint16(directory + 2 + i * 12, little) === GPS_DIRECTORY_TAG) {
+        return "location";
+      }
+    }
+    // Some writers stop at the last entry, with no next offset: there is nothing to follow.
+    directory = after + 4 > tiff.length ? 0 : view.getUint32(after, little);
+  } while (directory !== 0);
   return "none";
 }
 

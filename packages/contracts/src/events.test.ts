@@ -712,6 +712,13 @@ describe("event pictures on the admin routes", () => {
     expect(eventDetail.safeParse({ ...sampleDetail, banner: null, gallery: [shown] }).success).toBe(
       true,
     );
+    // Null when the caller may not see it, or the link could not be made.
+    expect(
+      eventDetail.safeParse({ ...sampleDetail, banner: { ...shown, url: null } }).success,
+    ).toBe(true);
+    const noLink: Record<string, unknown> = { ...shown };
+    delete noLink.url;
+    expect(eventDetail.safeParse({ ...sampleDetail, banner: noLink }).success).toBe(false);
     expect(
       eventDetail.safeParse({ ...sampleDetail, banner: { ...shown, publicObjectKey: "k" } })
         .success,

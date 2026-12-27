@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EventDetail, EventPicture, EventPictureInput } from "./events-api";
 import { completeUpload, requestUpload, type Sending, sendToStore } from "./file-upload";
 import { PICTURE_SOURCE_TYPES, shrinkPicture } from "./picture-shrink";
+import { isSupportSession } from "./support-session.js";
 
 // The pictures of an event: the form's Media step, the "no children" box and the private links.
 // A picture is redrawn and uploaded when it is chosen and attached when the form is saved.
@@ -19,6 +20,8 @@ const TEXT = {
   full: "You can add up to 12 pictures.",
   uploadFailed: "The picture could not be uploaded. Try again.",
   broken: "This picture can't be shown. Reload the page to see it again.",
+  hidden: "Only the community can see this picture until it is confirmed.",
+  community: "Someone at the community must confirm these pictures and publish the event.",
   box: "I confirm that no child can be seen in these pictures.",
   boxHint: "Pictures on your website can be seen by anyone.",
   boxError: "Confirm that no child can be seen in the pictures, or remove them.",
@@ -86,14 +89,19 @@ export type PrivateLinks = ReturnType<typeof usePrivateLinks>;
 
 export function PrivatePicture(props: {
   id: string;
-  url: string;
+  url: string | null;
+  confirmed: boolean;
   alt: string;
   links: PrivateLinks;
   className: string;
 }) {
-  const { id, url, alt, links, className } = props;
-  if (links.broken(id)) {
-    return <p className="m-0 text-[13px] text-muted-foreground">{TEXT.broken}</p>;
+  const { id, url, confirmed, alt, links, className } = props;
+  if (url === null || links.broken(id)) {
+    // A support session is given no link to a picture nobody at the community has confirmed.
+    const hidden = url === null && !confirmed && isSupportSession();
+    return (
+      <p className="m-0 text-[13px] text-muted-foreground">{hidden ? TEXT.hidden : TEXT.broken}</p>
+    );
   }
   return (
     <img
@@ -212,6 +220,10 @@ export function useEventPictures(communitySlug: string) {
       confirmed: false,
       upload: "sending",
     }));
+    // The banner on its way is replaced: it is not completed for nothing.
+    if (place === "banner" && held.next !== null) {
+      cancel(held.next.key);
+    }
     // A new picture has not been looked at when the box was ticked.
     setTicked(false);
     setHeld((current) =>
@@ -224,9 +236,13 @@ export function useEventPictures(communitySlug: string) {
     });
   }
 
-  function drop(key: string) {
+  function cancel(key: string) {
     gone.current.add(key);
     sends.current.get(key)?.cancel();
+  }
+
+  function drop(key: string) {
+    cancel(key);
     setStatus("Picture removed");
     setHeld((current) => ({
       banner: current.banner?.key === key ? null : current.banner,
@@ -318,8 +334,25 @@ export function useEventPictures(communitySlug: string) {
 
 export type EventPictures = ReturnType<typeof useEventPictures>;
 
-/** The box, never ticked for the person. */
+/**
+ * The box, never ticked for the person. A support session can't give the confirmation, so it is
+ * told who does.
+ */
 export function NoChildrenBox({ pictures, id }: { pictures: EventPictures; id: string }) {
+  if (isSupportSession()) {
+    return (
+      <p
+        id={id}
+        tabIndex={-1}
+        role={pictures.boxError ? "alert" : undefined}
+        className={`m-0 text-sm leading-5 ${
+          pictures.boxError ? "text-destructive-ink" : "text-muted-foreground"
+        }`}
+      >
+        {TEXT.community}
+      </p>
+    );
+  }
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
   return (
@@ -410,10 +443,11 @@ export function PicturesStep(props: { pictures: EventPictures; links: PrivateLin
         {item.upload === "sending" ? (
           <p className="m-0 text-[13px] text-muted-foreground">Uploading</p>
         ) : null}
-        {item.url !== null ? (
+        {item.upload === "done" ? (
           <PrivatePicture
             id={item.fileId ?? item.key}
             url={item.url}
+            confirmed={item.confirmed}
             alt={item.alt === "" ? name : item.alt}
             links={links}
             className="h-32 w-auto max-w-full justify-self-start rounded-md object-contain"

@@ -409,6 +409,7 @@ export function EventPage({
             <PrivatePicture
               id={event.banner.fileId}
               url={event.banner.url}
+              confirmed={event.banner.confirmed}
               alt={event.banner.alt ?? "Event banner"}
               links={links}
               className="max-h-80 w-full rounded-lg object-cover"
@@ -429,6 +430,7 @@ export function EventPage({
                     <PrivatePicture
                       id={picture.fileId}
                       url={picture.url}
+                      confirmed={picture.confirmed}
                       alt={picture.alt ?? `Gallery picture ${String(index + 1)}`}
                       links={links}
                       className="aspect-square w-full rounded-md object-cover"

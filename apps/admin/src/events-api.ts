@@ -207,8 +207,8 @@ export interface EventPicture {
   readonly fileId: string;
   readonly alt: string | null;
   readonly confirmed: boolean;
-  /** A private link that works for five minutes. */
-  readonly url: string;
+  /** A private link that works for five minutes, or null when there is none to give. */
+  readonly url: string | null;
 }
 
 export interface EventPictureInput {
@@ -417,7 +417,7 @@ function isPicture(value: unknown): value is EventPicture {
     typeof value.fileId === "string" &&
     isText(value.alt) &&
     typeof value.confirmed === "boolean" &&
-    typeof value.url === "string"
+    (value.url === null || typeof value.url === "string")
   );
 }
 
@@ -426,6 +426,13 @@ function isDetail(value: unknown): value is EventDetail {
     return false;
   }
   const extra = value as unknown as Record<string, unknown>;
+  // The admin can be live before the service: an answer from before pictures has none.
+  if (extra.banner === undefined) {
+    extra.banner = null;
+  }
+  if (extra.gallery === undefined) {
+    extra.gallery = [];
+  }
   return (
     isText(extra.description) &&
     isStrings(extra.tags) &&

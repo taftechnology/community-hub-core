@@ -92,6 +92,8 @@ end`;
 export interface EventScope {
   readonly orgId: string;
   readonly communityId: string;
+  /** Set for a support operator: no link is made to a picture nobody has confirmed. */
+  readonly linkConfirmedOnly?: boolean;
 }
 
 /** Log fields: opaque ids, outcome and error class only. Never a title, name, email, phone or link. */
@@ -1494,7 +1496,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
   async function linked(scope: EventScope, record: EventDetail): Promise<EventDetail> {
     return pictures === undefined
       ? record
-      : { ...record, ...(await pictures.linked(scope, record)) };
+      : { ...record, ...(await pictures.linked(scope, record.id, record)) };
   }
 
   /** A unique violation on the file means another save attached it first. */

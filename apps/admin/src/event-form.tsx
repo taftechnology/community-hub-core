@@ -42,6 +42,7 @@ import {
   updateEvent,
 } from "./events-api";
 import { NoChildrenBox, PicturesStep, useEventPictures, usePrivateLinks } from "./event-pictures";
+import { isSupportSession } from "./support-session.js";
 
 // Engagement -> Events: the create and edit form, in six steps. Which screen is showing lives in
 // the page's state, never in the address. The edit form reads the event with `get` (it counts no
@@ -53,7 +54,7 @@ import { NoChildrenBox, PicturesStep, useEventPictures, usePrivateLinks } from "
 
 const TEXT = {
   uploading: "Pictures are uploading.",
-  notUploaded: "A picture did not upload. Try it again or remove it.",
+  notUploaded: "A picture did not upload. Remove it, then add another.",
   picturesFailed: "The pictures could not be published. Try again.",
   pictureInvalid: "A picture could not be used. Remove it and add it again.",
   draftSaved: "Draft saved. You can come back to it from Events.",
@@ -597,7 +598,11 @@ export function EventForm({
     } else if (focusOn.target === "box") {
       document.getElementById(`${prefix}box`)?.focus();
     } else if (focusOn.target === "failed") {
-      document.querySelector<HTMLElement>(`[data-focus="${focusOn.key}:again"]`)?.focus();
+      // A picture that can't be opened has no Try again, only its Remove or Dismiss.
+      (
+        document.querySelector<HTMLElement>(`[data-focus="${focusOn.key}:again"]`) ??
+        document.querySelector<HTMLElement>(`[data-focus="${focusOn.key}:remove"]`)
+      )?.focus();
     } else {
       document.getElementById(`${prefix}${focusOn.target}`)?.focus();
     }
@@ -655,7 +660,8 @@ export function EventForm({
       return;
     }
     const confirming = action === "publish" && pictures.needsConfirm;
-    if (confirming && !pictures.ticked) {
+    // A support session has no box: the community's own people confirm and publish.
+    if (confirming && (isSupportSession() || !pictures.ticked)) {
       refuseBox();
       return;
     }

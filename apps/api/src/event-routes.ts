@@ -88,7 +88,7 @@ const RSVP_DELETED = "engagement.event.rsvp_deleted";
 const RSVPS_LISTED = "engagement.event.rsvps_listed";
 const RSVPS_EXPORTED = "engagement.event.rsvps_exported";
 
-type Scope = { orgId: string; communityId: string };
+type Scope = { orgId: string; communityId: string; linkConfirmedOnly?: boolean };
 type Schema<T> = { safeParse(data: unknown): { success: true; data: T } | { success: false } };
 
 /** What the routes need from a request's database connection. Built per request. */
@@ -203,10 +203,6 @@ function toRecentRow(
 type PictureRecord = NonNullable<EventDetail["banner"]>;
 
 function toPicture(picture: PictureRecord) {
-  // Without a files service there is no link, and no answer can name a picture without one.
-  if (picture.url === null) {
-    throw new Error("an event picture has no link");
-  }
   const { fileId, alt, confirmed, url } = picture;
   return { fileId, alt, confirmed, url };
 }
@@ -502,7 +498,9 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     if (!prep.ok) {
       return prep.response;
     }
-    const { body, userId, caller, scope, build } = prep;
+    const { body, userId, caller, build } = prep;
+    const scope: Scope =
+      caller.kind === "support" ? { ...prep.scope, linkConfirmedOnly: true } : prep.scope;
     try {
       const response = await deps.checkout("app", async (sql) => {
         const allowed = await withAppTransaction(sql, scope, async (tx) => {
@@ -534,6 +532,25 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     } catch (error) {
       return mapError(request, error);
     }
+  }
+
+  /**
+   * Only the community's own people say no child is in a picture (AGENTS section 1 rule 4). A
+   * support session that sends the confirmation is refused before anything is written.
+   */
+  async function refuseSupportConfirmation(
+    sql: EventSql,
+    scope: Scope,
+    caller: Caller,
+    body: { noChildrenConfirmed?: true | undefined },
+  ): Promise<Response | null> {
+    if (caller.kind !== "support" || body.noChildrenConfirmed === undefined) {
+      return null;
+    }
+    await withAppTransaction(sql, scope, (tx) =>
+      auditDenied(tx, caller, scope, { action: DENIED, purpose: DENIED }),
+    );
+    return refusal(caller);
   }
 
   async function organiserOf(
@@ -674,6 +691,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       eventsCreateBody,
       false,
       async ({ body, caller, userId, scope, sql, ports, audit }) => {
+        const refused = await refuseSupportConfirmation(sql, scope, caller, body);
+        if (refused !== null) {
+          return refused;
+        }
         const announcement = await announcementRequest(
           deps,
           sql,
@@ -706,6 +727,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       eventsUpdateBody,
       false,
       async ({ body, caller, userId, scope, sql, ports, audit }) => {
+        const refused = await refuseSupportConfirmation(sql, scope, caller, body);
+        if (refused !== null) {
+          return refused;
+        }
         const announcement = await announcementRequest(
           deps,
           sql,

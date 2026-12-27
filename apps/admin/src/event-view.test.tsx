@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EventDetail } from "./events-api";
+import { beginSupportSession } from "./support-session";
 import { chooseCommunity } from "./test-support/communities-list";
 import {
   browserZone,
@@ -599,6 +600,28 @@ describe("Event page pictures", () => {
         })
       ).violations,
     ).toEqual([]);
+  });
+
+  it("says why a picture has no link, to staff and to a support operator", async () => {
+    const [first, second] = pictures().gallery;
+    const none = {
+      banner: { ...pictures().banner, confirmed: false, url: null },
+      gallery: [{ ...first!, url: null }, second!],
+    };
+    const broken = "This picture can't be shown. Reload the page to see it again.";
+    const hidden = "Only the community can see this picture until it is confirmed.";
+    await openPage(fete(none));
+    await screen.findByRole("heading", { name: "Parish Fete" });
+    expect(screen.getAllByText(broken)).toHaveLength(2);
+    expect(screen.queryByText(hidden)).toBeNull();
+    cleanup();
+
+    beginSupportSession("support-token", { slug: SLUG, name: "Parish Test" });
+    await openPage(fete(none));
+    await screen.findByRole("heading", { name: "Parish Fete" });
+    expect(screen.getAllByText(hidden)).toHaveLength(1);
+    expect(screen.getAllByText(broken)).toHaveLength(1);
+    expect(images()).toHaveLength(1);
   });
 
   it("shows no picture and no gallery for an event without them", async () => {

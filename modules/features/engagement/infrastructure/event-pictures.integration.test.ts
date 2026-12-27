@@ -624,6 +624,25 @@ describe("event pictures: the confirmation hook", () => {
   });
 });
 
+describe("event pictures: a private link that can't be made", () => {
+  it("gives no link, logs the error's class and the event's id, and lets reads and writes answer", async () => {
+    store.failOn.add("presignGet");
+    const banner = await shown("banner");
+    const saved = await repo.create(a1, fields({ banner, noChildrenConfirmed: true }), actor);
+    expect(saved.banner).toMatchObject({ fileId: banner.fileId, url: null });
+    expect((await repo.get(a1, { id: saved.id, timeZone: SYDNEY })).banner?.url).toBeNull();
+    expect(await eventCount()).toBe(1);
+    const failures = logs.filter((log) => log.event === "events.pictures.link_failed");
+    expect(failures).toHaveLength(2);
+    expect(failures[0]).toEqual({
+      event: "events.pictures.link_failed",
+      eventId: saved.id,
+      outcome: "error",
+      errorClass: "Error",
+    });
+  });
+});
+
 describe("event pictures: a scheduled event", () => {
   async function scheduled(start = "2026-06-20"): Promise<EventDetail> {
     return repo.create(

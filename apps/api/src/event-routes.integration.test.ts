@@ -1114,6 +1114,34 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
     expect(await countEvents(a.orgId)).toBe(before);
   });
 
+  it("answers a save that happened even when a picture's private link can't be made", async () => {
+    const { a } = world;
+    const scope = a.scopes[0] as Scope;
+    const banner = { fileId: await uploadPicture(scope, a.owner.userId) };
+    const before = await countEvents(a.orgId);
+    store.failOn.add("presignGet");
+    try {
+      const answer = await post(
+        `${BASE}/create`,
+        createBody(a.slug, { banner, noChildrenConfirmed: true }),
+        a.owner.accessToken,
+      );
+      expect(answer.status, answer.text).toBe(200);
+      const saved = eventDetail.parse(json(answer));
+      expect(saved.banner?.url).toBeNull();
+      const read = await post(
+        `${BASE}/get`,
+        { communitySlug: a.slug, timeZone: ZONE, id: saved.id },
+        a.owner.accessToken,
+      );
+      expect(read.status).toBe(200);
+      expect(eventDetail.parse(json(read)).banner?.url).toBeNull();
+    } finally {
+      store.failOn.delete("presignGet");
+    }
+    expect(await countEvents(a.orgId)).toBe(before + 1);
+  });
+
   it("refuses a save with pictures in a read-only or suspended community as any other", async () => {
     for (const [org, status] of [
       [world.r, 402],

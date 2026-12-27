@@ -533,7 +533,8 @@ export const eventPicture = z
     fileId: uuid,
     alt: z.string().nullable(),
     confirmed: z.boolean(),
-    url: z.string(),
+    // Null for a support session and an unconfirmed picture, or when the link can't be made.
+    url: z.string().nullable(),
   })
   .strict();
 export type EventPicture = z.infer<typeof eventPicture>;

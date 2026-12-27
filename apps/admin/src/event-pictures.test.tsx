@@ -3,8 +3,9 @@ import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EventForm } from "./event-form";
-import type { EventDetail, EventPicture } from "./events-api";
+import { type EventDetail, type EventPicture, getEvent } from "./events-api";
 import { shrinkPicture } from "./picture-shrink";
+import { beginSupportSession } from "./support-session";
 import { FakeXhr } from "./test-support/bulletins-harness";
 import {
   cleanup,
@@ -28,6 +29,11 @@ const UPLOADS = "/v1/files/uploads";
 const COMPLETE = "/v1/files/uploads/complete";
 const BOX = "I confirm that no child can be seen in these pictures.";
 const UNCONFIRMED = "Confirm that no child can be seen in the pictures, or remove them.";
+const ONLY_COMMUNITY =
+  "Someone at the community must confirm these pictures and publish the event.";
+const HIDDEN = "Only the community can see this picture until it is confirmed.";
+const BROKEN = "This picture can't be shown. Reload the page to see it again.";
+const NOT_UPLOADED = "A picture did not upload. Remove it, then add another.";
 
 const fileId = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
 const signed = (n: number, turn = 1) =>
@@ -438,6 +444,118 @@ describe("Event pictures", () => {
     ).toBeTruthy();
     expect(images()).toHaveLength(1);
     expect(api.count(GET)).toBe(2);
+  });
+
+  it("moves to the card's own button when a failed picture can't be tried again", async () => {
+    vi.mocked(shrinkPicture).mockResolvedValue({ kind: "refused", message: "Cannot open it." });
+    const { api } = await open({ status: "draft" });
+    choose("Gallery files");
+    await settle();
+    press("Next");
+    press("Save draft");
+    await settle();
+    expect(heading()).toBe("Media");
+    expect(screen.getByText(NOT_UPLOADED)).toBeTruthy();
+    expect(document.activeElement).toBe(button("Remove picture 1"));
+    press("Remove picture 1");
+
+    choose("Banner file");
+    await settle();
+    press("Next");
+    press("Save draft");
+    await settle();
+    expect(document.activeElement).toBe(button("Dismiss"));
+    expect(api.count(UPDATE)).toBe(0);
+  });
+
+  it("stops a banner's upload when another is chosen over it", async () => {
+    const { api } = await open({ status: "draft" });
+    choose("Banner file");
+    await settle();
+    choose("Banner file");
+    await arrive();
+    expect(FakeXhr.instances.map((xhr) => xhr.aborted)).toEqual([true, false]);
+    expect(api.count(COMPLETE)).toBe(1);
+    press("Save draft");
+    await waitFor(() => expect(api.count(UPDATE)).toBe(1));
+    expect(api.bodies(UPDATE)[0]).toMatchObject({ banner: { fileId: fileId(101) } });
+  });
+
+  it("says a picture with no link can't be shown", async () => {
+    await open({ banner: picture(1, { url: null }), gallery: [] });
+    const banner = screen.getByRole("group", { name: "Banner" });
+    expect(within(banner).getByText(BROKEN)).toBeTruthy();
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+
+  it("reads an answer without banner or gallery as no pictures, and refuses a malformed one", async () => {
+    const old: Record<string, unknown> = { ...detailOf(makeEvent()) };
+    delete old.banner;
+    delete old.gallery;
+    let body: unknown = old;
+    installApi({ [GET]: () => json(200, body) });
+    const read = () => getEvent(SLUG, String(old.id), "Australia/Sydney", () => true);
+    expect(await read()).toMatchObject({ kind: "ok", data: { banner: null, gallery: [] } });
+    for (const bad of [
+      { banner: "x" },
+      { gallery: null },
+      { gallery: [{ fileId: fileId(1) }] },
+      { banner: { ...picture(1), url: 5 } },
+    ]) {
+      body = { ...old, ...bad };
+      expect((await read()).kind, JSON.stringify(bad)).not.toBe("ok");
+    }
+  });
+
+  describe("in a support session", () => {
+    const support = () => {
+      beginSupportSession("support-token", { slug: SLUG, name: "Parish Test" });
+    };
+    const unconfirmed = () => picture(1, { confirmed: false, url: null });
+
+    it("has no box, and Publish stops at the words that say who confirms", async () => {
+      support();
+      const { api } = await open({ status: "draft", banner: unconfirmed() });
+      expect(screen.getByText(HIDDEN)).toBeTruthy();
+      press("Next");
+      expect(screen.queryByRole("checkbox", { name: BOX })).toBeNull();
+      const words = screen.getByText(ONLY_COMMUNITY);
+      expect(words.getAttribute("role")).toBeNull();
+      press("Publish event");
+      await settle();
+      expect(document.activeElement).toBe(screen.getByText(ONLY_COMMUNITY));
+      expect(screen.getByRole("alert").textContent).toBe(ONLY_COMMUNITY);
+      expect(api.count(UPDATE)).toBe(0);
+      press("Save draft");
+      await waitFor(() => expect(api.count(UPDATE)).toBe(1));
+      expect(api.bodies(UPDATE)[0]).not.toHaveProperty("noChildrenConfirmed");
+    });
+
+    it("stops for a picture the operator added, and saves one left alone", async () => {
+      support();
+      const { api } = await open({ banner: picture(1) });
+      expect(screen.queryByText(HIDDEN)).toBeNull();
+      press("Next");
+      expect(screen.queryByText(ONLY_COMMUNITY)).toBeNull();
+      press("Save changes");
+      await waitFor(() => expect(api.count(UPDATE)).toBe(1));
+      cleanup();
+
+      const again = await open({ banner: picture(1) });
+      await added("Gallery files");
+      press("Next");
+      press("Save changes");
+      await settle();
+      expect(again.api.count(UPDATE)).toBe(0);
+      expect(document.activeElement).toBe(screen.getByText(ONLY_COMMUNITY));
+    });
+
+    it("says a confirmed picture with no link can't be shown", async () => {
+      support();
+      await open({ banner: picture(1, { url: null }) });
+      expect(screen.getByText(BROKEN)).toBeTruthy();
+      expect(screen.queryByText(HIDDEN)).toBeNull();
+    });
   });
 
   it("has no axe violations on the Media step or with the box", async () => {
