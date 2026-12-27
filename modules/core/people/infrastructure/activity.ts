@@ -9,7 +9,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // The most entries the reader returns.
 export const ACTIVITY_LIMIT = 100;
 
-// The kinds `app.person_activity.kind` accepts (migration 0064).
+// The kinds `app.person_activity.kind` accepts (migration 0070).
 export const PERSON_ACTIVITY_KINDS = [
   "created",
   "tagged",
@@ -28,6 +28,8 @@ export const PERSON_ACTIVITY_KINDS = [
   "event_rsvp",
   "life_event_deleted",
   "life_event_restored",
+  "form_submission",
+  "newsletter_signed_up",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -63,6 +65,8 @@ export type PersonActivityDetail =
   | { householdId: string }
   | { lifeEventId: string }
   | { status: "active" | "inactive" }
+  | { submissionId: string }
+  | { signUpId: string }
   | {
       eventId: string;
       action: "added" | "removed" | "changed";
@@ -132,6 +136,14 @@ function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDeta
     case "life_event_restored":
       return onlyKeys(input, ["lifeEventId"]) && isUuid(input.lifeEventId)
         ? { lifeEventId: input.lifeEventId }
+        : "bad";
+    case "form_submission":
+      return onlyKeys(input, ["submissionId"]) && isUuid(input.submissionId)
+        ? { submissionId: input.submissionId }
+        : "bad";
+    case "newsletter_signed_up":
+      return onlyKeys(input, ["signUpId"]) && isUuid(input.signUpId)
+        ? { signUpId: input.signUpId }
         : "bad";
     case "status_changed":
       return onlyKeys(input, ["status"]) &&
