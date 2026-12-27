@@ -15,7 +15,12 @@ import {
   type KeyScope,
 } from "../domain/keys.js";
 import { jpegLocation } from "../domain/jpeg-location.js";
-import { allowsPublicCopy, purposeRule, type FilePurpose } from "../domain/purposes.js";
+import {
+  allowsPublicCopy,
+  purposeRule,
+  requiredPermissions,
+  type FilePurpose,
+} from "../domain/purposes.js";
 import { checkContent, readPlan, TEXT_WINDOW_BYTES } from "../domain/signature.js";
 import type {
   FilesLogEvent,
@@ -118,9 +123,9 @@ export type Scope = KeyScope;
 
 /**
  * The options of `openUrl`. `purpose` must equal the row's purpose when given, and is required for
- * a form attachment. `filename` and `cacheControl` apply to a form attachment only: its name is
- * the caller's fixed name, which must end in the verified type's extension, and its cache header
- * is always `no-store`.
+ * a restricted purpose, whose cache header is always `no-store`. `filename` applies to a form
+ * attachment only: its name is the caller's fixed name, which must end in the verified type's
+ * extension.
  */
 export interface OpenOptions {
   readonly purpose?: FilePurpose;
@@ -149,7 +154,7 @@ function fixedFormName(name: string | undefined, contentType: string): string {
   return name;
 }
 
-/** A form attachment is never cached; any other purpose's link takes the caller's header, if any. */
+/** A restricted file is never cached; any other purpose's link takes the caller's header, if any. */
 function cacheHeader(
   restricted: boolean,
   cacheControl: string | undefined,
@@ -213,10 +218,11 @@ export function createFilesService(deps: FilesServiceDeps) {
       }
       throw new FilesError("forbidden");
     }
-    if (!isUuid(actor.userId) || rule.permission === null) {
+    const needed = requiredPermissions(rule);
+    if (!isUuid(actor.userId) || needed === null) {
       throw new FilesError("forbidden");
     }
-    if (!actor.permissions.includes(rule.permission)) {
+    if (!needed.every((permission) => actor.permissions.includes(permission))) {
       throw new FilesError("forbidden");
     }
   }
@@ -377,6 +383,16 @@ export function createFilesService(deps: FilesServiceDeps) {
       outcome: "ok",
     });
     return { uploadId, post };
+  }
+
+  /**
+   * The stored purpose of an upload of this community, or null. It checks no permission: a route
+   * asks it which module's rules apply, and `completeUpload` still checks the caller.
+   */
+  async function uploadPurpose(scope: Scope, uploadId: string): Promise<string | null> {
+    assertScope(scope);
+    const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, uploadId, false));
+    return row?.purpose ?? null;
   }
 
   async function completeUpload(scope: Scope, actor: FileActor, uploadId: string): Promise<string> {
@@ -815,12 +831,12 @@ export function createFilesService(deps: FilesServiceDeps) {
     if (options.purpose !== undefined && options.purpose !== row.purpose) {
       throw new FilesError("invalid_input");
     }
-    const restricted = row.purpose === FORM_ATTACHMENT;
-    if (restricted && options.purpose !== FORM_ATTACHMENT) {
+    const restricted = purposeRule(row.purpose)?.restricted === true;
+    if (restricted && options.purpose !== row.purpose) {
       throw new FilesError("invalid_input");
     }
     let filename = downloadName(row.purpose, row.content_type);
-    if (restricted) {
+    if (row.purpose === FORM_ATTACHMENT) {
       filename = fixedFormName(options.filename, row.content_type);
     }
     return store.presignGet({
@@ -982,6 +998,7 @@ export function createFilesService(deps: FilesServiceDeps) {
   return {
     createUpload,
     completeUpload,
+    uploadPurpose,
     prepareAttach,
     deleteUploadSource,
     claimForAttach,

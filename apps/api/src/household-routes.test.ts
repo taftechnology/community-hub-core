@@ -194,6 +194,7 @@ describe("household read routes (Task 9: list and read)", () => {
       keyArn: KEY_ARN,
       now: () => FIXED_NOW,
       apiHostname: API_HOSTNAME,
+      files: undefined,
       log: (message, fields) => {
         logCalls.push(fields !== undefined ? { message, fields } : { message });
       },

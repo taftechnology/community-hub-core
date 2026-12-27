@@ -86,6 +86,11 @@ export type HouseholdDeps = {
   guardLog: (message: string, fields: BillingLogFields) => void;
   /** The forms release after a contact purge (spec, Deleting). Absent when no bucket is set up. */
   releaseFiles?: SweepDeps["releaseFiles"];
+  /**
+   * The files service, for the sweep after a purge. Undefined when no bucket is set up; the key is
+   * required so that the wire cannot be left out.
+   */
+  files: SweepDeps["files"];
 };
 
 function empty(status: number): Response {

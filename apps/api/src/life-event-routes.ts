@@ -3,24 +3,34 @@ import { holdsPermission, isCommunityAdmin } from "@community-hub/access";
 import {
   createLifeEventBody,
   deleteLifeEventBody,
+  listLifeEventPhotosBody,
   listLifeEventsRouteBody,
   restoreLifeEventBody,
   updateLifeEventBody,
+  type ListLifeEventPhotosResponse,
 } from "@community-hub/contracts/life-events";
 import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import type { FilesService } from "@community-hub/files";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import {
+  addLifeEventPhotos,
   createLifeEvent,
   hideLifeEvent,
   lifeEventPersonIsMinor,
+  linkLifeEventPhotos,
   listDeletedLifeEvents,
   listFamilyLifeEvents,
   listLifeEvents,
   PeopleError,
   personIsMinor,
+  prepareLifeEventPhotos,
+  purgeRemovedLifeEventPhotos,
+  readLifeEventPhotoFiles,
   restoreLifeEvent,
   updateLifeEvent,
+  type LifeEventPhotoFiles,
+  type LifeEventPhotos,
 } from "@community-hub/people";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 
@@ -29,6 +39,7 @@ import type { Checkout } from "./checkout.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
+import { createLifeEventFilesPort } from "./life-event-files-port.js";
 import { empty, statusForPeople } from "./people-routes.js";
 
 type LifeEventSql = Parameters<typeof readSession>[0];
@@ -38,8 +49,21 @@ const MANAGE = "people.manage";
 const DELETE = "people.delete";
 const RESTRICTED = "people.restricted.read";
 const HOUSEHOLDS_ENTITLEMENT: EntitlementKey = "people.households";
+const PHOTOS_VIEWED = "people.life_event.photos_viewed";
 
 type Scope = { orgId: string; communityId: string };
+type PrepareSubject = { eventId: string } | { personId: string } | { householdId: string };
+
+// A save named a new photo where no file store is set up.
+class PhotoStoreUnset extends Error {}
+
+const UNSET_PHOTO_FILES: LifeEventPhotoFiles = {
+  prepare: () => Promise.reject(new PhotoStoreUnset()),
+  claim: () => Promise.reject(new PhotoStoreUnset()),
+  // The files stay marked, for the sweep of a later day.
+  purge: () => Promise.reject(new PhotoStoreUnset()),
+  link: () => Promise.reject(new PhotoStoreUnset()),
+};
 
 export type LifeEventLog = (message: string, fields?: Record<string, unknown>) => void;
 
@@ -51,6 +75,8 @@ export type LifeEventDeps = {
   apiHostname: string;
   log: LifeEventLog;
   guardLog: (message: string, fields: BillingLogFields) => void;
+  /** Builds the files service on a checked-out `app` connection. Unset when files env is unset. */
+  files: ((sql: LifeEventSql) => FilesService) | undefined;
 };
 
 function presentedHostname(request: Request): string | undefined {
@@ -96,6 +122,24 @@ function bearer(request: Request): string | undefined {
 }
 
 export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
+  // Undefined where no file store is set up: a list then has no links.
+  function photoFiles(sql: LifeEventSql): LifeEventPhotoFiles | undefined {
+    return deps.files === undefined ? undefined : createLifeEventFilesPort(deps.files(sql));
+  }
+
+  function failed(request: Request, error: unknown): Response {
+    if (error instanceof PeopleError) {
+      const mapped = statusForPeople(error);
+      if (mapped !== undefined) {
+        return finish(request, mapped);
+      }
+    }
+    if (error instanceof PhotoStoreUnset) {
+      return finish(request, Response.json({ error: "files_unavailable" }, { status: 503 }));
+    }
+    return finish(request, empty(500));
+  }
+
   function finish(request: Request, response: Response): Response {
     deps.log("request", {
       path: new URL(request.url).pathname,
@@ -273,8 +317,8 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
     const { body, actor, scope } = prep;
 
     try {
-      return await deps.checkout("app", (sql) =>
-        withAppTransaction(sql, scope, async (tx) => {
+      return await deps.checkout("app", async (sql) => {
+        const read = await withAppTransaction(sql, scope, async (tx) => {
           if (body.deleted === true) {
             const refused = await refuseRemoval(tx, request, actor.userId, scope, async () =>
               "householdId" in body ? false : personIsMinor(tx, body.personId),
@@ -291,7 +335,7 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
               actorUserId: actor.userId,
               childView,
             });
-            return finish(request, Response.json(result));
+            return result;
           }
 
           if (!(await holdsPermission(tx, actor.userId, RESTRICTED))) {
@@ -308,7 +352,7 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
               actorUserId: actor.userId,
               childView,
             });
-            return finish(request, Response.json(family));
+            return family;
           }
           if ((await personIsMinor(tx, body.personId)) === true && !isAdmin) {
             return finish(request, empty(404));
@@ -319,25 +363,86 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
             actorUserId: actor.userId,
             childView,
           });
-          return finish(request, Response.json(result));
-        }),
-      );
-    } catch (error) {
-      if (error instanceof PeopleError) {
-        const mapped = statusForPeople(error);
-        if (mapped !== undefined) {
-          return finish(request, mapped);
+          return result;
+        });
+        if (read instanceof Response) {
+          return read;
         }
-      }
-      return finish(request, empty(500));
+        const items = await addLifeEventPhotos(sql, scope, read.items, {
+          files: photoFiles(sql),
+          log: deps.log,
+        });
+        return finish(request, Response.json({ ...read, items }));
+      });
+    } catch (error) {
+      return failed(request, error);
     }
   }
 
-  // A list answer is never stored by a browser or a proxy.
-  async function listNoStore(request: Request, context: RouteContext): Promise<Response> {
-    const response = await list(request, context);
+  // An answer that holds links is never stored by a browser or a proxy.
+  async function noStore(
+    request: Request,
+    context: RouteContext,
+    handle: typeof list,
+  ): Promise<Response> {
+    const response = await handle(request, context);
     response.headers.set("cache-control", "no-store");
     return response;
+  }
+
+  // What the service needs to save the photos a body names. Undefined when it names none, and then
+  // the event's photos stay as they are.
+  async function namedPhotos(
+    tx: AppTransaction,
+    sql: LifeEventSql,
+    userId: string,
+    body: { photos?: string[] | undefined; noChildrenConfirmed?: true | undefined },
+  ): Promise<LifeEventPhotos | undefined> {
+    if (body.photos === undefined) {
+      return undefined;
+    }
+    const isAdmin = await isCommunityAdmin(tx, userId);
+    return {
+      fileIds: body.photos,
+      noChildrenConfirmed: body.noChildrenConfirmed,
+      childView: isAdmin ? "admin" : "presence",
+      files: photoFiles(sql) ?? UNSET_PHOTO_FILES,
+    };
+  }
+
+  // A save that names photos makes its new files ready first, outside its transaction, and only for
+  // a caller who may write this record. The save then asks again, in its own transaction.
+  async function save(
+    sql: LifeEventSql,
+    scope: Scope,
+    request: Request,
+    userId: string,
+    body: { photos?: string[] | undefined; noChildrenConfirmed?: true | undefined },
+    target: PrepareSubject,
+    readIsMinor: (tx: AppTransaction) => Promise<boolean | null>,
+    write: (tx: AppTransaction, photos: LifeEventPhotos | undefined) => Promise<Response>,
+  ): Promise<Response> {
+    const refusal = (tx: AppTransaction) =>
+      refuseWrite(tx, request, userId, scope, () => readIsMinor(tx));
+    if (body.photos !== undefined) {
+      const checked = await withAppTransaction(sql, scope, async (tx) => {
+        const refused = await refusal(tx);
+        return refused ?? (await namedPhotos(tx, sql, userId, body));
+      });
+      if (checked instanceof Response) {
+        return checked;
+      }
+      if (checked !== undefined) {
+        await prepareLifeEventPhotos(sql, scope, { ...target, photos: checked });
+      }
+    }
+    return withAppTransaction(sql, scope, async (tx) => {
+      const refused = await refusal(tx);
+      if (refused !== null) {
+        return refused;
+      }
+      return write(tx, await namedPhotos(tx, sql, userId, body));
+    });
   }
 
   async function create(request: Request, context: RouteContext): Promise<Response> {
@@ -346,41 +451,38 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
       return prep.response;
     }
     const { body, actor, scope } = prep;
+    // A family's own event is nobody's child record: it takes the adult's permissions.
+    const subject =
+      "householdId" in body ? { householdId: body.householdId } : { personId: body.personId };
 
     try {
       return await deps.checkout("app", (sql) =>
-        withAppTransaction(sql, scope, async (tx) => {
-          // A family's own event is nobody's child record: it takes the adult's permissions.
-          const subject =
-            "householdId" in body ? { householdId: body.householdId } : { personId: body.personId };
-          const refused = await refuseWrite(tx, request, actor.userId, scope, async () =>
-            "householdId" in body ? false : personIsMinor(tx, body.personId),
-          );
-          if (refused !== null) {
-            return refused;
-          }
-
-          const result = await createLifeEvent(tx, deps.kms, deps.keyArn, {
-            ...subject,
-            title: body.title,
-            type: body.type,
-            date: body.date,
-            place: body.place ?? null,
-            notes: body.notes ?? null,
-            actorUserId: actor.userId,
-            now: deps.now(),
-          });
-          return finish(request, Response.json(result, { status: 201 }));
-        }),
+        save(
+          sql,
+          scope,
+          request,
+          actor.userId,
+          body,
+          subject,
+          async (tx) => ("householdId" in body ? false : personIsMinor(tx, body.personId)),
+          async (tx, photos) => {
+            const result = await createLifeEvent(tx, deps.kms, deps.keyArn, {
+              ...subject,
+              title: body.title,
+              type: body.type,
+              date: body.date,
+              place: body.place ?? null,
+              notes: body.notes ?? null,
+              photos,
+              actorUserId: actor.userId,
+              now: deps.now(),
+            });
+            return finish(request, Response.json(result, { status: 201 }));
+          },
+        ),
       );
     } catch (error) {
-      if (error instanceof PeopleError) {
-        const mapped = statusForPeople(error);
-        if (mapped !== undefined) {
-          return finish(request, mapped);
-        }
-      }
-      return finish(request, empty(500));
+      return failed(request, error);
     }
   }
 
@@ -392,37 +494,81 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
     const { body, actor, scope } = prep;
 
     try {
-      return await deps.checkout("app", (sql) =>
-        withAppTransaction(sql, scope, async (tx) => {
-          const refused = await refuseWrite(tx, request, actor.userId, scope, () =>
-            lifeEventPersonIsMinor(tx, body.eventId),
-          );
-          if (refused !== null) {
-            return refused;
-          }
-
-          const result = await updateLifeEvent(tx, deps.kms, deps.keyArn, {
-            eventId: body.eventId,
-            version: body.version,
-            title: body.title,
-            type: body.type,
-            date: body.date,
-            place: body.place ?? null,
-            notes: body.notes ?? null,
-            actorUserId: actor.userId,
-            now: deps.now(),
-          });
-          return finish(request, Response.json(result));
-        }),
-      );
-    } catch (error) {
-      if (error instanceof PeopleError) {
-        const mapped = statusForPeople(error);
-        if (mapped !== undefined) {
-          return finish(request, mapped);
+      return await deps.checkout("app", async (sql) => {
+        let removed: readonly string[] = [];
+        const response = await save(
+          sql,
+          scope,
+          request,
+          actor.userId,
+          body,
+          { eventId: body.eventId },
+          (tx) => lifeEventPersonIsMinor(tx, body.eventId),
+          async (tx, photos) => {
+            const { version, removedFileIds } = await updateLifeEvent(tx, deps.kms, deps.keyArn, {
+              eventId: body.eventId,
+              version: body.version,
+              title: body.title,
+              type: body.type,
+              date: body.date,
+              place: body.place ?? null,
+              notes: body.notes ?? null,
+              photos,
+              actorUserId: actor.userId,
+              now: deps.now(),
+            });
+            removed = removedFileIds ?? [];
+            // The ids of the removed files stay here.
+            return finish(request, Response.json({ version }));
+          },
+        );
+        const files = photoFiles(sql);
+        if (files !== undefined) {
+          await purgeRemovedLifeEventPhotos(files, scope, removed, deps.log);
         }
-      }
-      return finish(request, empty(500));
+        return response;
+      });
+    } catch (error) {
+      return failed(request, error);
+    }
+  }
+
+  // The photos of one event: who may read sensitive records, never a child's (spec 2026-12-26). The
+  // links are made after the read's own transaction.
+  async function photos(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, listLifeEventPhotosBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    try {
+      return await deps.checkout("app", async (sql) => {
+        const read = await withAppTransaction(sql, scope, async (tx) => {
+          if (!(await holdsPermission(tx, actor.userId, RESTRICTED))) {
+            return deny(tx, request, actor.userId, scope);
+          }
+          const fileIds = await readLifeEventPhotoFiles(tx, { eventId: body.eventId });
+          await appendAuditEvent(tx, {
+            actorKind: "user",
+            actorId: actor.userId,
+            action: PHOTOS_VIEWED,
+            purpose: PHOTOS_VIEWED,
+            targetIds: [body.eventId],
+          });
+          return fileIds;
+        });
+        if (read instanceof Response) {
+          return read;
+        }
+        const links = await linkLifeEventPhotos(photoFiles(sql), scope, read, deps.log);
+        const answer: ListLifeEventPhotosResponse = {
+          photos: read.map((fileId, index) => ({ fileId, url: links[index] ?? null })),
+        };
+        return finish(request, Response.json(answer));
+      });
+    } catch (error) {
+      return failed(request, error);
     }
   }
 
@@ -461,13 +607,7 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
         }),
       );
     } catch (error) {
-      if (error instanceof PeopleError) {
-        const mapped = statusForPeople(error);
-        if (mapped !== undefined) {
-          return finish(request, mapped);
-        }
-      }
-      return finish(request, empty(500));
+      return failed(request, error);
     }
   }
 
@@ -477,7 +617,14 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
       pattern: "/v1/people/life-events/list",
       surface: "tenant",
       billing: "read",
-      handle: (request, context) => listNoStore(request, context),
+      handle: (request, context) => noStore(request, context, list),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/people/life-events/photos",
+      surface: "tenant",
+      billing: "read",
+      handle: (request, context) => noStore(request, context, photos),
     },
     {
       method: "POST",

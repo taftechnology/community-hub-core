@@ -14,6 +14,7 @@ import {
   householdFieldKeys,
   type PersonFieldKeys,
 } from "./person-keys.js";
+import { type LifeEventPhotos, writeLifeEventPhotos } from "./life-event-photos.js";
 
 const LIFE_EVENT_LISTED = "people.life_event.listed";
 const LIFE_EVENT_CREATED = "people.life_event.created";
@@ -80,6 +81,8 @@ export type CreateLifeEventInput = (
   date: string;
   place?: string | null | undefined;
   notes?: string | null | undefined;
+  // Left out, the event has no photos.
+  photos?: LifeEventPhotos | undefined;
   actorUserId: string | null;
   now: Date;
 };
@@ -97,12 +100,16 @@ export type UpdateLifeEventInput = {
   date: string;
   place?: string | null | undefined;
   notes?: string | null | undefined;
+  // Left out, the event's photos stay as they are.
+  photos?: LifeEventPhotos | undefined;
   actorUserId: string | null;
   now: Date;
 };
 
 export type UpdateLifeEventResult = {
   version: number;
+  // The files this save took off, for the caller to purge after the commit.
+  removedFileIds?: string[];
 };
 
 export type StoredLifeEvent = {
@@ -422,6 +429,7 @@ export async function listFamilyLifeEvents(
 // What a new event is about, locked until the transaction ends so the cap cannot be passed by two
 // creates at once, with the keys that seal it.
 type LockedSubject = {
+  isMinor: boolean;
   personId: string | null;
   familyId: string | null;
   keys: (kms: KmsPort, keyArn: string) => Promise<PersonFieldKeys>;
@@ -461,6 +469,7 @@ async function lockPersonSubject(tx: AppTransaction, personId: string): Promise<
   }
 
   return {
+    isMinor: person.is_minor,
     personId: person.id,
     familyId: null,
     keys: (kms, keyArn) =>
@@ -501,6 +510,7 @@ async function lockFamilySubject(tx: AppTransaction, householdId: string): Promi
   }
 
   return {
+    isMinor: false,
     personId: null,
     familyId: household.id,
     keys: (kms, keyArn) => householdFieldKeys(tx, kms, keyArn, household.id),
@@ -604,6 +614,16 @@ export async function createLifeEvent(
       ${notes}
     )
   `;
+
+  if (input.photos !== undefined) {
+    await writeLifeEventPhotos(tx, {
+      eventId,
+      isMinor: subject.isMinor,
+      actorUserId: input.actorUserId,
+      now: input.now,
+      photos: input.photos,
+    });
+  }
 
   await recordSuccess(tx, "people.households", input.now);
 
@@ -795,6 +815,17 @@ export async function updateLifeEvent(
     throw new PeopleError("conflict");
   }
 
+  const removedFileIds =
+    input.photos === undefined
+      ? []
+      : await writeLifeEventPhotos(tx, {
+          eventId: input.eventId,
+          isMinor: existing.personId !== null && existing.isMinor,
+          actorUserId: input.actorUserId,
+          now: input.now,
+          photos: input.photos,
+        });
+
   if (existing.personId !== null) {
     await recordPersonActivity(tx, {
       personId: existing.personId,
@@ -814,5 +845,8 @@ export async function updateLifeEvent(
     targetIds: [input.eventId],
   });
 
-  return { version: nextVersion };
+  return {
+    version: nextVersion,
+    ...(removedFileIds.length === 0 ? {} : { removedFileIds }),
+  };
 }

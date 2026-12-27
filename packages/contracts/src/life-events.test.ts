@@ -5,8 +5,11 @@ import {
   createLifeEventResponse,
   deleteLifeEventBody,
   LIFE_EVENT_TYPES,
+  lifeEventPhotoRefusal,
   listFamilyLifeEventsBody,
   listFamilyLifeEventsResponse,
+  listLifeEventPhotosBody,
+  listLifeEventPhotosResponse,
   listLifeEventsBody,
   listLifeEventsResponse,
   listLifeEventsRouteBody,
@@ -382,6 +385,8 @@ describe("life-events contract schemas (pins 12, 15)", () => {
             date: "2020-01-01",
             place: "Chapel",
             notes: null,
+            photoCount: 0,
+            firstPhotoUrl: null,
           },
         ],
       }).success,
@@ -495,6 +500,8 @@ describe("life-events contract schemas (pins 12, 15)", () => {
       date: "2020-01-01",
       place: null,
       notes: null,
+      photoCount: 0,
+      firstPhotoUrl: null,
     };
     for (const title of ["Baptism of Sam", null]) {
       expect(listLifeEventsResponse.safeParse({ items: [{ ...item, title }] }).success).toBe(true);
@@ -512,6 +519,8 @@ describe("the family list", () => {
     date: "2020-01-01",
     place: null,
     notes: null,
+    photoCount: 0,
+    firstPhotoUrl: null,
     subject: "family",
   };
 
@@ -589,5 +598,86 @@ describe("life event list, delete and restore route bodies", () => {
         expect(schema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
       }
     }
+  });
+});
+
+describe("life event photo contracts", () => {
+  const save = {
+    communitySlug: "parish-au",
+    title: "Wedding",
+    type: "marriage",
+    date: "2020-02-02",
+  };
+  const ids = Array.from(
+    { length: 13 },
+    (_, index) => `00000000-0000-4000-8000-0000000001${String(index).padStart(2, "0")}`,
+  );
+
+  it("takes up to 12 photo ids and a confirmation that is only ever true", () => {
+    const shapes = [
+      (extra: object) =>
+        createLifeEventBody.safeParse({ ...save, householdId: VALID_UUID, ...extra }),
+      (extra: object) => createLifeEventBody.safeParse({ ...save, personId: VALID_UUID, ...extra }),
+      (extra: object) =>
+        updateLifeEventBody.safeParse({ ...save, eventId: VALID_UUID, version: 1, ...extra }),
+    ];
+    for (const parse of shapes) {
+      expect(parse({}).success).toBe(true);
+      expect(parse({ photos: [] }).success).toBe(true);
+      expect(parse({ photos: ids.slice(0, 12), noChildrenConfirmed: true }).success).toBe(true);
+      expect(parse({ photos: ids }).success).toBe(false);
+      expect(parse({ photos: ["not-an-id"] }).success).toBe(false);
+      expect(parse({ noChildrenConfirmed: false }).success).toBe(false);
+    }
+  });
+
+  it("answers a list item of an adult or a family with its count and first photo", () => {
+    const item = {
+      eventId: VALID_UUID,
+      version: 1,
+      title: null,
+      type: "marriage",
+      date: "2020-02-02",
+      place: null,
+      notes: null,
+    };
+    const parse = (extra: object) =>
+      listLifeEventsResponse.safeParse({ items: [{ ...item, ...extra }] });
+    expect(parse({ photoCount: 0, firstPhotoUrl: null }).success).toBe(true);
+    expect(parse({ photoCount: 2, firstPhotoUrl: "https://files.invalid/x" }).success).toBe(true);
+    expect(parse({}).success).toBe(false);
+    // A child's item carries neither.
+    expect(
+      listLifeEventsResponse.safeParse({
+        items: [{ eventId: VALID_UUID, version: 1, photoCount: 1 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("asks for an event's photos by community and event, and answers ids with links", () => {
+    const body = { communitySlug: "parish-au", eventId: VALID_UUID };
+    expect(listLifeEventPhotosBody.safeParse(body).success).toBe(true);
+    expect(listLifeEventPhotosBody.safeParse({ ...body, personId: OTHER_UUID }).success).toBe(
+      false,
+    );
+    expect(
+      listLifeEventPhotosResponse.safeParse({
+        photos: [
+          { fileId: VALID_UUID, url: "https://files.invalid/x" },
+          { fileId: OTHER_UUID, url: null },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      listLifeEventPhotosResponse.safeParse({ photos: [{ fileId: VALID_UUID }] }).success,
+    ).toBe(false);
+  });
+
+  it("names the three refusals and nothing else", () => {
+    for (const error of ["no_children_confirmation", "photo_unusable", "photo_not_allowed"]) {
+      expect(lifeEventPhotoRefusal.safeParse({ error }).success, error).toBe(true);
+      expect(lifeEventPhotoRefusal.safeParse({ error, fileId: VALID_UUID }).success).toBe(false);
+    }
+    expect(lifeEventPhotoRefusal.safeParse({ error: "other" }).success).toBe(false);
   });
 });

@@ -1,4 +1,3 @@
-import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import {
   FILE_UPLOAD_EXPIRES_SECONDS,
   filesCompleteBody,
@@ -14,9 +13,11 @@ import {
   FilesError,
   PURPOSES,
   purposeRule,
+  requiredPermissions,
   type FileActor,
   type FileRejectedReason,
   type FilesService,
+  type PurposeRule,
 } from "@community-hub/files";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
@@ -40,15 +41,28 @@ import {
 
 type FilesSql = Parameters<typeof readSession>[0];
 
-const ENGAGEMENT_ENTITLEMENT: EntitlementKey = "module.engagement";
 const UPLOADS = "/v1/files/uploads";
 const COMPLETE = "/v1/files/uploads/complete";
-const DENIED = "engagement.permission.denied";
+
+type UploadModule = PurposeRule["module"];
+
+// An upload is checked against its purpose's module. A purpose that does not exist, and an upload
+// that is not there, are answered under Engagement's.
+const DEFAULT_MODULE: UploadModule = "module.engagement";
+
+// Where a refused permission is recorded, by the module of the purpose.
+const DENIED: Record<UploadModule, string> = {
+  "module.engagement": "engagement.permission.denied",
+  "people.households": "people.permission.denied",
+};
 
 type Scope = { orgId: string; communityId: string };
 
-/** The two service calls these routes make. The service itself is built per request. */
-export type FilesServiceLike = Pick<FilesService, "createUpload" | "completeUpload">;
+/** The service calls these routes make. The service itself is built per request. */
+export type FilesServiceLike = Pick<
+  FilesService,
+  "createUpload" | "completeUpload" | "uploadPurpose"
+>;
 
 export type FilesRouteDeps = {
   checkout: Checkout<FilesSql>;
@@ -118,7 +132,8 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     slug: string,
     context: RouteContext,
     caller: Caller,
-  ): Promise<Scope | Response | null> {
+    moduleOf: (scope: Scope) => Promise<UploadModule>,
+  ): Promise<{ scope: Scope; module: UploadModule } | Response | null> {
     const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
     if (found === null) {
       return caller.kind === "support" ? empty(404) : null;
@@ -128,7 +143,8 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
       return empty(404);
     }
     const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
-    const blockedEntitlement = await guardEntitlement(guardDeps, scope, ENGAGEMENT_ENTITLEMENT);
+    const module = await moduleOf(scope);
+    const blockedEntitlement = await guardEntitlement(guardDeps, scope, module);
     if (blockedEntitlement !== null) {
       return blockedEntitlement;
     }
@@ -142,7 +158,7 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     if (blockedBilling !== null) {
       return blockedBilling;
     }
-    return scope;
+    return { scope, module };
   }
 
   type Prepared<T> =
@@ -151,6 +167,7 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
         body: T;
         caller: Caller;
         scope: Scope;
+        module: UploadModule;
         build: (sql: FilesSql) => FilesServiceLike;
       }
     | { ok: false; response: Response };
@@ -159,6 +176,11 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     request: Request,
     context: RouteContext,
     schema: { safeParse(data: unknown): { success: true; data: T } | { success: false } },
+    purposeOf: (
+      body: T,
+      scope: Scope,
+      build: (sql: FilesSql) => FilesServiceLike,
+    ) => Promise<string | null>,
   ): Promise<Prepared<T>> {
     if (presentedHostname(request) !== deps.apiHostname.toLowerCase()) {
       return { ok: false, response: finish(request, empty(404)) };
@@ -184,14 +206,17 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     if (actor instanceof Response) {
       return { ok: false, response: finish(request, actor) };
     }
-    const scope = await communityScope(parsed.data.communitySlug, context, actor);
-    if (scope === null) {
+    const found = await communityScope(parsed.data.communitySlug, context, actor, async (scope) => {
+      const purpose = await purposeOf(parsed.data, scope, build);
+      return (purpose === null ? null : purposeRule(purpose))?.module ?? DEFAULT_MODULE;
+    });
+    if (found === null) {
       return { ok: false, response: finish(request, empty(403)) };
     }
-    if (scope instanceof Response) {
-      return { ok: false, response: finish(request, scope) };
+    if (found instanceof Response) {
+      return { ok: false, response: finish(request, found) };
     }
-    return { ok: true, body: parsed.data, caller: actor, scope, build };
+    return { ok: true, body: parsed.data, caller: actor, ...found, build };
   }
 
   /**
@@ -200,11 +225,7 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
    */
   async function actorFor(sql: FilesSql, scope: Scope, caller: Caller): Promise<FileActor> {
     const needed = [
-      ...new Set(
-        Object.values(PURPOSES).flatMap((rule) =>
-          rule.permission === null ? [] : [rule.permission],
-        ),
-      ),
+      ...new Set(Object.values(PURPOSES).flatMap((rule) => requiredPermissions(rule) ?? [])),
     ];
     const held = await withAppTransaction(sql, scope, async (tx) => {
       const out: string[] = [];
@@ -223,6 +244,7 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     sql: FilesSql,
     scope: Scope,
     caller: Caller,
+    module: UploadModule,
     run: () => Promise<R>,
   ): Promise<R> {
     try {
@@ -230,7 +252,7 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     } catch (error) {
       if (error instanceof FilesError && error.code === "forbidden") {
         await withAppTransaction(sql, scope, (tx) =>
-          auditDenied(tx, caller, scope, { action: DENIED, purpose: DENIED }),
+          auditDenied(tx, caller, scope, { action: DENIED[module], purpose: DENIED[module] }),
         );
       }
       throw error;
@@ -307,15 +329,17 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
   }
 
   async function createUpload(request: Request, context: RouteContext): Promise<Response> {
-    const prep = await prepare(request, context, filesUploadBody);
+    const prep = await prepare(request, context, filesUploadBody, (body) =>
+      Promise.resolve(body.purpose),
+    );
     if (!prep.ok) {
       return prep.response;
     }
-    const { body, caller, scope, build } = prep;
+    const { body, caller, scope, module, build } = prep;
     try {
       const result = await deps.checkout("app", async (sql) => {
         const actor = await actorFor(sql, scope, caller);
-        return auditingDenial(sql, scope, caller, () => {
+        return auditingDenial(sql, scope, caller, module, () => {
           // A visitor-only purpose is never created by a staff route, whatever the caller holds.
           refuseVisitorOnly(body.purpose);
           return withSupportAction(sql, scope, caller, context.pattern, build, (service) =>
@@ -342,15 +366,17 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
   }
 
   async function completeUpload(request: Request, context: RouteContext): Promise<Response> {
-    const prep = await prepare(request, context, filesCompleteBody);
+    const prep = await prepare(request, context, filesCompleteBody, (body, scope, build) =>
+      deps.checkout("app", (sql) => build(sql).uploadPurpose(scope, body.uploadId)),
+    );
     if (!prep.ok) {
       return prep.response;
     }
-    const { body, caller, scope, build } = prep;
+    const { body, caller, scope, module, build } = prep;
     try {
       const fileId = await deps.checkout("app", async (sql) => {
         const actor = await actorFor(sql, scope, caller);
-        return auditingDenial(sql, scope, caller, () =>
+        return auditingDenial(sql, scope, caller, module, () =>
           withSupportAction(sql, scope, caller, context.pattern, build, (service) =>
             service.completeUpload(scope, actor, body.uploadId),
           ),

@@ -55,6 +55,7 @@ import { personGroupsBody } from "@community-hub/contracts/groups";
 import {
   createLifeEventBody,
   deleteLifeEventBody,
+  listLifeEventPhotosBody,
   listLifeEventsRouteBody,
   restoreLifeEventBody,
   updateLifeEventBody,
@@ -971,6 +972,15 @@ const ROUTES: Record<string, RouteSpec> = {
       call("the family, deleted", { householdId: target.householdId, deleted: true }),
     ],
   },
+  "POST /v1/people/life-events/photos": {
+    file: LIFE_EVENT_FILE,
+    schema: listLifeEventPhotosBody,
+    nonAdmin: ({ target }) => [
+      call("a child's event", { eventId: target.eventIds[0] }),
+      call("an event that does not exist", { eventId: NO_SUCH_ID }),
+    ],
+    admin: ({ target }) => [call("a child's event", { eventId: target.eventIds[0] })],
+  },
   "POST /v1/people/life-events/create": {
     file: LIFE_EVENT_FILE,
     schema: createLifeEventBody,
@@ -1538,6 +1548,7 @@ describe("the route sweep (pins 79, 80)", () => {
       keyArn: KEY_ARN,
       now: () => now,
       apiHostname: API_HOSTNAME,
+      files: undefined,
       log: logFn,
       guardLog: logFn,
     };

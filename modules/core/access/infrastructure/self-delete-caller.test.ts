@@ -24,6 +24,7 @@ const MIGRATION_TESTS = new Set([
   "packages/db/test/broadcasts-migration.integration.test.ts",
   "packages/db/test/announcement-email-migration.integration.test.ts",
   "packages/db/test/push-migration.integration.test.ts",
+  "modules/core/people/db/life-event-photos.integration.test.ts",
 ]);
 const CALLER = "modules/core/access/infrastructure/self-delete.ts";
 

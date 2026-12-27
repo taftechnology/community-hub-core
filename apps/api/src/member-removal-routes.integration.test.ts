@@ -206,6 +206,7 @@ describe("member removal route (POST /v1/access/members/remove)", () => {
         keyArn: KEY_ARN,
         now: () => now,
         apiHostname: API_HOSTNAME,
+        files: undefined,
         log: () => undefined,
         guardLog: () => undefined,
       }),

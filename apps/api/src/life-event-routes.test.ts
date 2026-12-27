@@ -32,6 +32,8 @@ const people = vi.hoisted(() => ({
   restoreLifeEvent: vi.fn(),
   personIsMinor: vi.fn(),
   lifeEventPersonIsMinor: vi.fn(),
+  // The list's photo fields are proven against a database (life-event-photo-routes).
+  addLifeEventPhotos: vi.fn(async (_sql: unknown, _scope: unknown, items: unknown[]) => items),
 }));
 
 const entitlements = vi.hoisted(() => ({
@@ -85,6 +87,7 @@ vi.mock("@community-hub/people", async () => {
     restoreLifeEvent: people.restoreLifeEvent,
     personIsMinor: people.personIsMinor,
     lifeEventPersonIsMinor: people.lifeEventPersonIsMinor,
+    addLifeEventPhotos: people.addLifeEventPhotos,
   };
 });
 
@@ -154,6 +157,7 @@ describe("life event routes unit tests", () => {
         logCalls.push(fields !== undefined ? { message, fields } : { message });
       },
       guardLog: () => undefined,
+      files: undefined,
       ...overrides,
     };
   }

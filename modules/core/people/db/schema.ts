@@ -462,6 +462,9 @@ export function peopleTables(
           foreignColumns: [households.orgId, households.id],
           name: "life_events_household_fk",
         }).onDelete("restrict"),
+        // The target of the life event photos composite foreign key, so a photo cannot name an
+        // event of another community.
+        unique("life_events_org_community_id_unique").on(t.orgId, t.communityId, t.id),
         index("life_events_person_idx").on(t.orgId, t.personId),
         index("life_events_household_idx").on(t.orgId, t.householdId),
         check("life_events_subject_one", sql`num_nonnulls(${t.personId}, ${t.householdId}) = 1`),
@@ -486,4 +489,56 @@ export function peopleTables(
     personActivity,
     lifeEvents,
   };
+}
+
+export interface LifeEventPhotoRefs {
+  readonly lifeEvents: ReturnType<typeof peopleTables>["lifeEvents"];
+  readonly files: {
+    readonly orgId: PgColumn;
+    readonly communityId: PgColumn;
+    readonly id: PgColumn;
+  };
+}
+
+// Apart from peopleTables: the files table is made after the people tables (drizzle.schema.ts).
+export function lifeEventPhotoTables(app: PgSchema, refs: LifeEventPhotoRefs) {
+  const lifeEventPhotos = app
+    .table(
+      "life_event_photos",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        eventId: uuid("event_id").notNull(),
+        position: integer("position").notNull(),
+        fileId: uuid("file_id").notNull(),
+        noChildrenConfirmedAt: tz("no_children_confirmed_at").notNull(),
+        noChildrenConfirmedByUserId: uuid("no_children_confirmed_by_user_id").notNull(),
+        createdAt: tz("created_at").notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.eventId],
+          foreignColumns: [refs.lifeEvents.orgId, refs.lifeEvents.communityId, refs.lifeEvents.id],
+          name: "life_event_photos_event_fk",
+        }).onDelete("cascade"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.fileId],
+          foreignColumns: [refs.files.orgId, refs.files.communityId, refs.files.id],
+          name: "life_event_photos_file_fk",
+        }).onDelete("restrict"),
+        unique("life_event_photos_file_id_unique").on(t.fileId),
+        index("life_event_photos_event_idx").on(t.orgId, t.communityId, t.eventId),
+        check("life_event_photos_position", sql`${t.position} between 0 and 11`),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
+  return { lifeEventPhotos };
 }
