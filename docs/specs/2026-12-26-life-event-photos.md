@@ -1,7 +1,7 @@
 # Spec: Life event photos
 
 Slug: life-event-photos
-Status: draft
+Status: approved (2026-12-27, Abdus Salam)
 Architecture refs: §1 rules 1, 2, 4 and 5 of AGENTS.md; §6.3, §12.1, §12.3 points 4 and 6, §12.4; ADR 0017, ADR 0021, ADR 0025, ADR 0034
 Sensitive: yes (children's data, a religious record, encryption, a migration)
 
@@ -19,7 +19,7 @@ Out: photos on a child's event (O2 (a), 2026-12-23); choosing from a media libra
 
 Already decided by the project owner on 2026-12-23: photos on adults' and family events only; photo files are erased with the event after 720 hours, not when it is hidden.
 
-To approve with this spec:
+Approved by the project owner on 2026-12-27:
 
 - **P1. The "no children" box is asked for on an adult's event too, not only a family event.** The 2026-12-23 answer named family events. But other staff than a Community Admin read adults' events, and rule 4 lets only the guardian and a Community Admin see a child. The effect: a wedding photo with a child in it can't be kept here until children's photos are built.
 - **P2. At most 12 photos on an event.** Laravel has no limit. Twelve is the number approved for event galleries.

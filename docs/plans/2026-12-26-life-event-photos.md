@@ -2,7 +2,7 @@
 
 Spec: docs/specs/2026-12-26-life-event-photos.md
 Slug: life-event-photos
-Status: draft
+Status: approved (2026-12-27, Abdus Salam)
 
 Branch: `feat/2026-12-26-life-event-photos`, from `origin/main`. Six tasks, one commit each. No staging apply in this chunk; the next milestone proof covers it.
 
