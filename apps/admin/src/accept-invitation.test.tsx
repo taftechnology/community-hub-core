@@ -816,6 +816,7 @@ describe("one request per click", () => {
     await act(async () => {});
     expect(acceptCalls(calls)).toHaveLength(1);
     expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.hasAttribute("disabled")).toBe(false);
 
     await act(async () => {
       pending.resolve(json({ error: "invitation_invalid" }, 404));

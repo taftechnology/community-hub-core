@@ -428,7 +428,7 @@ const RESET_TEXT = {
   network: "Couldn't reset. Check your connection and try again.",
   server: "Something went wrong. Try again in a minute.",
   noCode:
-    "Two-factor was reset, but the set-up code did not arrive. Use Issue set-up code on this person's row.",
+    "Two-factor was reset, but no set-up code arrived. If this person's row says Awaiting set-up code, use Issue set-up code there.",
   second: "Your check didn't go through. Try again.",
 } as const;
 
@@ -1580,6 +1580,9 @@ export function UsersRolesPage() {
           hideWrites={hideWrites}
           builtIn={directory?.builtIn ?? []}
           customRoles={directory?.customRoles ?? []}
+          onSend={() => {
+            setResetMessage(undefined);
+          }}
         />
         {directory === undefined ? null : (
           <>

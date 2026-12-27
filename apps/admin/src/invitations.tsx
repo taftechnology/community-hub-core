@@ -346,11 +346,14 @@ export function InvitationsSection({
   hideWrites,
   builtIn,
   customRoles,
+  onSend,
 }: {
   permissions: readonly string[];
   hideWrites: boolean;
   builtIn: readonly InvitationRole[];
   customRoles: readonly InvitationCustomRole[];
+  // A create or a resend is about to be sent.
+  onSend?: () => void;
 }) {
   const { slug, version } = useCommunity();
   const epoch = useEpoch();
@@ -554,6 +557,7 @@ export function InvitationsSection({
     const inviteEpoch = epoch.current;
     const inviteMine = ++inviteGen.current;
     codeRequest.current = inviteEpoch;
+    onSend?.();
     setPending({ epoch: inviteEpoch, from: "create" });
     try {
       const response = await createInvitation(body);
@@ -609,6 +613,7 @@ export function InvitationsSection({
     const resendEpoch = epoch.current;
     const resendMine = ++resendGen.current;
     codeRequest.current = resendEpoch;
+    onSend?.();
     setPending({ epoch: resendEpoch, from: { invitationId } });
     try {
       const response = await resendInvitation({ communitySlug: slug, invitationId });
@@ -637,6 +642,7 @@ export function InvitationsSection({
           setActionError(RESENT_NO_CODE);
         } else {
           setActionError(undefined);
+          setInviteError((current) => (current === CREATED_NO_CODE ? undefined : current));
           setShown({ code, from: { invitationId } });
         }
         reloadList(slug);

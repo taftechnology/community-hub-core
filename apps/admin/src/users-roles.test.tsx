@@ -2862,7 +2862,7 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     cannot: "You can't reset this person's two-factor.",
     network: "Couldn't reset. Check your connection and try again.",
     noCode:
-      "Two-factor was reset, but the set-up code did not arrive. Use Issue set-up code on this person's row.",
+      "Two-factor was reset, but no set-up code arrived. If this person's row says Awaiting set-up code, use Issue set-up code there.",
     server: "Something went wrong. Try again in a minute.",
     second: "Your check didn't go through. Try again.",
   } as const;
@@ -2905,6 +2905,7 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     // Answers to the reset, in order; the last one repeats.
     resets?: (Response | "network" | (() => Promise<Response>))[];
     communities?: string[];
+    invitations?: unknown[];
   };
 
   type Seen = { url: string; init: RequestInit | undefined; body: unknown };
@@ -2978,7 +2979,7 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
         return Promise.resolve(json(200, usersListResponse(people, false)));
       }
       if (path === "/v1/access/invitations/list") {
-        return Promise.resolve(json(200, { invitations: [] }));
+        return Promise.resolve(json(200, { invitations: setup.invitations ?? [] }));
       }
       if (path === "/v1/access/second-factor/reset") {
         resets.push({ url, init, body });
@@ -3384,6 +3385,46 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
       expect(alert.textContent).not.toContain(STAFF);
     },
   );
+
+  async function invite(): Promise<void> {
+    fireEvent.change(await screen.findByRole("textbox", { name: "Email" }), {
+      target: { value: "guest@example.test" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Role" }), {
+      target: { value: "role:org_owner" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
+  }
+
+  async function resendInvite(): Promise<void> {
+    fireEvent.click(await screen.findByRole("button", { name: "Resend" }));
+  }
+
+  it.each([
+    ["a new invitation", invite],
+    ["a resend", resendInvite],
+  ])("%s clears the reset message that is still shown", async (_name, start) => {
+    await open({
+      resets: [json(200, {})],
+      invitations: [
+        {
+          id: "00000000-0000-4000-8000-0000000000c1",
+          email: "pending@example.test",
+          roleKey: "staff",
+          customRoleId: null,
+          linksContact: false,
+          expiresAt: "2099-01-01T00:00:00.000Z",
+          canResend: true,
+        },
+      ],
+    });
+    await confirmReset(STAFF);
+    await screen.findByText(MESSAGES.noCode);
+    await start();
+    await waitFor(() => {
+      expect(screen.queryByText(MESSAGES.noCode)).toBeNull();
+    });
+  });
 
   it("403 fresh_required: the check shows on the page, a passing code retries once, and the dialog shows the code", async () => {
     const { resets, codes } = await open({

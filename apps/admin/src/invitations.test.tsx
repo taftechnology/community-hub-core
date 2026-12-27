@@ -1603,6 +1603,41 @@ describe("the invitation code", () => {
     expect(screen.getAllByRole("button", { name: "Resend" }).some(inactive)).toBe(false);
   });
 
+  it("a submit of the form while a create is pending sends no second invitation", async () => {
+    const held = deferred<Response>();
+    const calls = open({ create: [() => held.promise] });
+    await mount();
+    const button = await send();
+    await waitFor(() => {
+      expect(button.textContent).toBe("Sending…");
+    });
+    // The inactive button never reaches the handler, so the form itself is submitted.
+    await act(async () => {
+      fireEvent.submit(button.closest("form") as HTMLFormElement);
+      await Promise.resolve();
+    });
+    expect(calls.creates).toHaveLength(1);
+    await act(async () => {
+      held.resolve(jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201));
+      await Promise.resolve();
+    });
+    await closeCodeDialog();
+  });
+
+  it("a successful resend clears the message of a create whose code did not arrive", async () => {
+    open({
+      create: [() => jsonResponse({ invitationId: INVITE_ID }, 201)],
+      resend: [resent(CODE_ONE)],
+    });
+    await mount();
+    await send();
+    await screen.findByText(CREATED_NO_CODE);
+    await resend();
+    await codeDialog();
+    expect(screen.queryByText(CREATED_NO_CODE)).toBeNull();
+    await closeCodeDialog();
+  });
+
   it("while a resend is pending only that row says Sending…, keeps focus, and every send button is inactive", async () => {
     const held = deferred<Response>();
     const calls = open({ resend: [() => held.promise], rows: twoRows() });
