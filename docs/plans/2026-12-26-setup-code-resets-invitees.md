@@ -239,6 +239,14 @@ Two commits after amendment A5. Files: `apps/api/src/setup-code-resets-invitees.
 - The proof keeps an invitation's link and code until the invitation is accepted, so a run that stops between the set-up and the acceptance can be resumed (pin 49).
 - The proof never types the same authenticator code twice (pin 48). This fault is on main already. It is the likely cause of one refused check in the first rehearsal.
 
+## Amendment A7 (2026-12-27, main moved; after the browser check and the check of A5)
+
+Three commits after amendment A6.
+
+- Merge main. It took migration 0066 and ADR 0049 for the staff session length, so this chunk's migration becomes 0067 and its ADR becomes 0050 (`docs/work-split.md`).
+- `ADM/users-roles.tsx`: the message for a reset with no code is also true for an API that resets without a mark (pin 45 again).
+- `ADM/invitations.tsx`: a test submits the form while an invitation is pending (pin 52); a successful resend clears the message of an earlier missing code (pin 53).
+
 ## Task 11: browser check and documents
 
 - Browser check in the open Brave, on synthetic data, at 1280px and 375px, light and dark: reset and code, sign in with it, invite and code, accept with a wrong code and then the right one, resend, and the ops reset screen.
@@ -303,6 +311,8 @@ Each row: the implementer makes the source change once, sees the named test fail
 | 49  | The proof keeps an invitation until it is accepted     | Drop it when the secret exists, then never drop it             | A6                                                 |
 | 50  | The proof registers the code before it goes on         | Register it after the click on Done                            | A6                                                 |
 | 51  | An invitation does not disturb the set-up code         | Erase the set-up code when an invitation is made               | A6                                                 |
+| 52  | A second invitation is not sent while one is pending   | Remove the guard in `submitInvite`                             | A7                                                 |
+| 53  | A resend clears the message of a missing code          | Leave the message                                              | A7                                                 |
 
 ## Hard rules for implementers
 
