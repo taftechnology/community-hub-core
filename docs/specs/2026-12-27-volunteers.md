@@ -49,7 +49,7 @@ Also out: rosters (neither site has them), training records, and bringing over t
 
 Saving finds the contact with that email, or creates one with the source "Volunteer Application", as RSVPs do. One contact is one volunteer in a community. A matched contact is not changed, and the name, email and phone shown are always the contact's.
 
-Nothing is saved when the email belongs to a deleted contact, or the email and phone belong to two people: "This person can't be added with that email and phone. Check them in All Contacts first." The message is the same for each case. A child is never matched, and core already refuses to turn an adult contact into a child.
+Nothing is saved when the email belongs to a contact with another name (capitals and spaces don't matter), to a deleted contact, or when the email and phone belong to two people: "This person can't be added with that name, email and phone. Check them in All Contacts, or ask someone who manages contacts." The message is the same for each case. Families often share an email, so without the name rule the wrong person could be approved. A child is never matched, and core already refuses to turn an adult contact into a child.
 
 A new volunteer is **Pending review**.
 
@@ -120,8 +120,8 @@ Every volunteer's documents, newest first, with search by the volunteer's name, 
 
 Staff can delete a contact: it is hidden at once and erased after 720 hours. A parishioner who closes their own account in the app is erased at once.
 
-- **Hidden:** a volunteer with a check stays in the list under the name on the latest check, marked "Contact deleted", and only Delete works. One without a check isn't shown. Restoring the contact brings both back as they were.
-- **Erased:** a volunteer with no check is erased too. For the others, only what the states ask for stays: the checks with the name and birth date they were made with, the role, the ministry areas, the status and its dates. It becomes Archived. The emergency contact, notes, previous names and documents are erased with the contact (V6, ADR 0051).
+- **Hidden:** a volunteer with a check stays in the list under the name on the latest check, marked "Contact deleted", and only Delete works. One without a check isn't shown. No reminder is sent for either. Restoring the contact brings both back as they were.
+- **Erased:** a volunteer with no check is erased too. For the others, only what the states ask for stays: the checks with the name and birth date they were made with, the role, the ministry areas, the status and its dates. It becomes Archived, and only Delete works. The emergency contact, notes, previous names and documents are erased with the contact (V6, ADR 0051).
 
 The account-closed email gets one more sentence, for everyone: "If you volunteered, your parish may keep the record of your volunteer checks."
 
@@ -179,7 +179,7 @@ All under the community key. SQL never filters, sorts or counts an encrypted col
 
 - **A person looks cleared and isn't.** Only a staff member's own look-up counts, with its date, result and their id. No default expiry. The approval rule is on the server.
 - **A number or a certificate reaching the wrong person.** Encrypted, shown one at a time, audited, private bucket. A test for each refusal.
-- **Someone uses the form to look a person up.** Adding by email shows the contact's name and phone to staff who manage volunteers. It makes a volunteer and an audit row each time, so it leaves a trace.
+- **Someone uses the form to look a person up.** They must already know the name and the email, and then see the phone. Each try that adds someone makes a volunteer and an audit row. A refusal never says why, and is audited.
 - **Another community's volunteer.** Organisation and community in every query, and composite keys.
 - **A volunteer closes their account to remove the history.** The record that the states ask for stays (V6).
 - **The screen seems to give legal clearance.** The help says the state's service decides, and the parish must check whether a role needs a check.
@@ -229,5 +229,5 @@ All under the community key. SQL never filters, sorts or counts an encrypted col
 - **V3.** Staff record their own look-up, the expiry is typed from it, and work with children needs a cleared, current check before approval. Recommended. It is stricter than NSW, which also lets a person start while their application is in progress.
 - **V4.** No copies of passports or licences: staff tick "Identity checked". Recommended: neither state page asks for a copy, and those copies do the most harm if they leak.
 - **V5.** An email 30 days before a check runs out and one when it has, to everyone who manages volunteers. Recommended.
-- **V6.** When a contact is erased, the record of their checks stays, and the account-closed email says so. Recommended: the states ask the parish to keep it, and a person could otherwise erase a check that was not cleared.
+- **V6.** When a contact is erased, the record of their checks stays. The account-closed email, whose words were confirmed on 2026-12-17, gains: "If you volunteered, your parish may keep the record of your volunteer checks." Recommended: the states ask the parish to keep it, and a person could otherwise erase a check that was not cleared.
 - **V7.** The Volunteer Coordinator role can manage volunteers, check numbers included. Recommended: it is what the role is for, and it can do almost nothing today.
