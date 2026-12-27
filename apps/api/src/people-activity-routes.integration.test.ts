@@ -246,7 +246,7 @@ describe("POST /v1/people/activity", () => {
     await app.end({ timeout: 1 });
   });
 
-  async function world() {
+  async function world(extra: readonly string[] = []) {
     const orgA = newId();
     const communityA = newId();
     const communityA2 = newId();
@@ -270,7 +270,10 @@ describe("POST /v1/people/activity", () => {
     const planKey = `synth_activity_plan_${orgA.slice(-12)}`;
     await upsertPlan(platform, {
       key: planKey,
-      entitlements: [{ key: "people.directory", limit: null }],
+      entitlements: [
+        { key: "people.directory", limit: null },
+        ...extra.map((key) => ({ key: key as "module.forms", limit: null })),
+      ],
     });
     await assignPlan(platform, { organisationId: orgA, planKey, now: NOW });
     await assignPlan(platform, { organisationId: orgB, planKey, now: NOW });
@@ -325,6 +328,7 @@ describe("POST /v1/people/activity", () => {
     const stranger = await signIn(`act-stranger-${orgA.slice(-12)}@example.test`);
 
     return {
+      roleHolder,
       slugA,
       scopeA,
       scopeA2,
@@ -749,6 +753,153 @@ describe("POST /v1/people/activity", () => {
       };
       expect(Object.keys(detail).sort()).toEqual(["action", "eventId", "source"]);
     }
+  });
+
+  // An adult's or a child's submission of a new form, inserted past row level security: the route
+  // reads only the form's title, so the answers are stand-in bytes.
+  async function plantSubmission(
+    scope: { orgId: string; communityId: string },
+    title: string,
+    options: { child?: boolean } = {},
+  ): Promise<string> {
+    const direct = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+    try {
+      const formId = newId();
+      const versionId = newId();
+      const id = newId();
+      const blob = Buffer.from("0123456789abcdef0123456789abcdef");
+      await direct`
+        insert into app.forms (org_id, community_id, id, slug, title, status, created_by, created_at, updated_at)
+        values (${scope.orgId}, ${scope.communityId}, ${formId}, ${`form-${formId.slice(-12)}`},
+          ${title}, 'active', ${newId()}, now(), now())
+      `;
+      await direct`
+        insert into app.form_versions (org_id, community_id, id, form_id, number, state, definition, settings, created_at)
+        values (${scope.orgId}, ${scope.communityId}, ${versionId}, ${formId}, 1, 'published',
+          '{}'::jsonb, '{}'::jsonb, now())
+      `;
+      await direct`
+        insert into app.form_submissions
+          (org_id, community_id, id, form_id, version_id, reference, token, is_minor, submitted_at, answers, child_answers)
+        values (${scope.orgId}, ${scope.communityId}, ${id}, ${formId}, ${versionId}, ${id.slice(-12)},
+          ${newId()}, ${options.child ?? false}, now(), ${options.child ? null : blob},
+          ${options.child ? blob : null})
+      `;
+      return id;
+    } finally {
+      await direct.end({ timeout: 1 });
+    }
+  }
+
+  async function formLine(
+    scope: { orgId: string; communityId: string },
+    personId: string,
+    submissionId: string,
+  ): Promise<void> {
+    await inScope(scope, (tx) =>
+      recordPersonActivity(tx, {
+        personId,
+        kind: "form_submission",
+        actorUserId: null,
+        now: new Date(NOW.getTime() + 1000),
+        detail: { submissionId },
+      }),
+    );
+  }
+
+  const formDetails = (items: Entry[] | null) =>
+    (items ?? []).filter((item) => item.kind === "form_submission").map((item) => item.detail);
+
+  it("names a submitted form to holders of enquiries.view only, and only while the submission exists", async () => {
+    const w = await world(["module.forms"]);
+    const person = await adult(w.scopeA, w.owner.userId);
+    const submissionId = await plantSubmission(w.scopeA, "Help with rent");
+    await formLine(w.scopeA, person, submissionId);
+    const reader = await w.roleHolder("activity_reader", ["people.manage", "enquiries.view"]);
+
+    for (const session of [w.owner, reader]) {
+      const answer = await feed(w, session.accessToken, person);
+      expect(formDetails(answer.items)).toEqual([{ submissionId, formTitle: "Help with rent" }]);
+      const line = answer.items?.find((item) => item.kind === "form_submission");
+      expect(line).toMatchObject({ actorKind: "system", actorName: null });
+    }
+
+    const without = await feed(w, w.restricted.accessToken, person);
+    expect(without.response.status).toBe(200);
+    expect(formDetails(without.items)).toEqual([{ submissionId }]);
+    expect(without.text).not.toContain("Help with rent");
+
+    const direct = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+    try {
+      await direct`delete from app.form_submissions where id = ${submissionId}::uuid`;
+    } finally {
+      await direct.end({ timeout: 1 });
+    }
+    const after = await feed(w, w.owner.accessToken, person);
+    expect(formDetails(after.items)).toEqual([{ submissionId }]);
+    expect(after.text).not.toContain("Help with rent");
+
+    // The title is never stored.
+    const stored = await inScope(
+      w.scopeA,
+      (tx) =>
+        tx<{ text: string }[]>`
+        select detail::text as text from app.person_activity
+        where person_id = ${person}::uuid and kind = 'form_submission'
+      `,
+    );
+    expect(stored.map((row) => row.text).join()).not.toContain("Help with rent");
+  });
+
+  it("names no form in a community without module.forms", async () => {
+    const w = await world();
+    const person = await adult(w.scopeA, w.owner.userId);
+    const submissionId = await plantSubmission(w.scopeA, "Help with rent");
+    await formLine(w.scopeA, person, submissionId);
+    const answer = await feed(w, w.owner.accessToken, person);
+    expect(answer.response.status).toBe(200);
+    expect(formDetails(answer.items)).toEqual([{ submissionId }]);
+    expect(answer.text).not.toContain("Help with rent");
+  });
+
+  it("names no form of another community and none for a child's submission, whatever a line says", async () => {
+    const w = await world(["module.forms"]);
+    const person = await adult(w.scopeA, w.owner.userId);
+    const lines = [
+      await plantSubmission(w.scopeA2, "Sibling Community Form"),
+      await plantSubmission(w.scopeB, "Other Organisation Form"),
+      await plantSubmission(w.scopeA, "Child Form", { child: true }),
+    ];
+    for (const submissionId of lines) {
+      await formLine(w.scopeA, person, submissionId);
+    }
+    const answer = await feed(w, w.owner.accessToken, person);
+    expect(formDetails(answer.items)).toHaveLength(3);
+    expect(answer.text).not.toContain("formTitle");
+    for (const title of ["Sibling Community Form", "Other Organisation Form", "Child Form"]) {
+      expect(answer.text).not.toContain(title);
+    }
+  });
+
+  it("answers a newsletter line with the sign-up's id only", async () => {
+    const w = await world();
+    const person = await adult(w.scopeA, w.owner.userId);
+    const signUpId = newId();
+    await inScope(w.scopeA, (tx) =>
+      recordPersonActivity(tx, {
+        personId: person,
+        kind: "newsletter_signed_up",
+        actorUserId: null,
+        now: new Date(NOW.getTime() + 1000),
+        detail: { signUpId },
+      }),
+    );
+    const answer = await feed(w, w.restricted.accessToken, person);
+    expect(answer.items?.[0]).toMatchObject({
+      kind: "newsletter_signed_up",
+      detail: { signUpId },
+      actorKind: "system",
+    });
   });
 
   it("answers at most 100 entries, newest first", async () => {

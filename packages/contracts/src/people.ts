@@ -199,6 +199,8 @@ const personActivityDetail = z
     source: z.enum(["staff", "public", "member", "app_guest"]).optional(),
     // Response-only: joined live from the event, never stored in `detail`.
     eventTitle: z.string().min(1).optional(),
+    // Response-only: read live from the form, for holders of `enquiries.view` only.
+    formTitle: z.string().min(1).optional(),
   })
   .strict();
 

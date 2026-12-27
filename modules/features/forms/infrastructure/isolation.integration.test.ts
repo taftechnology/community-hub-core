@@ -24,7 +24,7 @@ import { countSystemSubmissionsIn, createFormsRepository, ensureSystemFormIn } f
 import { createOriginsRepository } from "./origins.js";
 import { createFormsRateLimiter, FORMS_LIMITS } from "./rate-limit.js";
 import { createRecipientsRepository } from "./recipients.js";
-import { createSubmissionsRepository } from "./submissions.js";
+import { createSubmissionsRepository, readSubmissionFormTitlesIn } from "./submissions.js";
 
 const NOW = new Date("2026-12-15T09:00:00Z");
 const ACTOR = randomUUID();
@@ -187,6 +187,24 @@ describe("isolation across two organisations and two communities of one", () => 
       where id = any(${all.flatMap((s) => [s.adultId, s.childId])}::uuid[])
     `;
     expect(rows[0]!.n).toBe("6");
+  });
+
+  it("form titles by submission id are this scope's adult submissions only, in the query itself", async () => {
+    const ids = [...all.flatMap((s) => [s.adultId, s.childId]), randomUUID(), "not-an-id"];
+    // The owner connection is not held to the tenant policies, so only the statement's own `where`
+    // can leave another scope's and a child's submission out.
+    for (const connection of [direct, app]) {
+      for (const s of all) {
+        const titles = await withAppTransaction(connection, s.scope, (tx) =>
+          readSubmissionFormTitlesIn(tx, s.scope, ids),
+        );
+        expect([...titles]).toEqual([[s.adultId, "Contact"]]);
+      }
+    }
+    const none = await withAppTransaction(direct, o1c1.scope, (tx) =>
+      readSubmissionFormTitlesIn(tx, o1c1.scope, []),
+    );
+    expect([...none]).toEqual([]);
   });
 
   it("pin 5: linking a contact across scopes links nothing", async () => {

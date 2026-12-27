@@ -1093,6 +1093,32 @@ describe("the activity contracts", () => {
     }
   });
 
+  it("the response accepts a form_submission line with the response-only title, and a sign-up line", () => {
+    for (const [kind, detail] of [
+      ["form_submission", { submissionId: VALID_UUID }],
+      ["form_submission", { submissionId: VALID_UUID, formTitle: "Volunteer" }],
+      ["newsletter_signed_up", { signUpId: VALID_UUID }],
+    ] as const) {
+      expect(
+        personActivityResponse.safeParse({ items: [{ ...entry, kind, detail }] }).success,
+        JSON.stringify(detail),
+      ).toBe(true);
+    }
+    for (const detail of [
+      { submissionId: "x" },
+      { submissionId: VALID_UUID, formTitle: "" },
+      { submissionId: VALID_UUID, title: "Volunteer" },
+      { signUpId: VALID_UUID, email: "a@example.test" },
+    ]) {
+      expect(
+        personActivityResponse.safeParse({
+          items: [{ ...entry, kind: "form_submission", detail }],
+        }).success,
+        JSON.stringify(detail),
+      ).toBe(false);
+    }
+  });
+
   it("pin 47: the response refuses a value, a family label, a guardian kind or an extra key", () => {
     for (const bad of [
       { ...entry, detail: { fields: ["phone"], value: "+61400555101" } },
