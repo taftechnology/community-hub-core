@@ -293,6 +293,7 @@ describe("files routes", () => {
         "certifications.manage",
       );
       expect(access.holdsPermission).toHaveBeenCalledWith(expect.anything(), USER, "events.manage");
+      expect(access.holdsPermission).toHaveBeenCalledWith(expect.anything(), USER, "people.manage");
       expect(service.createUpload).toHaveBeenCalledWith(
         { orgId: ORG, communityId: COMMUNITY },
         {
@@ -301,6 +302,7 @@ describe("files routes", () => {
             "bulletins.manage",
             "settings.manage",
             "events.manage",
+            "people.manage",
             "certifications.manage",
           ],
         },
@@ -364,6 +366,7 @@ describe("files routes", () => {
             "bulletins.manage",
             "settings.manage",
             "events.manage",
+            "people.manage",
             "certifications.manage",
           ],
         },

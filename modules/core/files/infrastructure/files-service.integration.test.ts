@@ -1382,6 +1382,49 @@ describe("event pictures", () => {
   });
 });
 
+describe("life event photos", () => {
+  const staff: FileActor = { userId: randomUUID(), permissions: ["people.manage"] };
+
+  async function uploaded(bytes: Uint8Array): Promise<string> {
+    const created = await service.createUpload(scope, staff, {
+      purpose: "life_event_photo",
+      contentType: "image/jpeg",
+      size: bytes.length,
+    });
+    store.put(uploadKey(scope, created.uploadId), bytes);
+    return created.uploadId;
+  }
+
+  it("takes a JPEG up to 2 MB and refuses PNG, SVG and anything larger", async () => {
+    const create = (contentType: string, size: number) =>
+      service.createUpload(scope, staff, { purpose: "life_event_photo", contentType, size });
+    await expect(create("image/jpeg", 2_097_152)).resolves.toBeDefined();
+    for (const contentType of ["image/png", "image/svg+xml", "image/webp"]) {
+      await expect(create(contentType, 100), contentType).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+    }
+    await expect(create("image/jpeg", 2_097_153)).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
+  it("refuses a JPEG with a location and removes the object", async () => {
+    const id = await uploaded(jpeg(exifSegment([GPS_TAG])));
+    await expect(service.completeUpload(scope, staff, id)).rejects.toMatchObject({
+      reason: "wrong_type",
+    });
+    expect(store.objects.has(uploadKey(scope, id))).toBe(false);
+  });
+
+  it("never makes a public copy", async () => {
+    const id = await uploaded(jpeg(exifSegment([ORIENTATION_TAG])));
+    await service.completeUpload(scope, staff, id);
+    await service.prepareAttach(scope, id, "life_event_photo");
+    store.calls.length = 0;
+    await expect(service.publishCopy(scope, id)).rejects.toMatchObject({ code: "invalid_input" });
+    expect(store.calls).toEqual([]);
+  });
+});
+
 describe("form attachments: the visitor actor (Task 7)", () => {
   const visitor: FileActor = { kind: "visitor" };
 

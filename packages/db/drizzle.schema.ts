@@ -6,7 +6,7 @@ import {
 } from "../../modules/core/entitlements/db/schema.js";
 import { filesTables } from "../../modules/core/files/db/schema.js";
 import { identityTables } from "../../modules/core/identity/db/schema.js";
-import { peopleTables } from "../../modules/core/people/db/schema.js";
+import { lifeEventPhotoTables, peopleTables } from "../../modules/core/people/db/schema.js";
 import { platformTables } from "../../modules/core/tenancy/db/schema.js";
 import { usageTables } from "../../modules/core/usage/db/schema.js";
 import { communicationsTables } from "../../modules/features/communications/db/schema.js";
@@ -120,6 +120,11 @@ const fileRows = filesTables(appNamespace);
 
 export const files = fileRows.files;
 export const publicFileRemovals = fileRows.publicFileRemovals;
+
+export const lifeEventPhotos = lifeEventPhotoTables(appNamespace, {
+  lifeEvents,
+  files,
+}).lifeEventPhotos;
 
 const engagementRows = engagementTables(appNamespace, { files, persons });
 

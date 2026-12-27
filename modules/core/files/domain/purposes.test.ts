@@ -55,6 +55,19 @@ describe("purposes", () => {
     });
   });
 
+  it("pins the life event photo rule: JPEG only, 2 MB, private, no public copy, no location", () => {
+    expect(PURPOSES.life_event_photo).toEqual({
+      contentTypes: ["image/jpeg"],
+      maxBytes: 2_097_152,
+      permission: "people.manage",
+      publicCopy: false,
+      restricted: true,
+      noLocation: true,
+    });
+    expect(isPurpose("life_event_photo")).toBe(true);
+    expect(allowsPublicCopy("life_event_photo")).toBe(false);
+  });
+
   it("allows a public copy for every purpose except a certificate", () => {
     expect(allowsPublicCopy("bulletin_pdf")).toBe(true);
     expect(allowsPublicCopy("community_logo")).toBe(true);

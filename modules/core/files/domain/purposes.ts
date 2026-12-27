@@ -45,6 +45,16 @@ export const PURPOSES = {
     permission: "events.manage",
     noLocation: true,
   },
+  // A photo on an adult's or a family's life event, a religious record: private bucket only, never a
+  // public copy, and no location (spec 2026-12-26-life-event-photos).
+  life_event_photo: {
+    contentTypes: ["image/jpeg"],
+    maxBytes: 2_097_152,
+    permission: "people.manage",
+    publicCopy: false,
+    restricted: true,
+    noLocation: true,
+  },
   // A certificate is a religious record (architecture §12.1): private bucket only, never a public
   // copy, opened through a short-lived presigned link (ADR 0042 point 4).
   certificate_pdf: {
