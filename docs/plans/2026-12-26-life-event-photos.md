@@ -8,7 +8,7 @@ Branch: `feat/2026-12-26-life-event-photos`, from `origin/main`. Six tasks, one 
 
 ## Task 1: The table, the triggers and the file purpose
 
-- **Files:** the next free migration in `packages/db/drizzle` with its journal and snapshot (0068, or 0069 if set-up codes merges first), `modules/core/people/db/schema.ts` and `module.manifest.ts`, `modules/core/files/db/schema.ts` and `domain/purposes.ts`, their tests.
+- **Files:** the next free migration in `packages/db/drizzle` with its journal and snapshot (0069), `modules/core/people/db/schema.ts` and `module.manifest.ts`, `modules/core/files/db/schema.ts` and `domain/purposes.ts`, their tests.
 - **Test first:** RLS and FORCE RLS; another community and another organisation read nothing. A row without a confirmation, a position of 12 and a file of another community are refused. A photo on a minor's event is refused by the database. The file is marked `discarded` when a photo's row is deleted directly, and by each of `purge_deleted_life_events`, `purge_deleted_persons`, `purge_deleted_households` and `self_delete_member`. The purpose takes a JPEG up to 2 MB and refuses PNG, SVG, a location and a public copy. `app` can't change `file_id`, `event_id` or the confirmation.
 - **Wave:** expand only. New tables give `app` full UPDATE by default, so the migration revokes it and grants UPDATE of `position` only. The foreign keys are validated under a nil scope, as in 0067, and the widened checks list every purpose there is.
 - The delete trigger's shape was proved in a scratch Postgres on 2026-12-26: under FORCE RLS it marks the file for a direct delete and for a cascade inside a definer function.
