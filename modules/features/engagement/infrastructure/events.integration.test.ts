@@ -616,6 +616,8 @@ describe("round trip, location clearing, and validation", () => {
       seatsTaken: 0,
       rsvpTotal: 0,
       views: 0,
+      banner: null,
+      gallery: [],
       authorUserId: ACTOR_A,
       createdAt: T0,
       updatedAt: T0,

@@ -25,6 +25,7 @@ import {
   type EventInput,
   type EventLifecycle,
   type EventLocationType,
+  type EventPicturesInput,
   type EventPublishDecision,
   type EventStatus,
   type EventStoredStatus,
@@ -45,6 +46,17 @@ import {
   wouldExceedCapacity,
 } from "../domain/events-rsvps.js";
 import { eventOver, usableZone } from "../domain/announcement-times.js";
+import {
+  createEventPictures,
+  decidePictures,
+  loadPictures,
+  pictureSet,
+  picturesChanged,
+  type EventPictureSet,
+  type EventPicturesDeps,
+  type PictureAftermath,
+  type StoredPicture,
+} from "./event-pictures.js";
 import type { CommunityZoneReader, ItemAnnouncer } from "./item-announcer.js";
 import type { EventRsvpPeoplePort } from "./event-rsvp-people.js";
 
@@ -53,6 +65,10 @@ const PAGE_MAX = 100_000;
 const CATEGORIES_LIST_MAX = 200;
 const EVENT_RECENT_LIMIT = 3;
 const DEFAULT_TIME_ZONE = "Australia/Sydney";
+/** The most events one read makes public copies for. */
+const PROMOTE_EVENTS = 3;
+const ATTEMPTS = 3;
+const NO_PICTURES: PictureAftermath = { dropped: [], used: new Set() };
 
 /**
  * The derived status as SQL, matching `eventStatus`. Reads `app.events` as `e` and the injected
@@ -105,9 +121,11 @@ export interface EventsRepositoryDeps {
   readonly logger?: EventsLogger;
   readonly now?: () => Date;
   readonly rsvpLimit?: number;
+  /** Without them a save that names a picture is refused. */
+  readonly pictures?: EventPicturesDeps;
 }
 
-export interface EventDetail {
+export interface EventDetail extends EventPictureSet {
   readonly id: string;
   readonly title: string;
   readonly description: string | null;
@@ -149,6 +167,8 @@ export type EventListRow = Omit<
   | "externalTicketingUrl"
   | "videoUrl"
   | "publishAt"
+  | "banner"
+  | "gallery"
 >;
 
 export interface EventStats {
@@ -199,7 +219,7 @@ export interface EventListQuery extends EventFilters {
   readonly page?: number;
 }
 
-export interface CreateEventInput extends EventInput {
+export interface CreateEventInput extends EventInput, EventPicturesInput {
   readonly action: EventAction;
   readonly publishAt?: Date | null;
   readonly timeZone: string;
@@ -538,7 +558,13 @@ function deriveState(row: EventDbRow, at: Date, today: string) {
   return { status, lifecycle };
 }
 
-function toDetail(row: EventDbRow, at: Date, today: string, counts: RsvpCounts): EventDetail {
+function toDetail(
+  row: EventDbRow,
+  at: Date,
+  today: string,
+  counts: RsvpCounts,
+  pictures: readonly StoredPicture[] = [],
+): EventDetail {
   const { status, lifecycle } = deriveState(row, at, today);
   return {
     id: row.id,
@@ -570,7 +596,17 @@ function toDetail(row: EventDbRow, at: Date, today: string, counts: RsvpCounts):
     authorUserId: row.author_user_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...pictureSet(pictures),
   };
+}
+
+/** Whether visitors can see the event at `at`: published, and its time has come. */
+function isPublic(status: EventStoredStatus, publishAt: Date | null, at: Date): boolean {
+  return status === "published" && publishAt !== null && publishAt <= at;
+}
+
+function namesPictures(input: EventPicturesInput): boolean {
+  return (input.banner !== undefined && input.banner !== null) || (input.gallery?.length ?? 0) > 0;
 }
 
 /** The first day of this month and of the next, from a Sydney date string. */
@@ -1347,6 +1383,37 @@ type LiveColumns = Pick<
 >;
 
 /** When the event is or was published; null for a draft. */
+/** The live, unfinished events with a confirmed picture and no public copy of it, soonest first. */
+export async function dueForPictures(
+  tx: AppTransaction,
+  scope: EventScope,
+  at: Date,
+  today: string,
+): Promise<string[]> {
+  const rows = await tx<{ id: string }[]>`
+    select e.id
+    from app.events e
+    where e.org_id = ${scope.orgId}::uuid
+      and e.community_id = ${scope.communityId}::uuid
+      and e.status = 'published'
+      and e.publish_at <= ${at}::timestamptz
+      and e.end_date >= ${today}::date
+      and exists (
+        select 1 from app.event_pictures p
+        where p.org_id = e.org_id and p.community_id = e.community_id and p.event_id = e.id
+          and p.public_object_key is null
+      )
+      and not exists (
+        select 1 from app.event_pictures p
+        where p.org_id = e.org_id and p.community_id = e.community_id and p.event_id = e.id
+          and p.no_children_confirmed_at is null
+      )
+    order by e.start_date, e.start_time nulls last, e.id
+    limit ${PROMOTE_EVENTS}
+  `;
+  return rows.map((row) => row.id);
+}
+
 function liveAtOf(row: LiveColumns): Date | null {
   return row.status === "published" ? row.publish_at : null;
 }
@@ -1392,6 +1459,29 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       });
       throw error;
     }
+  }
+
+  const pictures =
+    deps.pictures === undefined ? undefined : createEventPictures(sql, deps.pictures, log);
+
+  function needPictures(input: EventPicturesInput): void {
+    if (pictures === undefined && namesPictures(input)) {
+      throw new EventsError("pictures_failed");
+    }
+  }
+
+  async function linked(scope: EventScope, record: EventDetail): Promise<EventDetail> {
+    return pictures === undefined
+      ? record
+      : { ...record, ...(await pictures.linked(scope, record)) };
+  }
+
+  /** A unique violation on the file means another save attached it first. */
+  function mapWriteError(error: unknown): unknown {
+    const found = error as { code?: unknown; constraint_name?: unknown } | null;
+    return found?.code === "23505" && found.constraint_name === "event_pictures_file_id_unique"
+      ? new EventsError("picture_invalid", "gallery")
+      : error;
   }
 
   /** Staff writes name their actor to the announcer: it has no write without one. */
@@ -1637,14 +1727,16 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       assertZone(input.timeZone);
       const at = now();
       const today = todayInZone(at, input.timeZone);
-      return withAppTransaction(sql, scope, async (tx) => {
+      const record = await withAppTransaction(sql, scope, async (tx) => {
         const row = await selectEventById(tx, scope, input.id, false);
         if (row === null) {
           throw new EventsError("not_found");
         }
         const countsMap = await selectRsvpCountsForEvents(tx, scope, [row.id]);
-        return toDetail(row, at, today, countsMap.get(row.id) ?? { seatsTaken: 0, rsvpTotal: 0 });
+        const counts = countsMap.get(row.id) ?? { seatsTaken: 0, rsvpTotal: 0 };
+        return toDetail(row, at, today, counts, await loadPictures(tx, scope, [row.id]));
       });
+      return linked(scope, record);
     });
   }
 
@@ -1655,7 +1747,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       assertZone(input.timeZone);
       const at = now();
       const today = todayInZone(at, input.timeZone);
-      return withAppTransaction(sql, scope, async (tx) => {
+      const record = await withAppTransaction(sql, scope, async (tx) => {
         const rows = await tx<EventDbRow[]>`
           update app.events
           set views = views + 1
@@ -1669,8 +1761,10 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           throw new EventsError("not_found");
         }
         const countsMap = await selectRsvpCountsForEvents(tx, scope, [row.id]);
-        return toDetail(row, at, today, countsMap.get(row.id) ?? { seatsTaken: 0, rsvpTotal: 0 });
+        const counts = countsMap.get(row.id) ?? { seatsTaken: 0, rsvpTotal: 0 };
+        return toDetail(row, at, today, counts, await loadPictures(tx, scope, [row.id]));
       });
+      return linked(scope, record);
     });
   }
 
@@ -1688,28 +1782,58 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       const at = now();
       const today = todayInZone(at, input.timeZone);
       const decision = decidePublish(at, { action, publishAt }, null);
-      return withAppTransaction(sql, scope, async (tx) => {
-        const row = await insertEventRow(tx, scope, {
-          id,
-          event: normalized,
-          status: decision.status,
-          publishAt: decision.publishAt,
-          authorUserId: actor.actorUserId,
-          at,
-        });
-        await announce(tx, scope, {
-          id,
-          before: null,
-          after: row,
-          actorUserId: actor.actorUserId,
-          request: input.announcement,
-          timeZone: input.timeZone,
-          now: at,
-        });
-        const record = toDetail(row, at, today, { seatsTaken: 0, rsvpTotal: 0 });
-        await hooks?.onCommitting?.(tx, record);
-        return record;
+      needPictures(input);
+      const live = isPublic(decision.status, decision.publishAt, at);
+      const next = decidePictures([], {
+        published: decision.status === "published",
+        input,
+        actorUserId: actor.actorUserId,
+        at,
+        eventId: id,
       });
+      let copies = new Map<string, string>();
+      if (next.length > 0) {
+        await pictures?.prepare(scope, next);
+        if (live) {
+          copies = (await pictures?.copy(scope, next)) ?? copies;
+        }
+      }
+      let aftermath = NO_PICTURES;
+      let record: EventDetail;
+      try {
+        record = await withAppTransaction(sql, scope, async (tx) => {
+          const row = await insertEventRow(tx, scope, {
+            id,
+            event: normalized,
+            status: decision.status,
+            publishAt: decision.publishAt,
+            authorUserId: actor.actorUserId,
+            at,
+          });
+          let stored: StoredPicture[] = [];
+          if (pictures !== undefined && next.length > 0) {
+            const change = { eventId: id, current: [], next, live, copies };
+            ({ rows: stored, aftermath } = await pictures.write(tx, scope, change));
+          }
+          await announce(tx, scope, {
+            id,
+            before: null,
+            after: row,
+            actorUserId: actor.actorUserId,
+            request: input.announcement,
+            timeZone: input.timeZone,
+            now: at,
+          });
+          const written = toDetail(row, at, today, { seatsTaken: 0, rsvpTotal: 0 }, stored);
+          await hooks?.onCommitting?.(tx, written);
+          return written;
+        });
+      } catch (error) {
+        await pictures?.deleteCopies(copies.values());
+        throw mapWriteError(error);
+      }
+      await pictures?.settle(scope, copies, aftermath);
+      return linked(scope, record);
     });
   }
 
@@ -1726,7 +1850,48 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       const actorUserId = actorOf(input.actorUserId);
       const at = now();
       const today = todayInZone(at, input.timeZone);
-      return withAppTransaction(sql, scope, async (tx) => {
+      needPictures(input);
+      const pictureDecision = (published: boolean) => ({
+        published,
+        input,
+        actorUserId,
+        at,
+        eventId: input.id,
+      });
+
+      // Copies are made before the transaction, from a first read. The transaction decides again.
+      let copies = new Map<string, string>();
+      if (pictures !== undefined) {
+        const read = await withAppTransaction(sql, scope, async (tx) => ({
+          row: await selectEventById(tx, scope, input.id, false),
+          current: await loadPictures(tx, scope, [input.id]),
+        }));
+        const { row, current } = read;
+        if (row !== null && row.updated_at.getTime() === input.expectedUpdatedAt.getTime()) {
+          const decision = decidePublish(
+            at,
+            { action, publishAt },
+            { status: row.status, publishAt: row.publish_at },
+          );
+          const next = decidePictures(current, pictureDecision(decision.status === "published"));
+          const held = new Set(current.map((picture) => picture.fileId));
+          await pictures.prepare(
+            scope,
+            next.filter((picture) => !held.has(picture.fileId)),
+          );
+          const changed =
+            !isEventUnchanged(row, normalized, decision) || picturesChanged(current, next);
+          if (changed && isPublic(decision.status, decision.publishAt, at)) {
+            copies = await pictures.copy(
+              scope,
+              next.filter((picture) => picture.publicObjectKey === null),
+            );
+          }
+        }
+      }
+
+      let aftermath = NO_PICTURES;
+      const save = async (tx: AppTransaction): Promise<EventDetail> => {
         const existing = await selectEventById(tx, scope, input.id, true);
         if (existing === null) {
           throw new EventsError("not_found");
@@ -1754,10 +1919,16 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           timeZone: input.timeZone,
           now: at,
         };
-        if (isEventUnchanged(existing, normalized, decision)) {
+        const current = await loadPictures(tx, scope, [existing.id]);
+        const next =
+          pictures === undefined
+            ? current
+            : decidePictures(current, pictureDecision(decision.status === "published"));
+        const changed = picturesChanged(current, next);
+        if (!changed && isEventUnchanged(existing, normalized, decision)) {
           // The email switch alone may have changed.
           await announce(tx, scope, { ...told, after: existing });
-          return toDetail(existing, at, today, counts);
+          return toDetail(existing, at, today, counts, current);
         }
         const rows = await tx<EventDbRow[]>`
           update app.events
@@ -1793,11 +1964,27 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         if (written === undefined) {
           throw new EventsError("stale");
         }
+        let stored: StoredPicture[] = current;
+        if (pictures !== undefined && (current.length > 0 || next.length > 0)) {
+          const live = isPublic(decision.status, decision.publishAt, at);
+          const change = { eventId: input.id, current, next, live, copies };
+          ({ rows: stored, aftermath } = await pictures.write(tx, scope, change));
+        }
         await announce(tx, scope, { ...told, after: written });
-        const record = toDetail(written, at, today, counts);
+        const record = toDetail(written, at, today, counts, stored);
         await hooks?.onCommitting?.(tx, record);
         return record;
-      });
+      };
+
+      let record: EventDetail;
+      try {
+        record = await withAppTransaction(sql, scope, save);
+      } catch (error) {
+        await pictures?.deleteCopies(copies.values());
+        throw mapWriteError(error);
+      }
+      await pictures?.settle(scope, copies, aftermath);
+      return linked(scope, record);
     });
   }
 
@@ -1820,7 +2007,8 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       const actorUserId = actorOf(input.actorUserId);
       const at = now();
       const today = todayInZone(at, input.timeZone);
-      return withAppTransaction(sql, scope, async (tx) => {
+      let aftermath = NO_PICTURES;
+      const record = await withAppTransaction(sql, scope, async (tx) => {
         const existing = await selectEventById(tx, scope, input.id, true);
         if (existing === null) {
           throw new EventsError("not_found");
@@ -1845,9 +2033,10 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           timeZone: input.timeZone,
           now: at,
         };
+        const current = await loadPictures(tx, scope, [existing.id]);
         if (existing.status === "draft" && existing.publish_at === null) {
           await announce(tx, scope, { ...told, after: existing });
-          return toDetail(existing, at, today, counts);
+          return toDetail(existing, at, today, counts, current);
         }
         const rows = await tx<EventDbRow[]>`
           update app.events
@@ -1864,11 +2053,23 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         if (written === undefined) {
           throw new EventsError("stale");
         }
+        let stored: StoredPicture[] = current;
+        if (pictures !== undefined && current.length > 0) {
+          const next = current.map((picture) => ({
+            ...picture,
+            confirmedAt: null,
+            confirmedBy: null,
+          }));
+          const change = { eventId: input.id, current, next, live: false, copies: new Map() };
+          ({ rows: stored, aftermath } = await pictures.write(tx, scope, change));
+        }
         await announce(tx, scope, { ...told, after: written });
-        const record = toDetail(written, at, today, counts);
+        const record = toDetail(written, at, today, counts, stored);
         await hooks?.onCommitting?.(tx, record);
         return record;
       });
+      await pictures?.settle(scope, new Map(), aftermath);
+      return linked(scope, record);
     });
   }
 
@@ -1885,10 +2086,23 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       assertId(actor.actorUserId);
       const at = now();
       const today = todayInZone(at, input.timeZone);
-      return withAppTransaction(sql, scope, async (tx) => {
+
+      // The duplicate's files are copied before the transaction, so the source's pictures must be
+      // the same inside it.
+      const write = async (
+        tx: AppTransaction,
+        own: ReadonlyMap<string, string>,
+      ): Promise<EventDetail | null> => {
         const source = await selectEventById(tx, scope, input.id, true);
         if (source === null) {
           throw new EventsError("not_found");
+        }
+        const originals = await loadPictures(tx, scope, [source.id]);
+        if (
+          pictures !== undefined &&
+          (originals.length !== own.size || originals.some((p) => !own.has(p.fileId)))
+        ) {
+          return null;
         }
         await hooks?.afterRead?.(tx);
         const copy = decideDuplicate(
@@ -1919,10 +2133,47 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           timeZone: input.timeZone,
           now: at,
         });
-        const record = toDetail(row, at, today, { seatsTaken: 0, rsvpTotal: 0 });
+        let stored: StoredPicture[] = [];
+        if (pictures !== undefined && originals.length > 0) {
+          const next = originals.map((picture) => ({
+            ...picture,
+            id: newId(),
+            eventId: row.id,
+            fileId: own.get(picture.fileId) as string,
+            publicObjectKey: null,
+            confirmedAt: null,
+            confirmedBy: null,
+            createdAt: at,
+          }));
+          const change = { eventId: row.id, current: [], next, live: false, copies: new Map() };
+          ({ rows: stored } = await pictures.write(tx, scope, change));
+        }
+        const record = toDetail(row, at, today, { seatsTaken: 0, rsvpTotal: 0 }, stored);
         await hooks?.onCommitting?.(tx, record);
         return record;
-      });
+      };
+
+      for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+        let own = new Map<string, string>();
+        if (pictures !== undefined) {
+          const originals = await withAppTransaction(sql, scope, (tx) =>
+            loadPictures(tx, scope, [input.id]),
+          );
+          own = await pictures.copyFiles(scope, originals);
+        }
+        let record: EventDetail | null;
+        try {
+          record = await withAppTransaction(sql, scope, (tx) => write(tx, own));
+        } catch (error) {
+          await pictures?.discardNew(scope, [...own.values()]);
+          throw error;
+        }
+        if (record !== null) {
+          return linked(scope, record);
+        }
+        await pictures?.discardNew(scope, [...own.values()]);
+      }
+      throw new EventsError("stale");
     });
   }
 
@@ -1935,7 +2186,8 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       assertScope(scope);
       assertId(input.id);
       const actorUserId = actorOf(input.actorUserId);
-      return withAppTransaction(sql, scope, async (tx) => {
+      let aftermath = NO_PICTURES;
+      const result = await withAppTransaction(sql, scope, async (tx) => {
         const locked = await tx<EventDbRow[]>`
           select ${tx.unsafe(columns())}
           from app.events
@@ -1948,6 +2200,11 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           throw new EventsError("not_found");
         }
         await hooks?.afterRead?.(tx);
+        if (pictures !== undefined) {
+          const current = await loadPictures(tx, scope, [input.id]);
+          const change = { eventId: input.id, current, next: [], live: false, copies: new Map() };
+          ({ aftermath } = await pictures.write(tx, scope, change));
+        }
         await tx`
           delete from app.event_rsvps
           where org_id = ${scope.orgId}::uuid
@@ -1977,6 +2234,8 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         await hooks?.onCommitting?.(tx, removed.id);
         return { deleted: 1 } as const;
       });
+      await pictures?.settle(scope, new Map(), aftermath);
+      return result;
     });
   }
 
@@ -2243,6 +2502,74 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
     );
   }
 
+  /** One due event's copies, all or none. A read that loses the race removes its own. */
+  async function promoteEvent(
+    tool: NonNullable<typeof pictures>,
+    scope: EventScope,
+    eventId: string,
+    at: Date,
+  ): Promise<boolean> {
+    let copies = new Map<string, string>();
+    let applied = false;
+    try {
+      const found = await withAppTransaction(sql, scope, (tx) =>
+        loadPictures(tx, scope, [eventId]),
+      );
+      copies = await tool.copy(
+        scope,
+        found.filter((picture) => picture.publicObjectKey === null),
+      );
+      applied = await withAppTransaction(sql, scope, async (tx) => {
+        const row = await selectEventById(tx, scope, eventId, true);
+        if (row === null || !isPublic(row.status, row.publish_at, at)) {
+          return false;
+        }
+        const current = await loadPictures(tx, scope, [eventId]);
+        const missing = current.filter((picture) => picture.publicObjectKey === null);
+        if (missing.length === 0 || missing.some((picture) => !copies.has(picture.fileId))) {
+          return false;
+        }
+        const { aftermath } = await tool.write(tx, scope, {
+          eventId,
+          current,
+          next: current,
+          live: true,
+          copies,
+        });
+        copies = new Map([...copies].filter(([, key]) => !aftermath.used.has(key)));
+        return true;
+      });
+    } catch (error) {
+      log({ event: "events.pictures.promote_failed", eventId, errorClass: errorClass(error) });
+    }
+    await tool.deleteCopies(copies.values());
+    return applied;
+  }
+
+  /**
+   * Makes the public copies of live events that have none yet: a scheduled event whose time has
+   * come, or one whose copy failed. Three events at most, soonest first, side by side. Nothing here
+   * asks whether the community can write: a caller must make sure it can.
+   */
+  async function promotePictures(
+    scope: EventScope,
+    options: { readonly timeZone?: string } = {},
+  ): Promise<number> {
+    assertScope(scope);
+    const timeZone = options.timeZone ?? DEFAULT_TIME_ZONE;
+    assertZone(timeZone);
+    const tool = pictures;
+    if (tool === undefined) {
+      return 0;
+    }
+    const at = now();
+    const due = await withAppTransaction(sql, scope, (tx) =>
+      dueForPictures(tx, scope, at, todayInZone(at, timeZone)),
+    );
+    const done = await Promise.all(due.map((id) => promoteEvent(tool, scope, id, at)));
+    return done.filter(Boolean).length;
+  }
+
   function readPublic(
     scope: EventScope,
     options: { readonly timeZone?: string } = {},
@@ -2297,6 +2624,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
     addRsvp,
     deleteRsvp,
     readPublic,
+    promotePictures,
   };
 }
 

@@ -199,3 +199,5 @@ export class CapturingLogger implements FilesLogger {
     this.events.push(event);
   }
 }
+
+export { jpeg } from "./jpeg.js";
