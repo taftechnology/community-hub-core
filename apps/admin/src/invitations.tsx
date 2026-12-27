@@ -167,9 +167,6 @@ const CREATED_NO_CODE =
 const RESENT_NO_CODE =
   "The invitation was resent, but its code did not arrive. Resend it again to get a new code.";
 const SENDING = "Sending…";
-// A button that waits keeps the focus, so it is aria-disabled and styled as disabled.
-const WAITING_CLASS =
-  "aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:hover:bg-muted";
 
 // A code on the screen, and the control that asked for it.
 type ShownCode = { code: string; from: "create" | { invitationId: string } };
@@ -754,7 +751,7 @@ export function InvitationsSection({
             </div>
             <Button
               ref={sendButton}
-              className={`justify-self-start ${WAITING_CLASS}`}
+              className="justify-self-start"
               type="submit"
               disabled={sending !== null}
               focusableWhenDisabled
@@ -783,7 +780,6 @@ export function InvitationsSection({
                       {canManageInvites && row.canResend && !hideWrites ? (
                         <Button
                           type="button"
-                          className={WAITING_CLASS}
                           disabled={sending !== null}
                           focusableWhenDisabled
                           ref={(element) => {
