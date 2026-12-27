@@ -81,6 +81,8 @@ import { createSesNewsletterMail } from "./mail/ses-newsletter-mail.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { startBulletinTimer, type BulletinTimer } from "./bulletin-timer.js";
+import { startRecordReminderTimer, type RecordReminderTimer } from "./record-reminder-timer.js";
+import { createSesRecordReminder } from "./mail/ses-record-reminder.js";
 import { createAnnouncementItems, createItemAnnouncer, savedZoneIn } from "./item-announcer.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
@@ -127,6 +129,7 @@ import { createFormFilesFor } from "./forms-files-port.js";
 import type { SweepDeps } from "./contact-sweep.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
 import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
+import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
 import {
   certificationsChildViewRoutes,
   type CertificationsChildViewRouteDeps,
@@ -272,9 +275,12 @@ export function run(source: NodeJS.ProcessEnv, pem: string, routes: readonly Gat
 
 /** The timers the server starts once it listens, and stops together. */
 function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) | undefined {
-  const starts = [bound.broadcasts.startTimer, bound.bulletinTimer, bound.pushTimer].filter(
-    (start): start is () => BroadcastTimer => start !== undefined,
-  );
+  const starts = [
+    bound.broadcasts.startTimer,
+    bound.bulletinTimer,
+    bound.pushTimer,
+    bound.recordReminderTimer,
+  ].filter((start): start is () => BroadcastTimer => start !== undefined);
   if (starts.length === 0) {
     return undefined;
   }
@@ -386,6 +392,8 @@ export type BoundServices = {
   bulletinTimer: (() => BulletinTimer) | undefined;
   /** The push sender's timer. */
   pushTimer: (() => SenderTimer) | undefined;
+  /** Emails staff before a record is due. Absent with its switch off or without mail. */
+  recordReminderTimer: (() => RecordReminderTimer) | undefined;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -435,6 +443,7 @@ export type BoundServices = {
   enquiriesChildView: ChildViewRouteDeps;
   certifications: CertificationsRouteDeps;
   certificationsChildView: CertificationsChildViewRouteDeps;
+  records: RecordsRouteDeps;
 };
 
 export function bindServices(
@@ -1057,10 +1066,49 @@ export function bindServices(
           })
       : undefined;
 
+  const reminderMail =
+    env.RECORD_REMINDERS_ENABLED &&
+    MAIL_FROM_ADDRESS !== undefined &&
+    SES_CONFIGURATION_SET !== undefined
+      ? { from: MAIL_FROM_ADDRESS, configurationSet: SES_CONFIGURATION_SET }
+      : undefined;
+  const recordReminderTimer =
+    reminderMail === undefined
+      ? undefined
+      : () =>
+          startRecordReminderTimer({
+            checkout: shared.checkout,
+            now: shared.now,
+            readEmails: (userIds) =>
+              shared.checkout("identity", (sql) =>
+                readUserEmails(
+                  sql as Parameters<typeof readUserEmails>[0],
+                  shared.kms,
+                  shared.keyArn,
+                  userIds,
+                ),
+              ),
+            mail: createSesRecordReminder({
+              ...reminderMail,
+              client: () => {
+                sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+                return sesClient;
+              },
+              adminOrigin: env.ADMIN_ORIGIN,
+              info: (fields) => {
+                logger.info("mail", fields);
+              },
+            }),
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          });
+
   return {
     broadcasts,
     bulletinTimer,
     pushTimer,
+    recordReminderTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,
@@ -1441,6 +1489,24 @@ export function bindServices(
           : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
     },
     certifications: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      sealer: createRecordsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+    },
+    records: {
       checkout: shared.checkout,
       get kms() {
         return shared.kms;
@@ -1911,6 +1977,7 @@ export function buildRoutes(
     ...enquiriesChildViewRoutes(bound.enquiriesChildView),
     ...certificationsRoutes(bound.certifications),
     ...certificationsChildViewRoutes(bound.certificationsChildView),
+    ...recordsRoutes(bound.records),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

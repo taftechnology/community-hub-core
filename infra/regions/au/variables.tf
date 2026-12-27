@@ -138,6 +138,12 @@ variable "form_mail_enabled" {
   description = "Turns the emails a form sends on for the service task (FORM_MAIL_ENABLED). Set in staging.tfvars only; production stays off until the proof."
 }
 
+variable "record_reminders_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns the email to staff before a record is due on for the service task (RECORD_REMINDERS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
+}
+
 variable "form_uploads_enabled" {
   type        = bool
   default     = false

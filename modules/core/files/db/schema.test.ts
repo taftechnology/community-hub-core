@@ -282,12 +282,18 @@ describe("core.files schema", () => {
       for (const contentType of FORM_TYPES) {
         await insert("form_attachment", contentType, null);
       }
-      // The seven new types are for form_attachment only; every other purpose refuses them.
-      for (const [purpose] of Object.entries(PURPOSES)) {
+      // The seven new types are for form_attachment only, and five of them for a record document;
+      // every other purpose refuses them.
+      for (const [purpose, rule] of Object.entries(PURPOSES)) {
         if (purpose === "form_attachment") {
           continue;
         }
+        const own: readonly string[] = rule.contentTypes;
         for (const contentType of NEW_TYPES) {
+          if (own.includes(contentType)) {
+            await insert(purpose, contentType, user);
+            continue;
+          }
           await expect(
             insert(purpose, contentType, user),
             `${purpose} ${contentType}`,

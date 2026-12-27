@@ -371,6 +371,12 @@ variable "form_mail_enabled" {
   description = "Sets FORM_MAIL_ENABLED on the task: true turns the emails a form sends on. Staging only until the proof; production stays false."
 }
 
+variable "record_reminders_enabled" {
+  type        = bool
+  default     = false
+  description = "Sets RECORD_REMINDERS_ENABLED on the task: true turns the email before a record is due on. Staging only until the proof; production stays false."
+}
+
 variable "form_uploads_enabled" {
   type        = bool
   default     = false

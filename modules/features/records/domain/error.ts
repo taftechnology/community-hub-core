@@ -5,6 +5,8 @@ export const RECORDS_ERROR_CODES = [
   "needs_pdf",
   "file_in_use",
   "unavailable",
+  "conflict",
+  "limit_reached",
 ] as const;
 
 export type RecordsErrorCode = (typeof RECORDS_ERROR_CODES)[number];

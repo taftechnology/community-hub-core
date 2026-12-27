@@ -139,6 +139,7 @@ describe("access bodies", () => {
         "settings.manage": false,
         "certifications.manage": false,
         "broadcasts.send": false,
+        "records.manage": false,
       };
       const entitlements = {
         "people.directory": true,
@@ -147,6 +148,7 @@ describe("access bodies", () => {
         "groups.basic": false,
         "module.giving": false,
         "module.forms": false,
+        "module.records": false,
         "communications.email": false,
         "communications.push": false,
       };
@@ -214,6 +216,7 @@ describe("access bodies", () => {
           "settings.manage": false,
           "certifications.manage": false,
           "broadcasts.send": false,
+          "records.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -222,6 +225,7 @@ describe("access bodies", () => {
           "groups.basic": true,
           "module.giving": false,
           "module.forms": false,
+          "module.records": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -269,6 +273,7 @@ describe("access bodies", () => {
           "settings.manage": false,
           "certifications.manage": false,
           "broadcasts.send": false,
+          "records.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -277,6 +282,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "module.records": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -345,6 +351,7 @@ describe("access bodies", () => {
           "settings.manage": false,
           "certifications.manage": false,
           "broadcasts.send": false,
+          "records.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -353,6 +360,7 @@ describe("access bodies", () => {
           "groups.basic": true,
           "module.giving": false,
           "module.forms": false,
+          "module.records": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -389,6 +397,7 @@ describe("access bodies", () => {
           "settings.manage",
           "certifications.manage",
           "broadcasts.send",
+          "records.manage",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
@@ -399,6 +408,7 @@ describe("access bodies", () => {
           "groups.basic",
           "module.giving",
           "module.forms",
+          "module.records",
           "communications.email",
           "communications.push",
         ]),
@@ -426,6 +436,7 @@ describe("access bodies", () => {
         "settings.manage",
         "certifications.manage",
         "broadcasts.send",
+        "records.manage",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
@@ -434,6 +445,7 @@ describe("access bodies", () => {
         "groups.basic",
         "module.giving",
         "module.forms",
+        "module.records",
         "communications.email",
         "communications.push",
       ]);
@@ -659,6 +671,7 @@ describe("access bodies", () => {
             "settings.manage",
             "certifications.manage",
             "broadcasts.send",
+            "records.manage",
             ...keys,
           ].map((key) => [key, key === "giving.refund"]),
         ),
@@ -669,6 +682,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": true,
           "module.forms": false,
+          "module.records": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -721,6 +735,7 @@ describe("access bodies", () => {
             "settings.manage",
             "certifications.manage",
             "broadcasts.send",
+            "records.manage",
             ...keys,
           ].map((key) => [key, key === "enquiries.view"]),
         ),
@@ -731,6 +746,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": true,
+          "module.records": true,
           "communications.email": false,
           "communications.push": false,
         },
@@ -784,6 +800,7 @@ describe("access bodies", () => {
           "settings.manage": false,
           "certifications.manage": false,
           "broadcasts.send": false,
+          "records.manage": false,
         },
         entitlements: {
           "people.directory": false,
@@ -792,6 +809,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "module.records": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -848,6 +866,7 @@ describe("access bodies", () => {
           "settings.manage": false,
           "certifications.manage": false,
           "broadcasts.send": false,
+          "records.manage": false,
         },
         entitlements: {
           "people.directory": false,
@@ -856,6 +875,7 @@ describe("access bodies", () => {
           "groups.basic": true,
           "module.giving": false,
           "module.forms": false,
+          "module.records": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -917,6 +937,7 @@ describe("access bodies", () => {
           "settings.manage": false,
           "certifications.manage": false,
           "broadcasts.send": false,
+          "records.manage": false,
         },
         entitlements: {
           "people.directory": false,
@@ -925,6 +946,7 @@ describe("access bodies", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "module.records": false,
           "communications.email": false,
           "communications.push": false,
         },

@@ -110,6 +110,11 @@ export type ServiceEnv = {
    */
   FORM_MAIL_ENABLED: boolean;
   /**
+   * The email to staff before a parish record is due. Only the exact text `true` turns it on; off,
+   * nothing is claimed or sent.
+   */
+  RECORD_REMINDERS_ENABLED: boolean;
+  /**
    * Sending broadcasts. Only the exact text `true` turns it on, and then the mail settings must be
    * set too. Off, nothing is claimed or sent.
    */
@@ -450,6 +455,7 @@ export function readServiceEnv(
     PLATFORM_SECRET_ARN: values.PLATFORM_SECRET_ARN ?? "",
     SUPPORT_REQUESTS_ENABLED: text(source, "SUPPORT_REQUESTS_ENABLED") === "true",
     FORM_MAIL_ENABLED: text(source, "FORM_MAIL_ENABLED") === "true",
+    RECORD_REMINDERS_ENABLED: text(source, "RECORD_REMINDERS_ENABLED") === "true",
     FORM_UPLOADS_ENABLED: text(source, "FORM_UPLOADS_ENABLED") === "true",
     BROADCAST_MAIL_ENABLED: broadcastMail,
     BULK_MAIL_PER_SECOND: bulkRate,

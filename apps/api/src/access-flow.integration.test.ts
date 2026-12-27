@@ -361,6 +361,7 @@ describe("access flow", () => {
           "settings.manage": true,
           "certifications.manage": true,
           "broadcasts.send": true,
+          "records.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -369,6 +370,7 @@ describe("access flow", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "module.records": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -416,6 +418,7 @@ describe("access flow", () => {
           "settings.manage": true,
           "certifications.manage": true,
           "broadcasts.send": true,
+          "records.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -424,6 +427,7 @@ describe("access flow", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "module.records": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -474,6 +478,7 @@ describe("access flow", () => {
           "settings.manage": false,
           "certifications.manage": false,
           "broadcasts.send": false,
+          "records.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -482,6 +487,7 @@ describe("access flow", () => {
           "groups.basic": false,
           "module.giving": false,
           "module.forms": false,
+          "module.records": false,
           "communications.email": false,
           "communications.push": false,
         },

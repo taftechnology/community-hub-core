@@ -43,6 +43,10 @@ Since `Set-up code for resets and invitees` ([ADR 0050](../adr/0050-set-up-codes
 
 The gateway's CORS lets any `https://` site call the tenant API, and the service refuses writes from other sites. A task from before `Settings the public and app routes need` doesn't refuse them. So wherever a task is running, the new image goes first and the Terraform change after it. To roll back, revert the Terraform change and apply it first, then roll the image back. Neither staging nor production runs a task today (2026-12-23), so the change can go first there, as long as the next task runs an image that contains it.
 
+### Rolling back past `Records`
+
+The service from before `Records` still reads a custom role that holds `records.manage`, but can't edit it. So before rolling back, take that permission off every custom role in Users & Roles. Then roll the image back. The tables and files stay, unused, and no reminder goes out. The database needs no change.
+
 ## Bootstrap
 
 This is a one-time step and it is already complete.

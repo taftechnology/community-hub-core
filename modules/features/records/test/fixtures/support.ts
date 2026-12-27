@@ -256,7 +256,8 @@ export function createFakeFiles(): FakeFiles {
     async claimForAttach(tx, _scope, fileId, purpose) {
       calls.push({ op: "claim", fileId });
       const rows = await tx<{ purpose: string }[]>`
-        update app.files set status = 'ready' where id = ${fileId}::uuid returning purpose
+        update app.files set status = 'ready'
+        where id = ${fileId}::uuid and status in ('checked', 'ready') returning purpose
       `;
       if (rows[0]?.purpose !== purpose) {
         throw new Error("invalid_input");
@@ -271,4 +272,17 @@ export function createFakeFiles(): FakeFiles {
       return `https://files.test/${fileId}`;
     },
   };
+}
+
+export async function documentFile(
+  direct: Direct,
+  scope: Scope,
+  options: { status?: string; purpose?: string; contentType?: string } = {},
+): Promise<string> {
+  const id = newId();
+  await direct`
+    insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, etag, object_key, created_by, created_at, updated_at)
+    values (${scope.orgId}, ${scope.communityId}, ${id}, ${options.purpose ?? "record_document"}, ${options.contentType ?? "application/pdf"}, 10, ${options.status ?? "ready"}, 'etag', ${`k/${id}`}, ${newId()}, now(), now())
+  `;
+  return id;
 }
