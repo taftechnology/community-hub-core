@@ -252,3 +252,16 @@ describe("people-access: broadcasts", () => {
     expect(defaultAccess.permissions["broadcasts.send"]).toBe(false);
   });
 });
+
+describe("people-access: records", () => {
+  it("reads records.manage and module.records only when they are true", () => {
+    const parsed = parseAccess({
+      permissions: { "records.manage": true },
+      entitlements: { "module.records": true },
+    });
+    expect(parsed.permissions["records.manage"]).toBe(true);
+    expect(parsed.entitlements["module.records"]).toBe(true);
+    expect(parseAccess({ permissions: {} }).permissions["records.manage"]).toBe(false);
+    expect(defaultAccess.entitlements["module.records"]).toBe(false);
+  });
+});

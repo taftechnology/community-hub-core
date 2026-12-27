@@ -44,6 +44,8 @@ export type PeopleAccess = {
     "certifications.manage"?: boolean;
     // The Broadcast Messages key: absent means not granted.
     "broadcasts.send"?: boolean;
+    // The Records key: absent means not granted.
+    "records.manage"?: boolean;
   };
   entitlements: {
     "people.directory": boolean;
@@ -56,6 +58,8 @@ export type PeopleAccess = {
     "module.forms"?: boolean;
     "communications.email"?: boolean;
     "communications.push"?: boolean;
+    // Absent means the plan does not include Records.
+    "module.records"?: boolean;
   };
   // The caller's own user id, as the service answers it, so a list can tell which row is theirs.
   // Null when it is missing: whatever needs it then stays hidden. It is never written to the
@@ -104,6 +108,7 @@ export const defaultAccess: PeopleAccess = {
     "settings.manage": false,
     "certifications.manage": false,
     "broadcasts.send": false,
+    "records.manage": false,
   },
   entitlements: {
     "people.directory": false,
@@ -114,6 +119,7 @@ export const defaultAccess: PeopleAccess = {
     "module.forms": false,
     "communications.email": false,
     "communications.push": false,
+    "module.records": false,
   },
   userId: null,
   roles: {
@@ -178,6 +184,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "settings.manage": perms["settings.manage"] === true,
       "certifications.manage": perms["certifications.manage"] === true,
       "broadcasts.send": perms["broadcasts.send"] === true,
+      "records.manage": perms["records.manage"] === true,
     },
     entitlements: {
       "people.directory": ents["people.directory"] === true,
@@ -188,6 +195,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "module.forms": ents["module.forms"] === true,
       "communications.email": ents["communications.email"] === true,
       "communications.push": ents["communications.push"] === true,
+      "module.records": ents["module.records"] === true,
     },
     roles: {
       communityAdmin: roles.communityAdmin === true,

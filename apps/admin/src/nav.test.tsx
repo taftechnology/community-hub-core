@@ -656,3 +656,19 @@ describe("AdminNav: Communication", () => {
     expect(screen.queryByRole("link", { name: "Broadcast Messages" })).toBeNull();
   });
 });
+
+describe("AdminNav: Records", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("lists Records on records.manage alone, with or without the plan key", () => {
+    renderNav({ permissions: { "records.manage": true } });
+    expect(screen.getByRole("link", { name: "Records" }).getAttribute("href")).toBe("/records");
+  });
+
+  it("hides Records without records.manage", () => {
+    renderNav({ entitlements: { "module.records": true } });
+    expect(screen.queryByRole("link", { name: "Records" })).toBeNull();
+  });
+});
