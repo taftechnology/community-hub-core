@@ -588,6 +588,8 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
         detail: { eventId: world.event, action: "added", source: "public" },
       },
     ]);
+    // The RSVP's enquiry is linked to the contact, and still gets no form line of its own.
+    expect(await count("person_activity", world.scope, "and kind = 'form_submission'")).toBe(0);
     // One audit row: the system, ids only (the event and the RSVP), and the purpose is the action.
     const audit = await auditRows(world.scope);
     expect(audit).toEqual([

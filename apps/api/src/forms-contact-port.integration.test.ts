@@ -131,6 +131,17 @@ describe("form contact work after the answer", { timeout: 120_000 }, () => {
 
   const email = () => `sentinel.${newId().slice(-8)}@example.org`;
 
+  /** The form submission lines of a community's contacts, read past row level security. */
+  const linesOf = (scope: Scope) => direct<
+    { person_id: string; actor_user_id: string | null; detail: unknown }[]
+  >`
+    select person_id::text as person_id, actor_user_id::text as actor_user_id, detail
+    from app.person_activity
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+      and kind = 'form_submission'
+    order by occurred_at, id
+  `;
+
   async function submit(w: World, answers: Record<string, unknown> = {}, over = {}) {
     const answer = await h.post(h.body(w, over, answers));
     expect(answer.status).toBe(201);
@@ -318,6 +329,7 @@ describe("form contact work after the answer", { timeout: 120_000 }, () => {
     expect(row.person_id).toBeNull();
     expect(h.calls.contact).toHaveLength(0);
     expect(await personsIn(w.scope)).toBe(base);
+    expect(await linesOf(w.scope)).toEqual([]);
   });
 
   it("seals a child's answers and an adult's: no plaintext in any column or byte (pins 56 and 62)", async () => {
@@ -671,5 +683,99 @@ describe("form contact work after the answer", { timeout: 120_000 }, () => {
     expect(failed[0]?.fields).toEqual({ errorClass: "PeopleError" });
     expect(JSON.stringify(h.logs)).not.toContain(typed);
     expect(h.calls.mail).toHaveLength(1);
+  });
+
+  // ---- The activity line (spec 2026-12-27-contact-family-and-forms) -----------------------------
+
+  it("writes one form_submission line, by the system, with the submission's id only, for a new and for a matched contact", async () => {
+    reset();
+    const w = await h.newWorld("line");
+    const fresh = await submit(w);
+    const typed = email();
+    const existing = await addAdult(w.scope, { email: typed });
+    const matched = await submit(w, { [w.keys.email]: typed });
+    expect(matched.row.person_id).toBe(existing);
+    expect(await linesOf(w.scope)).toEqual([
+      {
+        person_id: fresh.row.person_id,
+        actor_user_id: null,
+        detail: { submissionId: fresh.row.id },
+      },
+      { person_id: existing, actor_user_id: null, detail: { submissionId: matched.row.id } },
+    ]);
+  });
+
+  it('times the line after the contact is made, so that "Contact created" comes first', async () => {
+    let ticks = 0;
+    reset(
+      createFormContactPort({
+        checkout,
+        kms: () => kms,
+        keyArn: arn(),
+        now: () => new Date(CLOCK.getTime() + 1000 * ticks++),
+      }),
+    );
+    const w = await h.newWorld("order");
+    const { row } = await submit(w);
+    const kinds = await direct<{ kind: string }[]>`
+      select kind from app.person_activity
+      where person_id = ${row.person_id}::uuid order by occurred_at, id
+    `;
+    expect(kinds.map((line) => line.kind)).toEqual(["created", "form_submission"]);
+    const times = await direct<{ apart: boolean }[]>`
+      select max(occurred_at) > min(occurred_at) as apart from app.person_activity
+      where person_id = ${row.person_id}::uuid
+    `;
+    expect(times[0]?.apart).toBe(true);
+  });
+
+  it("writes no line for a submission that is not linked: a deleted match, or two matching contacts", async () => {
+    reset();
+    const w = await h.newWorld("noline");
+    const gone = email();
+    await hide(w.scope, await addAdult(w.scope, { email: gone }));
+    const byEmail = email();
+    await addAdult(w.scope, { email: byEmail });
+    await addAdult(w.scope, { phone: "0491 570 161" });
+    const hidden = await submit(w, { [w.keys.email]: gone });
+    const two = await submit(w, { [w.keys.email]: byEmail, [w.keys.phone]: "0491 570 161" });
+    expect([hidden.row.person_id, two.row.person_id]).toEqual([null, null]);
+    expect(await linesOf(w.scope)).toEqual([]);
+  });
+
+  it("writes no second line for a submission that is already linked", async () => {
+    reset();
+    const w = await h.newWorld("again");
+    h.state.contact = () => Promise.resolve();
+    const port = realPort();
+    const { row } = await submit(w, { [w.keys.email]: undefined });
+    const typed = email();
+    const request = await craft(
+      w.scope,
+      row.id,
+      { givenName: "Sentinel", familyName: "Alpha", email: typed },
+      { email: typed, phone: null },
+    );
+    await port.saveContact(request);
+    await port.saveContact(request);
+    expect(await linesOf(w.scope)).toHaveLength(1);
+  });
+
+  it("rolls the link back when the line can't be written", async () => {
+    reset();
+    const w = await h.newWorld("rollback");
+    const typed = email();
+    await addAdult(w.scope, { email: typed });
+    await direct.unsafe(
+      "alter table app.person_activity add constraint test_no_form_line check (kind <> 'form_submission') not valid",
+    );
+    try {
+      const { row } = await submit(w, { [w.keys.email]: typed });
+      expect(row.person_id).toBeNull();
+      expect(await linesOf(w.scope)).toEqual([]);
+      expect(h.logs.filter((l) => l.message === "forms_contact_failed")).toHaveLength(1);
+    } finally {
+      await direct.unsafe("alter table app.person_activity drop constraint test_no_form_line");
+    }
   });
 });
