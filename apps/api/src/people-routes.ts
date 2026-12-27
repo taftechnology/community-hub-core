@@ -488,7 +488,8 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
 
   // The family an adult contact is in, by name (the old site's "Member in <family>"). A family name
   // is restricted, so it needs what Family Records needs: people.households in the plan and
-  // people.restricted.read. A child, and a contact that is not here, answer an empty 404.
+  // people.restricted.read. A child, and a contact that is not here, answer an empty 404 and are
+  // recorded as a refusal.
   async function family(request: Request, context: RouteContext): Promise<Response> {
     const prep = await prepare(request, context, personFamilyBody);
     if (!prep.ok) {
@@ -524,6 +525,14 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
             actorUserId: actor.userId,
           });
           if (result === null) {
+            // One row for a child, a deleted, an unknown and another community's contact alike.
+            await appendAuditEvent(tx, {
+              actorKind: "user",
+              actorId: actor.userId,
+              action: DENIED,
+              purpose: RESTRICTED,
+              targetIds: [body.personId],
+            });
             return finish(request, noStore(empty(404)));
           }
           return finish(request, noStore(Response.json(result)));

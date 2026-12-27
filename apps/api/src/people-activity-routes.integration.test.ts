@@ -935,6 +935,18 @@ describe("POST /v1/people/activity", () => {
     );
   }
 
+  function familyRefusals(scope: { orgId: string; communityId: string }, actorId: string) {
+    return inScope(
+      scope,
+      (tx) =>
+        tx<{ actor_kind: string; purpose: string; target_ids: string[] }[]>`
+          select actor_kind, purpose, target_ids from app.audit_events
+          where actor_id = ${actorId}::uuid and action = 'people.permission.denied'
+          order by occurred_at, id
+        `,
+    );
+  }
+
   const FAMILY = ["people.households"];
 
   it("family: answers the label, or no label, or no family, and audits a family it opened", async () => {
@@ -971,7 +983,7 @@ describe("POST /v1/people/activity", () => {
     }
   });
 
-  it("family: a child, another community's contact and an unknown id answer the same empty 404", async () => {
+  it("family: a child, a deleted, another community's and an unknown contact answer the same empty 404 and the same refusal row", async () => {
     const w = await world(FAMILY);
     const home = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
     const child = await inScope(w.scopeA, async (tx) => {
@@ -988,17 +1000,40 @@ describe("POST /v1/people/activity", () => {
       });
       return created.personId;
     });
+    const deleted = await adult(w.scopeA, w.owner.userId, home, "Benedetta");
+    await inScope(
+      w.scopeA,
+      (tx) => tx`
+        update app.persons set deleted_at = now(), deleted_by = ${w.owner.userId}::uuid
+        where id = ${deleted}::uuid
+      `,
+    );
     const sibling = await adult(w.scopeA2, w.owner.userId);
     const foreign = await adult(w.scopeB, w.ownerB.userId);
+    const present = await adult(w.scopeA, w.owner.userId, home, "Cosima");
 
     for (const session of [w.owner, w.restricted]) {
-      for (const personId of [child, sibling, foreign, newId()]) {
+      // A read that answers writes no refusal.
+      expect((await family(w, session.accessToken, present)).response.status).toBe(200);
+      expect(await familyRefusals(w.scopeA, session.userId)).toEqual([]);
+
+      const refused = [child, deleted, sibling, foreign, newId()];
+      for (const personId of refused) {
         const answer = await family(w, session.accessToken, personId);
         expect(answer.response.status).toBe(404);
         expect(answer.text).toBe("");
         expect(answer.response.headers.get("cache-control")).toBe("no-store");
       }
-      expect(await familyReads(w.scopeA, session.userId)).toEqual([]);
+      expect(await familyRefusals(w.scopeA, session.userId)).toEqual(
+        refused.map((personId) => ({
+          actor_kind: "user",
+          purpose: "people.restricted.read",
+          target_ids: [personId],
+        })),
+      );
+      expect((await familyReads(w.scopeA, session.userId)).map((row) => row.target_ids)).toEqual([
+        [home, present],
+      ]);
     }
   });
 
