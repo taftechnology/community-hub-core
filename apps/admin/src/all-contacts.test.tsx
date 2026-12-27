@@ -7127,6 +7127,9 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
     remove?: Handler;
     create?: Handler;
     update?: Handler;
+    family?: Handler;
+    restricted?: boolean;
+    households?: boolean;
   };
 
   function json(status: number, value: unknown): Response {
@@ -7189,7 +7192,7 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
           permissions: {
             "people.view": true,
             "people.manage": options.manage ?? true,
-            "people.restricted.read": false,
+            "people.restricted.read": options.restricted ?? false,
             "people.delete": false,
             "service_times.manage": false,
             "groups.manage": options.groupsManage ?? false,
@@ -7197,7 +7200,7 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
           },
           entitlements: {
             "people.directory": true,
-            "people.households": false,
+            "people.households": options.households ?? false,
             "module.engagement": false,
             "groups.basic": options.groupsBasic ?? true,
           },
@@ -7224,6 +7227,9 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       }
       if (path === "/v1/people/groups") {
         return options.groups ? options.groups(body) : json(200, { groups: JOINED });
+      }
+      if (path === "/v1/people/family") {
+        return options.family ? options.family(body) : json(200, { family: null });
       }
       if (path === "/v1/people/activity") {
         return options.activity ? options.activity(body) : json(200, { items: [] });
@@ -7791,6 +7797,42 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       expect(feed.querySelector("b")).toBeNull();
     });
 
+    it("writes a submitted form's and a newsletter sign-up's lines", async () => {
+      const when = localIso(2026, 2, 3, 16, 45);
+      let n = 0;
+      const entry = (kind: string, detail: Record<string, unknown> | null) => ({
+        id: `00000000-0000-4000-8000-0000000004${String(n++).padStart(2, "0")}`,
+        kind,
+        detail,
+        actorName: null,
+        actorKind: "system",
+        occurredAt: when,
+      });
+      const submissionId = "00000000-0000-4000-8000-0000000004f0";
+      await openContact({
+        activity: () =>
+          json(200, {
+            items: [
+              entry("form_submission", { submissionId, formTitle: "Volunteer" }),
+              entry("form_submission", { submissionId }),
+              entry("form_submission", { submissionId, formTitle: "" }),
+              entry("form_submission", null),
+              entry("newsletter_signed_up", { signUpId: submissionId }),
+            ],
+          }),
+      });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      const rows = await within(feed).findAllByRole("listitem");
+      const at = "3 Feb 2026, 4:45 pm. By: System";
+      expect(rows.map((row) => row.textContent)).toEqual([
+        `Form SubmissionSubmittedSubmitted form: Volunteer${at}`,
+        `Form SubmissionSubmittedSubmitted a form${at}`,
+        `Form SubmissionSubmittedSubmitted a form${at}`,
+        `Form SubmissionSubmittedSubmitted a form${at}`,
+        `NewsletterSigned upSigned up for the newsletter${at}`,
+      ]);
+    });
+
     it("writes every title from the kind and its detail", async () => {
       const when = localIso(2026, 2, 3, 16, 45);
       let n = 0;
@@ -7935,6 +7977,112 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       expect(feed.textContent).not.toContain("Hopper Family");
       expect(feed.textContent).not.toMatch(/guardian/i);
       expect(within(feed).getAllByRole("listitem")).toHaveLength(1);
+    });
+  });
+
+  describe("family line", () => {
+    const SEES = { restricted: true, households: true };
+    const FAILED = "The family could not be loaded.";
+
+    it("names the family, or says it has no name, or that there is none", async () => {
+      for (const [answer, line] of [
+        [{ family: { label: "Example Family" } }, "Member in Example Family"],
+        [{ family: { label: null } }, "Member in a family without a name"],
+        [{ family: null }, "Not in a family"],
+      ] as const) {
+        const { calls } = await openContact({ ...SEES, family: () => json(200, answer) });
+        expect((await screen.findByText(line)).textContent).toBe(line);
+        expect(callsTo(calls, "/v1/people/family").map((call) => call.body)).toEqual([
+          { communitySlug: SLUG, personId: ADA_ID },
+        ]);
+        await resetScreen();
+      }
+    });
+
+    it("shows a placeholder while it loads, and the rest of the page doesn't wait", async () => {
+      await openContact({ ...SEES, family: () => new Promise<Response>(() => {}) });
+      expect(await screen.findByText("Loading family...")).toBeTruthy();
+      expect(screen.getByText("Given name:")).toBeTruthy();
+      expect(await screen.findByText("No activity yet")).toBeTruthy();
+    });
+
+    it("says it could not load, retries, and keeps focus on the line", async () => {
+      let attempts = 0;
+      await openContact({
+        ...SEES,
+        family: () => {
+          attempts += 1;
+          if (attempts === 1) {
+            return new Response(null, { status: 500 });
+          }
+          return attempts === 2
+            ? json(200, { nothing: true })
+            : json(200, { family: { label: "Example Family" } });
+        },
+      });
+      const failed = await screen.findByText(FAILED);
+      expect(screen.getByText("Given name:")).toBeTruthy();
+      expect(await screen.findByText("No activity yet")).toBeTruthy();
+      const line = failed.closest("[data-family-line]");
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      // An answer that isn't the family's shape reads as a failure too.
+      await screen.findByText(FAILED);
+      expect(document.activeElement).toBe(line);
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("Member in Example Family")).toBeTruthy();
+      expect(document.activeElement).toBe(line);
+    });
+
+    it("shows nothing and asks nothing without the permission or Family Records", async () => {
+      for (const options of [
+        { restricted: false, households: true },
+        { restricted: true, households: false },
+      ]) {
+        const { calls } = await openContact(options);
+        await screen.findByText("No activity yet");
+        expect(document.querySelector("[data-family-line]")).toBeNull();
+        expect(callsTo(calls, "/v1/people/family")).toHaveLength(0);
+        await resetScreen();
+      }
+    });
+
+    it("ignores the answer for a contact that is no longer open", async () => {
+      let release: (response: Response) => void = () => {};
+      const held = new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+      const { calls } = await openContact({
+        ...SEES,
+        read: (body) => json(200, { ...ADA_DETAIL, personId: body.personId, givenName: "Contact" }),
+        family: (body) =>
+          body.personId === ADA_ID ? held : json(200, { family: { label: "Second Family" } }),
+      });
+      await waitFor(() => expect(callsTo(calls, "/v1/people/family")).toHaveLength(1));
+      await act(async () => {
+        await router.navigate("/contacts?person=00000000-0000-4000-8000-0000000000b2");
+      });
+      await screen.findByText("Member in Second Family");
+      await act(async () => {
+        release(json(200, { family: { label: "First Family" } }));
+      });
+      expect(screen.queryByText("Member in First Family")).toBeNull();
+      expect(screen.getByText("Member in Second Family")).toBeTruthy();
+    });
+
+    it("has no axe violations, with a name and when it fails, in light and dark", async () => {
+      for (const family of [
+        () => json(200, { family: { label: "Example Family" } }),
+        () => new Response(null, { status: 500 }),
+      ]) {
+        const { container } = await openContact({ ...SEES, family });
+        await screen.findByText(/Member in Example Family|The family could not be loaded\./);
+        for (const theme of ["light", "dark"] as const) {
+          document.documentElement.dataset.theme = theme;
+          expect(await axeViolations(container), theme).toEqual([]);
+        }
+        delete document.documentElement.dataset.theme;
+        await resetScreen();
+      }
     });
   });
 
