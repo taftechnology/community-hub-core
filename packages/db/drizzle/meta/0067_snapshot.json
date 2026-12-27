@@ -1,6 +1,6 @@
 {
-  "id": "39324cd5-f2fe-4331-9981-37f866507d45",
-  "prevId": "5b66fd9c-443a-4340-9084-b1e9c590b449",
+  "id": "4ed58155-f2b0-4c7a-a569-ccd42edeabdc",
+  "prevId": "f9ad7e8a-6ce3-4dd6-b93c-7f08d2aa5463",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -7681,7 +7681,7 @@
         },
         "sessions_absolute_expiry": {
           "name": "sessions_absolute_expiry",
-          "value": "(\"identity\".\"sessions\".\"kind\" in ('operator', 'support')) = (\"identity\".\"sessions\".\"absolute_expires_at\" is not null)"
+          "value": "\"identity\".\"sessions\".\"kind\" = 'tenant' or (\"identity\".\"sessions\".\"kind\" in ('operator', 'support')) = (\"identity\".\"sessions\".\"absolute_expires_at\" is not null)"
         },
         "sessions_support_binding": {
           "name": "sessions_support_binding",
