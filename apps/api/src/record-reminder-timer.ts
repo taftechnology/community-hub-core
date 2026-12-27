@@ -77,13 +77,14 @@ async function remindCommunity(
   }
   const timeZone = await options.checkout("app", (sql) => storedZone(sql as AppSql, scope));
   const zone = timeZone ?? DEFAULT_RECORDS_ZONE;
-  const now = options.now();
-  if (hourIn(now, zone) < FROM_HOUR) {
-    return;
-  }
-  const today = todayIn(now, zone);
   let addresses: string[] | undefined;
   while (!stopping()) {
+    // Read for each claim: a long pass must not eat into the next claim's 15 minutes.
+    const now = options.now();
+    if (hourIn(now, zone) < FROM_HOUR) {
+      return;
+    }
+    const today = todayIn(now, zone);
     const claim = await inScope(options, scope, (tx) => claimReminderIn(tx, { now, today }));
     if (claim === null) {
       return;

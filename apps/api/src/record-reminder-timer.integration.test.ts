@@ -77,6 +77,7 @@ describe("the record reminder pass", { timeout: 300_000 }, () => {
   let owner: Session;
   let outsider: Session;
   let stranger: Session;
+  let neighbour: Session;
   let sent: Sent[];
   let failing: Set<string>;
   let logged: unknown[];
@@ -167,6 +168,13 @@ describe("the record reminder pass", { timeout: 300_000 }, () => {
     outsider = await t.withRole(scope, owner, "outsider", { permissions: ["enquiries.view"] });
     const other = await world("remother");
     stranger = await t.owner(other);
+    // A second community of the same organisation, with its own holder of records.manage.
+    const second: Scope = { orgId: scope.orgId, communityId: newId() };
+    await t.platform`
+      insert into platform.communities (id, organisation_id, slug, region)
+      values (${second.communityId}::uuid, ${second.orgId}::uuid, ${`rem-second-${second.communityId.slice(-12)}`}, 'au')
+    `;
+    neighbour = await t.withRole(second, owner, "neighbour", { permissions: ["records.manage"] });
   }, 300_000);
 
   beforeEach(async () => {
@@ -188,6 +196,7 @@ describe("the record reminder pass", { timeout: 300_000 }, () => {
     expect(recipients()).toEqual(everyone());
     expect(recipients()).not.toContain(address(outsider.userId));
     expect(recipients()).not.toContain(address(stranger.userId));
+    expect(recipients()).not.toContain(address(neighbour.userId));
     expect(sent[0]).toMatchObject({
       title: "Titlesentinel insurance",
       dueDate: DUE,
@@ -261,6 +270,31 @@ describe("the record reminder pass", { timeout: 300_000 }, () => {
     }
     expect(calls).toBe(15);
     expect(await state(id)).toEqual({ sent: false, attempts: 5 });
+  });
+
+  it("reads the clock again for each claim of a long pass", async () => {
+    await record(scope);
+    const later = await record(scope, { due: addDays(DUE, 1), title: "Second" });
+    let current = noon().getTime();
+    await sendDueRecordReminders({
+      checkout,
+      now: () => new Date(current),
+      readEmails: async (userIds) => new Map(userIds.map((id) => [id, address(id)])),
+      mail: {
+        send: async (mail) => {
+          if (mail.title === "Second") {
+            throw new Error("synthetic");
+          }
+          current += 10 * 60_000;
+        },
+      },
+      log: () => {},
+    });
+    const [row] = await t.direct<{ next: Date }[]>`
+      select reminder_next_at as next from app.records where id = ${later}
+    `;
+    // Three holders, 10 minutes each, then the second claim's own 15.
+    expect(row!.next).toEqual(new Date(noon().getTime() + 45 * 60_000));
   });
 
   it("counts it done when one address was accepted", async () => {
