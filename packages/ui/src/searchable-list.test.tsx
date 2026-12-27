@@ -202,4 +202,42 @@ describe("SearchableList", () => {
     fireEvent.keyDown(ada, { key: "ArrowDown" });
     expect(document.activeElement).toBe(box("Cleo"));
   });
+
+  // jsdom has no layout, so these three tests only check that the classes are there: those that let
+  // the list and a row shrink and break a long word on a 375 px screen (WCAG 2.2, 1.4.10). The width
+  // itself was measured in a browser.
+  const LONG: SearchableListItem[] = [
+    { id: "p9", label: "A".repeat(60), hint: `${"b".repeat(60)}@example.test` },
+  ];
+
+  it("lets the list, the row and a long label shrink and break the word", () => {
+    render(<Harness items={LONG} />);
+    const text = screen.getByText(LONG[0]!.label);
+    expect([...text.classList]).toEqual(expect.arrayContaining(["min-w-0", "break-words"]));
+    const holders = [
+      text.parentElement,
+      text.closest("label"),
+      text.closest("li"),
+      text.closest("ul"),
+      screen.getByRole("group", { name: "People" }),
+    ];
+    for (const holder of holders) {
+      expect([...(holder?.classList ?? [])]).toContain("min-w-0");
+    }
+  });
+
+  it("lets a long hint shrink and break the word", () => {
+    render(<Harness items={LONG} />);
+    const hint = screen.getByText(LONG[0]!.hint!);
+    expect([...hint.classList]).toEqual(expect.arrayContaining(["min-w-0", "break-words"]));
+  });
+
+  it("keeps the checkbox its size and the row its control and touch height", () => {
+    render(<Harness items={LONG} />);
+    const input = box("AAAA");
+    expect([...input.classList]).toEqual(expect.arrayContaining(["size-[18px]", "shrink-0"]));
+    expect([...(input.closest("label")?.classList ?? [])]).toEqual(
+      expect.arrayContaining(["min-h-(--ch-size-control)", "touch:min-h-(--ch-size-touch)"]),
+    );
+  });
 });

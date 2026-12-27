@@ -49,7 +49,7 @@ function Panel({
                 <HeadingTag
                   ref={headingRef}
                   tabIndex={headingTabIndex}
-                  className="font-semibold text-foreground text-base leading-[22px]"
+                  className="break-words font-semibold text-foreground text-base leading-[22px]"
                 >
                   {title}
                 </HeadingTag>
@@ -57,7 +57,7 @@ function Panel({
               {description && (
                 <p
                   data-slot="panel-description"
-                  className="m-0 text-[13px] leading-[18px] text-muted-foreground"
+                  className="m-0 break-words text-[13px] leading-[18px] text-muted-foreground"
                 >
                   {description}
                 </p>

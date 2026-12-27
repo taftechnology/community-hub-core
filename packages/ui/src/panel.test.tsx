@@ -139,4 +139,17 @@ describe("Panel", () => {
     expect(body()?.className).toContain("p-0");
     expect(body()?.className).not.toContain("p-4");
   });
+
+  // jsdom has no layout, so this test only checks that the classes are there: those that let a long
+  // word in the title or description break on a 375 px screen (WCAG 2.2, 1.4.10). The width itself
+  // was measured in a browser.
+  it("lets a long title and description break inside a box that may shrink", () => {
+    const title = "A".repeat(60);
+    const description = "b".repeat(60);
+    render(<Panel title={title} description={description} />);
+    const heading = screen.getByRole("heading", { name: title });
+    expect([...heading.classList]).toContain("break-words");
+    expect([...screen.getByText(description).classList]).toContain("break-words");
+    expect([...(heading.parentElement?.classList ?? [])]).toContain("min-w-0");
+  });
 });
