@@ -465,10 +465,6 @@ export function useLifeEventViewer(communitySlug: string) {
 
 export type LifeEventViewer = ReturnType<typeof useLifeEventViewer>;
 
-// `focusableWhenDisabled` marks a button `aria-disabled`, which the Button does not style.
-const OFF =
-  "aria-disabled:cursor-not-allowed aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:border-border aria-disabled:hover:text-muted-foreground aria-disabled:hover:border-border";
-
 /** Previous and Next. A renewal can take them away: focus on one of them then goes to `fallback`. */
 function Steps(props: { fallback: RefObject<HTMLElement | null>; children: ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
@@ -547,7 +543,6 @@ function ViewerBody({ viewer, viewed }: { viewer: LifeEventViewer; viewed: Viewe
             variant="outline"
             disabled={index === 0}
             focusableWhenDisabled
-            className={OFF}
             onClick={() => {
               viewer.step(-1);
             }}
@@ -559,7 +554,6 @@ function ViewerBody({ viewer, viewed }: { viewer: LifeEventViewer; viewed: Viewe
             variant="outline"
             disabled={index === photos.length - 1}
             focusableWhenDisabled
-            className={OFF}
             onClick={() => {
               viewer.step(1);
             }}

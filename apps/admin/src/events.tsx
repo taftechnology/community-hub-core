@@ -791,7 +791,6 @@ export function EventsPage() {
             variant="outline"
             disabled={exporting || data === null || data.total === 0}
             focusableWhenDisabled
-            className="aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:hover:bg-muted"
             onClick={() => void exportCsv()}
           >
             Export CSV

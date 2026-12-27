@@ -900,8 +900,6 @@ export function EventForm({
     );
   }
 
-  const busyClasses =
-    "aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:hover:bg-muted";
   const current = STEPS[step]!;
 
   return (
@@ -1105,7 +1103,6 @@ export function EventForm({
                 variant="outline"
                 disabled={saving || pictures.uploading}
                 focusableWhenDisabled
-                className={busyClasses}
                 onClick={() => void save("draft")}
               >
                 Save draft
@@ -1117,7 +1114,6 @@ export function EventForm({
                 type="button"
                 disabled={pictures.uploading}
                 focusableWhenDisabled
-                className={busyClasses}
                 onClick={next}
               >
                 Next
@@ -1128,7 +1124,6 @@ export function EventForm({
                 type="button"
                 disabled={saving || pictures.uploading}
                 focusableWhenDisabled
-                className={busyClasses}
                 onClick={() => void save("publish")}
               >
                 {draftAllowed ? "Publish event" : "Save changes"}
