@@ -597,3 +597,74 @@ export function decideDuplicate(
     updatedAt: now,
   };
 }
+
+// The pictures of an event (spec 2026-12-25-event-images): one optional banner and a gallery.
+
+export const EVENT_GALLERY_MAX = 12;
+export const EVENT_PICTURE_ALT_MAX = 200;
+
+export type EventPictureRole = "banner" | "gallery";
+
+export interface EventPictureInput {
+  readonly fileId: string;
+  readonly alt?: string | null | undefined;
+}
+
+/** A key left out changes nothing. */
+export interface EventPicturesInput {
+  readonly banner?: EventPictureInput | null | undefined;
+  readonly gallery?: readonly EventPictureInput[] | undefined;
+  readonly noChildrenConfirmed?: boolean | undefined;
+}
+
+export interface EventPictureSlot {
+  readonly role: EventPictureRole;
+  readonly position: number;
+  readonly fileId: string;
+  readonly alt: string | null;
+}
+
+const PICTURE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function pictureSlot(
+  input: EventPictureInput,
+  role: EventPictureRole,
+  position: number,
+): EventPictureSlot {
+  if (typeof input?.fileId !== "string" || !PICTURE_ID_RE.test(input.fileId)) {
+    throw new EventsError("invalid_input");
+  }
+  const alt = input.alt?.trim() ?? "";
+  if (alt.length > EVENT_PICTURE_ALT_MAX) {
+    throw new EventsError("invalid_input");
+  }
+  return { role, position, fileId: input.fileId.toLowerCase(), alt: alt === "" ? null : alt };
+}
+
+/** The pictures the event is to have: the ones it has, with each key the save names replaced. */
+export function arrangeEventPictures(
+  current: readonly EventPictureSlot[],
+  input: EventPicturesInput,
+): EventPictureSlot[] {
+  if ((input.gallery?.length ?? 0) > EVENT_GALLERY_MAX) {
+    throw new EventsError("invalid_input");
+  }
+  const banner =
+    input.banner === undefined
+      ? current.filter((slot) => slot.role === "banner")
+      : input.banner === null
+        ? []
+        : [pictureSlot(input.banner, "banner", 0)];
+  const gallery =
+    input.gallery === undefined
+      ? current.filter((slot) => slot.role === "gallery")
+      : input.gallery.map((picture, position) => pictureSlot(picture, "gallery", position));
+  const seen = new Set<string>();
+  for (const slot of [...banner, ...gallery]) {
+    if (seen.has(slot.fileId)) {
+      throw new EventsError("picture_invalid", slot.role);
+    }
+    seen.add(slot.fileId);
+  }
+  return [...banner, ...gallery];
+}

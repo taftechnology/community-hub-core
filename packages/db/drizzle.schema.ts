@@ -128,6 +128,7 @@ export const bulletins = engagementRows.bulletins;
 export const notices = engagementRows.notices;
 export const events = engagementRows.events;
 export const eventRsvps = engagementRows.eventRsvps;
+export const eventPictures = engagementRows.eventPictures;
 
 const supportRows = supportTables(appNamespace, { encryptedColumn });
 

@@ -32,7 +32,7 @@ variable "zone_id" {
 
 variable "upload_origin" {
   type        = string
-  description = "The private files bucket's Sydney host. connect-src allows exactly this one origin, so the admin site can post uploads to it."
+  description = "The private files bucket's Sydney host. connect-src and img-src allow exactly this one origin, so the admin site can post uploads to it and show private pictures through short-lived links."
 
   validation {
     condition     = can(regex("^https://[a-z0-9][a-z0-9-]*[a-z0-9]\\.s3\\.ap-southeast-2\\.amazonaws\\.com$", var.upload_origin))
@@ -42,7 +42,7 @@ variable "upload_origin" {
 
 variable "public_files_origin" {
   type        = string
-  description = "The public files origin. img-src allows it, self and blob: only, so saved logos and pictures load."
+  description = "The public files origin. img-src allows it, so saved logos and pictures load."
 
   validation {
     condition     = var.public_files_origin == "https://files.${var.zone_name}"

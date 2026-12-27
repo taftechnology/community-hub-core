@@ -17,6 +17,8 @@ export interface PurposeRule {
   readonly visitorUpload?: true;
   /** True for a purpose whose files are private: never a public copy, never on the CDN list. */
   readonly restricted?: true;
+  /** True for a purpose whose pictures may not say where they were taken. JPEG only. */
+  readonly noLocation?: true;
 }
 
 export const PURPOSES = {
@@ -34,6 +36,14 @@ export const PURPOSES = {
     contentTypes: ["image/png", "image/jpeg", "image/webp"],
     maxBytes: 2_097_152,
     permission: "settings.manage",
+  },
+  // The browser redraws every picture to JPEG, which leaves its location behind; this refuses one
+  // that still has it (spec 2026-12-25-event-images).
+  event_picture: {
+    contentTypes: ["image/jpeg"],
+    maxBytes: 2_097_152,
+    permission: "events.manage",
+    noLocation: true,
   },
   // A certificate is a religious record (architecture §12.1): private bucket only, never a public
   // copy, opened through a short-lived presigned link (ADR 0042 point 4).

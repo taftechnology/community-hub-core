@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EventDetail } from "./events-api";
+import { beginSupportSession } from "./support-session";
 import { chooseCommunity } from "./test-support/communities-list";
 import {
   browserZone,
@@ -539,5 +540,118 @@ describe("Event page", () => {
         expect(text).not.toContain("dangerouslySetInnerHTML");
       }
     });
+  });
+});
+
+describe("Event page pictures", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    sessionStorage.setItem("community-hub.access-token", "test-token");
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const signed = (name: string, turn = 1) =>
+    `https://bucket.example.test/${name}?t=${String(turn)}`;
+  const pictures = (turn = 1) => ({
+    banner: {
+      fileId: "00000000-0000-4000-9000-000000000001",
+      alt: "Tables under trees",
+      confirmed: true,
+      url: signed("banner", turn),
+    },
+    gallery: [
+      {
+        fileId: "00000000-0000-4000-9000-000000000002",
+        alt: "The cake stall",
+        confirmed: true,
+        url: signed("cakes", turn),
+      },
+      {
+        fileId: "00000000-0000-4000-9000-000000000003",
+        alt: null,
+        confirmed: true,
+        url: signed("hall", turn),
+      },
+    ],
+  });
+  const images = () => screen.queryAllByRole("img") as HTMLImageElement[];
+
+  it("shows the banner above the details and the gallery below, with their descriptions", async () => {
+    await openPage(fete(pictures()));
+    await screen.findByRole("heading", { name: "Parish Fete" });
+    expect(images().map((image) => [image.alt, image.src])).toEqual([
+      ["Tables under trees", signed("banner")],
+      ["The cake stall", signed("cakes")],
+      ["Gallery picture 2", signed("hall")],
+    ]);
+    const details = document.querySelector("dl")!;
+    const [banner, first] = images();
+    expect(banner!.compareDocumentPosition(details)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(details.compareDocumentPosition(first!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByRole("list", { name: "Gallery" })).toBeTruthy();
+    expect(
+      (
+        await axe.run(document.body, {
+          rules: { "color-contrast": { enabled: false }, region: { enabled: false } },
+        })
+      ).violations,
+    ).toEqual([]);
+  });
+
+  it("says why a picture has no link, to staff and to a support operator", async () => {
+    const [first, second] = pictures().gallery;
+    const none = {
+      banner: { ...pictures().banner, confirmed: false, url: null },
+      gallery: [{ ...first!, url: null }, second!],
+    };
+    const broken = "This picture can't be shown. Reload the page to see it again.";
+    const hidden = "Only the community can see this picture until it is confirmed.";
+    await openPage(fete(none));
+    await screen.findByRole("heading", { name: "Parish Fete" });
+    expect(screen.getAllByText(broken)).toHaveLength(2);
+    expect(screen.queryByText(hidden)).toBeNull();
+    cleanup();
+
+    beginSupportSession("support-token", { slug: SLUG, name: "Parish Test" });
+    await openPage(fete(none));
+    await screen.findByRole("heading", { name: "Parish Fete" });
+    expect(screen.getAllByText(hidden)).toHaveLength(1);
+    expect(screen.getAllByText(broken)).toHaveLength(1);
+    expect(images()).toHaveLength(1);
+  });
+
+  it("shows no picture and no gallery for an event without them", async () => {
+    await openPage(fete());
+    await screen.findByRole("heading", { name: "Parish Fete" });
+    expect(images()).toEqual([]);
+    expect(screen.queryByRole("list", { name: "Gallery" })).toBeNull();
+  });
+
+  it("reads the event once more when a private link has run out, without counting a view", async () => {
+    const event = fete(pictures());
+    const { api } = await openPage(event, { [GET]: () => json(200, { ...event, ...pictures(2) }) });
+    await screen.findByRole("heading", { name: "Parish Fete" });
+    await act(async () => {
+      for (const image of images()) {
+        fireEvent.error(image);
+      }
+    });
+    await settle();
+    expect(images().map((image) => image.src)).toEqual([
+      signed("banner", 2),
+      signed("cakes", 2),
+      signed("hall", 2),
+    ]);
+    fireEvent.error(images()[1]!);
+    expect(
+      screen.getByText("This picture can't be shown. Reload the page to see it again."),
+    ).toBeTruthy();
+    expect(images()).toHaveLength(2);
+    expect(api.count(GET)).toBe(1);
+    expect(api.count(VIEW)).toBe(1);
   });
 });

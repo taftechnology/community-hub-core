@@ -601,7 +601,7 @@ describe("Events list", () => {
       await screen.findByDisplayValue("Parish Fete");
       expect(api.count(GET)).toBe(1);
       expect(api.count(VIEW)).toBe(0);
-      for (let step = 0; step < 4; step += 1) {
+      for (let step = 0; step < 5; step += 1) {
         fireEvent.click(screen.getByRole("button", { name: "Next" }));
       }
       fireEvent.click(screen.getByRole("button", { name: "Save changes" }));

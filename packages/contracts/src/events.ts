@@ -32,11 +32,16 @@ const httpsUrl = z.string().url().max(EVENT_LINK_MAX).refine(isHttpsUrl, {
 export const EVENT_LOCATION_TYPES = ["physical", "online", "hybrid"] as const;
 export type EventLocationType = (typeof EVENT_LOCATION_TYPES)[number];
 
+/** A published event's picture: a public CDN address, and what it shows when someone said. */
+const eventsCollectionPicture = z
+  .object({ url: httpsUrl, alt: z.string().min(1).optional() })
+  .strict();
+
 /**
  * One item of the `engagement.events` collection (architecture 15.5). An allow-list: the nineteen
  * public columns of `app.events` plus the opaque `id` (`internal`, returned on purpose as the
- * item id). Draft, scheduled and completed events are never items, and there is no image, banner,
- * gallery, organiser or RSVP count field.
+ * item id), and the banner and gallery when the event has them. Draft, scheduled and completed
+ * events are never items, and there is no organiser or RSVP count field.
  */
 export const eventsCollectionItem = z
   .object({
@@ -60,6 +65,8 @@ export const eventsCollectionItem = z
     requireRsvp: z.boolean(),
     externalTicketingUrl: httpsUrl.optional(),
     videoUrl: httpsUrl.optional(),
+    banner: eventsCollectionPicture.optional(),
+    gallery: z.array(eventsCollectionPicture).min(1).max(12).optional(),
   })
   .strict();
 export type EventsCollectionItem = z.infer<typeof eventsCollectionItem>;
@@ -114,15 +121,27 @@ export const EVENT_CONFLICT_CODES = [
 ] as const;
 export type EventConflictCode = (typeof EVENT_CONFLICT_CODES)[number];
 
+/** Refusals of an event's pictures: two the caller can put right (422) and a failed copy (502). */
+export const EVENT_PICTURE_CODES = [
+  "confirm_no_children",
+  "picture_invalid",
+  "pictures_failed",
+] as const;
+
 export const EVENT_ERROR_CODES = [
   "invalid_input",
   "not_found",
   ...EVENT_CONFLICT_CODES,
   "too_many_rows",
+  ...EVENT_PICTURE_CODES,
 ] as const;
 export type EventErrorCode = (typeof EVENT_ERROR_CODES)[number];
 
-export const EVENT_HTTP_ERROR_CODES = [...EVENT_CONFLICT_CODES, "too_many_rows"] as const;
+export const EVENT_HTTP_ERROR_CODES = [
+  ...EVENT_CONFLICT_CODES,
+  "too_many_rows",
+  ...EVENT_PICTURE_CODES,
+] as const;
 export type EventHttpErrorCode = (typeof EVENT_HTTP_ERROR_CODES)[number];
 
 const slug = z.string().min(1);
@@ -245,7 +264,25 @@ const optionalLink = z
   .nullable()
   .optional();
 
-/** What the create and update forms send. No status, author, views, price, image or recipient field. */
+export const EVENT_GALLERY_MAX = 12;
+export const EVENT_PICTURE_ALT_MAX = 200;
+
+/** A picture as a save names it: an uploaded file of this community, and what it shows. */
+const eventPictureInput = z
+  .object({
+    fileId: uuid,
+    alt: optionalBoundedText(EVENT_PICTURE_ALT_MAX, "alt"),
+  })
+  .strict();
+
+/** A key that is left out changes nothing. The server asks for the confirmation itself. */
+const eventPictureFields = {
+  banner: eventPictureInput.nullable().optional(),
+  gallery: z.array(eventPictureInput).max(EVENT_GALLERY_MAX).optional(),
+  noChildrenConfirmed: z.literal(true).optional(),
+};
+
+/** What the create and update forms send. No status, author, views, price or recipient field. */
 const eventFields = {
   timeZone,
   title: eventTitle,
@@ -269,6 +306,7 @@ const eventFields = {
   videoUrl: optionalLink,
   action: z.enum(EVENT_ACTIONS),
   publishAt: isoInstant.nullable().optional(),
+  ...eventPictureFields,
   ...announcementWriteFields,
 };
 
@@ -489,6 +527,18 @@ export const eventRow = z
   .strict();
 export type EventRow = z.infer<typeof eventRow>;
 
+/** A picture as staff see it: the link is private and works for five minutes. */
+export const eventPicture = z
+  .object({
+    fileId: uuid,
+    alt: z.string().nullable(),
+    confirmed: z.boolean(),
+    // Null for a support session and an unconfirmed picture, or when the link can't be made.
+    url: z.string().nullable(),
+  })
+  .strict();
+export type EventPicture = z.infer<typeof eventPicture>;
+
 export const eventDetail = eventRow
   .extend({
     description: z.string().nullable(),
@@ -499,7 +549,9 @@ export const eventDetail = eventRow
     externalTicketingUrl: z.string().nullable(),
     videoUrl: z.string().nullable(),
     publishAt: z.string().nullable(),
-    /** On every answer that is one event, the RSVP report's included. */
+    /** On every answer that is one event, the RSVP report's included, as the next two are. */
+    banner: eventPicture.nullable(),
+    gallery: z.array(eventPicture).max(EVENT_GALLERY_MAX),
     announcement: announcementState.optional(),
   })
   .strict();
@@ -609,6 +661,8 @@ export type EventRsvpsDeleteResponse = z.infer<typeof eventRsvpsDeleteResponse>;
 export const eventsErrorBody = z
   .object({
     error: z.enum(EVENT_HTTP_ERROR_CODES),
+    /** The input a picture refusal belongs to. */
+    field: z.enum(["banner", "gallery", "noChildrenConfirmed"]).optional(),
   })
   .strict();
 export type EventsErrorBody = z.infer<typeof eventsErrorBody>;

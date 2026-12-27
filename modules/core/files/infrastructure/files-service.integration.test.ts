@@ -22,6 +22,7 @@ import {
   type UserFileActor,
 } from "../public/index.js";
 import { CapturingLogger, FakeObjectStore, FakePublicFileCdn } from "../test-support/fakes.js";
+import { exifSegment, GPS_TAG, jpeg, ORIENTATION_TAG, xmpSegment } from "../test-support/jpeg.js";
 import { buildZip, officeZip } from "../test-support/zip.js";
 import { cleanScope, createScope, loadRuntime, roleUrl } from "../test/fixtures/real-scope.js";
 
@@ -1290,6 +1291,94 @@ describe("community logo images", () => {
       filename: "logo.png",
       contentType: "image/png",
     });
+  });
+});
+
+describe("event pictures", () => {
+  const editor: FileActor = {
+    userId: randomUUID(),
+    permissions: ["events.manage", "settings.manage"],
+  };
+
+  async function uploaded(purpose: FilePurpose, bytes: Uint8Array): Promise<string> {
+    const created = await service.createUpload(scope, editor, {
+      purpose,
+      contentType: "image/jpeg",
+      size: bytes.length,
+    });
+    store.put(uploadKey(scope, created.uploadId), bytes);
+    return created.uploadId;
+  }
+
+  it("is uploaded only by someone who manages events", async () => {
+    await expect(
+      service.createUpload(
+        scope,
+        { userId: randomUUID(), permissions: ["bulletins.manage", "settings.manage"] },
+        { purpose: "event_picture", contentType: "image/jpeg", size: 100 },
+      ),
+    ).rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("takes a JPEG without a location and publishes it", async () => {
+    const id = await uploaded("event_picture", jpeg(exifSegment([ORIENTATION_TAG])));
+    await service.completeUpload(scope, editor, id);
+    await service.prepareAttach(scope, id, "event_picture");
+    expect((await service.publishCopy(scope, id)).endsWith(".jpg")).toBe(true);
+  });
+
+  it("refuses a JPEG with a location, or one it cannot read, and removes the object", async () => {
+    for (const bytes of [
+      jpeg(exifSegment([GPS_TAG], "MM")),
+      new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(64).fill(0)]),
+    ]) {
+      const id = await uploaded("event_picture", bytes);
+      await expect(service.completeUpload(scope, editor, id)).rejects.toMatchObject({
+        reason: "wrong_type",
+      });
+      expect(store.objects.has(uploadKey(scope, id))).toBe(false);
+      expect(await rowOf(id)).toBeUndefined();
+    }
+  });
+
+  it("finds a location that starts past the signature window", async () => {
+    const padding = xmpSegment("x".repeat(4000));
+    const id = await uploaded("event_picture", jpeg(padding, exifSegment([GPS_TAG])));
+    await expect(service.completeUpload(scope, editor, id)).rejects.toMatchObject({
+      reason: "wrong_type",
+    });
+  });
+
+  it("still accepts a logo that carries a location", async () => {
+    const id = await uploaded("community_logo", jpeg(exifSegment([GPS_TAG])));
+    await expect(service.completeUpload(scope, editor, id)).resolves.toBe(id);
+  });
+
+  it("refuses SVG, PNG, over 2 MB and a user without events.manage", async () => {
+    for (const contentType of ["image/svg+xml", "image/png", "image/webp"]) {
+      await expect(
+        service.createUpload(scope, editor, {
+          purpose: "event_picture",
+          contentType,
+          size: 100,
+        }),
+        contentType,
+      ).rejects.toMatchObject({ code: "invalid_input" });
+    }
+    await expect(
+      service.createUpload(scope, editor, {
+        purpose: "event_picture",
+        contentType: "image/jpeg",
+        size: 2_097_153,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      service.createUpload(scope, manager, {
+        purpose: "event_picture",
+        contentType: "image/jpeg",
+        size: 100,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
   });
 });
 

@@ -34,6 +34,8 @@ defineAuditAction("engagement.event.duplicated");
 defineAuditPurpose("engagement.event.duplicated");
 defineAuditAction("engagement.event.deleted");
 defineAuditPurpose("engagement.event.deleted");
+defineAuditAction("engagement.event.pictures_confirmed");
+defineAuditPurpose("engagement.event.pictures_confirmed");
 defineAuditAction("engagement.event.rsvp_added");
 defineAuditPurpose("engagement.event.rsvp_added");
 defineAuditAction("engagement.event.rsvp_unlinked");
@@ -219,10 +221,13 @@ export {
 export {
   PUBLIC_EVENT_COLUMNS,
   PUBLIC_EVENT_DERIVED,
+  PUBLIC_EVENT_PICTURE_COLUMNS,
+  PUBLIC_EVENT_PICTURE_STRUCTURAL_COLUMNS,
   PUBLIC_EVENT_STRUCTURAL_COLUMNS,
   toPublicEvents,
   type EventSourceRow,
   type PublicEvent,
+  type PublicEventPicture,
 } from "../domain/events-projection.js";
 export {
   capacityAllowed,
@@ -243,6 +248,7 @@ export type {
 export {
   EVENT_LIFECYCLE_CASE_SQL,
   EVENT_STATUS_CASE_SQL,
+  dueForPictures,
   addPublicRsvpIn,
   listMemberRsvpsIn,
   readMemberRsvpIn,

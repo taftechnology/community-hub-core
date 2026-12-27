@@ -711,7 +711,7 @@ describe("the event form", () => {
       <EventForm communitySlug={SLUG} editingId={row.id} onSaved={vi.fn()} onCancel={vi.fn()} />,
     );
     await settle();
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       await click("Next");
     }
     await noViolations();

@@ -46,10 +46,20 @@ describe("purposes", () => {
     expect(isPurpose("certificate_pdf")).toBe(true);
   });
 
+  it("pins the event picture rule: JPEG only, 2 MB, events.manage, no location", () => {
+    expect(PURPOSES.event_picture).toEqual({
+      contentTypes: ["image/jpeg"],
+      maxBytes: 2_097_152,
+      permission: "events.manage",
+      noLocation: true,
+    });
+  });
+
   it("allows a public copy for every purpose except a certificate", () => {
     expect(allowsPublicCopy("bulletin_pdf")).toBe(true);
     expect(allowsPublicCopy("community_logo")).toBe(true);
     expect(allowsPublicCopy("mobile_home_picture")).toBe(true);
+    expect(allowsPublicCopy("event_picture")).toBe(true);
     expect(allowsPublicCopy("certificate_pdf")).toBe(false);
     expect(allowsPublicCopy("avatar")).toBe(false);
   });

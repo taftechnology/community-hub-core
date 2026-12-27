@@ -5,7 +5,7 @@ import type { eventDetails } from "./synthetic.js";
 const STEP_MS = 30_000;
 
 /**
- * From the Events screen: the five steps of "Create event", to "Event published.". A public RSVP
+ * From the Events screen: the six steps of "Create event", to "Event published.". A public RSVP
  * needs `requireRsvp`.
  */
 export async function publishEvent(
@@ -39,6 +39,7 @@ export async function publishEvent(
   if (options.requireRsvp === true) {
     await page.getByLabel("Require RSVP", { exact: true }).check();
   }
+  await nextStep("Media");
   await nextStep("Publish Settings");
   await button("Publish event").click();
   await page

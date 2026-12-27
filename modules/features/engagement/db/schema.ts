@@ -337,11 +337,74 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
     )
     .enableRLS();
 
+  // The pictures of an event (spec 2026-12-25-event-images). A public copy exists only for a
+  // picture a person confirmed shows no child; the database refuses a key without that.
+  const eventPictures = app
+    .table(
+      "event_pictures",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        eventId: uuid("event_id").notNull(),
+        role: text("role").notNull(),
+        position: integer("position").notNull(),
+        fileId: uuid("file_id").notNull(),
+        alt: text("alt"),
+        publicObjectKey: text("public_object_key"),
+        noChildrenConfirmedAt: timestamp("no_children_confirmed_at", {
+          withTimezone: true,
+          mode: "date",
+        }),
+        noChildrenConfirmedByUserId: uuid("no_children_confirmed_by_user_id"),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        unique("event_pictures_file_id_unique").on(t.fileId),
+        uniqueIndex("event_pictures_one_banner")
+          .on(t.orgId, t.eventId)
+          .where(sql`${t.role} = 'banner'`),
+        index("event_pictures_event_idx").on(t.orgId, t.communityId, t.eventId),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.eventId],
+          foreignColumns: [events.orgId, events.communityId, events.id],
+          name: "event_pictures_event_fk",
+        }).onDelete("cascade"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.fileId],
+          foreignColumns: [refs.files.orgId, refs.files.communityId, refs.files.id],
+          name: "event_pictures_file_fk",
+        }).onDelete("restrict"),
+        check("event_pictures_role", sql`${t.role} in ('banner', 'gallery')`),
+        check("event_pictures_position", sql`${t.position} between 0 and 11`),
+        check(
+          "event_pictures_alt_len",
+          sql`${t.alt} is null or char_length(${t.alt}) between 1 and 200`,
+        ),
+        check(
+          "event_pictures_confirmation_pair",
+          sql`(${t.noChildrenConfirmedAt} is null) = (${t.noChildrenConfirmedByUserId} is null)`,
+        ),
+        check(
+          "event_pictures_public_needs_confirmation",
+          sql`${t.publicObjectKey} is null or ${t.noChildrenConfirmedAt} is not null`,
+        ),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
   return {
     serviceTimes,
     bulletins,
     notices,
     events,
     eventRsvps,
+    eventPictures,
   };
 }

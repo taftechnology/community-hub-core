@@ -463,6 +463,13 @@
       "when": 1798260599845,
       "tag": "0066_staff_session_length",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1798338923312,
+      "tag": "0067_event_images",
+      "breakpoints": true
     }
   ]
 }

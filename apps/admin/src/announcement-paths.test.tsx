@@ -246,7 +246,7 @@ describe("the event form", () => {
   }
 
   async function toLastStep() {
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       await click("Next");
     }
   }

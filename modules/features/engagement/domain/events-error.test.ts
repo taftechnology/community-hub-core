@@ -13,6 +13,9 @@ describe("EventsError", () => {
     "limit",
     "capacity_below_seats",
     "too_many_rows",
+    "confirm_no_children",
+    "picture_invalid",
+    "pictures_failed",
   ];
 
   it.each(codes)("carries the code %s as its name, code and message, and nothing else", (code) => {
@@ -24,8 +27,8 @@ describe("EventsError", () => {
     expect(error.message).toBe(code);
   });
 
-  it("permits exactly nine codes matching EVENT_ERROR_CODES", () => {
-    expect(codes).toHaveLength(9);
+  it("permits exactly twelve codes matching EVENT_ERROR_CODES", () => {
+    expect(codes).toHaveLength(12);
     expect(EVENT_ERROR_CODES).toEqual(codes);
   });
 });

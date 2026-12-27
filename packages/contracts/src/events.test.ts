@@ -366,6 +366,9 @@ describe("event contracts constants", () => {
       "limit",
       "capacity_below_seats",
       "too_many_rows",
+      "confirm_no_children",
+      "picture_invalid",
+      "pictures_failed",
     ]);
     expect(EVENT_HTTP_ERROR_CODES).toEqual([
       "stale",
@@ -375,6 +378,9 @@ describe("event contracts constants", () => {
       "limit",
       "capacity_below_seats",
       "too_many_rows",
+      "confirm_no_children",
+      "picture_invalid",
+      "pictures_failed",
     ]);
   });
 });
@@ -655,6 +661,8 @@ const sampleRow = {
 
 const sampleDetail = {
   ...sampleRow,
+  banner: null,
+  gallery: [],
   description: "Bring a plate.",
   tags: ["family"],
   postcode: "2000",
@@ -676,6 +684,90 @@ const sampleRsvp = {
   source: "staff" as const,
 };
 
+describe("event pictures on the admin routes", () => {
+  const picture = { fileId: RSVP_ID, alt: "Tables under trees" };
+  const body = ROUTE_BODIES.find(([name]) => name === "create")?.[2] as Record<string, unknown>;
+  const takes = (extra: Record<string, unknown>) =>
+    eventsCreateBody.safeParse({ ...body, ...extra }).success;
+
+  it("takes a banner, up to 12 gallery pictures and the confirmation", () => {
+    expect(takes({ banner: picture, gallery: [], noChildrenConfirmed: true })).toBe(true);
+    expect(takes({ banner: null })).toBe(true);
+    expect(takes({ banner: { fileId: RSVP_ID } })).toBe(true);
+    expect(takes({ gallery: Array.from({ length: 12 }, () => picture) })).toBe(true);
+    expect(takes({ banner: { fileId: RSVP_ID, alt: "😀".repeat(200) } })).toBe(true);
+  });
+
+  it("refuses a 13th picture, a long description, an unticked box and any other key", () => {
+    expect(takes({ gallery: Array.from({ length: 13 }, () => picture) })).toBe(false);
+    expect(takes({ gallery: null })).toBe(false);
+    expect(takes({ banner: { fileId: RSVP_ID, alt: "x".repeat(201) } })).toBe(false);
+    expect(takes({ banner: { fileId: "no" } })).toBe(false);
+    expect(takes({ banner: { ...picture, url: "https://example.org/a.jpg" } })).toBe(false);
+    expect(takes({ noChildrenConfirmed: false })).toBe(false);
+  });
+
+  it("answers each picture with its private link and whether it is confirmed", () => {
+    const shown = { ...picture, confirmed: false, url: "https://example.org/signed" };
+    expect(eventDetail.safeParse({ ...sampleDetail, banner: null, gallery: [shown] }).success).toBe(
+      true,
+    );
+    // Null when the caller may not see it, or the link could not be made.
+    expect(
+      eventDetail.safeParse({ ...sampleDetail, banner: { ...shown, url: null } }).success,
+    ).toBe(true);
+    const noLink: Record<string, unknown> = { ...shown };
+    delete noLink.url;
+    expect(eventDetail.safeParse({ ...sampleDetail, banner: noLink }).success).toBe(false);
+    expect(
+      eventDetail.safeParse({ ...sampleDetail, banner: { ...shown, publicObjectKey: "k" } })
+        .success,
+    ).toBe(false);
+    expect(eventRow.safeParse({ ...sampleRow, banner: null }).success).toBe(false);
+    for (const field of ["banner", "gallery", "noChildrenConfirmed"]) {
+      expect(eventsErrorBody.safeParse({ error: "picture_invalid", field }).success).toBe(true);
+    }
+    expect(eventsErrorBody.safeParse({ error: "stale", field: "title" }).success).toBe(false);
+  });
+});
+
+describe("event pictures in the website collection", () => {
+  const item = {
+    id: RSVP_ID,
+    title: "Picnic",
+    categories: [],
+    tags: [],
+    startDate: "2026-12-20",
+    endDate: "2026-12-20",
+    locationType: "online" as const,
+    requireRsvp: false,
+  };
+  const picture = { url: "https://cdn.example.test/public/a.jpg" };
+
+  it("takes a banner and a gallery, each an https address and an optional description", () => {
+    expect(eventsCollectionItem.safeParse(item).success).toBe(true);
+    expect(
+      eventsCollectionItem.safeParse({
+        ...item,
+        banner: { ...picture, alt: "A hall" },
+        gallery: Array.from({ length: 12 }, () => picture),
+      }).success,
+    ).toBe(true);
+  });
+
+  it("refuses anything else about a picture", () => {
+    for (const extra of [
+      { banner: null },
+      { banner: { ...picture, fileId: RSVP_ID } },
+      { banner: { url: "http://cdn.example.test/a.jpg" } },
+      { gallery: Array.from({ length: 13 }, () => picture) },
+      { image: picture.url },
+    ]) {
+      expect(eventsCollectionItem.safeParse({ ...item, ...extra }).success).toBe(false);
+    }
+  });
+});
+
 describe("event responses", () => {
   it("parses strict event rows, details, list responses, delete responses and error bodies", () => {
     expect(eventRow.safeParse(sampleRow).success).toBe(true);
@@ -686,6 +778,10 @@ describe("event responses", () => {
     expect(eventRow.safeParse({ ...sampleRow, rsvpCounts: { attending: 1 } }).success).toBe(false);
 
     expect(eventDetail.safeParse(sampleDetail).success).toBe(true);
+    for (const key of ["banner", "gallery"] as const) {
+      const without = { ...sampleDetail, [key]: undefined };
+      expect(eventDetail.safeParse(without).success, key).toBe(false);
+    }
     expect(eventDetail.safeParse(sampleRow).success).toBe(false);
     expect(eventDetail.safeParse({ ...sampleDetail, extra: 1 }).success).toBe(false);
 

@@ -8,6 +8,7 @@ import {
 import { todayInZone } from "../domain/bulletins.js";
 import {
   toPublicEvents,
+  type EventPictureSourceRow,
   type EventSourceRow,
   type PublicEvent,
 } from "../domain/events-projection.js";
@@ -34,7 +35,13 @@ export interface PublicReadScope {
 export async function listPublishedEventsIn(
   tx: AppTransaction,
   scope: PublicReadScope,
-  context: { readonly now: Date; readonly timeZone: string; readonly ids?: readonly string[] },
+  context: {
+    readonly now: Date;
+    readonly timeZone: string;
+    readonly ids?: readonly string[];
+    /** Given, the items carry their pictures' addresses. */
+    readonly publicBaseUrl?: string;
+  },
 ): Promise<{ readonly items: PublicEvent[]; readonly today: string }> {
   // Only these items when given, so a single item is judged by the list's own rule.
   const only = context.ids === undefined ? null : [...context.ids];
@@ -60,7 +67,19 @@ export async function listPublishedEventsIn(
       and (${only}::uuid[] is null or id = any(${only}::uuid[]))
     order by start_date asc, start_time asc nulls last, id asc
   `;
-  return { items: toPublicEvents(rows, context.now, today), today };
+  if (context.publicBaseUrl === undefined || rows.length === 0) {
+    return { items: toPublicEvents(rows, context.now, today), today };
+  }
+  const pictures = await tx<EventPictureSourceRow[]>`
+    select event_id, role, position, alt, public_object_key
+    from app.event_pictures
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and event_id = any(${rows.map((row) => row.id)}::uuid[])
+      and public_object_key is not null
+  `;
+  const media = { publicBaseUrl: context.publicBaseUrl, pictures };
+  return { items: toPublicEvents(rows, context.now, today, media), today };
 }
 
 /** The latest published bulletins, newest first, at most `limit`. */

@@ -24,7 +24,7 @@ import {
   type RsvpRow,
   type RsvpsListResponse,
 } from "@community-hub/contracts/events";
-import { withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import {
   EventsError,
   eventsCsv,
@@ -58,6 +58,7 @@ import { storedZone, withZone } from "./community-zone.js";
 import { empty } from "./people-routes.js";
 import {
   auditDenied,
+  auditActor,
   auditWrite,
   callerOf,
   holds,
@@ -81,12 +82,13 @@ const SAVED = "engagement.event.saved";
 const UNPUBLISHED = "engagement.event.unpublished";
 const DUPLICATED = "engagement.event.duplicated";
 const DELETED = "engagement.event.deleted";
+const PICTURES_CONFIRMED = "engagement.event.pictures_confirmed";
 const RSVP_ADDED = "engagement.event.rsvp_added";
 const RSVP_DELETED = "engagement.event.rsvp_deleted";
 const RSVPS_LISTED = "engagement.event.rsvps_listed";
 const RSVPS_EXPORTED = "engagement.event.rsvps_exported";
 
-type Scope = { orgId: string; communityId: string };
+type Scope = { orgId: string; communityId: string; linkConfirmedOnly?: boolean };
 type Schema<T> = { safeParse(data: unknown): { success: true; data: T } | { success: false } };
 
 /** What the routes need from a request's database connection. Built per request. */
@@ -198,8 +200,38 @@ function toRecentRow(
   };
 }
 
+type PictureRecord = NonNullable<EventDetail["banner"]>;
+
+function toPicture(picture: PictureRecord) {
+  const { fileId, alt, confirmed, url } = picture;
+  return { fileId, alt, confirmed, url };
+}
+
+/** The event, then one id for each of its pictures: an audit row says how many, never what. */
+function auditTargets(record: EventDetail): string[] {
+  const banner = record.banner === null ? [] : [record.banner];
+  return [record.id, ...[...banner, ...record.gallery].map((picture) => picture.id)];
+}
+
+/**
+ * Who confirmed that no child is in the pictures. The picture row that says so is deleted with the
+ * picture. Not through `auditWrite`, so a support write still leaves one session row.
+ */
+function confirmationAudit(caller: Caller) {
+  return async (tx: AppTransaction, eventId: string, pictureIds: readonly string[]) => {
+    await appendAuditEvent(tx, {
+      ...auditActor(caller),
+      action: PICTURES_CONFIRMED,
+      purpose: PICTURES_CONFIRMED,
+      targetIds: [eventId, ...pictureIds],
+    });
+  };
+}
+
 function toDetail(record: EventDetail, organiser: string): EventDetailJson {
   return {
+    banner: record.banner === null ? null : toPicture(record.banner),
+    gallery: record.gallery.map(toPicture),
     ...toRow(record, organiser),
     description: record.description,
     tags: [...record.tags],
@@ -239,6 +271,11 @@ function writeInput(body: EventsCreateBody): CreateEventInput {
     ...(body.publishAt === undefined
       ? {}
       : { publishAt: body.publishAt === null ? null : new Date(body.publishAt) }),
+    ...(body.banner === undefined ? {} : { banner: body.banner }),
+    ...(body.gallery === undefined ? {} : { gallery: body.gallery }),
+    ...(body.noChildrenConfirmed === undefined
+      ? {}
+      : { noChildrenConfirmed: body.noChildrenConfirmed }),
     timeZone: body.timeZone,
   };
 }
@@ -403,6 +440,14 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
           return finish(request, failure(409, error.code));
         case "too_many_rows":
           return finish(request, failure(422, "too_many_rows"));
+        case "confirm_no_children":
+        case "picture_invalid":
+          return finish(
+            request,
+            Response.json({ error: error.code, field: error.field }, { status: 422 }),
+          );
+        case "pictures_failed":
+          return finish(request, failure(502, "pictures_failed"));
       }
     }
     return finish(request, empty(500));
@@ -453,7 +498,9 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     if (!prep.ok) {
       return prep.response;
     }
-    const { body, userId, caller, scope, build } = prep;
+    const { body, userId, caller, build } = prep;
+    const scope: Scope =
+      caller.kind === "support" ? { ...prep.scope, linkConfirmedOnly: true } : prep.scope;
     try {
       const response = await deps.checkout("app", async (sql) => {
         const allowed = await withAppTransaction(sql, scope, async (tx) => {
@@ -485,6 +532,25 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     } catch (error) {
       return mapError(request, error);
     }
+  }
+
+  /**
+   * Only the community's own people say no child is in a picture (AGENTS section 1 rule 4). A
+   * support session that sends the confirmation is refused before anything is written.
+   */
+  async function refuseSupportConfirmation(
+    sql: EventSql,
+    scope: Scope,
+    caller: Caller,
+    body: { noChildrenConfirmed?: true | undefined },
+  ): Promise<Response | null> {
+    if (caller.kind !== "support" || body.noChildrenConfirmed === undefined) {
+      return null;
+    }
+    await withAppTransaction(sql, scope, (tx) =>
+      auditDenied(tx, caller, scope, { action: DENIED, purpose: DENIED }),
+    );
+    return refusal(caller);
   }
 
   async function organiserOf(
@@ -625,6 +691,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       eventsCreateBody,
       false,
       async ({ body, caller, userId, scope, sql, ports, audit }) => {
+        const refused = await refuseSupportConfirmation(sql, scope, caller, body);
+        if (refused !== null) {
+          return refused;
+        }
         const announcement = await announcementRequest(
           deps,
           sql,
@@ -641,7 +711,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
           scope,
           { ...writeInput(body), announcement },
           { actorUserId: userId },
-          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
+          {
+            onCommitting: (tx, row) => audit(tx, SAVED, auditTargets(row), true),
+            onPicturesConfirmed: confirmationAudit(caller),
+          },
         );
         return Response.json(await itemOf(sql, scope, caller, saved));
       },
@@ -654,6 +727,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       eventsUpdateBody,
       false,
       async ({ body, caller, userId, scope, sql, ports, audit }) => {
+        const refused = await refuseSupportConfirmation(sql, scope, caller, body);
+        if (refused !== null) {
+          return refused;
+        }
         const announcement = await announcementRequest(
           deps,
           sql,
@@ -675,7 +752,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
             actorUserId: userId,
           },
-          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
+          {
+            onCommitting: (tx, row) => audit(tx, SAVED, auditTargets(row), true),
+            onPicturesConfirmed: confirmationAudit(caller),
+          },
         );
         return Response.json(await itemOf(sql, scope, caller, saved));
       },
@@ -697,7 +777,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             actorUserId: userId,
             announcement: writtenBy(caller),
           },
-          { onCommitting: (tx, row) => audit(tx, UNPUBLISHED, [row.id], false) },
+          { onCommitting: (tx, row) => audit(tx, UNPUBLISHED, auditTargets(row), false) },
         );
         return Response.json(await itemOf(sql, scope, caller, saved));
       },
@@ -714,7 +794,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
           scope,
           { id: body.id, timeZone: body.timeZone, announcement: writtenBy(caller) },
           { actorUserId: userId },
-          { onCommitting: (tx, row) => audit(tx, DUPLICATED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, DUPLICATED, auditTargets(row), true) },
         );
         return Response.json(await itemOf(sql, scope, caller, copy));
       },
@@ -730,7 +810,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
         const deleted = await ports.events.delete(
           scope,
           { id: body.id, actorUserId: userId, announcement: writtenBy(caller) },
-          { onCommitting: (tx, deletedId) => audit(tx, DELETED, [deletedId], false) },
+          {
+            onCommitting: (tx, deletedId, pictureIds) =>
+              audit(tx, DELETED, [deletedId, ...pictureIds], false),
+          },
         );
         const answer: EventsDeleteResponse = deleted;
         return Response.json(answer);
