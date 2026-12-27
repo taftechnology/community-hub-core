@@ -267,64 +267,66 @@ Two commits after amendment A7. Tests and the proof harness only.
 
 Each row: the implementer makes the source change once, sees the named test fail, restores the source, and reports the failure. The weakened tree is never committed. The reviewer repeats each one.
 
-| #   | Setting                                                | Source change that must fail                                   | Test (task)                                        |
-| --- | ------------------------------------------------------ | -------------------------------------------------------------- | -------------------------------------------------- |
-| 1   | A live code cannot exist after five tries              | Drop the combined check from the migration                     | T1                                                 |
-| 2   | Only an HMAC is stored                                 | Store the normalised code's bytes                              | T2                                                 |
-| 3   | The code has its own HMAC label                        | Use `identity.setup_code`                                      | T2                                                 |
-| 4   | A wrong code counts                                    | Remove the increment                                           | T2                                                 |
-| 5   | The fifth wrong try erases the code                    | Compare with 6                                                 | T2                                                 |
-| 6   | The address is checked before the code                 | Check the code first                                           | T2                                                 |
-| 7   | A closed or expired row is refused                     | Drop the `closed_at` test, then the `expires_at` test          | T2                                                 |
-| 8   | Closing an invitation erases its code                  | Leave `code_hash` out of each of the four erasers, one by one  | T2                                                 |
-| 9   | Refresh resets the tries and replaces the code         | Keep the old hash, then keep the old count                     | T2                                                 |
-| 10  | The answer does not depend on the account (R1)         | Leave the code out when the address has a factor               | T3                                                 |
-| 11  | Resend needs `access.roles.manage` for a role          | Remove that part of the rule                                   | T3                                                 |
-| 12  | Resend applies the role rule                           | Return true from the `roleGrantAllowed` step                   | T3, the custom role with both permissions          |
-| 13  | Resend needs `people.view` for a contact               | Remove that part of the rule                                   | T3                                                 |
-| 14  | `canResend` uses the same rule                         | Return true for every row                                      | T3                                                 |
-| 15  | No code when the email failed                          | Answer before the send                                         | T3                                                 |
-| 16  | `no-store` on create and resend                        | Remove it from each                                            | T3, the `no-store` test                            |
-| 17  | The email never carries the code                       | Add it to the text                                             | T3                                                 |
-| 18  | Accept needs the code                                  | Treat `code_invalid` as `ok`                                   | T4                                                 |
-| 19  | Accept needs a full staff session                      | Let the route take a `second_factor` session                   | T4                                                 |
-| 20  | A wrong try survives the rollback                      | Count it only when the tenant transaction commits              | T4                                                 |
-| 21  | An invitation with no code is refused                  | Treat a null hash as `ok`                                      | T4                                                 |
-| 22  | A reset marks the person                               | Remove the mark from `runAdminResetB`                          | T5                                                 |
-| 23  | Mark, code and factor removal are one transaction      | Write the code in a second transaction                         | T5, the forced insert failure                      |
-| 24  | A leftover passkey stops a product reset               | Remove the check                                               | T5                                                 |
-| 25  | A failed audit gives no code and leaves none live      | Remove the compensation                                        | T5                                                 |
-| 26  | `no-store` on the reset answer                         | Remove it                                                      | T5, the `no-store` test                            |
-| 27  | The support reset always marks                         | Make the mark conditional again                                | T6                                                 |
-| 28  | A leftover passkey stops S1 before anything is written | Move the check after the operator event                        | T6                                                 |
-| 29  | A refused mark rolls S3 back                           | Commit on a refused mark, as `reset_mark_skipped` does today   | T6, the passkey inserted at S2                     |
-| 30  | Operators' admin sessions are refused                  | Opt create, resend, accept and reset in to `support`, one each | T3, T4, T5                                         |
-| 31  | The code is dropped when the dialog closes             | Keep it in state                                               | T8                                                 |
-| 32  | A code is not shown for another community              | Remove the community guard                                     | T8                                                 |
-| 33  | Nothing logs a code                                    | Log it in each route                                           | T9                                                 |
-| 34  | An app-only member cannot be granted a role            | Remove the check from `grantRole`, then from the custom path   | T7                                                 |
-| 35  | App-only means both: joined by the app, and no role    | Drop the role part, then the source part                       | T7                                                 |
-| 36  | The product's leftover check runs before any delete    | Run it after the factors are deleted and let it commit         | T5                                                 |
-| 37  | The person is emailed when the audit fails             | Send the notice only after the tenant commit                   | T5                                                 |
-| 38  | Accepting never reactivates a blocked member           | Add an update of `status` to `active` to `acceptInvitation`    | T7                                                 |
-| 39  | The grant route itself refuses, not only the form      | Remove the check and keep the form's filter                    | T7                                                 |
-| 40  | Two wrong tries at once are taken in turn              | Remove `for update of ie`                                      | A1                                                 |
-| 41  | Only `identity` can reach the table, by column too     | Add a column `UPDATE` grant to `app` in the migration          | A1                                                 |
-| 42  | The sweep erases a code left behind                    | Drop the `code_hash` part of the sweep's filter                | A1                                                 |
-| 43  | A wrong secret uses up no try                          | Ask for the code first in `acceptInvitation`                   | Module test "pin 54: accept with ... wrong secret" |
-| 44  | A pending send is shown and is the only one            | Drop the pending state from create, then from resend           | A5                                                 |
-| 45  | A missing code is not reported as a failure            | Show the old failure text, one for each of the three           | A5                                                 |
-| 46  | A code inside a printed error is found                 | Print an error that holds the code                             | A6                                                 |
-| 47  | The leak search covers every place it names            | Leave out one place at a time                                  | A6                                                 |
-| 48  | An authenticator code is never used twice              | Wait once instead of until the step has advanced               | A6                                                 |
-| 49  | The proof keeps an invitation until it is accepted     | Drop it when the secret exists, then never drop it             | A6                                                 |
-| 50  | The proof registers the code before it goes on         | Register it after the click on Done                            | A6                                                 |
-| 51  | An invitation does not disturb the set-up code         | Erase the set-up code when an invitation is made               | A6                                                 |
-| 52  | A second invitation is not sent while one is pending   | Remove the guard in `submitInvite`                             | A7                                                 |
-| 53  | A resend clears the message of a missing code          | Leave the message                                              | A7                                                 |
-| 54  | A full session is refused at the second sign-in step   | Remove the kind check in `verifySecondStep`                    | A8                                                 |
-| 55  | Each planted code is found where it was planted        | Let one source of the search return a fixed text               | A8                                                 |
-| 56  | A run that stopped after the acceptance resumes        | Fail on a 404 on resume, then accept one the first time        | A8                                                 |
+| #   | Setting                                                                                           | Source change that must fail                                   | Test (task)                                        |
+| --- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------- |
+| 1   | A live code cannot exist after five tries                                                         | Drop the combined check from the migration                     | T1                                                 |
+| 2   | Only an HMAC is stored                                                                            | Store the normalised code's bytes                              | T2                                                 |
+| 3   | The code has its own HMAC label                                                                   | Use `identity.setup_code`                                      | T2                                                 |
+| 4   | A wrong code counts                                                                               | Remove the increment                                           | T2                                                 |
+| 5   | The fifth wrong try erases the code                                                               | Compare with 6                                                 | T2                                                 |
+| 6   | The address is checked before the code                                                            | Check the code first                                           | T2                                                 |
+| 7   | A closed or expired row is refused                                                                | Drop the `closed_at` test, then the `expires_at` test          | T2                                                 |
+| 8   | Closing an invitation erases its code                                                             | Leave `code_hash` out of each of the four erasers, one by one  | T2                                                 |
+| 9   | Refresh resets the tries and replaces the code                                                    | Keep the old hash, then keep the old count                     | T2                                                 |
+| 10  | The answer does not depend on the account (R1)                                                    | Leave the code out when the address has a factor               | T3                                                 |
+| 11  | Resend needs `access.roles.manage` for a role                                                     | Remove that part of the rule                                   | T3                                                 |
+| 12  | Resend applies the role rule                                                                      | Return true from the `roleGrantAllowed` step                   | T3, the custom role with both permissions          |
+| 13  | Resend needs `people.view` for a contact                                                          | Remove that part of the rule                                   | T3                                                 |
+| 14  | `canResend` uses the same rule                                                                    | Return true for every row                                      | T3                                                 |
+| 15  | No code when the email failed                                                                     | Answer before the send                                         | T3                                                 |
+| 16  | `no-store` on create and resend                                                                   | Remove it from each                                            | T3, the `no-store` test                            |
+| 17  | The email never carries the code                                                                  | Add it to the text                                             | T3                                                 |
+| 18  | Accept needs the code                                                                             | Treat `code_invalid` as `ok`                                   | T4                                                 |
+| 19  | Accept needs a full staff session                                                                 | Let the route take a `second_factor` session                   | T4                                                 |
+| 20  | A wrong try survives the rollback                                                                 | Count it only when the tenant transaction commits              | T4                                                 |
+| 21  | An invitation with no code is refused                                                             | Treat a null hash as `ok`                                      | T4                                                 |
+| 22  | A reset marks the person                                                                          | Remove the mark from `runAdminResetB`                          | T5                                                 |
+| 23  | Mark, code and factor removal are one transaction                                                 | Write the code in a second transaction                         | T5, the forced insert failure                      |
+| 24  | A leftover passkey stops a product reset                                                          | Remove the check                                               | T5                                                 |
+| 25  | A failed audit gives no code and leaves none live                                                 | Remove the compensation                                        | T5                                                 |
+| 26  | `no-store` on the reset answer                                                                    | Remove it                                                      | T5, the `no-store` test                            |
+| 27  | The support reset always marks                                                                    | Make the mark conditional again                                | T6                                                 |
+| 28  | A leftover passkey stops S1 before anything is written                                            | Move the check after the operator event                        | T6                                                 |
+| 29  | A refused mark rolls S3 back                                                                      | Commit on a refused mark, as `reset_mark_skipped` does today   | T6, the passkey inserted at S2                     |
+| 30  | Operators' admin sessions are refused                                                             | Opt create, resend, accept and reset in to `support`, one each | T3, T4, T5                                         |
+| 31  | The code is dropped when the dialog closes                                                        | Keep it in state                                               | T8                                                 |
+| 32  | A code is not shown for another community                                                         | Remove the community guard                                     | T8                                                 |
+| 33  | Nothing logs a code                                                                               | Log it in each route                                           | T9                                                 |
+| 34  | An app-only member cannot be granted a role                                                       | Remove the check from `grantRole`, then from the custom path   | T7                                                 |
+| 35  | App-only means both: joined by the app, and no role                                               | Drop the role part, then the source part                       | T7                                                 |
+| 36  | The product's leftover check runs before any delete                                               | Run it after the factors are deleted and let it commit         | T5                                                 |
+| 37  | The person is emailed when the audit fails                                                        | Send the notice only after the tenant commit                   | T5                                                 |
+| 38  | Accepting never reactivates a blocked member                                                      | Add an update of `status` to `active` to `acceptInvitation`    | T7                                                 |
+| 39  | The grant route itself refuses, not only the form                                                 | Remove the check and keep the form's filter                    | T7                                                 |
+| 40  | Two wrong tries at once are taken in turn                                                         | Remove `for update of ie`                                      | A1                                                 |
+| 41  | Only `identity` can reach the table, by column too                                                | Add a column `UPDATE` grant to `app` in the migration          | A1                                                 |
+| 42  | The sweep erases a code left behind                                                               | Drop the `code_hash` part of the sweep's filter                | A1                                                 |
+| 43  | A wrong secret uses up no try                                                                     | Ask for the code first in `acceptInvitation`                   | Module test "pin 54: accept with ... wrong secret" |
+| 44  | A pending send is shown and is the only one                                                       | Drop the pending state from create, then from resend           | A5                                                 |
+| 45  | A missing code is not reported as a failure                                                       | Show the old failure text, one for each of the three           | A5                                                 |
+| 46  | A code inside a printed error is found                                                            | Print an error that holds the code                             | A6                                                 |
+| 47  | The leak search covers every place it names                                                       | Leave out one place at a time                                  | A6                                                 |
+| 48  | An authenticator code is never used twice                                                         | Wait once instead of until the step has advanced               | A6                                                 |
+| 49  | The proof keeps an invitation until it is accepted                                                | Drop it when the secret exists, then never drop it             | A6                                                 |
+| 50  | The proof registers the code before it goes on                                                    | Register it after the click on Done                            | A6                                                 |
+| 51  | An invitation does not disturb the set-up code                                                    | Erase the set-up code when an invitation is made               | A6                                                 |
+| 52  | A second invitation is not sent while one is pending                                              | Remove the guard in `submitInvite`                             | A7                                                 |
+| 53  | A resend clears the message of a missing code                                                     | Leave the message                                              | A7                                                 |
+| 54  | A full session is refused at the second sign-in step                                              | Remove the kind check in `verifySecondStep`                    | A8                                                 |
+| 55  | Each planted code is found where it was planted                                                   | Let one source of the search return a fixed text               | A8                                                 |
+| 56  | A run that stopped after the acceptance resumes                                                   | Fail on a 404 on resume, then accept one the first time        | A8                                                 |
+| 57  | Every answer of accept carries `no-store`                                                         | Return the accept answer without `noStore`                     | A9                                                 |
+| 58  | A member who came by a contact-only invitation can be given a role directly, an app member cannot | Drop the `mobile_app` condition from `readAppOnlyMembers`      | A9                                                 |
 
 ## Hard rules for implementers
 
@@ -333,3 +335,11 @@ Each row: the implementer makes the source change once, sees the named test fail
 - Never weaken a test, lint rule, check or RLS policy to get green.
 - Never print, log or commit an address, code, token, host, connection string or id. Synthetic data only.
 - Every test claim comes with its tee'd log.
+
+## Amendment A9 (2026-12-27, after the second review of the pull request)
+
+Two commits after this amendment.
+
+- Every answer of `POST /v1/invitations/accept` carries `Cache-Control: no-store`, as the spec's rule says for every refusal of these routes. The answers carry no code, so nothing leaked (pin 57).
+- The words about app-only people are made exact. The rule in the code is D11's first line and does not change: a membership with source `mobile_app` and no role in the organisation. A person whose membership came from an invitation accepted it with a full staff session, so they hold a second factor, and a role can be given to them directly (pin 58).
+- Not changed: migration 0068 adds its CHECK constraints without `NOT VALID` (small table, new columns, no production database); the log event's name after a failed clean-up (`setup_code_audit_failed`).
