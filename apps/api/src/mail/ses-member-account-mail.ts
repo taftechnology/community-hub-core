@@ -7,9 +7,12 @@ export { DEFAULT_DEADLINE_MS, type SesClientLike, type SesInfoFields };
 const ERROR_CLASS = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 export const MEMBER_DELETED_SUBJECT = "Your Parish Hub account has been deleted";
 
-/** The wording the project owner confirmed on 2026-12-17. Plain text, no link. */
+/**
+ * The wording the project owner confirmed on 2026-12-17, plus the volunteer sentence of spec
+ * 2026-12-27-volunteers, which everyone gets. Plain text, no link.
+ */
 export function memberDeletedBody(siteTitle: string): string {
-  return `Your Parish Hub account for ${siteTitle} has been deleted. Your contact record and the details held with it have been removed.\n\nDonation records are kept for 7 years for tax and audit purposes.\n\nIf you didn't ask for this, contact your parish office.`;
+  return `Your Parish Hub account for ${siteTitle} has been deleted. Your contact record and the details held with it have been removed.\n\nDonation records are kept for 7 years for tax and audit purposes. If you volunteered, your parish may keep the record of your volunteer checks.\n\nIf you didn't ask for this, contact your parish office.`;
 }
 
 // The two passkey notices, word for word from the spec. No child, parish or device is named.

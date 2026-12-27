@@ -13,9 +13,10 @@ const TARGET_SYMBOL = "self_delete_member";
 // ADR 0040 said the deletion would be extended. Migration 0058 re-creates it again with the family
 // members the parishioner added in the app (ADR 0044 point 7). Migration 0062 adds the delete of
 // broadcast recipient rows, 0063 the delete of newsletter sign-up rows, 0064 the delete of an
-// emptied family's own life events, and 0065 the delete of push phones.
+// emptied family's own life events, 0065 the delete of push phones, and 0073 the volunteers step
+// (ADR 0051).
 const MIGRATION_PATTERN =
-  /^packages\/db\/drizzle\/(0052|0056|0058|0062|0063|0064|0065)_[^/]+\.sql$/;
+  /^packages\/db\/drizzle\/(0052|0056|0058|0062|0063|0064|0065|0073)_[^/]+\.sql$/;
 const MIGRATION_TESTS = new Set([
   "packages/db/test/member-sign-in-migration.integration.test.ts",
   "packages/db/test/certifications-migration.integration.test.ts",
@@ -24,6 +25,7 @@ const MIGRATION_TESTS = new Set([
   "packages/db/test/broadcasts-migration.integration.test.ts",
   "packages/db/test/announcement-email-migration.integration.test.ts",
   "packages/db/test/push-migration.integration.test.ts",
+  "packages/db/test/volunteers-erasure-migration.integration.test.ts",
   "modules/core/people/db/life-event-photos.integration.test.ts",
 ]);
 const CALLER = "modules/core/access/infrastructure/self-delete.ts";
