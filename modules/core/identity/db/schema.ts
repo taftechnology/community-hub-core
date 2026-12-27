@@ -186,7 +186,8 @@ export function identityTables(identity: PgSchema) {
       ),
       check(
         "sessions_absolute_expiry",
-        sql`(${t.kind} in ('operator', 'support')) = (${t.absoluteExpiresAt} is not null)`,
+        // A staff session may hold one: a backup-code sign-in and an old row have none (ADR 0049).
+        sql`${t.kind} = 'tenant' or (${t.kind} in ('operator', 'support')) = (${t.absoluteExpiresAt} is not null)`,
       ),
       check(
         "sessions_support_binding",

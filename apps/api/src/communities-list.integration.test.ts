@@ -437,7 +437,7 @@ describe("POST /v1/access/communities/list integration", () => {
 
   it("answers 401 with an empty body once the session has expired on the injected clock", async () => {
     expect((await post(API_HOSTNAME, ROUTE, {}, userU.bearer)).status).toBe(200);
-    clock.now = new Date(BASE_NOW.getTime() + 16 * 60 * 1000);
+    clock.now = new Date(BASE_NOW.getTime() + 121 * 60 * 1000);
     try {
       const response = await post(API_HOSTNAME, ROUTE, {}, userU.bearer);
       expect(response.status).toBe(401);

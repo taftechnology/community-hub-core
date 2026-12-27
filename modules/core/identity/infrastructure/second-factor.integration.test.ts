@@ -274,6 +274,29 @@ afterAll(async () => {
   }
 });
 
+// ADR 0049: 2 hours without use, 12 hours in all. A backup-code sign-in keeps 15 minutes.
+async function expectSessionTimes(
+  sql: Sql,
+  accessHash: Uint8Array | null,
+  now: Date,
+  expected: "staff" | "backup_code",
+): Promise<void> {
+  const [row] = await sql<
+    { access_expires_at: Date; refresh_expires_at: Date; absolute_expires_at: Date | null }[]
+  >`
+    select access_expires_at, refresh_expires_at, absolute_expires_at
+    from identity.sessions
+    where access_hash = ${accessHash}
+  `;
+  const idle = expected === "staff" ? 2 * 60 * 60 * 1000 : 15 * 60 * 1000;
+  expect(row).toEqual({
+    access_expires_at: new Date(now.getTime() + idle),
+    refresh_expires_at: new Date(now.getTime() + idle),
+    absolute_expires_at:
+      expected === "staff" ? new Date(now.getTime() + 12 * 60 * 60 * 1000) : null,
+  });
+}
+
 describe("second-factor service: TOTP, backup codes, second step, limits", () => {
   const kms = createLocalKmsPort();
 
@@ -1117,6 +1140,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         adminRpId: ADMIN_RP_ID,
       });
       const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, enrolled.tokens.accessToken);
+      await expectSessionTimes(sql, accessHash, now, "staff");
       const [row] = await sql<
         {
           kind: string;
@@ -1575,6 +1599,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
       expect(totpRes.backupCodesLeft).toBeUndefined();
 
       const totpHash = await sessionAccessHash(sql, kms, KEY_ARN, totpRes.tokens.accessToken);
+      await expectSessionTimes(sql, totpHash, t1, "staff");
       const [totpRow] = await sql<
         { factor: string | null; fresh_factor_at: Date | null; recovery_until: Date | null }[]
       >`
@@ -1615,6 +1640,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         throw new Error("expected verified");
       }
       const backupHash = await sessionAccessHash(sql, kms, KEY_ARN, backupRes.tokens.accessToken);
+      await expectSessionTimes(sql, backupHash, t1, "backup_code");
       const [backupRow] = await sql<{ factor: string | null }[]>`
         select factor from identity.sessions where access_hash = ${backupHash}
       `;
@@ -2348,6 +2374,75 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         select second_factor_attempts from identity.sessions where access_hash = ${accessHash}
       `;
       expect(row?.second_factor_attempts).toBe(0);
+    });
+  });
+
+  it("labels a staff passkey with the person's own address and keeps their id", async () => {
+    const now = new Date("2026-11-28T00:00:00.000Z");
+    await withSql(async (sql) => {
+      const email = "passkey-label-staff@example.test";
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, { email });
+      const session = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const started = await beginTenantPasskeyRegistration(sql, kms, KEY_ARN, {
+        accessToken: session.accessToken,
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      expect(started.outcome).toBe("started");
+      if (started.outcome === "started") {
+        expect(started.options.user).toEqual({
+          id: uuidToBytes(userId),
+          name: email,
+          displayName: email,
+        });
+      }
+    });
+  });
+
+  it("reads no address for a session that is expired, signed out or an operator's", async () => {
+    const now = new Date("2026-11-28T00:00:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "passkey-label-unread@example.test",
+      });
+      const make = () => createSession(sql, kms, KEY_ARN, { userId, now, kind: "second_factor" });
+      const expired = await make();
+      const signedOut = await make();
+      const operator = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "operator",
+        absoluteExpiresAt: new Date(now.getTime() + 60 * 60 * 1000),
+      });
+      const active = await make();
+      await sql`
+        update identity.sessions set revoked_at = ${now}
+        where access_hash = ${await sessionAccessHash(sql, kms, KEY_ARN, signedOut.accessToken)}
+      `;
+      await sql`
+        update identity.sessions set access_expires_at = ${now}
+        where access_hash = ${await sessionAccessHash(sql, kms, KEY_ARN, expired.accessToken)}
+      `;
+      // An address that cannot be decrypted: any read of it throws.
+      await sql`
+        update identity.users set email = ${new Uint8Array(64)} where id = ${userId}
+      `;
+      const begin = (accessToken: string) =>
+        beginTenantPasskeyRegistration(sql, kms, KEY_ARN, {
+          accessToken,
+          now,
+          adminRpId: ADMIN_RP_ID,
+        });
+
+      for (const session of [expired, signedOut, operator]) {
+        await expect(begin(session.accessToken)).resolves.toEqual({ outcome: "refused" });
+      }
+      // The control: a live session does read it.
+      await expect(begin(active.accessToken)).rejects.toThrow();
     });
   });
 

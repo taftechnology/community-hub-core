@@ -1,5 +1,5 @@
 {
-  "id": "7ce2e7b6-9858-47e6-b84a-37871c47455c",
+  "id": "f9ad7e8a-6ce3-4dd6-b93c-7f08d2aa5463",
   "prevId": "5b66fd9c-443a-4340-9084-b1e9c590b449",
   "version": "7",
   "dialect": "postgresql",
@@ -7461,7 +7461,7 @@
         },
         "sessions_absolute_expiry": {
           "name": "sessions_absolute_expiry",
-          "value": "(\"identity\".\"sessions\".\"kind\" in ('operator', 'support')) = (\"identity\".\"sessions\".\"absolute_expires_at\" is not null)"
+          "value": "\"identity\".\"sessions\".\"kind\" = 'tenant' or (\"identity\".\"sessions\".\"kind\" in ('operator', 'support')) = (\"identity\".\"sessions\".\"absolute_expires_at\" is not null)"
         },
         "sessions_support_binding": {
           "name": "sessions_support_binding",
@@ -7599,19 +7599,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
-        },
-        "code_hash": {
-          "name": "code_hash",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "code_failed_attempts": {
-          "name": "code_failed_attempts",
-          "type": "smallint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
         }
       },
       "indexes": {
@@ -7651,18 +7638,6 @@
         "invitation_emails_dedupe_key_len": {
           "name": "invitation_emails_dedupe_key_len",
           "value": "\"identity\".\"invitation_emails\".\"dedupe_key\" is null or octet_length(\"identity\".\"invitation_emails\".\"dedupe_key\") = 32"
-        },
-        "invitation_emails_code_hash_len": {
-          "name": "invitation_emails_code_hash_len",
-          "value": "\"identity\".\"invitation_emails\".\"code_hash\" is null or octet_length(\"identity\".\"invitation_emails\".\"code_hash\") = 32"
-        },
-        "invitation_emails_code_failed_attempts": {
-          "name": "invitation_emails_code_failed_attempts",
-          "value": "\"identity\".\"invitation_emails\".\"code_failed_attempts\" >= 0 and \"identity\".\"invitation_emails\".\"code_failed_attempts\" <= 5"
-        },
-        "invitation_emails_code_live": {
-          "name": "invitation_emails_code_live",
-          "value": "\"identity\".\"invitation_emails\".\"code_hash\" is null or \"identity\".\"invitation_emails\".\"code_failed_attempts\" < 5"
         }
       },
       "isRLSEnabled": false

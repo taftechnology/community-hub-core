@@ -1043,16 +1043,16 @@ describe("identity second-factor reset (SR)", () => {
           throw new Error("expected backup-code sign-in");
         }
 
-        // Refresh the backup-code session too — still recovery_session.
+        // The backup-code session is never renewed (ADR 0049), and R refuses it as it is.
         const refreshed = await refreshSession(sql, kms, KEY_ARN, {
           refreshToken: backupSignIn.tokens.refreshToken,
           now: new Date(signInTime.getTime() + 1000),
         });
-        expect(refreshed).not.toBeNull();
+        expect(refreshed).toBeNull();
 
         await expect(
           runAdminResetB(sql, kms, KEY_ARN, {
-            accessToken: refreshed!.accessToken,
+            accessToken: backupSignIn.tokens.accessToken,
             targetUserId: target.userId,
             otherOrganisation: false,
             adminRpId: ADMIN_RP_ID,

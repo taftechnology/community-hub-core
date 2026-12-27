@@ -16,6 +16,7 @@ import {
   opsSecondFactorSetupCodeBody,
   opsSecondFactorSetupCodeOptionsBody,
   opsSessionRefreshBody,
+  shortId,
 } from "@community-hub/contracts/ops";
 import type { KmsPort } from "@community-hub/crypto";
 import { withUnscopedAppTransaction } from "@community-hub/db";
@@ -360,6 +361,10 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
           return empty(401);
         }
 
+        // The fixed label and the short id the console shows, never the address: two operators'
+        // passkeys on one device can be told apart. Identity names the user by their id.
+        const label = `${OPS_USER_LABEL} ${shortId(options.user.name)}`;
+
         return jsonResponse(200, {
           challenge: base64url(options.challenge),
           rp: {
@@ -368,8 +373,8 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
           },
           user: {
             id: base64url(options.user.id),
-            name: OPS_USER_LABEL,
-            displayName: OPS_USER_LABEL,
+            name: label,
+            displayName: label,
           },
           pubKeyCredParams: options.pubKeyCredParams,
           attestation: options.attestation,

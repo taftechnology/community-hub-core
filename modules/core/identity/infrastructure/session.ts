@@ -17,6 +17,12 @@ const CONTEXT = { key_kind: "identity", region: "au", key_version: "1" } as cons
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACCESS_MS = 15 * 60 * 1000;
 const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
+// A staff (`tenant`) session ends this long after its last request, and this long after sign-in at
+// the latest (ADR 0049).
+const STAFF_IDLE_MS = 2 * 60 * 60 * 1000;
+const STAFF_MAX_MS = 12 * 60 * 60 * 1000;
+// Using a staff session writes to it at most this often.
+const STAFF_WRITE_MS = 5 * 60 * 1000;
 // A member session lasts 30 days from sign-in and never refreshes (ADR 0039).
 export const MEMBER_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -59,16 +65,18 @@ export type EndSessionInput = {
   now: Date;
 };
 
-function accessExpiresInSeconds(now: Date, accessExpiresAt: Date, kind?: SessionKind): number {
+function accessExpiresInSeconds(now: Date, accessExpiresAt: Date, kind: SessionKind): number {
   const seconds = Math.floor((accessExpiresAt.getTime() - now.getTime()) / 1000);
-  // The 900-second cap is for refreshed tokens. A member token lasts its whole life (ADR 0039).
-  return Math.max(0, kind === "member" ? seconds : Math.min(900, seconds));
+  // A staff or member token lasts its whole life (ADR 0039, ADR 0049).
+  const wholeLife = kind === "member" || kind === "tenant";
+  return Math.max(0, wholeLife ? seconds : Math.min(900, seconds));
 }
 
 export function computeSessionExpiries(input: {
   now: Date;
   kind?: SessionKind | undefined;
   absoluteExpiresAt?: Date | undefined;
+  factor?: SessionFactor | null | undefined;
 }): {
   kind: SessionKind;
   accessExpiresAt: Date;
@@ -96,6 +104,7 @@ export function computeSessionExpiries(input: {
 
   let accessExpiresAt: Date;
   let refreshExpiresAt: Date;
+  let absoluteExpiresAt = input.absoluteExpiresAt ?? null;
   if (kind === "support") {
     // An admin session never refreshes. It ends with the operator family's absolute expiry (ADR 0034).
     accessExpiresAt = input.absoluteExpiresAt!;
@@ -112,17 +121,17 @@ export function computeSessionExpiries(input: {
   } else if (kind === "enrolment" || kind === "second_factor") {
     accessExpiresAt = new Date(input.now.getTime() + ACCESS_MS);
     refreshExpiresAt = accessExpiresAt;
-  } else {
+  } else if (input.factor === "otp_backup_code") {
+    // The second factor is lost, or somebody else has the code: never extended or renewed.
     accessExpiresAt = new Date(input.now.getTime() + ACCESS_MS);
-    refreshExpiresAt = new Date(input.now.getTime() + REFRESH_MS);
+    refreshExpiresAt = accessExpiresAt;
+  } else {
+    accessExpiresAt = new Date(input.now.getTime() + STAFF_IDLE_MS);
+    refreshExpiresAt = accessExpiresAt;
+    absoluteExpiresAt = new Date(input.now.getTime() + STAFF_MAX_MS);
   }
 
-  return {
-    kind,
-    accessExpiresAt,
-    refreshExpiresAt,
-    absoluteExpiresAt: input.absoluteExpiresAt ?? null,
-  };
+  return { kind, accessExpiresAt, refreshExpiresAt, absoluteExpiresAt };
 }
 
 export type CreateSessionTenantInput = {
@@ -269,7 +278,7 @@ export async function createSessionInTransaction(
     userId: input.userId,
     accessToken: minted.accessToken,
     refreshToken: minted.refreshToken,
-    expiresIn: accessExpiresInSeconds(input.now, accessExpiresAt),
+    expiresIn: accessExpiresInSeconds(input.now, accessExpiresAt, kind),
   };
 }
 
@@ -309,14 +318,20 @@ export async function readSession(
     {
       id: string;
       user_id: string;
+      kind: SessionKind;
+      access_expires_at: Date;
+      absolute_expires_at: Date | null;
       member_org_id: string | null;
       member_community_id: string | null;
     }[]
   >`
-    select id, user_id, member_org_id, member_community_id from identity.sessions
+    select id, user_id, kind, access_expires_at, absolute_expires_at, member_org_id,
+      member_community_id
+    from identity.sessions
     where access_hash = ${accessHash}
       and revoked_at is null
       and access_expires_at > ${now}::timestamptz
+      and (absolute_expires_at is null or absolute_expires_at > ${now}::timestamptz)
       and kind = any(${sql.array([...kinds])})
       and (kind <> 'tenant' or factor is not null)
   `;
@@ -324,11 +339,50 @@ export async function readSession(
   if (row === undefined) {
     return null;
   }
+  if (row.kind === "tenant" && row.absolute_expires_at !== null) {
+    await extendStaffSession(sql, {
+      sessionId: row.id,
+      accessExpiresAt: row.access_expires_at,
+      absoluteExpiresAt: row.absolute_expires_at,
+      now: input.now,
+    });
+  }
   const read: ReadSessionResult = { userId: row.user_id, sessionId: row.id };
   if (row.member_org_id !== null && row.member_community_id !== null) {
     read.member = { orgId: row.member_org_id, communityId: row.member_community_id };
   }
   return read;
+}
+
+// Internal helper; not exported from public/. It takes the row as the read saw it, and the update
+// repeats the read's conditions, so it can't bring back a session that ended in between (ADR 0049).
+export async function extendStaffSession(
+  sql: Sql,
+  input: {
+    sessionId: string;
+    accessExpiresAt: Date;
+    absoluteExpiresAt: Date | null;
+    now: Date;
+  },
+): Promise<void> {
+  const idleEnd = input.now.getTime() + STAFF_IDLE_MS;
+  const end = Math.min(idleEnd, input.absoluteExpiresAt?.getTime() ?? idleEnd);
+  if (end - input.accessExpiresAt.getTime() < STAFF_WRITE_MS) {
+    return;
+  }
+  const until = new Date(idleEnd).toISOString();
+  // The stored time is compared again here, so requests that read the row together write it once.
+  await sql`
+    update identity.sessions
+    set access_expires_at = least(${until}::timestamptz, absolute_expires_at),
+      refresh_expires_at = least(${until}::timestamptz, absolute_expires_at)
+    where id = ${input.sessionId}
+      and kind = 'tenant'
+      and absolute_expires_at is not null
+      and revoked_at is null
+      and access_expires_at > ${input.now.toISOString()}::timestamptz
+      and access_expires_at <= ${new Date(end - STAFF_WRITE_MS).toISOString()}::timestamptz
+  `;
 }
 
 export async function readSessionWithKind(
@@ -444,6 +498,9 @@ export async function refreshSession(
         -- tenant row with no factor.
         and kind = any(${sql.array([...kinds])})
         and (kind <> 'tenant' or factor is not null)
+        and (absolute_expires_at is null or absolute_expires_at > ${now}::timestamptz)
+        -- A staff row with none is from before ADR 0049 or a backup-code sign-in.
+        and (kind <> 'tenant' or absolute_expires_at is not null)
       returning id, user_id, refresh_family, kind, absolute_expires_at, factor,
         recovery_until, second_factor_attempts
     `;
@@ -451,13 +508,13 @@ export async function refreshSession(
     if (row !== undefined) {
       let accessExpiresAt: Date;
       let refreshExpiresAt: Date;
+      const absMs = row.absolute_expires_at!.getTime();
       if (row.kind === "operator") {
-        const absMs = row.absolute_expires_at!.getTime();
         accessExpiresAt = new Date(Math.min(input.now.getTime() + ACCESS_MS, absMs));
         refreshExpiresAt = new Date(Math.min(input.now.getTime() + REFRESH_MS, absMs));
       } else {
-        accessExpiresAt = new Date(input.now.getTime() + ACCESS_MS);
-        refreshExpiresAt = new Date(input.now.getTime() + REFRESH_MS);
+        accessExpiresAt = new Date(Math.min(input.now.getTime() + STAFF_IDLE_MS, absMs));
+        refreshExpiresAt = accessExpiresAt;
       }
       await tx`
         insert into identity.sessions (
@@ -480,7 +537,7 @@ export async function refreshSession(
           ${row.second_factor_attempts}
         )
       `;
-      return { userId: row.user_id, accessExpiresAt };
+      return { userId: row.user_id, kind: row.kind, accessExpiresAt };
     }
     const existing = await tx<{ replaced_by: string | null }[]>`
       select replaced_by
@@ -515,7 +572,7 @@ export async function refreshSession(
     userId: claimed.userId,
     accessToken: minted.accessToken,
     refreshToken: minted.refreshToken,
-    expiresIn: accessExpiresInSeconds(input.now, claimed.accessExpiresAt),
+    expiresIn: accessExpiresInSeconds(input.now, claimed.accessExpiresAt, claimed.kind),
   };
 }
 

@@ -191,6 +191,29 @@ beforeAll(async () => {
   }
 });
 
+// ADR 0049: 2 hours without use, 12 hours in all. A backup-code sign-in keeps 15 minutes.
+async function expectSessionTimes(
+  sql: Sql,
+  accessHash: Uint8Array | null,
+  now: Date,
+  expected: "staff" | "backup_code",
+): Promise<void> {
+  const [row] = await sql<
+    { access_expires_at: Date; refresh_expires_at: Date; absolute_expires_at: Date | null }[]
+  >`
+    select access_expires_at, refresh_expires_at, absolute_expires_at
+    from identity.sessions
+    where access_hash = ${accessHash}
+  `;
+  const idle = expected === "staff" ? 2 * 60 * 60 * 1000 : 15 * 60 * 1000;
+  expect(row).toEqual({
+    access_expires_at: new Date(now.getTime() + idle),
+    refresh_expires_at: new Date(now.getTime() + idle),
+    absolute_expires_at:
+      expected === "staff" ? new Date(now.getTime() + 12 * 60 * 60 * 1000) : null,
+  });
+}
+
 describe("passkeys", () => {
   async function clearIdentity(
     sql: ReturnType<typeof createPlaintextIdentitySql>,
@@ -4378,7 +4401,7 @@ describe("passkeys", () => {
         signature: await enrolled.key.sign(concat([uvData, await sha256(uvClient)])),
         tenant: { adminRpId: ADMIN_RP_ID },
       });
-      expect(tokens).toMatchObject({ userId, expiresIn: 900 });
+      expect(tokens).toMatchObject({ userId, expiresIn: 7200 });
       if (tokens === null) {
         throw new Error("expected a passkey sign-in");
       }
@@ -4612,6 +4635,7 @@ describe("passkeys", () => {
       }
 
       const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, signedIn.tokens.accessToken);
+      await expectSessionTimes(sql, accessHash, t1, "staff");
       const [sessionRow] = await sql<{ refresh_family: string }[]>`
         select refresh_family::text
         from identity.sessions
@@ -4655,6 +4679,7 @@ describe("passkeys", () => {
       const enrolled = await registerTenantPasskey(sql, kms, KEY_ARN, userId, now);
 
       const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, enrolled.tokens.accessToken);
+      await expectSessionTimes(sql, accessHash, now, "staff");
       const [sessionRow] = await sql<{ refresh_family: string }[]>`
         select refresh_family::text
         from identity.sessions
@@ -4705,6 +4730,7 @@ describe("passkeys", () => {
       }
 
       const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, verified.tokens.accessToken);
+      await expectSessionTimes(sql, accessHash, t1, "staff");
       const [sessionRow] = await sql<{ refresh_family: string }[]>`
         select refresh_family::text
         from identity.sessions

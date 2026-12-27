@@ -4485,7 +4485,7 @@ Each table line's six digits are, in order: RLS, FORCE, `DELETE`, `TRUNCATE`, ta
 
 ### Browser sessions B0–B5
 
-Browser work runs in sessions of 14 minutes or less in one tab, with every reload at `/`. Access tokens last 15 minutes and the admin never refreshes them (spec A12). If a session is not complete at 13 minutes, work stops and resumes in the next session.
+Browser work runs in sessions of 14 minutes or less in one tab, with every reload at `/`. At the time of this proof, access tokens lasted 15 minutes and the admin never refreshed them (spec A12). Since [ADR 0049](../adr/0049-staff-session-length.md) a staff session ends after 2 hours without use and 12 hours at most. If a session is not complete at 13 minutes, work stops and resumes in the next session.
 
 **Code count rule:** Codes are capped at 5 per address per rolling 60 minutes. U1 signs in for B1–B5 and B7 (6 codes); U2 signs in for B6 and B8 (2 codes). The developer records request times. No address requests a 5th code within 60 minutes of its first in a window: B5 starts at least 60 minutes after B1's code; B7 starts at least 60 minutes after B2's code. Reserve sessions B4b and B5b each use one U1 code under the same rule. If a code does not arrive, wait out the 60-minute window; never resend.
 
@@ -5010,7 +5010,7 @@ Added through the admin UI after P4. Every household carries a label. No phone n
 
 ### Browser sessions S0–S14
 
-Access tokens last 15 minutes with no refresh. Every work list finishes within 14 minutes; at 13 minutes stop and move remaining work to a new row (`S11b`, etc.) starting with its own passkey sign-in. At every factor set-up choose **the authenticator app** (TOTP), never a passkey (`email-otp.ts:186-190`); passkey registration runs in S1 behind a fresh TOTP check. Between two TOTP uses for the same user, wait for the next 30-second code (`second-factor.ts:983-987`). No row opens the All Contacts Minors tab, keeping `people.person.listed_minors` at 0. Mail checks run **between** sessions after the tab user signs out. Set `WINDOW_START_MS` before S2:
+At the time of this proof, access tokens lasted 15 minutes with no refresh ([ADR 0049](../adr/0049-staff-session-length.md) changed that for staff). Every work list finishes within 14 minutes; at 13 minutes stop and move remaining work to a new row (`S11b`, etc.) starting with its own passkey sign-in. At every factor set-up choose **the authenticator app** (TOTP), never a passkey (`email-otp.ts:186-190`); passkey registration runs in S1 behind a fresh TOTP check. Between two TOTP uses for the same user, wait for the next 30-second code (`second-factor.ts:983-987`). No row opens the All Contacts Minors tab, keeping `people.person.listed_minors` at 0. Mail checks run **between** sessions after the tab user signs out. Set `WINDOW_START_MS` before S2:
 
     WINDOW_START_MS=$(( $(date +%s) * 1000 ))
 

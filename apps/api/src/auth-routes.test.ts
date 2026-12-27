@@ -271,6 +271,31 @@ describe("auth routes", () => {
     expect(identity.startEmailOtp).not.toHaveBeenCalled();
   });
 
+  it("answers the passkey registration options, which carry the address, with no-store", async () => {
+    identity.beginTenantPasskeyRegistration.mockResolvedValueOnce({
+      outcome: "started",
+      options: {
+        challenge: new Uint8Array(32),
+        rp: { id: "admin.au.example.test" },
+        user: {
+          id: new Uint8Array(16),
+          name: "synthetic@example.test",
+          displayName: "synthetic@example.test",
+        },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        attestation: "none",
+        authenticatorSelection: { userVerification: "required", residentKey: "required" },
+      },
+    });
+
+    const response = await route("/v1/auth/passkey/register/options").handle(
+      request("/v1/auth/passkey/register/options", AUTH_HOSTNAME, {}, "Bearer tok-1"),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
   it("rejects register and verify when the bearer is missing or invalid", async () => {
     identity.beginTenantPasskeyRegistration.mockClear();
     identity.finishTenantPasskeyRegistration.mockClear();
