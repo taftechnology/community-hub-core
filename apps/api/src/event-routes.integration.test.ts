@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import path from "node:path";
@@ -14,6 +15,8 @@ import {
   rsvpsListResponse,
 } from "@community-hub/contracts/events";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
+import { createFilesService, uploadKey } from "@community-hub/files";
+import { FakeObjectStore, FakePublicFileCdn, jpeg } from "@community-hub/files/test-support";
 import {
   applyProductMigrations,
   newId,
@@ -203,12 +206,19 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
   let fixedClock: Date | undefined;
   const now = () => fixedClock ?? new Date(CLOCK.getTime() + tick++);
 
+  const store = new FakeObjectStore();
+  const cdn = new FakePublicFileCdn();
+  const PUBLIC_BASE = "https://cdn.example.test";
+  const filesFor = (sql: unknown) =>
+    createFilesService({ sql: sql as typeof app, store, cdn, now });
+
   function portsFor(sql: unknown): EventPorts {
     return {
       events: createEventsRepository({
         sql: sql as typeof app,
         people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
         now,
+        pictures: { files: filesFor(sql), publicBaseUrl: PUBLIC_BASE },
       }),
     };
   }
@@ -644,6 +654,8 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
     );
     return {
       ...created,
+      banner: null,
+      gallery: [],
       organiser: "Unknown",
       publishAt: created.publishAt?.toISOString() ?? null,
       createdAt: created.createdAt.toISOString(),
@@ -919,6 +931,159 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
       expect(viewed.status).toBe(200);
       expect(eventDetail.parse(json(viewed)).views).toBe(1);
       expect((await storedEvent(org.orgId, ev.id))?.views).toBe(1);
+    }
+  });
+
+  // ---- pictures ----------------------------------------------------------------------------
+
+  async function uploadPicture(scope: Scope, userId: string): Promise<string> {
+    const files = filesFor(app);
+    const editor = { userId, permissions: ["events.manage"] };
+    const bytes = jpeg();
+    const created = await files.createUpload(scope, editor, {
+      purpose: "event_picture",
+      contentType: "image/jpeg",
+      size: bytes.length,
+    });
+    store.put(uploadKey(scope, created.uploadId), bytes);
+    return withRequest({ requestId: REQUEST_ID }, () =>
+      files.completeUpload(scope, editor, created.uploadId),
+    );
+  }
+
+  it("saves pictures, answers private links only, and audits ids without a name or description", async () => {
+    const { a } = world;
+    const scope = a.scopes[0] as Scope;
+    const token = a.owner.accessToken;
+    const banner = { fileId: await uploadPicture(scope, a.owner.userId), alt: "Alt Sentinel" };
+    const second = { fileId: await uploadPicture(scope, a.owner.userId) };
+    const auditStart = (await auditRows(a.orgId)).length;
+
+    const draft = await createEvent(token, a.slug, {
+      action: "draft",
+      banner,
+      gallery: [second],
+    });
+    const scheduledFor = new Date(CLOCK.getTime() + 3_600_000).toISOString();
+    for (const extra of [{}, { publishAt: scheduledFor }]) {
+      const refused = await post(
+        `${BASE}/create`,
+        createBody(a.slug, {
+          ...extra,
+          banner: { fileId: randomUUID() },
+          noChildrenConfirmed: true,
+        }),
+        token,
+      );
+      expect(refused.status).toBe(422);
+      expect(json(refused)).toEqual({ error: "picture_invalid", field: "banner" });
+      const unconfirmed = await post(
+        `${BASE}/update`,
+        createBody(a.slug, { ...extra, id: draft.id, expectedUpdatedAt: draft.updatedAt }),
+        token,
+      );
+      expect(unconfirmed.status).toBe(422);
+      expect(json(unconfirmed)).toEqual({
+        error: "confirm_no_children",
+        field: "noChildrenConfirmed",
+      });
+    }
+
+    for (const route of ["get", "view"]) {
+      const answer = await post(
+        `${BASE}/${route}`,
+        { communitySlug: a.slug, timeZone: ZONE, id: draft.id },
+        token,
+      );
+      const found = eventDetail.parse(json(answer));
+      expect(found.banner).toEqual({
+        fileId: banner.fileId,
+        alt: "Alt Sentinel",
+        confirmed: false,
+        url: "https://download.invalid/signed",
+      });
+      expect(found.gallery?.map((p) => [p.fileId, p.alt])).toEqual([[second.fileId, null]]);
+      expect(answer.text).not.toContain(PUBLIC_BASE);
+    }
+
+    const scheduled = await post(
+      `${BASE}/update`,
+      createBody(a.slug, {
+        id: draft.id,
+        expectedUpdatedAt: draft.updatedAt,
+        publishAt: scheduledFor,
+        noChildrenConfirmed: true,
+      }),
+      token,
+    );
+    expect(scheduled.status, scheduled.text).toBe(200);
+    expect(eventDetail.parse(json(scheduled)).banner?.confirmed).toBe(true);
+    expect(scheduled.text).not.toContain(PUBLIC_BASE);
+    expect(store.publicObjects.size).toBe(0);
+
+    const copy = await post(
+      `${BASE}/duplicate`,
+      { communitySlug: a.slug, timeZone: ZONE, id: draft.id },
+      token,
+    );
+    const duplicate = eventDetail.parse(json(copy));
+    const removed = await post(`${BASE}/delete`, { communitySlug: a.slug, id: draft.id }, token);
+    expect(removed.status).toBe(200);
+
+    const rows = (await auditRows(a.orgId)).slice(auditStart);
+    expect(rows.map((row) => row.action)).toEqual([
+      "engagement.event.saved",
+      "engagement.event.saved",
+      "engagement.event.duplicated",
+      "engagement.event.deleted",
+    ]);
+    // The event, then one id for each of its pictures: the count, with nothing about them.
+    expect(rows.map((row) => row.target_ids[0])).toEqual([
+      draft.id,
+      draft.id,
+      duplicate.id,
+      draft.id,
+    ]);
+    expect(rows.map((row) => row.target_ids.length)).toEqual([3, 3, 3, 3]);
+    expect(rows[1]?.target_ids).toEqual(rows[0]?.target_ids);
+    expect(rows[3]?.target_ids).toEqual(rows[0]?.target_ids);
+    expect(JSON.stringify([rows, capturedLogs])).not.toContain("Alt Sentinel");
+  });
+
+  it("answers 502 and saves nothing when a picture can't be published", async () => {
+    const { a } = world;
+    const scope = a.scopes[0] as Scope;
+    const banner = { fileId: await uploadPicture(scope, a.owner.userId) };
+    const before = await countEvents(a.orgId);
+    store.failOn.add("putPublicCopy");
+    try {
+      const answer = await post(
+        `${BASE}/create`,
+        createBody(a.slug, { banner, noChildrenConfirmed: true }),
+        a.owner.accessToken,
+      );
+      expect(answer.status).toBe(502);
+      expect(json(answer)).toEqual({ error: "pictures_failed" });
+    } finally {
+      store.failOn.delete("putPublicCopy");
+    }
+    expect(await countEvents(a.orgId)).toBe(before);
+  });
+
+  it("refuses a save with pictures in a read-only or suspended community as any other", async () => {
+    for (const [org, status] of [
+      [world.r, 402],
+      [world.s, 423],
+    ] as const) {
+      const answer = await post(
+        `${BASE}/create`,
+        createBody(org.slug, {
+          banner: { fileId: randomUUID() },
+          noChildrenConfirmed: true,
+        }),
+        org.owner.accessToken,
+      );
+      expect(answer.status).toBe(status);
     }
   });
 

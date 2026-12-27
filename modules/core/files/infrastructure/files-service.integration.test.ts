@@ -1310,6 +1310,16 @@ describe("event pictures", () => {
     return created.uploadId;
   }
 
+  it("is uploaded only by someone who manages events", async () => {
+    await expect(
+      service.createUpload(
+        scope,
+        { userId: randomUUID(), permissions: ["bulletins.manage", "settings.manage"] },
+        { purpose: "event_picture", contentType: "image/jpeg", size: 100 },
+      ),
+    ).rejects.toMatchObject({ code: "forbidden" });
+  });
+
   it("takes a JPEG without a location and publishes it", async () => {
     const id = await uploaded("event_picture", jpeg(exifSegment([ORIENTATION_TAG])));
     await service.completeUpload(scope, editor, id);

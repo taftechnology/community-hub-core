@@ -175,7 +175,7 @@ function snapshot(
 
 const TX = { marker: "the repository transaction" };
 
-type Hooks = { onCommitting?: (tx: unknown, row: unknown) => Promise<void> };
+type Hooks = { onCommitting?: (tx: unknown, ...rows: unknown[]) => Promise<void> };
 
 async function runHook(hooks: Hooks | undefined, row: unknown): Promise<unknown> {
   await hooks?.onCommitting?.(TX, row);
@@ -213,6 +213,8 @@ function record(overrides: Record<string, unknown> = {}) {
     authorUserId: USER,
     createdAt: new Date("2026-12-01T00:00:00Z"),
     updatedAt: new Date(VERSION),
+    banner: null,
+    gallery: [],
     ...overrides,
   };
 }
@@ -402,7 +404,7 @@ describe("event routes", () => {
       runHook(h, record({ status: "draft", lifecycle: null, publishAt: null, views: 0 })),
     );
     events.delete.mockImplementation(async (_s: unknown, _i: unknown, h?: Hooks) => {
-      await h?.onCommitting?.(TX, ID);
+      await h?.onCommitting?.(TX, ID, []);
       return { deleted: 1 as const };
     });
     events.listRsvps.mockImplementation(async (_s: unknown, _q: unknown, h?: Hooks) =>

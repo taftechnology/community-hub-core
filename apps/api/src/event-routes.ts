@@ -198,8 +198,27 @@ function toRecentRow(
   };
 }
 
+type PictureRecord = NonNullable<EventDetail["banner"]>;
+
+function toPicture(picture: PictureRecord) {
+  // Without a files service there is no link, and no answer can name a picture without one.
+  if (picture.url === null) {
+    throw new Error("an event picture has no link");
+  }
+  const { fileId, alt, confirmed, url } = picture;
+  return { fileId, alt, confirmed, url };
+}
+
+/** The event, then one id for each of its pictures: an audit row says how many, never what. */
+function auditTargets(record: EventDetail): string[] {
+  const banner = record.banner === null ? [] : [record.banner];
+  return [record.id, ...[...banner, ...record.gallery].map((picture) => picture.id)];
+}
+
 function toDetail(record: EventDetail, organiser: string): EventDetailJson {
   return {
+    banner: record.banner === null ? null : toPicture(record.banner),
+    gallery: record.gallery.map(toPicture),
     ...toRow(record, organiser),
     description: record.description,
     tags: [...record.tags],
@@ -239,6 +258,11 @@ function writeInput(body: EventsCreateBody): CreateEventInput {
     ...(body.publishAt === undefined
       ? {}
       : { publishAt: body.publishAt === null ? null : new Date(body.publishAt) }),
+    ...(body.banner === undefined ? {} : { banner: body.banner }),
+    ...(body.gallery === undefined ? {} : { gallery: body.gallery }),
+    ...(body.noChildrenConfirmed === undefined
+      ? {}
+      : { noChildrenConfirmed: body.noChildrenConfirmed }),
     timeZone: body.timeZone,
   };
 }
@@ -403,6 +427,14 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
           return finish(request, failure(409, error.code));
         case "too_many_rows":
           return finish(request, failure(422, "too_many_rows"));
+        case "confirm_no_children":
+        case "picture_invalid":
+          return finish(
+            request,
+            Response.json({ error: error.code, field: error.field }, { status: 422 }),
+          );
+        case "pictures_failed":
+          return finish(request, failure(502, "pictures_failed"));
       }
     }
     return finish(request, empty(500));
@@ -641,7 +673,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
           scope,
           { ...writeInput(body), announcement },
           { actorUserId: userId },
-          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, SAVED, auditTargets(row), true) },
         );
         return Response.json(await itemOf(sql, scope, caller, saved));
       },
@@ -675,7 +707,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
             actorUserId: userId,
           },
-          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, SAVED, auditTargets(row), true) },
         );
         return Response.json(await itemOf(sql, scope, caller, saved));
       },
@@ -697,7 +729,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             actorUserId: userId,
             announcement: writtenBy(caller),
           },
-          { onCommitting: (tx, row) => audit(tx, UNPUBLISHED, [row.id], false) },
+          { onCommitting: (tx, row) => audit(tx, UNPUBLISHED, auditTargets(row), false) },
         );
         return Response.json(await itemOf(sql, scope, caller, saved));
       },
@@ -714,7 +746,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
           scope,
           { id: body.id, timeZone: body.timeZone, announcement: writtenBy(caller) },
           { actorUserId: userId },
-          { onCommitting: (tx, row) => audit(tx, DUPLICATED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, DUPLICATED, auditTargets(row), true) },
         );
         return Response.json(await itemOf(sql, scope, caller, copy));
       },
@@ -730,7 +762,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
         const deleted = await ports.events.delete(
           scope,
           { id: body.id, actorUserId: userId, announcement: writtenBy(caller) },
-          { onCommitting: (tx, deletedId) => audit(tx, DELETED, [deletedId], false) },
+          {
+            onCommitting: (tx, deletedId, pictureIds) =>
+              audit(tx, DELETED, [deletedId, ...pictureIds], false),
+          },
         );
         const answer: EventsDeleteResponse = deleted;
         return Response.json(answer);

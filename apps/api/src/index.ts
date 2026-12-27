@@ -708,6 +708,16 @@ export function bindServices(
             logger: { log: filesLog },
           });
         };
+  /** The files half of an events repository, when this environment stores files. */
+  const eventPictures = (sql: unknown) =>
+    filesEnv === undefined || buildFilesService === undefined
+      ? {}
+      : {
+          pictures: {
+            files: buildFilesService(sql as Parameters<typeof buildFilesService>[0]),
+            publicBaseUrl: filesEnv.publicBaseUrl,
+          },
+        };
   const files: FilesRouteDeps["files"] =
     buildFilesService === undefined
       ? undefined
@@ -1329,6 +1339,7 @@ export function bindServices(
           now: shared.now,
           announcer: announcer(),
           communityZone: savedZoneIn,
+          ...eventPictures(sql),
           logger: {
             log: (event) => {
               // Outcome and error class only: never log a title, name, email, phone or link.

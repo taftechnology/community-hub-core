@@ -244,7 +244,11 @@ export interface EventWriteHooks {
 }
 
 export interface EventDeleteHooks {
-  readonly onCommitting?: (tx: AppTransaction, deletedId: string) => Promise<void>;
+  readonly onCommitting?: (
+    tx: AppTransaction,
+    deletedId: string,
+    pictureIds: readonly string[],
+  ) => Promise<void>;
   readonly afterRead?: (tx: AppTransaction) => Promise<void>;
 }
 
@@ -2200,8 +2204,8 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           throw new EventsError("not_found");
         }
         await hooks?.afterRead?.(tx);
+        const current = await loadPictures(tx, scope, [input.id]);
         if (pictures !== undefined) {
-          const current = await loadPictures(tx, scope, [input.id]);
           const change = { eventId: input.id, current, next: [], live: false, copies: new Map() };
           ({ aftermath } = await pictures.write(tx, scope, change));
         }
@@ -2231,7 +2235,8 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           timeZone: undefined,
           now: now(),
         });
-        await hooks?.onCommitting?.(tx, removed.id);
+        const pictureIds = current.map((picture) => picture.id);
+        await hooks?.onCommitting?.(tx, removed.id, pictureIds);
         return { deleted: 1 } as const;
       });
       await pictures?.settle(scope, new Map(), aftermath);
