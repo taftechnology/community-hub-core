@@ -42,9 +42,13 @@ import { generateTotpCode } from "./test-support/second-factor.js";
 // The paths of the set-up code chunk together, over HTTP: a reset, an invitation and a first owner,
 // each tried by someone who holds only the inbox. Everything is synthetic.
 //
-// Some set-up writes a table directly, because no route makes the first operator in a test (the ops
-// suites do the same): the operator's grant, passkey and session, and the passkey challenge that
-// lets `trySetUp` reach the finish route after start has refused. No claim here rests on those rows.
+// Some set-up goes past the routes. `newOrg` writes the organisation and community rows, and
+// `newOrgWithOwner` calls `bootstrapOwner` directly for the first owner. `newOperator` writes an
+// operator's grant and passkey and makes the session, because no route makes the first operator in
+// a test (the ops suites do the same). `trySetUp` writes a passkey challenge, so that the finish
+// route is tried after start has refused. Not every claim uses these: the first-owner test calls
+// neither `newOrg` nor `bootstrapOwner`; the product reset, early claim, two-organisation and
+// two-reset tests use no operator; and the early claim and leak tests plant no challenge.
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const API_HOSTNAME = "au.api.example.test";
