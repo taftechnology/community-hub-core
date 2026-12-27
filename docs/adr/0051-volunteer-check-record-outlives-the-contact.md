@@ -15,12 +15,12 @@ In core, a contact that staff delete is erased after 720 hours, and a parishione
 
 ## Decision
 
-1. **The volunteer's record keeps its own copy of the name and birth date** the check was made with, encrypted under the community key.
-2. **When the contact is erased, by either path, the record stays** with the name, birth date, role, ministry areas, checks, status and dates. It is no longer linked to a contact and becomes Archived. A volunteer with no check recorded is deleted with the contact: there is nothing to keep.
-3. **Everything else goes at once:** previous names, emergency contact, notes, and every document.
+1. **Each check keeps the name and birth date it was made with,** encrypted under the community key.
+2. **When the contact is erased, by either path, the checks stay,** with the role, ministry areas, status and its dates. The volunteer is no longer linked to a contact and becomes Archived. A volunteer with no check is erased with the contact.
+3. **Everything else goes with the contact:** the volunteer's birth date, previous names, emergency contact, notes, and every document. That is at once when the account holder closes their account, and after the 720 hours of ADR 0020 when staff delete the contact.
 4. **Who reads it:** staff who hold `volunteers.manage` in that community, as before. No operator, and no support session.
-5. **The parishioner is told.** The account-closed email says that the parish keeps the record of their volunteer check, as it says for donations.
-6. **Staff can delete the record.** No period runs by itself until a lawyer has said how long to keep it. Then the retention job applies it.
+5. **The parishioner is told.** The account-closed email gains: "If you volunteered, your parish may keep the record of your volunteer checks." Everyone gets it, so the deletion doesn't have to report who was a volunteer.
+6. **Staff can delete the record.** No retention period runs until a lawyer has said how long. Architecture §12.4 asks for one for each data type, so this stays open, by the project owner's decision.
 
 ## Consequences
 
