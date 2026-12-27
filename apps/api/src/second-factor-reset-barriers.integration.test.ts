@@ -252,8 +252,8 @@ describe(
     function expectAnswer(answer: Answer, status: number): void {
       expect(answer.status).toBe(status);
       expect(answer.cacheControl).toBe("no-store");
-      if (status === 204) {
-        expect(answer.text).toBe("");
+      if (status === 200) {
+        expect(JSON.parse(answer.text)).toEqual({ code: expect.any(String) });
       }
     }
 
@@ -537,7 +537,7 @@ describe(
     // An owner's invitation to org_owner for the person, and the stub that proves the address.
     async function inviteToOwner(
       userId: string,
-    ): Promise<{ stub: MemoryInvitationAddresses; token: string }> {
+    ): Promise<{ stub: MemoryInvitationAddresses; token: string; code: string }> {
       const stub = new MemoryInvitationAddresses(() => now);
       const address = `rb-invite-${newId().slice(-8)}@users.example.test`;
       const created = await inRequest(() =>
@@ -552,7 +552,7 @@ describe(
         ),
       );
       stub.userAddresses.set(userId, address);
-      return { stub, token: created.token };
+      return { stub, token: created.token, code: created.code };
     }
 
     function grantOwner(tx: AppTransaction, userId: string) {
@@ -609,6 +609,7 @@ describe(
       // Other suites clear identity.users, and a row that refers to a user would block that.
       for (const table of [
         "operator_grants",
+        "setup_codes",
         "backup_codes",
         "totp_credentials",
         "passkey_credentials",
@@ -696,7 +697,7 @@ describe(
 
           const answer = await must(started.reset, "reset").promise;
           const confirmed = await must(started.confirm, "confirm").promise;
-          expectAnswer(answer, 204);
+          expectAnswer(answer, 200);
 
           // The same end state in both orders: no factor, no live tenant or second_factor session.
           expect(await liveRestrictedSessions(target.userId), `${first} first`).toBe(0);
@@ -771,7 +772,7 @@ describe(
 
         const answer = await must(started.reset, "reset").promise;
         const granted = await must(started.grant, "grant").promise;
-        expectAnswer(answer, 204);
+        expectAnswer(answer, 200);
 
         // The reset ran first: the person was not an owner then, and is one now.
         const after = await snapshot(target.userId);
@@ -881,7 +882,7 @@ describe(
             await Promise.allSettled([started.reset?.promise, started.refresh?.promise]);
           }
 
-          expectAnswer(await must(started.reset, "reset").promise, 204);
+          expectAnswer(await must(started.reset, "reset").promise, 200);
           const refreshed = await must(started.refresh, "refresh").promise;
 
           expect(await liveRestrictedSessions(target.userId), `${first} first`).toBe(0);
@@ -928,7 +929,7 @@ describe(
           await Promise.allSettled([running?.promise]);
         }
 
-        expectAnswer(await must(running, "reset").promise, 204);
+        expectAnswer(await must(running, "reset").promise, 200);
         const after = await snapshot(target.userId);
         expect(after.totp).toBe(0);
         expect(after.resetEvents).toBe(1);
@@ -972,9 +973,9 @@ describe(
         ];
         const statuses = answers.map((answer) => answer.status).sort();
         for (const status of statuses) {
-          expect([204, 403]).toContain(status);
+          expect([200, 403]).toContain(status);
         }
-        expect(statuses).toContain(204);
+        expect(statuses).toContain(200);
         // A deadlock (40P01) would end one request in the route's 500 path.
         expect(logged.filter((line) => line.includes('"status":500'))).toHaveLength(0);
         expect(logged.filter((line) => line.includes("40P01"))).toHaveLength(0);
@@ -982,7 +983,7 @@ describe(
         // Whoever was reset has no tenant or second_factor session left and no TOTP.
         for (const [index, answer] of answers.entries()) {
           const resetPerson = index === 0 ? second : first;
-          if (answer.status === 204) {
+          if (answer.status === 200) {
             expect(await liveRestrictedSessions(resetPerson.userId)).toBe(0);
             expect((await snapshot(resetPerson.userId)).totp).toBe(0);
           }
@@ -1011,6 +1012,7 @@ describe(
               withAppTransaction(acceptLane.sql, scopeA, (tx) =>
                 acceptInvitation(tx, invitation.stub, {
                   token: invitation.token,
+                  code: invitation.code,
                   userId: target.userId,
                   now,
                 }),
@@ -1028,7 +1030,7 @@ describe(
           await Promise.allSettled([started.reset?.promise, started.accept?.promise]);
         }
 
-        expectAnswer(await must(started.reset, "reset").promise, 204);
+        expectAnswer(await must(started.reset, "reset").promise, 200);
         await must(started.accept, "accept").promise;
 
         const after = await snapshot(target.userId);
@@ -1052,6 +1054,7 @@ describe(
         const open = await holdOpenTransaction(acceptLane, (tx) =>
           acceptInvitation(tx, invitation.stub, {
             token: invitation.token,
+            code: invitation.code,
             userId: target.userId,
             now,
           }),

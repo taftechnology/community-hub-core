@@ -28,7 +28,7 @@ vi.mock("../src/capture.js", () => ({
 import { describeError } from "../src/out.js";
 import { settings } from "./settings.js";
 import { fakeContext } from "./lib/fake-context.js";
-import { fakePage, type FakeOptions } from "./lib/fake-page.js";
+import { INVITATION_CODE, fakePage, type FakeOptions } from "./lib/fake-page.js";
 
 const USER = "proof-test-abcdefgh@inbox.staging.example.test";
 const NEW_USER = "proof-test-abcdefgh-new@inbox.staging.example.test";
@@ -60,6 +60,7 @@ function setup({ user, owner, landsOn = "/settings/general" }: Setup = {}) {
   const starts: (string | undefined)[] = [];
   ctx.startEmailCode = (address) => void starts.push(address ?? ctx.email);
   ctx.store.setSecret(USER, "inviteLink", "#invite=abc-DEF_123");
+  ctx.store.setSecret(USER, "inviteCode", INVITATION_CODE);
   ctx.store.setSecret(OWNER, "totpSecret", "FAKESECRET");
   ctx.totp = { next: async () => "123456" };
   return { user: theUser, owner: theOwner, ctx, starts, paths };

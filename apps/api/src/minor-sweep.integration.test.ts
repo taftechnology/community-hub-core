@@ -1183,7 +1183,12 @@ const ROUTES: Record<string, RouteSpec> = {
     file: INVITATION_FILE,
     schema: acceptInvitationBody,
     bare: true,
-    nonAdmin: () => [call("a token that names no invitation", { token: "sweep-no-invitation" })],
+    nonAdmin: () => [
+      call("a token that names no invitation", {
+        token: "sweep-no-invitation",
+        code: "sweep-no-code",
+      }),
+    ],
   },
 
   // --- minor-view-routes.ts

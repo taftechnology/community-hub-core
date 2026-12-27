@@ -9,8 +9,8 @@ import {
   closeInvitationEmail,
   closeInvitationEmailsForAddress,
   createInvitationEmail,
-  invitationAddressMatches,
   openInvitationEmails,
+  proveInvitationCode,
 } from "./invitation-email.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
@@ -111,22 +111,20 @@ describe("invitation-email unit tests", () => {
     expect(queryFn).not.toHaveBeenCalled();
   });
 
-  it("invitationAddressMatches with non-UUID ids returns false without querying", async () => {
-    const { sql, queryFn } = createStubSql();
+  it("proveInvitationCode with non-UUID ids answers code_invalid without querying", async () => {
+    const { sql, queryFn, beginFn } = createStubSql();
+    const kms = createLocalKmsPort();
+    const id = "00000000-0000-4000-8000-000000000001";
 
-    const r1 = await invitationAddressMatches(sql, {
-      invitationId: "not-a-uuid",
-      userId: "00000000-0000-4000-8000-000000000002",
-    });
-    expect(r1).toBe(false);
-
-    const r2 = await invitationAddressMatches(sql, {
-      invitationId: "00000000-0000-4000-8000-000000000001",
-      userId: "not-a-uuid",
-    });
-    expect(r2).toBe(false);
+    for (const input of [
+      { invitationId: "not-a-uuid", userId: id, code: "" },
+      { invitationId: id, userId: "not-a-uuid", code: "" },
+    ]) {
+      await expect(proveInvitationCode(sql, kms, KEY_ARN, input)).resolves.toBe("code_invalid");
+    }
 
     expect(queryFn).not.toHaveBeenCalled();
+    expect(beginFn).not.toHaveBeenCalled();
   });
 
   it("closeInvitationEmailsForAddress with non-32-byte emailBidx throws IdentityError invalid_input", async () => {

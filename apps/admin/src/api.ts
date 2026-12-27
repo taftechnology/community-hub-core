@@ -199,6 +199,21 @@ export async function resetSecondFactor(input: {
   });
 }
 
+// Creating and resending an invitation. Each answer carries the invitation code once, so no answer
+// is cached.
+export async function createInvitation(
+  body: Record<string, string>,
+): Promise<Response | "unavailable"> {
+  return postNoStore("/v1/access/invitations/create", body);
+}
+
+export async function resendInvitation(body: {
+  communitySlug: string;
+  invitationId: string;
+}): Promise<Response | "unavailable"> {
+  return postNoStore("/v1/access/invitations/resend", body);
+}
+
 // An organisation owner's or admin's issue of a set-up code to a member who is waiting for one
 // (staff 2FA set-up code). The person's id goes in the body only, never in the address, and no
 // answer is cached: the answer carries the code once.

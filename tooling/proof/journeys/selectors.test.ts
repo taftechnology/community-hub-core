@@ -24,7 +24,7 @@ import { engagementMassTimes } from "./engagement-mass-times.js";
 import { addChild, contactShowsGroupsAndActivity, createGroup } from "./lib/children.js";
 import { publishEvent } from "./lib/events.js";
 import { fakeContext } from "./lib/fake-context.js";
-import { fakePage } from "./lib/fake-page.js";
+import { INVITATION_CODE, fakePage } from "./lib/fake-page.js";
 import {
   buildForm,
   deleteEnquiry,
@@ -41,7 +41,7 @@ import { eventDetails, minorBirthDate } from "./lib/synthetic.js";
 
 function withInvitation() {
   const ctx = fakeContext();
-  ctx.store.setSecret(ctx.email, "inviteLink", "#invite=abc-DEF_123");
+  ctx.store.setSecret(ctx.email, "inviteCode", INVITATION_CODE);
   ctx.store.setSecret(ctx.email, "totpSecret", "FAKESECRET");
   return ctx;
 }
@@ -245,7 +245,11 @@ describe("names that are on a screen more than once", () => {
   it("waits for a new custom role by its key, as its name is also a hidden option", async () => {
     const { page, log } = fakePage();
     const form = formData("abcdefgh");
-    await inviteReader(page, withInvitation(), "reader@inbox.staging.example.test", form);
+    const ctx = withInvitation();
+    await inviteReader(page, ctx, "reader@inbox.staging.example.test", form);
+    expect(ctx.store.getSecret("reader@inbox.staging.example.test", "inviteCode")).toBe(
+      INVITATION_CODE,
+    );
     const created = log.indexOf('click role(button,"Create custom role",exact)');
     const after = log.slice(created + 1);
     expect(created).toBeGreaterThan(-1);

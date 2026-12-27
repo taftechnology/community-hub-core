@@ -23,6 +23,7 @@ import {
   authoriseAppPasskeyReset,
   authoriseMemberRemoval,
   readAppMember,
+  readAppOnlyMembers,
   authoriseSecondFactorReset,
   communityLabel,
   createCustomRole,
@@ -739,6 +740,34 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     }
   }
 
+  // Any exit after the identity call that gives the caller no code removes the code row; the
+  // delete matches only that call's issue time, so a later re-issue is never removed.
+  async function removeUndeliveredSetupCode(input: {
+    actorUserId: string;
+    targetUserId: string;
+    issuedAt: Date;
+  }): Promise<void> {
+    const { actorUserId, targetUserId, issuedAt } = input;
+    let compensated = false;
+    try {
+      await deps.checkout("identity", (sql) => deleteSetupCode(sql, { targetUserId, issuedAt }));
+      compensated = true;
+    } catch (compensationError) {
+      deps.log("setup_code_compensate_failed", {
+        requestId: getRequestContext().requestId,
+        actorUserId,
+        targetUserId,
+        errorClass: errorClassFor(compensationError),
+      });
+    }
+    deps.log("setup_code_audit_failed", {
+      requestId: getRequestContext().requestId,
+      actorUserId,
+      targetUserId,
+      compensated,
+    });
+  }
+
   // Admin reset of another member's second factor (spec "Admin answers and the order of checks").
   // Every answer carries Cache-Control: no-store, and none echoes the user id or personal data.
   //
@@ -747,18 +776,43 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
   //      403, 422 self_reset or 404, returned from the callback so the denial row commits
   //   3. the caller's fresh check is read, before anything about the person's other memberships
   //   4. the person's other memberships are read, still inside A
-  //   5. identity transaction B resets the person, or spends only the caller's fresh check (409)
-  //   6. A writes its audit row and commits; the answer is 204 with no body
-  //   7. after both commits the person gets a notice; a send failure never changes the answer
+  //   5. identity transaction B resets the person, marks them and writes a set-up code, or spends
+  //      only the caller's fresh check (409)
+  //   6. A writes its audit rows and commits; the answer is 200 with the code, shown once. If A
+  //      fails, the reset and the mark stand, the code row is removed and the answer is 500
+  //   7. once B has committed the person gets a notice, also when A then fails; a send failure
+  //      never changes the answer
   async function resetSecondFactor(request: Request, context: RouteContext): Promise<Response> {
+    let issuedAt: Date | undefined;
+    let delivered = false;
+    let actorUserId: string | undefined;
+    let targetUserId: string | undefined;
+    const outcomeState = { reset: false };
+    const notifyPerson = async (): Promise<void> => {
+      const userId = targetUserId;
+      if (!outcomeState.reset || userId === undefined) {
+        return;
+      }
+      outcomeState.reset = false;
+      await sendPostCommitNotice("reset_by_admin", (sql, notice, log) =>
+        sendResetNotice(
+          sql,
+          deps.kms,
+          deps.keyArn,
+          { notice, log },
+          { userId, kind: "reset_by_admin" },
+        ),
+      );
+    };
     try {
       const resolved = await resolveScopedTarget(request, context, secondFactorResetRequest);
       if (resolved instanceof Response) {
         return resolved;
       }
 
+      actorUserId = resolved.actorUserId;
+      targetUserId = resolved.targetUserId;
       const input = { actorUserId: resolved.actorUserId, targetUserId: resolved.targetUserId };
-      const outcomeState = { reset: false };
       const answer = await transact(resolved.scope, async (tx): Promise<Response> => {
         const authorised = await authoriseSecondFactorReset(tx, input);
         if (authorised === "forbidden") {
@@ -790,13 +844,16 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
         }
 
         const otherOrganisation = await targetInOtherOrganisation(tx, resolved.targetUserId);
+        const issueTime = deps.now();
+        // Taken before the identity call: a throw after identity commits still reaches the compensation.
+        issuedAt = issueTime;
         const outcome = await deps.checkout("identity", (sql) =>
           runAdminResetB(sql, deps.kms, deps.keyArn, {
             accessToken: resolved.token,
             targetUserId: resolved.targetUserId,
             otherOrganisation,
             adminRpId,
-            now: deps.now(),
+            now: issueTime,
           }),
         );
         if (outcome.outcome === "recovery_session") {
@@ -809,28 +866,29 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           await recordSupportRequired(tx, input);
           return errorBody(409, "support_required");
         }
-        await recordAdminReset(tx, input);
         outcomeState.reset = true;
-        return noStore(empty(204));
+        await recordAdminReset(tx, input);
+        await recordSetupCodeIssued(tx, input);
+        return noStore(Response.json({ code: formatSetupCode(outcome.code) }, { status: 200 }));
       });
       if (answer instanceof AccessError) {
         throw answer;
       }
 
-      if (outcomeState.reset) {
-        await sendPostCommitNotice("reset_by_admin", (sql, notice, log) =>
-          sendResetNotice(
-            sql,
-            deps.kms,
-            deps.keyArn,
-            { notice, log },
-            { userId: resolved.targetUserId, kind: "reset_by_admin" },
-          ),
-        );
-      }
+      delivered = outcomeState.reset;
+      await notifyPerson();
       return answer;
     } catch (error) {
-      // The reset may already have committed in identity; the identity event names both people.
+      // The reset may already have committed in identity; the identity events name both people.
+      if (
+        issuedAt !== undefined &&
+        !delivered &&
+        actorUserId !== undefined &&
+        targetUserId !== undefined
+      ) {
+        await removeUndeliveredSetupCode({ actorUserId, targetUserId, issuedAt });
+      }
+      await notifyPerson();
       deps.log("request", {
         path: new URL(request.url).pathname,
         status: 500,
@@ -946,28 +1004,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
         actorUserId !== undefined &&
         targetUserId !== undefined
       ) {
-        const rowIssueTime = issuedAt;
-        const compTarget = targetUserId;
-        let compensated = false;
-        try {
-          await deps.checkout("identity", (sql) =>
-            deleteSetupCode(sql, { targetUserId: compTarget, issuedAt: rowIssueTime }),
-          );
-          compensated = true;
-        } catch (compensationError) {
-          deps.log("setup_code_compensate_failed", {
-            requestId: getRequestContext().requestId,
-            actorUserId,
-            targetUserId: compTarget,
-            errorClass: errorClassFor(compensationError),
-          });
-        }
-        deps.log("setup_code_audit_failed", {
-          requestId: getRequestContext().requestId,
-          actorUserId,
-          targetUserId: compTarget,
-          compensated,
-        });
+        await removeUndeliveredSetupCode({ actorUserId, targetUserId, issuedAt });
       }
       deps.log("request", {
         path: new URL(request.url).pathname,
@@ -1458,6 +1495,8 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
               );
             }
 
+            const appOnlyUserIds = await readAppOnlyMembers(tx, userIds);
+
             const rows: UserListItem[] = userIds.map((userId) => {
               const personId = userToPersonId.get(userId) ?? null;
               const contact = personId !== null ? linkedContacts.get(personId) : undefined;
@@ -1482,6 +1521,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                     phone: null,
                     minor: false,
                     awaitingSetupCode: false,
+                    appOnly: false,
                     lastSignedInAt: null,
                     status,
                   };
@@ -1495,6 +1535,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                   phone: null,
                   minor: true,
                   awaitingSetupCode,
+                  appOnly: appOnlyUserIds.has(userId),
                   lastSignedInAt: null,
                   status,
                 };
@@ -1520,6 +1561,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                 phone,
                 minor: false,
                 awaitingSetupCode,
+                appOnly: appOnlyUserIds.has(userId),
                 lastSignedInAt: signedInAt.get(userId)?.toISOString() ?? null,
                 status,
               };

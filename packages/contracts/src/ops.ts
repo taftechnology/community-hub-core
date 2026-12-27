@@ -173,13 +173,19 @@ export const opsSecondFactorResetBody = z.strictObject({
   email: z.string().min(1).max(254),
   ticketReference,
   assertion: passkeyAuthenticateVerifyBody,
-  markForSetupCode: z.boolean().optional(),
 });
 
 export type OpsSecondFactorResetBody = z.infer<typeof opsSecondFactorResetBody>;
 
+// Every reset marks the person and answers their single-use set-up code, once.
+export const opsSecondFactorResetResponse = z.strictObject({
+  code: z.string().min(1),
+});
+
+export type OpsSecondFactorResetResponse = z.infer<typeof opsSecondFactorResetResponse>;
+
 // Support issuance of a single-use set-up code for a marked staff member (spec D16). Follows the
-// same options and request structure as the support reset (without `markForSetupCode`), returning
+// same options and request structure as the support reset, returning
 // `{ code }` once on success.
 export const opsSecondFactorSetupCodeOptionsBody = passkeyAuthenticateOptionsBody;
 

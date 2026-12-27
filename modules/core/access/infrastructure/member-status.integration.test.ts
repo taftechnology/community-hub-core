@@ -549,6 +549,7 @@ describe("setMemberStatus", () => {
         try {
           await acceptInvitation(tx, addresses, {
             token: pendingBeforeDeact.token,
+            code: pendingBeforeDeact.code,
             userId: inviteeAfterDeact,
             now: NOW,
           });
@@ -593,6 +594,7 @@ describe("setMemberStatus", () => {
       await inScope(app, scopeA1, (tx) =>
         acceptInvitation(tx, addresses, {
           token: invToDeactivated.token,
+          code: invToDeactivated.code,
           userId: sharedUser,
           now: NOW,
         }),

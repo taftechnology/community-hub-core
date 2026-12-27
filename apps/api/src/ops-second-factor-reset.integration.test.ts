@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyEmailOtpAnswer } from "@community-hub/contracts";
 import { passkeyAuthenticateOptionsAnswer } from "@community-hub/contracts";
+import { opsSecondFactorResetResponse } from "@community-hub/contracts/ops";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -28,7 +29,7 @@ import type { Role } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
 import { DEFAULT_OPS_PERMISSIONS, opsRoutes, type OpsDeps } from "./ops-routes.js";
 import { secondFactorRoutes } from "./second-factor-routes.js";
-import { signInWithTotpInProcess } from "./test-support/second-factor.js";
+import { generateTotpCode, signInWithTotpInProcess } from "./test-support/second-factor.js";
 
 const KEY_ARN = [
   "arn",
@@ -275,6 +276,13 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
     expect(answer.cacheControl).toBe("no-store");
   }
 
+  // The success answer: the set-up code, and nothing else, never cached.
+  function expectCode(answer: Answer): string {
+    expect(answer.status).toBe(200);
+    expect(answer.cacheControl).toBe("no-store");
+    return opsSecondFactorResetResponse.parse(JSON.parse(answer.text)).code;
+  }
+
   function expectError(answer: Answer, status: number, error: string): void {
     expect(answer.status).toBe(status);
     expect(JSON.parse(answer.text)).toEqual({ error });
@@ -435,7 +443,6 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       ticketReference?: string;
       assertion: AssertionBody;
       origin?: string | null | undefined;
-      markForSetupCode?: boolean | undefined;
     },
   ): Promise<Answer> {
     return post(RESET_PATH, {
@@ -445,9 +452,6 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
         email: input.email,
         ticketReference: input.ticketReference ?? TICKET,
         assertion: input.assertion,
-        ...(input.markForSetupCode !== undefined
-          ? { markForSetupCode: input.markForSetupCode }
-          : {}),
       },
     });
   }
@@ -459,7 +463,6 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       email: string;
       ticketReference?: string;
       origin?: string | null;
-      markForSetupCode?: boolean | undefined;
     },
   ): Promise<Answer> {
     const challenge = await begin(operator);
@@ -559,6 +562,7 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
     for (const table of [
       "setup_codes",
       "operator_grants",
+      "setup_codes",
       "backup_codes",
       "totp_credentials",
       "passkey_credentials",
@@ -1060,13 +1064,13 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       const assertion = assertionFor(operator.credential, challenge);
       expect((await challengeState(challenge)).consumed).toBe(false);
 
-      expectEmpty(await reset(operator, { email: target.email, assertion }), 204);
+      expectCode(await reset(operator, { email: target.email, assertion }));
       expect((await challengeState(challenge)).consumed).toBe(true);
 
       expectError(await reset(operator, { email: target.email, assertion }), 403, "fresh_required");
     });
 
-    it("operator A's challenge with A's own passkey succeeds (204), and the credential's counter stays 0", async () => {
+    it("operator A's challenge with A's own passkey succeeds with a code, and the credential's counter stays 0", async () => {
       const operator = await newOperator("rst-ok", ["platform_security"]);
       const target = await newTarget("rst-ok-target");
       const before = await snapshot(target.userId);
@@ -1076,7 +1080,7 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       const answer = await resetWithFreshCheck(operator, {
         email: ` ${target.email.toUpperCase()} `,
       });
-      expectEmpty(answer, 204);
+      expectCode(answer);
 
       const after = await snapshot(target.userId);
       expect(after.totp).toBe(0);
@@ -1336,7 +1340,7 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       };
 
       const answer = await resetWithFreshCheck(operator, { email: target.email });
-      expectEmpty(answer, 204);
+      expectCode(answer);
 
       // S1: one operator event, naming the operator, P and the ticket reference.
       const events = await direct<
@@ -1487,7 +1491,7 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
           },
         }),
       );
-      await add("204", 204, () => resetWithFreshCheck(operator, { email: target.email }));
+      await add("200", 200, () => resetWithFreshCheck(operator, { email: target.email }));
 
       const hidden = [
         target.email,
@@ -1504,22 +1508,61 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       for (const item of cases) {
         expect(item.answer.status, item.name).toBe(item.status);
         expect(item.answer.cacheControl, item.name).toBe("no-store");
-        expect(item.answer.text, item.name).toBe(
-          item.error === undefined ? "" : JSON.stringify({ error: item.error }),
-        );
+        if (item.status === 200) {
+          expect(Object.keys(JSON.parse(item.answer.text) as object), item.name).toEqual(["code"]);
+        } else {
+          expect(item.answer.text, item.name).toBe(
+            item.error === undefined ? "" : JSON.stringify({ error: item.error }),
+          );
+        }
         // No answer, header or log line carries the address, the ticket, an id or a count.
         for (const value of hidden) {
           expect(item.answer.text, item.name).not.toContain(value);
           expect(item.answer.headers, item.name).not.toContain(value);
         }
       }
-      for (const value of hidden) {
+      const issued = cases.find((item) => item.status === 200);
+      const code = (JSON.parse(issued?.answer.text ?? "{}") as { code: string }).code;
+      for (const value of [...hidden, code, code.replaceAll("-", "")]) {
         expect(logged.join("\n")).not.toContain(value);
       }
     });
+
+    it("a leftover passkey on another site is 409 other_passkey_remains: no operator event, grants and factors unchanged", async () => {
+      const operator = await newOperator("rst-left-op", ["platform_security"]);
+      const target = await newFixtureTarget("rst-left-target");
+      await direct`
+        update identity.passkey_credentials
+        set user_verified = true
+        where user_id = ${target.userId} and rp_id = ${OPS_RP_ID}
+      `;
+      const before = await snapshot(target.userId);
+      const grantsBefore = [
+        await grantsOf(scopeX, target.userId),
+        await grantsOf(scopeY, target.userId),
+      ];
+
+      expectError(
+        await resetWithFreshCheck(operator, { email: target.email }),
+        409,
+        "other_passkey_remains",
+      );
+
+      expect(await snapshot(target.userId)).toEqual(before);
+      expect([
+        await grantsOf(scopeX, target.userId),
+        await grantsOf(scopeY, target.userId),
+      ]).toEqual(grantsBefore);
+      const marked = await direct<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${target.userId}
+      `;
+      expect(marked[0]?.setup_code_required_at).toBeNull();
+      expect(notice.calls).toEqual([]);
+      expect(logged).toEqual([]);
+    });
   });
 
-  describe("the support reset route with markForSetupCode", () => {
+  describe("the support reset marks the person and gives a code", () => {
     const AUTH_HOSTNAME = "auth.au.example.test";
 
     class MemoryOtpMail implements OtpMail {
@@ -1565,10 +1608,9 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       return rows[0]?.setup_code_required_at;
     }
 
-    it("spec check 12: with markForSetupCode true, the reset marks the target and a sign-in right after requires a code before set-up", async () => {
-      const operator = await newOperator("rst-mark-op", ["platform_security"]);
-      const target = await newTarget("rst-mark-target");
-      const otpMail = new MemoryOtpMail();
+    let otpMail: MemoryOtpMail;
+
+    function allAuthRoutes(): GateRoute[] {
       const authD = {
         checkout,
         kms,
@@ -1580,13 +1622,35 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
         adminOrigin: ADMIN_ORIGIN,
         log: () => undefined,
       };
-      const allAuthRoutes = [...authRoutes(authD), ...secondFactorRoutes(authD)];
+      return [...authRoutes(authD), ...secondFactorRoutes(authD)];
+    }
 
-      const answer = await resetWithFreshCheck(operator, {
-        email: target.email,
-        markForSetupCode: true,
+    async function emailSignIn(
+      email: string,
+    ): Promise<{ accessToken: string; setupCodeRequired: boolean }> {
+      otpMail = new MemoryOtpMail();
+      await callAuth(allAuthRoutes(), "/v1/auth/email-otp/start", { email });
+      const verified = await callAuth(allAuthRoutes(), "/v1/auth/email-otp/verify", {
+        email,
+        code: otpMail.lastCode,
       });
-      expectEmpty(answer, 204);
+      expect(verified.status).toBe(200);
+      return verifyEmailOtpAnswer.parse(JSON.parse(verified.text));
+    }
+
+    function totpStart(token: string): Promise<{ status: number; text: string }> {
+      return callAuth(allAuthRoutes(), "/v1/auth/second-factor/totp/start", {}, token);
+    }
+
+    function enterCode(token: string, code: string): Promise<{ status: number; text: string }> {
+      return callAuth(allAuthRoutes(), "/v1/auth/second-factor/setup-code", { code }, token);
+    }
+
+    it("marks with no option in the body; the code opens set-up once, and without it set-up is refused", async () => {
+      const operator = await newOperator("rst-mark-op", ["platform_security"]);
+      const target = await newTarget("rst-mark-target");
+
+      const code = expectCode(await resetWithFreshCheck(operator, { email: target.email }));
       expect(await setupCodeRequiredAt(target.userId)).not.toBeNull();
       expect(logged).toEqual([]);
       expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_support" }]);
@@ -1597,86 +1661,55 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       expect(after.passkeys).toEqual([OPS_RP_ID]);
       expect(after.resetEvents).toBe(1);
 
-      // Sign in right after via email OTP: verify reports setupCodeRequired: true, and totp/start
-      // answers 403 without creating a credential.
-      await callAuth(allAuthRoutes, "/v1/auth/email-otp/start", { email: target.email });
-      const verifyAns = await callAuth(allAuthRoutes, "/v1/auth/email-otp/verify", {
-        email: target.email,
-        code: otpMail.lastCode,
-      });
-      expect(verifyAns.status).toBe(200);
-      const verified = verifyEmailOtpAnswer.parse(JSON.parse(verifyAns.text));
-      expect(verified.setupCodeRequired).toBe(true);
-
-      const totpStart = await callAuth(
-        allAuthRoutes,
-        "/v1/auth/second-factor/totp/start",
-        {},
-        verified.accessToken,
-      );
-      expect(totpStart.status).toBe(403);
-      expect(totpStart.text).toBe("");
+      const session = await emailSignIn(target.email);
+      expect(session.setupCodeRequired).toBe(true);
+      const refused = await totpStart(session.accessToken);
+      expect(refused.status).toBe(403);
+      expect(refused.text).toBe("");
       expect((await snapshot(target.userId)).totp).toBe(0);
-    });
 
-    it("with markForSetupCode true and a surviving user-verified non-admin passkey, the reset still answers 204, leaves no mark, and logs setup_code_mark_skipped_factor_remains", async () => {
-      const operator = await newOperator("rst-skip-op", ["platform_security"]);
-      const target = await newTarget("rst-skip-target");
-      // Make the surviving OPS_RP_ID passkey user-verified so a factor remains after S3 deletes.
-      await direct`
-        update identity.passkey_credentials
-        set user_verified = true
-        where user_id = ${target.userId} and rp_id = ${OPS_RP_ID}
-      `;
-
-      const answer = await resetWithFreshCheck(operator, {
-        email: target.email,
-        markForSetupCode: true,
-      });
-      expectEmpty(answer, 204);
-      expect(await setupCodeRequiredAt(target.userId)).toBeNull();
-      expect(logged).toEqual(["setup_code_mark_skipped_factor_remains:reset_by_support"]);
-      expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_support" }]);
-
-      const after = await snapshot(target.userId);
-      expect(after.totp).toBe(0);
-      expect(after.backup).toBe(0);
-      expect(after.passkeys).toEqual([OPS_RP_ID]);
-      expect(after.resetEvents).toBe(1);
-    });
-
-    it("with markForSetupCode false, the reset leaves no mark and logs nothing extra", async () => {
-      const operator = await newOperator("rst-false-op", ["platform_security"]);
-      const target = await newTarget("rst-false-target");
-
-      const answer = await resetWithFreshCheck(operator, {
-        email: target.email,
-        markForSetupCode: false,
-      });
-      expectEmpty(answer, 204);
-      expect(await setupCodeRequiredAt(target.userId)).toBeNull();
-      expect(logged).toEqual([]);
-      expect((await snapshot(target.userId)).resetEvents).toBe(1);
-    });
-
-    it("rejects non-boolean markForSetupCode with 400 before the passkey check", async () => {
-      const operator = await newOperator("rst-badmark-op", ["platform_security"]);
-      const target = await newTarget("rst-badmark-target");
-      const challenge = await begin(operator);
-
-      expectEmpty(
-        await post(RESET_PATH, {
-          token: operator.token,
-          body: {
-            email: target.email,
-            ticketReference: TICKET,
-            assertion: assertionFor(operator.credential, challenge),
-            markForSetupCode: "true",
-          },
-        }),
-        400,
+      expect((await enterCode(session.accessToken, code)).status).toBe(204);
+      const started = await totpStart(session.accessToken);
+      expect(started.status).toBe(200);
+      const secret = (JSON.parse(started.text) as { secret: string }).secret;
+      const confirmed = await callAuth(
+        allAuthRoutes(),
+        "/v1/auth/second-factor/totp/confirm",
+        { code: generateTotpCode(secret, currentTime) },
+        session.accessToken,
       );
-      expect((await challengeState(challenge)).consumed).toBe(false);
+      expect(confirmed.status).toBe(200);
+
+      // Once: the mark is gone with the set-up, and the code with it.
+      expect(await setupCodeRequiredAt(target.userId)).toBeNull();
+      const codes = await direct<{ n: number }[]>`
+        select count(*)::int as n from identity.setup_codes where user_id = ${target.userId}
+      `;
+      expect(codes[0]?.n).toBe(0);
+    });
+
+    it("a body that still carries markForSetupCode is 400 before the passkey check, and changes nothing", async () => {
+      const operator = await newOperator("rst-oldbody-op", ["platform_security"]);
+      const target = await newTarget("rst-oldbody-target");
+      const before = await snapshot(target.userId);
+
+      for (const markForSetupCode of [true, false]) {
+        const challenge = await begin(operator);
+        expectEmpty(
+          await post(RESET_PATH, {
+            token: operator.token,
+            body: {
+              email: target.email,
+              ticketReference: TICKET,
+              assertion: assertionFor(operator.credential, challenge),
+              markForSetupCode,
+            },
+          }),
+          400,
+        );
+        expect((await challengeState(challenge)).consumed).toBe(false);
+      }
+      expect(await snapshot(target.userId)).toEqual(before);
     });
   });
 });

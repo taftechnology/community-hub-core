@@ -178,10 +178,11 @@ export {
 export {
   closeInvitationEmail,
   createInvitationEmail,
-  invitationAddressMatches,
   openInvitationEmails,
+  proveInvitationCode,
   refreshInvitationEmail,
   sweepInvitationEmails,
+  type InvitationCodeProof,
 } from "../infrastructure/invitation-email.js";
 export {
   beginPasskeyAuthentication,

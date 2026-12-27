@@ -24,11 +24,13 @@ import {
   listGrantsBody,
   listInvitationsBody,
   listInvitationsResponse,
+  resendInvitationResponse,
   listUsersBody,
   listUsersResponse,
   memberActionBody,
   revokeGrantBody,
   secondFactorResetRequest,
+  secondFactorResetResponse,
   unlinkUserBody,
   updateCustomRoleBody,
 } from "./access.js";
@@ -979,9 +981,25 @@ describe("access bodies", () => {
       phone: "+61491570006",
       minor: false,
       awaitingSetupCode: false,
+      appOnly: false,
       lastSignedInAt: LAST_SIGN_IN,
       status: "active",
     };
+
+    it("requires appOnly on every row, as a boolean", () => {
+      const without = Object.fromEntries(
+        Object.entries(fullUser).filter(([key]) => key !== "appOnly"),
+      );
+      for (const user of [without, { ...fullUser, appOnly: null }]) {
+        expect(listUsersResponse.safeParse({ phoneVisible: true, users: [user] }).success).toBe(
+          false,
+        );
+      }
+      expect(
+        listUsersResponse.safeParse({ phoneVisible: true, users: [{ ...fullUser, appOnly: true }] })
+          .success,
+      ).toBe(true);
+    });
 
     it("parses valid full response", () => {
       const res = {
@@ -1020,6 +1038,7 @@ describe("access bodies", () => {
         phone: null,
         minor: false,
         awaitingSetupCode: true,
+        appOnly: false,
         lastSignedInAt: null,
         status: "active",
       };
@@ -1040,6 +1059,7 @@ describe("access bodies", () => {
         phone: "+61491570006",
         minor: false,
         awaitingSetupCode: false,
+        appOnly: false,
         lastSignedInAt: LAST_SIGN_IN,
         status: "active",
       };
@@ -1060,6 +1080,7 @@ describe("access bodies", () => {
         phone: null,
         minor: true,
         awaitingSetupCode: false,
+        appOnly: false,
         lastSignedInAt: null,
         status: "deactivated",
       };
@@ -1080,6 +1101,7 @@ describe("access bodies", () => {
         phone: null,
         minor: false,
         awaitingSetupCode: false,
+        appOnly: false,
         lastSignedInAt: LAST_SIGN_IN,
         status: null,
       };
@@ -1404,29 +1426,39 @@ describe("access bodies", () => {
     });
 
     describe("createInvitationResponse", () => {
+      const valid = { invitationId: GRANT, code: "x".repeat(19) };
+
       it("parses valid response", () => {
-        expect(
-          createInvitationResponse.safeParse({
-            invitationId: GRANT,
-          }).success,
-        ).toBe(true);
+        expect(createInvitationResponse.safeParse(valid).success).toBe(true);
       });
 
       it("strictly rejects extra keys", () => {
-        expect(
-          createInvitationResponse.safeParse({
-            invitationId: GRANT,
-            extra: "forbidden",
-          }).success,
-        ).toBe(false);
+        expect(createInvitationResponse.safeParse({ ...valid, extra: "forbidden" }).success).toBe(
+          false,
+        );
       });
 
       it("rejects invalid invitationId", () => {
         expect(
-          createInvitationResponse.safeParse({
-            invitationId: "not-a-uuid",
-          }).success,
+          createInvitationResponse.safeParse({ ...valid, invitationId: "not-a-uuid" }).success,
         ).toBe(false);
+      });
+
+      it("rejects a missing or empty code", () => {
+        expect(createInvitationResponse.safeParse({ invitationId: GRANT }).success).toBe(false);
+        expect(createInvitationResponse.safeParse({ ...valid, code: "" }).success).toBe(false);
+      });
+    });
+
+    describe("resendInvitationResponse", () => {
+      it("takes exactly a code", () => {
+        const code = "x".repeat(19);
+        expect(resendInvitationResponse.safeParse({ code }).success).toBe(true);
+        expect(resendInvitationResponse.safeParse({}).success).toBe(false);
+        expect(resendInvitationResponse.safeParse({ code: "" }).success).toBe(false);
+        expect(resendInvitationResponse.safeParse({ code, extra: "forbidden" }).success).toBe(
+          false,
+        );
       });
     });
 
@@ -1455,6 +1487,7 @@ describe("access bodies", () => {
         customRoleId: null,
         linksContact: true,
         expiresAt: "2026-11-21T00:00:00.000Z",
+        canResend: true,
       };
 
       it("parses valid response with items including nullable email", () => {
@@ -1469,6 +1502,7 @@ describe("access bodies", () => {
                 customRoleId: CUSTOM,
                 linksContact: false,
                 expiresAt: "2026-11-21T00:00:00.000Z",
+                canResend: false,
               },
               {
                 id: "00000000-0000-4000-8000-000000000012",
@@ -1477,6 +1511,7 @@ describe("access bodies", () => {
                 customRoleId: null,
                 linksContact: false,
                 expiresAt: "2026-11-21T00:00:00.000Z",
+                canResend: false,
               },
             ],
           }).success,
@@ -1506,6 +1541,12 @@ describe("access bodies", () => {
         expect(
           listInvitationsResponse.safeParse({
             invitations: [{ ...validItem, linksContact: "true" }],
+          }).success,
+        ).toBe(false);
+
+        expect(
+          listInvitationsResponse.safeParse({
+            invitations: [{ ...validItem, canResend: undefined }],
           }).success,
         ).toBe(false);
 
@@ -1582,19 +1623,34 @@ describe("access bodies", () => {
     });
 
     describe("acceptInvitationBody", () => {
+      const code = "x".repeat(19);
+
       it("parses valid token of at most 120 characters", () => {
-        expect(acceptInvitationBody.safeParse({ token: "v1.valid-token" }).success).toBe(true);
-        expect(acceptInvitationBody.safeParse({ token: "a".repeat(120) }).success).toBe(true);
+        expect(acceptInvitationBody.safeParse({ token: "v1.valid-token", code }).success).toBe(
+          true,
+        );
+        expect(acceptInvitationBody.safeParse({ token: "a".repeat(120), code }).success).toBe(true);
+      });
+
+      it("needs a code of 1 to 64 characters", () => {
+        const token = "v1.valid-token";
+        expect(acceptInvitationBody.safeParse({ token }).success).toBe(false);
+        expect(acceptInvitationBody.safeParse({ token, code: "" }).success).toBe(false);
+        expect(acceptInvitationBody.safeParse({ token, code: "x".repeat(64) }).success).toBe(true);
+        expect(acceptInvitationBody.safeParse({ token, code: "x".repeat(65) }).success).toBe(false);
       });
 
       it("rejects token exceeding 120 characters", () => {
-        expect(acceptInvitationBody.safeParse({ token: "a".repeat(121) }).success).toBe(false);
+        expect(acceptInvitationBody.safeParse({ token: "a".repeat(121), code }).success).toBe(
+          false,
+        );
       });
 
       it("strictly rejects extra keys", () => {
         expect(
           acceptInvitationBody.safeParse({
             token: "v1.valid-token",
+            code,
             extra: "forbidden",
           }).success,
         ).toBe(false);
@@ -1639,9 +1695,10 @@ describe("access bodies", () => {
         "person_linked",
         "invitation_void",
         "person_minor",
+        "invitation_code_invalid",
       ] as const;
 
-      it("parses each of the 11 error codes", () => {
+      it("parses each of the 12 error codes", () => {
         for (const code of allowedCodes) {
           expect(accessErrorBody.safeParse({ error: code }).success).toBe(true);
         }
@@ -1693,6 +1750,18 @@ describe("access bodies", () => {
           organisationId: ORGANISATION,
         }).success,
       ).toBe(false);
+    });
+  });
+
+  describe("secondFactorResetResponse", () => {
+    it("holds the set-up code and nothing else", () => {
+      const grouped = ["ABCD", "EFGH", "IJKL", "MNOP"].join("-");
+      expect(secondFactorResetResponse.safeParse({ code: grouped }).success).toBe(true);
+      expect(secondFactorResetResponse.safeParse({}).success).toBe(false);
+      expect(secondFactorResetResponse.safeParse({ code: "" }).success).toBe(false);
+      expect(secondFactorResetResponse.safeParse({ code: grouped, userId: USER }).success).toBe(
+        false,
+      );
     });
   });
 

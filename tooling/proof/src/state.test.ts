@@ -37,6 +37,7 @@ const SETUP_CODE = "QWERTYUIOPASDFGH";
 const TOTP = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 const BACKUP = "ABCDEFGHJKLM";
 const TOKEN = "tok-9Zx.AbC_defGhi";
+const INVITE_CODE = ["ABCD", "EFGH", "JKMN", "PQRS"].join("-");
 const PASSKEY: PasskeyCredential = {
   credentialId: "Y3JlZC1pZA==",
   isResidentCredential: true,
@@ -65,6 +66,7 @@ function fixture(journeys: RunState["journeys"] = []) {
   store.setSecret(OWNER, "totpSecret", TOTP);
   store.setBackupCodes(OWNER, [BACKUP, "NOPQRSTUVWXY"]);
   store.setSecret(STAFF, "inviteLink", `#invite=${TOKEN}`);
+  store.setSecret(STAFF, "inviteCode", INVITE_CODE);
   store.setPasskeys(STAFF, [PASSKEY]);
   let now = 1_000_000;
   const limiter = createLimiter(() => now);
@@ -141,9 +143,8 @@ describe("state file", () => {
     expect(next.roleChanged(changed)).toBe(false);
   });
 
-  it("keeps an invitation link only for an identity that has not set up sign-in yet", () => {
+  it("keeps an invitation link for the identity it was sent to, and no other", () => {
     const { store, limiter } = fixture();
-    store.setSecret(OWNER, "inviteLink", "#invite=ownertoken");
     const state = buildState({
       target: "staging",
       zone: ZONE,
@@ -159,6 +160,35 @@ describe("state file", () => {
     expect(state.identities[OWNER]?.inviteLink).toBeUndefined();
   });
 
+  it("keeps an invitation code and link until the invitation is accepted", () => {
+    const { store, limiter, state } = fixture();
+    expect(state.identities[STAFF]?.inviteCode).toBe(INVITE_CODE);
+    const save = () =>
+      buildState({
+        target: "staging",
+        zone: ZONE,
+        runId: "abcdefgh",
+        ownerEmail: OWNER,
+        organisationSlug: "proof-11112222",
+        communitySlug: "proof-33334444",
+        store,
+        limiter,
+        journeys: [],
+      });
+    // Sign-in is set up and the invitation is not accepted yet: a resume needs both.
+    store.setSecret(STAFF, "totpSecret", TOTP);
+    const waiting = save();
+    expect(waiting.identities[STAFF]?.inviteLink).toBe(`#invite=${TOKEN}`);
+    expect(waiting.identities[STAFF]?.inviteCode).toBe(INVITE_CODE);
+
+    store.forgetSecret(STAFF, "inviteLink");
+    store.forgetSecret(STAFF, "inviteCode");
+    const used = save();
+    expect(used.identities[STAFF]?.inviteCode).toBeUndefined();
+    expect(used.identities[STAFF]?.inviteLink).toBeUndefined();
+    expect(JSON.stringify(used)).not.toContain(INVITE_CODE);
+  });
+
   it("restores the store and the limiter from the saved state", () => {
     const { state } = fixture();
     const store = new SecretStore();
@@ -170,6 +200,7 @@ describe("state file", () => {
     expect(store.backupCodesLeft(OWNER)).toBe(2);
     expect(store.takeBackupCode(OWNER)).toBe(BACKUP);
     expect(store.getSecret(STAFF, "inviteLink")).toBe(`#invite=${TOKEN}`);
+    expect(store.getSecret(STAFF, "inviteCode")).toBe(INVITE_CODE);
     expect(store.getPasskeys(STAFF)).toEqual([PASSKEY]);
     expect(limiter.snapshot()[STAFF]).toEqual([1_060_000]);
     now += 1;
@@ -242,6 +273,8 @@ describe("loaded secrets and the output filter", () => {
     expect(refusedKinds(`x ${BACKUP} y`)).toContain("secret-value");
     expect(refusedKinds(`x ${TOKEN} y`)).toContain("secret-value");
     expect(refusedKinds(`x #invite=${TOKEN} y`)).toContain("secret-value");
+    expect(refusedKinds(`x ${INVITE_CODE} y`)).toContain("secret-value");
+    expect(refusedKinds(`x ${INVITE_CODE.replaceAll("-", "")} y`)).toContain("secret-value");
     expect(refusedKinds(`x ${PASSKEY.privateKey} y`)).toContain("secret-value");
   });
 });

@@ -102,6 +102,7 @@ vi.mock("@community-hub/access", () => ({
   holdsAnyGrant: access.holdsAnyGrant,
   holdsPermission: access.holdsPermission,
   isCommunityAdmin: access.isCommunityAdmin,
+  readAppOnlyMembers: () => Promise.resolve(new Set<string>()),
 }));
 
 vi.mock("./entitlement-guard.js", async () => {
@@ -2335,6 +2336,7 @@ describe("access routes", () => {
           phone: null,
           minor: true,
           awaitingSetupCode: false,
+          appOnly: false,
           lastSignedInAt: null,
           status: "active",
         },
@@ -2373,6 +2375,7 @@ describe("access routes", () => {
             phone: null,
             minor: false,
             awaitingSetupCode: false,
+            appOnly: false,
             lastSignedInAt: null,
             status: "active",
           },
@@ -2432,6 +2435,7 @@ describe("access routes", () => {
           phone: null,
           minor: true,
           awaitingSetupCode: false,
+          appOnly: false,
           lastSignedInAt: null,
           status: "active",
         },
@@ -2467,6 +2471,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          appOnly: false,
           lastSignedInAt: null,
           status: "active",
         },

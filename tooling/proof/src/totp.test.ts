@@ -56,6 +56,23 @@ describe("totp source", () => {
     expect(Math.floor(clock.now / 30_000)).toBe(2);
   });
 
+  it("waits again when the clock wakes it just before the next step", async () => {
+    const clock = { now: 59_000, sleeps: 0 };
+    const source = createTotpSource({
+      now: () => clock.now,
+      // The first sleep ends 1 ms early, as a timer may.
+      sleep: (ms) => {
+        clock.sleeps += 1;
+        clock.now += clock.sleeps === 1 ? ms - 1 : ms;
+        return Promise.resolve();
+      },
+    });
+    const first = await source.next("owner", RFC_SECRET);
+    const second = await source.next("owner", RFC_SECRET);
+    expect(second).not.toBe(first);
+    expect(second).toBe(totpAt(RFC_SECRET, 60_000));
+  });
+
   it("does not make a different identity wait", async () => {
     const { source, clock } = fakeClock(59_000);
     await source.next("owner", RFC_SECRET);

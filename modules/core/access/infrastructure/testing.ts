@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import type { AppTransaction } from "@community-hub/db";
 
 import type { InvitationAddresses } from "../domain/invitation-addresses.js";
@@ -27,7 +29,14 @@ export type RecordedAddressCall =
     }
   | { method: "close"; invitationId: string }
   | { method: "open"; invitationIds: readonly string[] }
-  | { method: "matches"; input: { invitationId: string; userId: string } };
+  | { method: "prove"; input: { invitationId: string; userId: string; code: string } };
+
+const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+// A different code every time, in the shape identity makes them.
+function memoryCode(): string {
+  return Array.from(randomBytes(16), (byte) => CODE_ALPHABET[byte % 32]).join("");
+}
 
 export class MemoryInvitationAddresses implements InvitationAddresses {
   readonly entries = new Map<
@@ -38,15 +47,17 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
       address: string;
       expiresAt: Date;
       closed: boolean;
+      code: string | null;
+      failedAttempts: number;
     }
   >();
 
   readonly userAddresses = new Map<string, string>();
   readonly calls: RecordedAddressCall[] = [];
 
-  createAnswer?: { ok: true } | { ok: false; reason: "already_invited" };
-  refreshAnswer?: boolean;
-  matchesAnswer?: boolean;
+  createAnswer?: { ok: true; code: string } | { ok: false; reason: "already_invited" };
+  refreshAnswer?: string | null;
+  proveAnswer?: "ok" | "wrong_address" | "code_invalid";
 
   constructor(private readonly now: () => Date = () => new Date()) {}
 
@@ -67,7 +78,7 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
     communityId: string;
     address: string;
     expiresAt: Date;
-  }): Promise<{ ok: true } | { ok: false; reason: "already_invited" }> {
+  }): Promise<{ ok: true; code: string } | { ok: false; reason: "already_invited" }> {
     this.calls.push({ method: "create", input });
     if (this.createAnswer !== undefined) {
       return this.createAnswer;
@@ -82,17 +93,20 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
         return { ok: false, reason: "already_invited" };
       }
     }
+    const code = memoryCode();
     this.entries.set(input.invitationId, {
       invitationId: input.invitationId,
       communityId: input.communityId,
       address: input.address,
       expiresAt: input.expiresAt,
       closed: false,
+      code,
+      failedAttempts: 0,
     });
-    return { ok: true };
+    return { ok: true, code };
   }
 
-  async refresh(input: { invitationId: string; expiresAt: Date }): Promise<boolean> {
+  async refresh(input: { invitationId: string; expiresAt: Date }): Promise<string | null> {
     this.calls.push({ method: "refresh", input });
     if (this.refreshAnswer !== undefined) {
       return this.refreshAnswer;
@@ -100,12 +114,15 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
     const entry = this.entries.get(input.invitationId);
     if (entry) {
       if (entry.closed) {
-        return false;
+        return null;
       }
       entry.expiresAt = input.expiresAt;
-      return true;
+      const code = memoryCode();
+      entry.code = code;
+      entry.failedAttempts = 0;
+      return code;
     }
-    return true;
+    return memoryCode();
   }
 
   async close(invitationId: string): Promise<void> {
@@ -129,19 +146,30 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
     return result;
   }
 
-  async matches(input: { invitationId: string; userId: string }): Promise<boolean> {
-    this.calls.push({ method: "matches", input });
-    if (this.matchesAnswer !== undefined) {
-      return this.matchesAnswer;
+  async prove(input: {
+    invitationId: string;
+    userId: string;
+    code: string;
+  }): Promise<"ok" | "wrong_address" | "code_invalid"> {
+    this.calls.push({ method: "prove", input });
+    if (this.proveAnswer !== undefined) {
+      return this.proveAnswer;
     }
     const entry = this.entries.get(input.invitationId);
-    if (!entry || entry.closed || entry.expiresAt <= this.now()) {
-      return false;
+    if (!entry || entry.closed || entry.expiresAt <= this.now() || entry.code === null) {
+      return "code_invalid";
     }
     const userAddress = this.userAddresses.get(input.userId);
-    if (!userAddress) {
-      return false;
+    if (!userAddress || entry.address.toLowerCase() !== userAddress.toLowerCase()) {
+      return "wrong_address";
     }
-    return entry.address.toLowerCase() === userAddress.toLowerCase();
+    if (input.code.replace(/[ -]/g, "").toUpperCase() === entry.code) {
+      return "ok";
+    }
+    entry.failedAttempts += 1;
+    if (entry.failedAttempts >= 5) {
+      entry.code = null;
+    }
+    return "code_invalid";
   }
 }

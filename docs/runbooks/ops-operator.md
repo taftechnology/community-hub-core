@@ -223,6 +223,8 @@ Each procedure below is an ordered sequence referencing the sections above.
 
 ### Revoke an operator
 
+The project owner also runs this when a passkey made for the ops console stops a person's second-factor reset, even if that person holds no operator role: see [A passkey on another site](ops-second-factor-reset.md#a-passkey-on-another-site). It deletes only passkeys made for the ops console's present address.
+
 1. Ensure **Prerequisites** are met and run **Check the name is free**.
 2. Run **Create** using the **Revoke** variant, entering the operator email. (Step **Generate the enrolment code** is omitted.)
 3. Execute the one-off via **Run**.

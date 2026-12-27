@@ -1,7 +1,7 @@
 import { appendAuditEvent, type AppTransaction } from "@community-hub/db";
 
 import { parseUuid } from "../domain/role.js";
-import { holdsAnyRole } from "./member-status.js";
+import { isAppOnlyMember } from "./member-status.js";
 import {
   authoriseSecondFactorReset,
   writeDenial,
@@ -35,13 +35,7 @@ export async function authoriseAppPasskeyReset(
   if (authorised !== "ok") {
     return authorised;
   }
-  const rows = await tx<{ source: string }[]>`
-    select source
-    from app.organisation_members
-    where org_id = current_setting('app.org_id')::uuid
-      and user_id = ${targetUserId}::uuid
-  `;
-  if (rows[0]?.source !== "mobile_app" || (await holdsAnyRole(tx, targetUserId))) {
+  if (!(await isAppOnlyMember(tx, targetUserId))) {
     await writeDenial(tx, actorUserId, targetUserId, RESET);
     return "not_found";
   }

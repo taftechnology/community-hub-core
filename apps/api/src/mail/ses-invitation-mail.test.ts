@@ -84,6 +84,9 @@ describe("createSesInvitationMail", () => {
     expect(body).toContain(link);
     expect(body).toContain("If you weren't expecting this, you can ignore it");
     expect(body).not.toContain("invited by");
+    expect(body).toContain(
+      "You will also need an invitation code. The person who invited you will give it to you by phone or in person.",
+    );
 
     expect(simple).not.toHaveProperty("Html");
     expect(Object.keys(simple)).toEqual(["Subject", "Body"]);

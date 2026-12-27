@@ -1524,7 +1524,7 @@ describe("invitations repository integration (pins & behaviour)", () => {
       });
 
       // Stub refresh returns false
-      stub.refreshAnswer = false;
+      stub.refreshAnswer = null;
 
       const res = await runInCommunity(app, scope, (tx) =>
         resendInvitation(tx, stub, {

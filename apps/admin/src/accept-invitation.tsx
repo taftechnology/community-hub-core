@@ -1,5 +1,5 @@
-import { Alert, Button } from "@community-hub/ui";
-import { useEffect, useRef, useState } from "react";
+import { Alert, Button, Field, Input } from "@community-hub/ui";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { post } from "./api";
@@ -23,7 +23,12 @@ type Outcome =
   | { kind: "wrong_address" }
   | { kind: "no_longer_valid" }
   | { kind: "read_only" }
+  | { kind: "code_invalid" }
   | { kind: "failed" };
+
+const CODE_MISSING = "Enter the invitation code.";
+const CODE_INVALID =
+  "That code is not valid. Check it, or ask the person who invited you for a new one.";
 
 async function errorCode(response: Response): Promise<string | undefined> {
   try {
@@ -62,6 +67,9 @@ async function readOutcome(response: Response): Promise<Outcome> {
   if (response.status === 403 && code === "wrong_address") {
     return { kind: "wrong_address" };
   }
+  if (response.status === 403 && code === "invitation_code_invalid") {
+    return { kind: "code_invalid" };
+  }
   if (
     (response.status === 404 && code === "invitation_invalid") ||
     (response.status === 409 && code === "invitation_void")
@@ -75,6 +83,11 @@ export function AcceptInvitation() {
   const navigate = useNavigate();
   const { reload } = useCommunity();
   const [phase, setPhase] = useState<Phase>("idle");
+  // What the person typed: in this state only, never in the address or in storage.
+  const [code, setCode] = useState("");
+  const [codeError, setCodeError] = useState<string | undefined>(undefined);
+  const codeField = useRef<HTMLInputElement>(null);
+  const message = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const signingOut = useRef(false);
   const alive = useRef(false);
@@ -86,7 +99,24 @@ export function AcceptInvitation() {
     };
   }, []);
 
-  async function accept(): Promise<void> {
+  const showAccept = phase === "idle" || phase === "sending" || phase === "failed";
+
+  // The field and the button are gone: focus goes to the message that replaced them.
+  useEffect(() => {
+    if (!showAccept) {
+      message.current?.focus();
+    }
+  }, [showAccept]);
+
+  // The field takes focus when its message appears.
+  useEffect(() => {
+    if (codeError !== undefined) {
+      codeField.current?.focus();
+    }
+  }, [codeError]);
+
+  async function accept(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
     if (inFlight.current) {
       return;
     }
@@ -101,10 +131,16 @@ export function AcceptInvitation() {
       await navigate("/sign-in", { replace: true });
       return;
     }
+    if (code.trim() === "") {
+      setCodeError(CODE_MISSING);
+      codeField.current?.focus();
+      return;
+    }
     inFlight.current = true;
+    setCodeError(undefined);
     setPhase("sending");
     try {
-      const response = await post("/v1/invitations/accept", { token });
+      const response = await post("/v1/invitations/accept", { token, code });
       if (response === "unavailable") {
         if (alive.current) {
           setPhase("failed");
@@ -119,7 +155,8 @@ export function AcceptInvitation() {
         return;
       }
       const outcome = await readOutcome(response);
-      if (outcome.kind !== "failed") {
+      // A code that was refused keeps the link, so the person can try again.
+      if (outcome.kind !== "failed" && outcome.kind !== "code_invalid") {
         clearInviteToken();
       }
       if (!alive.current) {
@@ -129,6 +166,12 @@ export function AcceptInvitation() {
         setPhase("failed");
         return;
       }
+      if (outcome.kind === "code_invalid") {
+        setPhase("idle");
+        setCodeError(CODE_INVALID);
+        return;
+      }
+      setCode("");
       if (outcome.kind !== "accepted") {
         setPhase(outcome.kind);
         return;
@@ -162,50 +205,79 @@ export function AcceptInvitation() {
     }
   }
 
-  const showAccept = phase === "idle" || phase === "sending" || phase === "failed";
-
   return (
     <>
       <ScreenTitle>Accept invitation</ScreenTitle>
       {phase === "failed" ? <Alert live="assertive">Something went wrong. Try again.</Alert> : null}
-      {phase === "accepted_no_access" ? (
-        <Alert live="polite">
-          Your invitation was accepted. An administrator will give you access.
-        </Alert>
-      ) : null}
-      {phase === "no_longer_valid" ? (
-        <Alert live="assertive">This invitation is no longer valid. Ask for a new one.</Alert>
-      ) : null}
-      {phase === "read_only" ? (
-        <Alert live="polite">
-          <span>Read-only until billing is settled</span>
-        </Alert>
-      ) : null}
-      {phase === "wrong_address" ? (
-        <>
-          <Alert live="assertive">
-            This invitation was sent to a different address. Sign out and sign in with that address.
-          </Alert>
-          <Button
-            type="button"
-            onClick={() => {
-              void handleSignOut();
-            }}
-          >
-            Sign out
-          </Button>
-        </>
-      ) : null}
+      {showAccept ? null : (
+        <div ref={message} tabIndex={-1} className="grid justify-items-start gap-3">
+          {phase === "accepted_no_access" ? (
+            <Alert live="polite">
+              Your invitation was accepted. An administrator will give you access.
+            </Alert>
+          ) : null}
+          {phase === "no_longer_valid" ? (
+            <Alert live="assertive">This invitation is no longer valid. Ask for a new one.</Alert>
+          ) : null}
+          {phase === "read_only" ? (
+            <Alert live="polite">
+              <span>Read-only until billing is settled</span>
+            </Alert>
+          ) : null}
+          {phase === "wrong_address" ? (
+            <>
+              <Alert live="assertive">
+                This invitation was sent to a different address. Sign out and sign in with that
+                address.
+              </Alert>
+              <Button
+                type="button"
+                onClick={() => {
+                  void handleSignOut();
+                }}
+              >
+                Sign out
+              </Button>
+            </>
+          ) : null}
+        </div>
+      )}
       {showAccept ? (
-        <Button
-          type="button"
-          disabled={phase === "sending"}
-          onClick={() => {
-            void accept();
+        <form
+          className="grid max-w-md gap-4"
+          noValidate
+          onSubmit={(event) => {
+            void accept(event);
           }}
         >
-          Accept invitation
-        </Button>
+          <Field label="Invitation code" {...(codeError === undefined ? {} : { error: codeError })}>
+            <Input
+              ref={codeField}
+              className="font-mono"
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              maxLength={64}
+              value={code}
+              onChange={(event) => {
+                setCode(event.target.value);
+                setCodeError(undefined);
+              }}
+            />
+          </Field>
+          {/* Announces the field's message also when focus is already on the field. */}
+          <div aria-live="assertive" className="sr-only">
+            {codeError}
+          </div>
+          <Button
+            className="justify-self-start"
+            type="submit"
+            disabled={phase === "sending"}
+            focusableWhenDisabled
+          >
+            Accept invitation
+          </Button>
+        </form>
       ) : null}
     </>
   );

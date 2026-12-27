@@ -361,6 +361,7 @@ describe("hidden contact, access side", () => {
       try {
         await acceptInvitation(tx, stub, {
           token: created.token,
+          code: created.code,
           userId: acceptingUser,
           now: sentAt,
         });

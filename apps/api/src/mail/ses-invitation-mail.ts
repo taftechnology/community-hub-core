@@ -55,7 +55,7 @@ export function createSesInvitationMail(options: {
               },
               Body: {
                 Text: {
-                  Data: `You're invited to ${communitySlug} on Community Hub. Accept your invitation by ${expiresAt.toISOString()} using the following link:\n\n${link}\n\nIf you weren't expecting this, you can ignore it.`,
+                  Data: `You're invited to ${communitySlug} on Community Hub. Accept your invitation by ${expiresAt.toISOString()} using the following link:\n\n${link}\n\nYou will also need an invitation code. The person who invited you will give it to you by phone or in person.\n\nIf you weren't expecting this, you can ignore it.`,
                 },
               },
             },

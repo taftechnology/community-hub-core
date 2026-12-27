@@ -5,11 +5,37 @@ import type { JourneyContext } from "../../src/journey.js";
 import { openAdmin } from "../../src/screens.js";
 import { openSettingsScreen } from "./sign-in.js";
 
+const ACCEPT_TIMEOUT_MS = 30_000;
+
 const ROLE_LABELS = { staff: "Staff", community_admin: "Community Admin" } as const;
+
+/** The code as the admin shows it: four groups of four base32 characters. */
+const SHOWN_CODE = /^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/;
+
+/**
+ * Reads the invitation code from the dialog that a sent invitation opens, keeps it in the store,
+ * and closes the dialog. Call it before anything else on the page: the page behind the dialog is
+ * hidden from the accessibility tree while it is open.
+ */
+export async function keepInvitationCode(
+  page: Page,
+  ctx: JourneyContext,
+  address: string,
+): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: "Invitation code", exact: true });
+  const shown = dialog.getByRole("group", { name: "Invitation code", exact: true });
+  await shown.waitFor({ timeout: 30_000 });
+  const code = (await shown.innerText()).trim();
+  if (!SHOWN_CODE.test(code)) {
+    throw new Error("the invitation dialog showed no code");
+  }
+  ctx.store.setSecret(address, "inviteCode", code);
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+}
 
 /**
  * The owner invites one staff user for each selected later journey, then reads each invitation
- * from the inbox into the store. The links stay in memory and are never printed.
+ * from the inbox into the store. Its code is read from the dialog. Links and codes are never printed.
  */
 export async function inviteUsers(page: Page, ctx: JourneyContext): Promise<void> {
   if (ctx.invitees.length === 0) {
@@ -25,6 +51,7 @@ export async function inviteUsers(page: Page, ctx: JourneyContext): Promise<void
       .getByLabel("Role", { exact: true })
       .selectOption({ label: ROLE_LABELS[invitee.role] });
     await panel.getByRole("button", { name: "Send invitation", exact: true }).click();
+    await keepInvitationCode(page, ctx, invitee.email);
     await page
       .getByRole("status")
       .filter({ hasText: `Invitation sent to ${invitee.email}` })
@@ -54,6 +81,44 @@ export async function openInvitation(page: Page, ctx: JourneyContext): Promise<v
   await openAdmin(page, ctx.adminUrl, "/", fragment);
 }
 
-export async function acceptInvitation(page: Page): Promise<void> {
+/** The code that came with this identity's invitation. The message holds no address or code. */
+export function invitationCode(ctx: JourneyContext): string {
+  const code = ctx.store.getSecret(ctx.email, "inviteCode");
+  if (code === undefined) {
+    throw new Error("this identity has no invitation code");
+  }
+  return code;
+}
+
+/**
+ * Accepts, and waits for the answer. On success the link and the code are spent and dropped.
+ *
+ * `resumed` says this identity's set-up comes from the run being resumed. That run may have stopped
+ * after the invitation was accepted and before the link was dropped, and the answer is then 404.
+ * Answers true in that case: the invitation had been accepted before.
+ */
+export async function acceptInvitation(
+  page: Page,
+  ctx: JourneyContext,
+  resumed = false,
+): Promise<boolean> {
+  const code = invitationCode(ctx);
+  await page.getByLabel("Invitation code", { exact: true }).fill(code);
+  const answered = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/v1/invitations/accept" &&
+      response.request().method() === "POST",
+    { timeout: ACCEPT_TIMEOUT_MS },
+  );
+  // Awaited below: a click that fails must not leave an unhandled rejection.
+  answered.catch(() => undefined);
   await page.getByRole("button", { name: "Accept invitation", exact: true }).click();
+  const response = await answered;
+  const acceptedBefore = resumed && response.status() === 404;
+  if (!response.ok() && !acceptedBefore) {
+    throw new Error(`the accept request answered ${String(response.status())}`);
+  }
+  ctx.store.forgetSecret(ctx.email, "inviteLink");
+  ctx.store.forgetSecret(ctx.email, "inviteCode");
+  return acceptedBefore;
 }

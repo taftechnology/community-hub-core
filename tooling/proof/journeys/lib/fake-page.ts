@@ -8,6 +8,8 @@ import type { Page } from "@playwright/test";
 export interface FakeOptions {
   /** What `inputValue()` answers, by target description. Default: an empty field. */
   values?: Record<string, string>;
+  /** What `innerText()` answers, by target description. Default: empty, or a code for the dialog. */
+  texts?: Record<string, string>;
   /** What `isVisible()` answers, by target description. Default: visible. */
   visible?: Record<string, boolean>;
   /** What `count()` answers, by target description. Default: 1, or 0 for what a working admin does not show. */
@@ -50,6 +52,21 @@ const ABSENT_BY_DEFAULT = new Set([
   'role(heading,"Your communities",exact)',
 ]);
 
+// The code a working admin shows after an invitation is sent. Made of parts, so no whole code is
+// written in the source.
+export const INVITATION_CODE = ["ABCD", "EFGH", "JKMN", "PQRS"].join("-");
+const CODE_GROUP = 'role(group,"Invitation code",exact)';
+
+/** The answer to the admin's accept request, or with `OPTIONS` to the browser's preflight of it. */
+export function acceptAnswer(status = 200, method = "POST") {
+  return {
+    url: () => "https://api.example.test/v1/invitations/accept",
+    ok: () => status >= 200 && status < 300,
+    status: () => status,
+    request: () => ({ method: () => method }),
+  };
+}
+
 export interface FakePage {
   page: Page;
   /** Every action in order: `click <target>`, `fill <target>`, `goto`, and so on. */
@@ -89,6 +106,10 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       isVisible: async () => options.visible?.[target] ?? true,
       count: async () => options.counts?.[target] ?? (ABSENT_BY_DEFAULT.has(target) ? 0 : 1),
       inputValue: async () => options.values?.[target] ?? "",
+      innerText: async () => {
+        log.push(`read ${target}`);
+        return options.texts?.[target] ?? (target.endsWith(CODE_GROUP) ? INVITATION_CODE : "");
+      },
       first: () => child("first"),
       filter: (filter: LocatorOptions) =>
         child(filter.has === undefined ? `filter(${text(filter.hasText)})` : "filter(has)"),
@@ -114,7 +135,12 @@ export function fakePage(options: FakeOptions = {}): FakePage {
     reload: async () => void log.push("reload"),
     route: async (pattern: string) => void log.push(`route ${pattern}`),
     evaluate: async () => void log.push("evaluate"),
-    waitForResponse: async () => {
+    // A wait for the accept request is answered with success, and is neither logged nor held.
+    waitForResponse: async (matches?: (response: unknown) => boolean) => {
+      const accepted = acceptAnswer();
+      if (matches?.(accepted) === true) {
+        return accepted;
+      }
       log.push("waitForResponse");
       if (options.holdResponses === true) {
         await new Promise<void>((resolve) => waiting.push(resolve));

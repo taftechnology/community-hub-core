@@ -3,8 +3,8 @@ import type { InvitationAddresses } from "@community-hub/access";
 import {
   closeInvitationEmail,
   createInvitationEmail,
-  invitationAddressMatches,
   openInvitationEmails,
+  proveInvitationCode,
   refreshInvitationEmail,
   sweepInvitationEmails,
 } from "@community-hub/identity";
@@ -31,14 +31,16 @@ export function identityInvitationAddresses(
       communityId: string;
       address: string;
       expiresAt: Date;
-    }): Promise<{ ok: true } | { ok: false; reason: "already_invited" }> {
+    }): Promise<{ ok: true; code: string } | { ok: false; reason: "already_invited" }> {
       return deps.checkout("identity", (sql) =>
         createInvitationEmail(sql, deps.kms, deps.keyArn, input),
       );
     },
 
-    async refresh(input: { invitationId: string; expiresAt: Date }): Promise<boolean> {
-      return deps.checkout("identity", (sql) => refreshInvitationEmail(sql, input));
+    async refresh(input: { invitationId: string; expiresAt: Date }): Promise<string | null> {
+      return deps.checkout("identity", (sql) =>
+        refreshInvitationEmail(sql, deps.kms, deps.keyArn, input),
+      );
     },
 
     async close(invitationId: string): Promise<void> {
@@ -51,8 +53,14 @@ export function identityInvitationAddresses(
       );
     },
 
-    async matches(input: { invitationId: string; userId: string }): Promise<boolean> {
-      return deps.checkout("identity", (sql) => invitationAddressMatches(sql, input));
+    async prove(input: {
+      invitationId: string;
+      userId: string;
+      code: string;
+    }): Promise<"ok" | "wrong_address" | "code_invalid"> {
+      return deps.checkout("identity", (sql) =>
+        proveInvitationCode(sql, deps.kms, deps.keyArn, input),
+      );
     },
   };
 }

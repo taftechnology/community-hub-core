@@ -341,7 +341,7 @@ describe("createSesSecondFactorNotice", () => {
     expect(Object.keys(simple?.Body ?? {})).toEqual(["Text"]);
     const body = simple?.Body?.Text?.Data ?? "";
     expect(body).toBe(
-      "An administrator of your organisation reset the two-factor sign-in for your Community Hub account and signed you out at 2026-11-26T01:23:45.000Z. Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, contact your organisation's owner.",
+      "An administrator of your organisation reset the two-factor sign-in for your Community Hub account and signed you out at 2026-11-26T01:23:45.000Z. Next time you sign in with an email code, you'll need a set-up code before you can set up an authenticator app or a passkey again. Your parish administrator will give it to you by phone or in person. If you didn't ask for this, contact your organisation's owner.",
     );
     expect(body).not.toContain(to);
     expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
@@ -375,7 +375,7 @@ describe("createSesSecondFactorNotice", () => {
     const body = simple?.Body?.Text?.Data ?? "";
     expect(body.toLowerCase()).not.toContain("owner");
     expect(body).toBe(
-      "Community Hub support reset the two-factor sign-in for your Community Hub account and signed you out at 2026-11-26T01:23:45.000Z. Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, reply to your support ticket or contact Community Hub support.",
+      "Community Hub support reset the two-factor sign-in for your Community Hub account and signed you out at 2026-11-26T01:23:45.000Z. Next time you sign in with an email code, you'll need a set-up code before you can set up an authenticator app or a passkey again. Community Hub support will give it to you by phone. If you didn't ask for this, reply to your support ticket or contact Community Hub support.",
     );
     expect(body).not.toContain(to);
     expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);

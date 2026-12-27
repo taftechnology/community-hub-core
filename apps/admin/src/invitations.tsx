@@ -9,8 +9,9 @@ import {
   createContext,
 } from "react";
 
-import { post } from "./api";
+import { createInvitation, post, resendInvitation } from "./api";
 import { useCommunity } from "./community";
+import { OneTimeCodeDialog } from "./one-time-code-dialog";
 import { customRoleName, roleLabel } from "./role-labels";
 
 type InvitationAction = "create" | "resend" | "revoke" | "list";
@@ -22,6 +23,8 @@ type InvitationRow = {
   customRoleId: string | null;
   linksContact: boolean;
   expiresAt: string;
+  // Whether this caller may resend this row, as the server worked it out.
+  canResend: boolean;
 };
 
 type PersonHit = {
@@ -128,6 +131,7 @@ function readInvitation(value: unknown): InvitationRow | undefined {
     customRoleId: value.customRoleId,
     linksContact: value.linksContact,
     expiresAt: value.expiresAt,
+    canResend: value.canResend === true,
   };
 }
 
@@ -145,6 +149,29 @@ function readInvitations(payload: unknown): InvitationRow[] | undefined {
   }
   return rows;
 }
+
+// The invitation code of a create or resend answer, or null when the answer has none.
+function invitationCode(payload: unknown): string | null {
+  return isRecord(payload) && typeof payload.code === "string" && payload.code !== ""
+    ? payload.code
+    : null;
+}
+
+const CODE_TITLE = "Invitation code";
+const CODE_MESSAGE =
+  "Invitation sent. Give this code to the person by phone or in person. They need it to accept. It will not be shown again. If it is lost, resend the invitation.";
+const FAILED = "Something went wrong. Try again.";
+const CREATED_NO_CODE =
+  "The invitation was sent, but its code did not arrive. Resend it to get a new code.";
+const RESENT_NO_CODE =
+  "The invitation was resent, but its code did not arrive. Resend it again to get a new code.";
+const SENDING = "Sending…";
+// A button that waits keeps the focus, so it is aria-disabled and styled as disabled.
+const WAITING_CLASS =
+  "aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:hover:bg-muted";
+
+// A code on the screen, and the control that asked for it.
+type ShownCode = { code: string; from: "create" | { invitationId: string } };
 
 function readPeople(payload: unknown): PersonHit[] | undefined {
   if (!isRecord(payload) || !Array.isArray(payload.items)) {
@@ -319,11 +346,14 @@ export function InvitationsSection({
   hideWrites,
   builtIn,
   customRoles,
+  onSend,
 }: {
   permissions: readonly string[];
   hideWrites: boolean;
   builtIn: readonly InvitationRole[];
   customRoles: readonly InvitationCustomRole[];
+  // A create or a resend is about to be sent.
+  onSend?: () => void;
 }) {
   const { slug, version } = useCommunity();
   const epoch = useEpoch();
@@ -341,6 +371,23 @@ export function InvitationsSection({
   const [roleValue, setRoleValue] = useState("");
   const [personId, setPersonId] = useState<string | null>(null);
   const [pickerKey, setPickerKey] = useState(0);
+  // The invitation code lives in this state only: closing the dialog and switching community
+  // replace it with null.
+  const [shown, setShown] = useState<ShownCode | null>(null);
+  // The community epoch of the create or resend that is on its way: one is sent at a time, so no
+  // code replaces another that the person has not seen.
+  const codeRequest = useRef<number | null>(null);
+  // What the buttons show of that request. It counts only in the community it was sent for.
+  const [pending, setPending] = useState<{ epoch: number; from: ShownCode["from"] } | null>(null);
+  const sending = pending !== null && pending.epoch === epoch.current ? pending.from : null;
+  const sendButton = useRef<HTMLButtonElement>(null);
+  const resendButtons = useRef(new Map<string, HTMLButtonElement>());
+  const pendingList = useRef<HTMLDivElement>(null);
+  // Which control the dialog was opened from, kept for the focus after it closes. Never the code.
+  const lastShown = useRef<{ from: ShownCode["from"] } | null>(null);
+  if (shown !== null) {
+    lastShown.current = { from: shown.from };
+  }
 
   const showInvite = permissions.includes("access.users.manage");
   const showPending =
@@ -359,6 +406,7 @@ export function InvitationsSection({
     setEmail("");
     setRoleValue("");
     setPersonId(null);
+    setShown(null);
   }
   const canChooseRole = permissions.includes("access.roles.manage");
   const canPickContact = permissions.includes("people.view");
@@ -453,9 +501,31 @@ export function InvitationsSection({
     void loadInvitations(slug, listEpoch, listMine);
   }, [slug, version, showPending]);
 
+  // The control the shown code came from, or the pending list when its row is gone.
+  function codeSource(): HTMLElement | null {
+    const from = lastShown.current?.from;
+    if (from === undefined) {
+      return null;
+    }
+    if (from === "create") {
+      return sendButton.current;
+    }
+    const button = resendButtons.current.get(from.invitationId);
+    return button?.isConnected ? button : pendingList.current;
+  }
+
+  function invited(address: string): void {
+    setInviteError(undefined);
+    setInviteSuccess(`Invitation sent to ${address}`);
+    setEmail("");
+    setRoleValue("");
+    setPersonId(null);
+    setPickerKey((key) => key + 1);
+  }
+
   async function submitInvite(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (!slug) {
+    if (!slug || codeRequest.current === epoch.current) {
       return;
     }
     const trimmed = email.trim();
@@ -486,95 +556,106 @@ export function InvitationsSection({
     }
     const inviteEpoch = epoch.current;
     const inviteMine = ++inviteGen.current;
-    const response = await post("/v1/access/invitations/create", body);
-    // guard after post (invite)
-    if (epoch.current !== inviteEpoch || inviteGen.current !== inviteMine) {
-      return;
-    }
-    if (response === "unavailable") {
-      setInviteSuccess(undefined);
-      setInviteError("Something went wrong. Try again.");
-      return;
-    }
+    codeRequest.current = inviteEpoch;
+    onSend?.();
+    setPending({ epoch: inviteEpoch, from: "create" });
     try {
-      const payload: unknown = await response.json();
+      const response = await createInvitation(body);
+      // guard after post (invite)
+      if (epoch.current !== inviteEpoch || inviteGen.current !== inviteMine) {
+        return;
+      }
+      if (response === "unavailable") {
+        setInviteSuccess(undefined);
+        setInviteError(FAILED);
+        return;
+      }
+      let payload: unknown;
+      let unreadable = false;
+      try {
+        payload = await response.json();
+      } catch {
+        unreadable = true;
+      }
       // guard after json (invite)
       if (epoch.current !== inviteEpoch || inviteGen.current !== inviteMine) {
         return;
       }
       if (response.status === 201) {
-        setInviteError(undefined);
-        setInviteSuccess(`Invitation sent to ${trimmed}`);
-        setEmail("");
-        setRoleValue("");
-        setPersonId(null);
-        setPickerKey((key) => key + 1);
+        const code = invitationCode(payload);
+        if (code === null) {
+          // The invitation exists, so the list is read again: resending it gives a new code.
+          setInviteSuccess(undefined);
+          setInviteError(CREATED_NO_CODE);
+        } else {
+          invited(trimmed);
+          setShown({ code, from: "create" });
+        }
         reloadList(slug);
         return;
       }
       setInviteSuccess(undefined);
-      setInviteError(invitationSentence(response.status, errorCode(payload), "create"));
-    } catch {
-      // guard in catch (invite)
-      if (epoch.current !== inviteEpoch || inviteGen.current !== inviteMine) {
-        return;
+      setInviteError(
+        invitationSentence(response.status, unreadable ? undefined : errorCode(payload), "create"),
+      );
+    } finally {
+      if (codeRequest.current === inviteEpoch) {
+        codeRequest.current = null;
+        setPending(null);
       }
-      if (response.status === 201) {
-        setInviteError(undefined);
-        setInviteSuccess(`Invitation sent to ${trimmed}`);
-        setEmail("");
-        setRoleValue("");
-        setPersonId(null);
-        setPickerKey((key) => key + 1);
-        reloadList(slug);
-        return;
-      }
-      setInviteSuccess(undefined);
-      setInviteError(invitationSentence(response.status, undefined, "create"));
     }
   }
 
   async function runResend(invitationId: string): Promise<void> {
-    if (!slug) {
+    if (!slug || codeRequest.current === epoch.current) {
       return;
     }
     const resendEpoch = epoch.current;
     const resendMine = ++resendGen.current;
-    const response = await post("/v1/access/invitations/resend", {
-      communitySlug: slug,
-      invitationId,
-    });
-    // guard after post (resend)
-    if (epoch.current !== resendEpoch || resendGen.current !== resendMine) {
-      return;
-    }
-    if (response === "unavailable") {
-      setActionError("Something went wrong. Try again.");
-      return;
-    }
+    codeRequest.current = resendEpoch;
+    onSend?.();
+    setPending({ epoch: resendEpoch, from: { invitationId } });
     try {
-      const payload: unknown = await response.json();
+      const response = await resendInvitation({ communitySlug: slug, invitationId });
+      // guard after post (resend)
+      if (epoch.current !== resendEpoch || resendGen.current !== resendMine) {
+        return;
+      }
+      if (response === "unavailable") {
+        setActionError(FAILED);
+        return;
+      }
+      let payload: unknown;
+      let unreadable = false;
+      try {
+        payload = await response.json();
+      } catch {
+        unreadable = true;
+      }
       // guard after json (resend)
       if (epoch.current !== resendEpoch || resendGen.current !== resendMine) {
         return;
       }
-      if (response.status === 204 || response.status === 200) {
-        setActionError(undefined);
+      if (response.status === 200 || response.status === 204) {
+        const code = response.status === 200 ? invitationCode(payload) : null;
+        if (code === null) {
+          setActionError(RESENT_NO_CODE);
+        } else {
+          setActionError(undefined);
+          setInviteError((current) => (current === CREATED_NO_CODE ? undefined : current));
+          setShown({ code, from: { invitationId } });
+        }
         reloadList(slug);
         return;
       }
-      setActionError(invitationSentence(response.status, errorCode(payload), "resend"));
-    } catch {
-      // guard in catch (resend)
-      if (epoch.current !== resendEpoch || resendGen.current !== resendMine) {
-        return;
+      setActionError(
+        invitationSentence(response.status, unreadable ? undefined : errorCode(payload), "resend"),
+      );
+    } finally {
+      if (codeRequest.current === resendEpoch) {
+        codeRequest.current = null;
+        setPending(null);
       }
-      if (response.status === 204 || response.status === 200) {
-        setActionError(undefined);
-        reloadList(slug);
-        return;
-      }
-      setActionError(invitationSentence(response.status, undefined, "resend"));
     }
   }
 
@@ -624,6 +705,15 @@ export function InvitationsSection({
 
   return (
     <>
+      <OneTimeCodeDialog
+        title={CODE_TITLE}
+        message={CODE_MESSAGE}
+        code={shown?.code ?? null}
+        onClose={() => {
+          setShown(null);
+        }}
+        returnFocus={codeSource}
+      />
       <div id="invite-user" hidden={!showInvite || hideWrites}>
         <Panel title="Invite user">
           {inviteSuccess ? <p role="status">{inviteSuccess}</p> : null}
@@ -659,52 +749,72 @@ export function InvitationsSection({
             <div hidden={!canPickContact}>
               <ContactPicker key={pickerKey} onSelect={setPersonId} />
             </div>
-            <Button className="justify-self-start" type="submit">
-              Send invitation
+            <Button
+              ref={sendButton}
+              className={`justify-self-start ${WAITING_CLASS}`}
+              type="submit"
+              disabled={sending !== null}
+              focusableWhenDisabled
+            >
+              {sending === "create" ? SENDING : "Send invitation"}
             </Button>
           </form>
         </Panel>
       </div>
       {showPending ? (
         <Panel title="Pending invitations">
-          {listError ? <p role="alert">{listError}</p> : null}
-          {actionError ? <p role="alert">{actionError}</p> : null}
-          {invitations.length === 0 ? <p>No pending invitations</p> : null}
-          {invitations.length === 0 ? null : (
-            <ul>
-              {invitations.map((row) => {
-                const label = invitationRoleLabel(row);
-                return (
-                  <li key={row.id} className="flex flex-wrap items-center gap-2">
-                    <span>{row.email === null ? "Address removed" : row.email}</span>
-                    {label ? <span>{label}</span> : null}
-                    {row.linksContact ? <span>Links a contact</span> : null}
-                    <span>{expiryLabel(row.expiresAt)}</span>
-                    {canManageInvites && !hideWrites ? (
-                      <Button
-                        type="button"
-                        onClick={() => {
-                          void runResend(row.id);
-                        }}
-                      >
-                        Resend
-                      </Button>
-                    ) : null}
-                    {canManageInvites && !hideWrites ? (
-                      <Button
-                        type="button"
-                        onClick={() => {
-                          void runRevoke(row.id);
-                        }}
-                      >
-                        Revoke
-                      </Button>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          <div ref={pendingList} tabIndex={-1} className="grid gap-2">
+            {listError ? <p role="alert">{listError}</p> : null}
+            {actionError ? <p role="alert">{actionError}</p> : null}
+            {invitations.length === 0 ? <p>No pending invitations</p> : null}
+            {invitations.length === 0 ? null : (
+              <ul>
+                {invitations.map((row) => {
+                  const label = invitationRoleLabel(row);
+                  return (
+                    <li key={row.id} className="flex flex-wrap items-center gap-2">
+                      <span>{row.email === null ? "Address removed" : row.email}</span>
+                      {label ? <span>{label}</span> : null}
+                      {row.linksContact ? <span>Links a contact</span> : null}
+                      <span>{expiryLabel(row.expiresAt)}</span>
+                      {canManageInvites && row.canResend && !hideWrites ? (
+                        <Button
+                          type="button"
+                          className={WAITING_CLASS}
+                          disabled={sending !== null}
+                          focusableWhenDisabled
+                          ref={(element) => {
+                            if (element === null) {
+                              resendButtons.current.delete(row.id);
+                            } else {
+                              resendButtons.current.set(row.id, element);
+                            }
+                          }}
+                          onClick={() => {
+                            void runResend(row.id);
+                          }}
+                        >
+                          {typeof sending === "object" && sending?.invitationId === row.id
+                            ? SENDING
+                            : "Resend"}
+                        </Button>
+                      ) : null}
+                      {canManageInvites && !hideWrites ? (
+                        <Button
+                          type="button"
+                          onClick={() => {
+                            void runRevoke(row.id);
+                          }}
+                        >
+                          Revoke
+                        </Button>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </Panel>
       ) : null}
     </>

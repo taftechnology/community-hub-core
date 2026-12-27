@@ -5,14 +5,21 @@ import {
   createPlaintextIdentitySql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
-import { bootstrapOwner, grantRole } from "@community-hub/access";
+import { acceptInvitation, bootstrapOwner, createInvitation } from "@community-hub/access";
+import { MemoryInvitationAddresses } from "@community-hub/access/testing";
 import { newId, withAppTransaction } from "@community-hub/db";
 import { suspendCommunity } from "@community-hub/tenancy";
 import { withRequest } from "@community-hub/kernel";
 import { createHousehold, createPerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { CLOCK, KEY_ARN, REQUEST_ID, createCompatHarness } from "../test-support/compat-harness.js";
+import {
+  CLOCK,
+  KEY_ARN,
+  REQUEST_ID,
+  createCompatHarness,
+  type CompatWorld,
+} from "../test-support/compat-harness.js";
 import {
   DEACTIVATED_MESSAGE,
   DELETED_MESSAGE,
@@ -46,6 +53,33 @@ describe("compat auth routes, real database", { timeout: 120_000 }, () => {
   });
 
   const json = (answer: { json: Record<string, unknown> | null }) => answer.json;
+
+  // A role reaches an app member only through an invitation they accept.
+  async function roleByInvitation(w: CompatWorld, inviter: string, userId: string) {
+    const stub = new MemoryInvitationAddresses(() => CLOCK);
+    const invitationId = newId();
+    const address = `staff-${invitationId.slice(-12)}@example.test`;
+    const inWorld = <T>(run: Parameters<typeof withAppTransaction<T>>[2]) =>
+      withRequest({ requestId: REQUEST_ID }, () => withAppTransaction(h.app, w, run));
+    const created = await inWorld((tx) =>
+      createInvitation(tx, stub, {
+        invitationId,
+        actorUserId: inviter,
+        address,
+        roleKey: "community_admin",
+        now: CLOCK,
+      }),
+    );
+    stub.userAddresses.set(userId, address);
+    await inWorld((tx) =>
+      acceptInvitation(tx, stub, {
+        token: created.token,
+        code: created.code,
+        userId,
+        now: CLOCK,
+      }),
+    );
+  }
 
   describe("send-otp", () => {
     it("answers 200 with Laravel's message for a known and an unknown address alike, and sends one code", async () => {
@@ -327,17 +361,11 @@ describe("compat auth routes, real database", { timeout: 120_000 }, () => {
       const { token, userId } = await h.signIn(w, email);
       const owner = newId();
       await withRequest({ requestId: REQUEST_ID }, () =>
-        withAppTransaction(h.app, w, async (tx) => {
-          await bootstrapOwner(tx, { now: CLOCK, userId: owner, actorUserId: owner });
-          await grantRole(tx, {
-            now: CLOCK,
-            userId,
-            roleKey: "community_admin",
-            customRoleId: null,
-            actorUserId: owner,
-          });
-        }),
+        withAppTransaction(h.app, w, (tx) =>
+          bootstrapOwner(tx, { now: CLOCK, userId: owner, actorUserId: owner }),
+        ),
       );
+      await roleByInvitation(w, owner, userId);
       const answer = await remove(w, token);
       expect(answer.status).toBe(403);
       expect(json(answer)).toEqual({ success: false, message: STAFF_MESSAGE });

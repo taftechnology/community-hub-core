@@ -81,7 +81,7 @@ export const RESET_TICKET_HINT = "3 to 32 letters, digits or dashes";
 export const RESET_BUTTON_LABEL = "Reset two-factor";
 export const RESET_DIALOG_TITLE = "Reset two-factor for this person?";
 export const RESET_DIALOG_DESCRIPTION =
-  "Their authenticator app, admin passkeys and backup codes are removed. They are signed out of the admin and set up again at their next sign-in. Their community_admin roles are removed. You confirm with your own passkey next.";
+  "Their authenticator app, admin passkeys and backup codes are removed. They are signed out of the admin, and need the set-up code you are shown before they can set up again at their next sign-in. Their community_admin roles are removed. You confirm with your own passkey next.";
 export const RESET_DIALOG_CONFIRM_LABEL = "Reset and check my passkey";
 export const RESET_DIALOG_CANCEL_LABEL = "Cancel";
 export const RESET_DONE_MESSAGE = "Done. They have been signed out of the admin.";
@@ -102,11 +102,9 @@ export const RESET_BAD_REQUEST_MESSAGE = "Check the address and try again.";
 export const RESET_LOST_MESSAGE =
   "We couldn't confirm the result. Check the runbook before trying again.";
 export const RESET_FORBIDDEN_MESSAGE = "Your role does not include the second-factor reset.";
-// The "Mark for set-up code" option of the reset (spec D17).
-export const RESET_MARK_LABEL = "Mark for set-up code";
-export const RESET_MARK_HELP = "Use after clearing an account the importer reported as in use";
-export const RESET_DIALOG_MARK_NOTE =
-  "They are also marked for a set-up code: they need one from you before they can set up a new two-factor.";
+// The reset refused: a user-verified passkey on another site would leave the person with no code.
+export const RESET_OTHER_PASSKEY_MESSAGE =
+  "This person has a passkey on another site. Nothing was changed. Ask the project owner to clear it first.";
 
 // The issue set-up code screen (spec D16)
 export const SETUP_HEADING = "Issue set-up code";

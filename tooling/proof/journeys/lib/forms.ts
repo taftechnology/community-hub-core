@@ -7,6 +7,7 @@ import { setCommunity } from "./community.js";
 import { TURNSTILE_TEST_TOKEN, type FormData_ } from "./forms-data.js";
 import { openNavScreen } from "./nav.js";
 import { breathe } from "./pace.js";
+import { keepInvitationCode } from "./invite.js";
 import { confirmFreshSecondFactor } from "./second-factor.js";
 import { openSettingsScreen } from "./sign-in.js";
 import type { eventDetails } from "./synthetic.js";
@@ -458,6 +459,7 @@ export async function inviteReader(
   await invite.getByLabel("Email", { exact: true }).fill(address);
   await invite.getByLabel("Role", { exact: true }).selectOption({ label: reader.name });
   await invite.getByRole("button", { name: "Send invitation", exact: true }).click();
+  await keepInvitationCode(page, ctx, address);
   await page
     .getByRole("status")
     .filter({ hasText: `Invitation sent to ${address}` })

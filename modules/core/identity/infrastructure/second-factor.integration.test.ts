@@ -392,6 +392,56 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
     });
   });
 
+  // Pin 54 (set-up codes for resets and invitees)
+  it("refuses a full session at the second sign-in step and changes nothing", async () => {
+    const now = new Date("2026-11-26T00:00:00.000Z");
+    const later = new Date(now.getTime() + 30_000);
+    await withSql(async (sql) => {
+      const enrolled = await enrolTotpForTest(sql, kms, KEY_ARN, {
+        email: "full-session@example.test",
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      const userId = enrolled.tokens.userId;
+      const state = async () => {
+        const sessions = await sql<
+          { id: string; kind: string; second_factor_attempts: number; revoked: boolean }[]
+        >`
+          select id::text, kind, second_factor_attempts, revoked_at is not null as revoked
+          from identity.sessions
+          where user_id = ${userId}
+          order by id
+        `;
+        const [credential] = await sql<{ last_used_step: string | null }[]>`
+          select last_used_step::text from identity.totp_credentials where user_id = ${userId}
+        `;
+        const failures = await sql<{ id: string }[]>`
+          select id::text from identity.second_factor_events
+          where user_id = ${userId} and event = 'verify_failed'
+        `;
+        return { sessions, lastUsedStep: credential?.last_used_step, failures: failures.length };
+      };
+      const before = await state();
+      const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, enrolled.tokens.accessToken);
+      const live = await sql<{ kind: string }[]>`
+        select kind from identity.sessions
+        where access_hash = ${accessHash} and revoked_at is null
+      `;
+      expect(live).toEqual([{ kind: "tenant" }]);
+
+      await expect(
+        verifySecondStep(sql, kms, KEY_ARN, {
+          accessToken: enrolled.tokens.accessToken,
+          now: later,
+          method: "totp",
+          code: totpCode(enrolled.key, stepAt(later)),
+        }),
+      ).resolves.toEqual({ outcome: "refused" });
+
+      expect(await state()).toEqual(before);
+    });
+  });
+
   // Pin 26
   it("a right answer after five wrong ones is refused", async () => {
     const now = new Date("2026-11-26T00:00:00.000Z");

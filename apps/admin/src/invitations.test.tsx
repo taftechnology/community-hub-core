@@ -1,8 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { StrictMode } from "react";
 import { afterEach, beforeEach } from "vitest";
 
+import { endSession } from "./api";
 import { router } from "./shell";
 import {
   chooseCommunity,
@@ -20,6 +21,12 @@ const INVITE_ID = "00000000-0000-4000-8000-0000000000c1";
 const PERSON_ID = "00000000-0000-4000-8000-0000000000d1";
 const CUSTOM_ROLE_ID = "00000000-0000-4000-8000-0000000000e1";
 const USER_ID = "00000000-0000-4000-8000-0000000000a1";
+// Built at run time, so no code-shaped literal is committed.
+const CODE_ONE = ["WXYZ", "2345", "ABCD", "EFGH"].join("-");
+const CODE_TWO = ["JKLM", "6723", "NPQR", "STUV"].join("-");
+const DIALOG = "Invitation code";
+const GIVE =
+  "Invitation sent. Give this code to the person by phone or in person. They need it to accept. It will not be shown again. If it is lost, resend the invitation.";
 
 const SENTENCE = {
   email: "Enter a valid email address.",
@@ -130,6 +137,7 @@ function invitation(
     customRoleId,
     linksContact,
     expiresAt: "2026-12-01T00:00:00.000Z",
+    canResend: true,
   };
 }
 
@@ -152,6 +160,7 @@ const defaultUsers = [
     phone: null,
     minor: false,
     lastSignedInAt: null,
+    appOnly: false,
   },
 ];
 
@@ -407,6 +416,18 @@ async function armPeople() {
   fireEvent.click(within(panel).getByRole("button", { name: "Search" }));
 }
 
+async function codeDialog(): Promise<HTMLElement> {
+  return screen.findByRole("dialog", { name: DIALOG });
+}
+
+async function closeCodeDialog(button = "Done"): Promise<void> {
+  const dialog = await codeDialog();
+  fireEvent.click(within(dialog).getByRole("button", { name: button }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+}
+
 beforeEach(async () => {
   sessionStorage.clear();
   await router.navigate("/");
@@ -423,7 +444,7 @@ it("pin 45 invite: stale response after post never calls json()", async () => {
     phase: "post",
     holdUrl: "/v1/access/invitations/create",
     status: 201,
-    payload: { invitationId: INVITE_ID },
+    payload: { invitationId: INVITE_ID, code: CODE_ONE },
     staleText: `Invitation sent to ${GUEST}`,
     arm: armInvite,
   });
@@ -434,7 +455,7 @@ it("pin 45 invite: stale response after json() never updates the screen", async 
     phase: "json",
     holdUrl: "/v1/access/invitations/create",
     status: 201,
-    payload: { invitationId: INVITE_ID },
+    payload: { invitationId: INVITE_ID, code: CODE_ONE },
     staleText: `Invitation sent to ${GUEST}`,
     arm: armInvite,
   });
@@ -490,9 +511,9 @@ it("pin 45 resend: stale response after post never calls json()", async () => {
   await runStale({
     phase: "post",
     holdUrl: "/v1/access/invitations/resend",
-    status: 204,
-    payload: {},
-    staleText: PARISH_EMAIL,
+    status: 200,
+    payload: { code: CODE_ONE },
+    staleText: CODE_ONE,
     arm: armResend,
   });
 });
@@ -501,9 +522,9 @@ it("pin 45 resend: stale response after json() never updates the screen", async 
   await runStale({
     phase: "json",
     holdUrl: "/v1/access/invitations/resend",
-    status: 204,
-    payload: {},
-    staleText: PARISH_EMAIL,
+    status: 200,
+    payload: { code: CODE_ONE },
+    staleText: CODE_ONE,
     arm: armResend,
   });
 });
@@ -903,7 +924,7 @@ it("submits the typed email when the form appears with the list reset still pend
         return grantsHeld;
       }
       if (url.includes("/v1/access/invitations/create")) {
-        return jsonResponse({ invitationId: INVITE_ID }, 201);
+        return jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201);
       }
       return undefined;
     },
@@ -950,7 +971,7 @@ it("sends a create body with a role only", async () => {
     permissions: FULL,
     on: (url) => {
       if (url.includes("/v1/access/invitations/create")) {
-        return jsonResponse({ invitationId: INVITE_ID }, 201);
+        return jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201);
       }
       return undefined;
     },
@@ -970,7 +991,7 @@ it("sends a create body with a custom role only", async () => {
     permissions: FULL,
     on: (url) => {
       if (url.includes("/v1/access/invitations/create")) {
-        return jsonResponse({ invitationId: INVITE_ID }, 201);
+        return jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201);
       }
       return undefined;
     },
@@ -995,7 +1016,7 @@ it("sends a create body with a contact only", async () => {
         return jsonResponse({ items: [person("Nia", "Parish")], nextCursor: null });
       }
       if (url.includes("/v1/access/invitations/create")) {
-        return jsonResponse({ invitationId: INVITE_ID }, 201);
+        return jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201);
       }
       return undefined;
     },
@@ -1030,7 +1051,7 @@ it("sends a create body with a role and a contact", async () => {
         return jsonResponse({ items: [person("Nia", "Parish")], nextCursor: null });
       }
       if (url.includes("/v1/access/invitations/create")) {
-        return jsonResponse({ invitationId: INVITE_ID }, 201);
+        return jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201);
       }
       return undefined;
     },
@@ -1066,7 +1087,7 @@ it("shows Invitation sent to the typed address, clears the form and reloads pend
         });
       }
       if (url.includes("/v1/access/invitations/create")) {
-        return jsonResponse({ invitationId: INVITE_ID }, 201);
+        return jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201);
       }
       return undefined;
     },
@@ -1074,6 +1095,7 @@ it("shows Invitation sent to the typed address, clears the form and reloads pend
   await mount();
   await fillInvite(`  ${GUEST}  `, "role:staff");
   fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
+  await closeCodeDialog();
   expect(await screen.findByText(`Invitation sent to ${GUEST}`)).toBeTruthy();
   expect(await screen.findByText("queued.guest@example.test")).toBeTruthy();
   const email = within(invitePanel()).getByRole("textbox", { name: "Email" }) as HTMLInputElement;
@@ -1099,13 +1121,14 @@ it("sends a resend body and reloads the pending panel", async () => {
         });
       }
       if (url.includes("/v1/access/invitations/resend")) {
-        return new Response(null, { status: 204 });
+        return jsonResponse({ code: CODE_ONE });
       }
       return undefined;
     },
   });
   await mount();
   fireEvent.click(await screen.findByRole("button", { name: "Resend" }));
+  await closeCodeDialog();
   expect(await screen.findByText("resent.guest@example.test")).toBeTruthy();
   const resend = calls.find((call) => call.url.includes("/v1/access/invitations/resend"));
   expect(resend?.url).toBe("https://au.api.example.test/v1/access/invitations/resend");
@@ -1291,4 +1314,410 @@ it("has no axe violations on the invite form and the pending panel", async () =>
   });
   expect(resultIds(inviteResults, "violations")).toEqual([]);
   expect(resultIds(pendingResults, "violations")).toEqual([]);
+});
+
+describe("the invitation code", () => {
+  type Answer = () => Response | Promise<Response>;
+
+  function open(options: {
+    create?: Answer[];
+    resend?: Answer[];
+    rows?: unknown[];
+    permissions?: string[];
+  }) {
+    const creates: RequestInit[] = [];
+    const resends: RequestInit[] = [];
+    const next = (answers: Answer[] | undefined, index: number) => {
+      const answer = answers?.[Math.min(index, answers.length - 1)];
+      return answer?.();
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const body = parseBody(init);
+      if (url.includes("/v1/access/invitations/create")) {
+        creates.push(init ?? {});
+        return (await next(options.create, creates.length - 1)) ?? new Response(null);
+      }
+      if (url.includes("/v1/access/invitations/resend")) {
+        resends.push(init ?? {});
+        return (await next(options.resend, resends.length - 1)) ?? new Response(null);
+      }
+      if (url.includes("/v1/billing/status")) {
+        return billingResponse("ok");
+      }
+      if (url.includes("/v1/access/grants/list")) {
+        return jsonResponse(directory(options.permissions ?? FULL));
+      }
+      if (url.includes("/v1/access/users/list")) {
+        return jsonResponse({ phoneVisible: false, users: defaultUsers });
+      }
+      if (url.includes("/v1/access/invitations/list")) {
+        return jsonResponse({
+          invitations:
+            body.communitySlug === "parish" ? (options.rows ?? [invitation(PARISH_EMAIL)]) : [],
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+    return { creates, resends };
+  }
+
+  const created =
+    (code: string): Answer =>
+    () =>
+      jsonResponse({ invitationId: INVITE_ID, code }, 201);
+  const resent =
+    (code: string): Answer =>
+    () =>
+      jsonResponse({ code });
+
+  function page(): string {
+    return document.body.innerHTML;
+  }
+
+  async function send(): Promise<HTMLElement> {
+    await screen.findByText(PARISH_EMAIL);
+    await fillInvite(GUEST, "role:staff");
+    const button = screen.getByRole("button", { name: "Send invitation" });
+    button.focus();
+    fireEvent.click(button);
+    return button;
+  }
+
+  async function resend(): Promise<HTMLElement> {
+    const button = await screen.findByRole("button", { name: "Resend" });
+    button.focus();
+    fireEvent.click(button);
+    return button;
+  }
+
+  it.each([
+    ["create", send],
+    ["resend", resend],
+  ])(
+    "%s shows the code in a named dialog, takes focus, and Done drops it and gives focus back",
+    async (_name, start) => {
+      const calls = open({ create: [created(CODE_ONE)], resend: [resent(CODE_ONE)] });
+      await mount();
+      const button = await start();
+      const dialog = await codeDialog();
+      expect(within(dialog).getByRole("group", { name: DIALOG }).textContent).toBe(CODE_ONE);
+      expect(within(dialog).getByText(GIVE)).toBeTruthy();
+      expect(dialog.getAttribute("aria-describedby")).toBeTruthy();
+      await waitFor(() => {
+        expect(dialog.contains(document.activeElement)).toBe(true);
+      });
+      const sent = [...calls.creates, ...calls.resends];
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.cache).toBe("no-store");
+      const results = await axe.run(document.body, {
+        rules: { "color-contrast": { enabled: false } },
+      });
+      expect(resultIds(results, "violations")).toEqual([]);
+
+      await closeCodeDialog();
+      expect(page()).not.toContain(CODE_ONE);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(button);
+      });
+    },
+  );
+
+  it("Escape and Close drop the code too", async () => {
+    open({ resend: [resent(CODE_ONE), resent(CODE_TWO)] });
+    await mount();
+    const button = await resend();
+    fireEvent.keyDown(await codeDialog(), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(page()).not.toContain(CODE_ONE);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+    await resend();
+    await closeCodeDialog("Close");
+    expect(page()).not.toContain(CODE_TWO);
+  });
+
+  it("the code reaches no storage, address, title or console", async () => {
+    const written: string[] = [];
+    for (const method of ["log", "info", "debug", "warn", "error"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        written.push(args.map((value) => String(value)).join(" "));
+      });
+    }
+    open({ create: [created(CODE_ONE)] });
+    await mount();
+    await send();
+    await codeDialog();
+    const outside = () =>
+      [
+        window.location.href,
+        JSON.stringify(router.state.location),
+        JSON.stringify({ ...sessionStorage }),
+        JSON.stringify({ ...localStorage }),
+        document.title,
+        written.join("\n"),
+        ...Array.from(document.querySelectorAll("[title]")).map((node) =>
+          node.getAttribute("title"),
+        ),
+      ].join(" ");
+    expect(outside()).not.toContain(CODE_ONE);
+    await closeCodeDialog();
+    expect(outside()).not.toContain(CODE_ONE);
+  });
+
+  it("switching community drops a shown code", async () => {
+    open({ create: [created(CODE_ONE)] });
+    await mount();
+    await send();
+    await codeDialog();
+    chooseCommunity("cathedral");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(page()).not.toContain(CODE_ONE);
+  });
+
+  it("signing out drops a shown code", async () => {
+    open({ create: [created(CODE_ONE)] });
+    await mount();
+    await send();
+    await codeDialog();
+    act(() => {
+      endSession();
+    });
+    await waitFor(() => {
+      expect(page()).not.toContain(CODE_ONE);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([
+    ["create", send, "create"],
+    ["resend", resend, "resend"],
+  ])("a late %s answer for another community shows no code", async (_name, start, kind) => {
+    const held = deferred<Response>();
+    open({ [kind]: [() => held.promise] });
+    await mount();
+    await start();
+    chooseCommunity("cathedral");
+    await screen.findByText("No pending invitations");
+    await act(async () => {
+      held.resolve(
+        kind === "create"
+          ? jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201)
+          : jsonResponse({ code: CODE_ONE }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(page()).not.toContain(CODE_ONE);
+  });
+
+  it("while one request is pending a second one is not sent, so no older code can arrive", async () => {
+    const held = deferred<Response>();
+    const calls = open({ create: [() => held.promise], resend: [resent(CODE_TWO)] });
+    await mount();
+    await send();
+    fireEvent.click(await screen.findByRole("button", { name: "Sending…" }));
+    await resend();
+    expect(calls.creates).toHaveLength(1);
+    expect(calls.resends).toHaveLength(0);
+    await act(async () => {
+      held.resolve(jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201));
+      await Promise.resolve();
+    });
+    await closeCodeDialog();
+    await resend();
+    expect(within(await codeDialog()).getByText(CODE_TWO)).toBeTruthy();
+    await closeCodeDialog();
+  });
+
+  const CREATED_NO_CODE =
+    "The invitation was sent, but its code did not arrive. Resend it to get a new code.";
+  const RESENT_NO_CODE =
+    "The invitation was resent, but its code did not arrive. Resend it again to get a new code.";
+
+  it.each([
+    [
+      "create, 201 with no code",
+      send,
+      () => jsonResponse({ invitationId: INVITE_ID }, 201),
+      CREATED_NO_CODE,
+    ],
+    [
+      "create, 201 that is not JSON",
+      send,
+      () => new Response("nope", { status: 201 }),
+      CREATED_NO_CODE,
+    ],
+    ["resend, 200 with no code", resend, () => jsonResponse({ code: "" }), RESENT_NO_CODE],
+    ["resend, 204", resend, () => new Response(null, { status: 204 }), RESENT_NO_CODE],
+  ])("%s says the code did not arrive and shows no dialog", async (_name, start, answer, text) => {
+    open({ create: [answer], resend: [answer] });
+    await mount();
+    await start();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(text);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(`Invitation sent to ${GUEST}`)).toBeNull();
+  });
+
+  const OTHER_INVITE_ID = "00000000-0000-4000-8000-0000000000c2";
+  const twoRows = () => [
+    invitation(PARISH_EMAIL),
+    { ...invitation(STALE_EMAIL), id: OTHER_INVITE_ID },
+  ];
+
+  function inactive(button: HTMLElement): boolean {
+    return button.getAttribute("aria-disabled") === "true";
+  }
+
+  it("while a create is pending its button says Sending…, keeps focus, and every send button is inactive", async () => {
+    const held = deferred<Response>();
+    const calls = open({ create: [() => held.promise], rows: twoRows() });
+    await mount();
+    const button = await send();
+    await waitFor(() => {
+      expect(button.textContent).toBe("Sending…");
+    });
+    expect(inactive(button)).toBe(true);
+    expect(button.classList.contains("aria-disabled:bg-muted")).toBe(true);
+    expect(document.activeElement).toBe(button);
+    const others = screen.getAllByRole("button", { name: "Resend" });
+    expect(others).toHaveLength(2);
+    expect(others.every(inactive)).toBe(true);
+    fireEvent.click(button);
+    fireEvent.click(others[0] as HTMLElement);
+    expect(calls.creates).toHaveLength(1);
+    expect(calls.resends).toHaveLength(0);
+    await act(async () => {
+      held.resolve(jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201));
+      await Promise.resolve();
+    });
+    await closeCodeDialog();
+    expect(button.textContent).toBe("Send invitation");
+    expect(inactive(button)).toBe(false);
+    expect(screen.getAllByRole("button", { name: "Resend" }).some(inactive)).toBe(false);
+  });
+
+  it("a submit of the form while a create is pending sends no second invitation", async () => {
+    const held = deferred<Response>();
+    const calls = open({ create: [() => held.promise] });
+    await mount();
+    const button = await send();
+    await waitFor(() => {
+      expect(button.textContent).toBe("Sending…");
+    });
+    // The inactive button never reaches the handler, so the form itself is submitted.
+    await act(async () => {
+      fireEvent.submit(button.closest("form") as HTMLFormElement);
+      await Promise.resolve();
+    });
+    expect(calls.creates).toHaveLength(1);
+    await act(async () => {
+      held.resolve(jsonResponse({ invitationId: INVITE_ID, code: CODE_ONE }, 201));
+      await Promise.resolve();
+    });
+    await closeCodeDialog();
+  });
+
+  it("a successful resend clears the message of a create whose code did not arrive", async () => {
+    open({
+      create: [() => jsonResponse({ invitationId: INVITE_ID }, 201)],
+      resend: [resent(CODE_ONE)],
+    });
+    await mount();
+    await send();
+    await screen.findByText(CREATED_NO_CODE);
+    await resend();
+    await codeDialog();
+    expect(screen.queryByText(CREATED_NO_CODE)).toBeNull();
+    await closeCodeDialog();
+  });
+
+  it("while a resend is pending only that row says Sending…, keeps focus, and every send button is inactive", async () => {
+    const held = deferred<Response>();
+    const calls = open({ resend: [() => held.promise], rows: twoRows() });
+    await mount();
+    await screen.findByText(STALE_EMAIL);
+    const [button, other] = screen.getAllByRole("button", { name: "Resend" }) as [
+      HTMLElement,
+      HTMLElement,
+    ];
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(button.textContent).toBe("Sending…");
+    });
+    expect(inactive(button)).toBe(true);
+    expect(button.classList.contains("aria-disabled:bg-muted")).toBe(true);
+    expect(document.activeElement).toBe(button);
+    expect(other.textContent).toBe("Resend");
+    expect(inactive(other)).toBe(true);
+    const create = screen.getByRole("button", { name: "Send invitation" });
+    expect(inactive(create)).toBe(true);
+    fireEvent.click(button);
+    fireEvent.click(other);
+    fireEvent.click(create);
+    expect(calls.resends).toHaveLength(1);
+    expect(calls.creates).toHaveLength(0);
+    await act(async () => {
+      held.resolve(jsonResponse({ code: CODE_ONE }));
+      await Promise.resolve();
+    });
+    await closeCodeDialog();
+    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(inactive(other)).toBe(false);
+    expect(inactive(create)).toBe(false);
+  });
+
+  it.each([
+    ["create", send],
+    ["resend", resend],
+  ])("a %s that fails on the network drops the pending state", async (kind, start) => {
+    const held = deferred<Response>();
+    open({ [kind]: [() => held.promise] });
+    await mount();
+    const button = await start();
+    await waitFor(() => {
+      expect(button.textContent).toBe("Sending…");
+    });
+    await act(async () => {
+      held.reject(new Error("network"));
+      await Promise.resolve();
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe(SENTENCE.generic);
+    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(inactive(button)).toBe(false);
+  });
+
+  it("switching community drops the pending state, and it stays dropped on the way back", async () => {
+    const held = deferred<Response>();
+    open({ create: [() => held.promise] });
+    await mount();
+    await send();
+    await screen.findByRole("button", { name: "Sending…" });
+    chooseCommunity("cathedral");
+    await screen.findByText("No pending invitations");
+    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(inactive(screen.getByRole("button", { name: "Send invitation" }))).toBe(false);
+    chooseCommunity("parish");
+    await screen.findByText(PARISH_EMAIL);
+    expect(screen.queryByText("Sending…")).toBeNull();
+    expect(inactive(screen.getByRole("button", { name: "Resend" }))).toBe(false);
+  });
+
+  it.each([
+    ["false", { canResend: false }],
+    ["absent", { canResend: undefined }],
+  ])("shows no Resend when canResend is %s", async (_name, patch) => {
+    open({ rows: [{ ...invitation(PARISH_EMAIL), ...patch }] });
+    await mount();
+    await screen.findByText(PARISH_EMAIL);
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resend" })).toBeNull();
+  });
 });

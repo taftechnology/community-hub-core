@@ -306,6 +306,7 @@ describe("email change with access grants, links, and invitations", () => {
 
     const invitationId = newId();
     let token = "";
+    let code = "";
     await withRequest({ requestId: newId() }, () =>
       withAppTransaction(
         appSql,
@@ -324,6 +325,7 @@ describe("email change with access grants, links, and invitations", () => {
             now: t0,
           });
           token = created.token;
+          code = created.code;
         },
       ),
     );
@@ -379,11 +381,13 @@ describe("email change with access grants, links, and invitations", () => {
           (tx) =>
             acceptInvitation(tx, addresses, {
               token,
+              code,
               userId: secondAccount!.userId,
               now: t1,
             }),
         ),
       ),
-    ).rejects.toThrow(new AccessError("wrong_address"));
+      // The closed row has no address or code left to prove.
+    ).rejects.toThrow(new AccessError("invitation_code_invalid"));
   });
 });

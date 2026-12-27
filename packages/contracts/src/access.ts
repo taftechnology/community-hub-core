@@ -62,6 +62,9 @@ const userListItem = z
     phone: z.string().nullable(),
     minor: z.boolean(),
     awaitingSetupCode: z.boolean(),
+    // A parish app member with no role in the organisation: their role comes by invitation
+    // (ADR 0050). False on a row whose details are hidden.
+    appOnly: z.boolean(),
     // The latest recorded sign-in anywhere on the platform (ADR 0026, O3). Always null on a row
     // whose details are hidden: no time is read for those users.
     lastSignedInAt: z.string().datetime({ offset: true }).nullable(),
@@ -292,6 +295,15 @@ export const secondFactorResetRequest = z
 
 export type SecondFactorResetRequest = z.infer<typeof secondFactorResetRequest>;
 
+/** The set-up code of a reset, shown once to the person who reset. */
+export const secondFactorResetResponse = z
+  .object({
+    code: z.string().min(1),
+  })
+  .strict();
+
+export type SecondFactorResetResponse = z.infer<typeof secondFactorResetResponse>;
+
 export const issueSetupCodeRequest = z
   .object({
     communitySlug: slug,
@@ -381,6 +393,7 @@ export type CreateInvitationBody = z.infer<typeof createInvitationBody>;
 export const createInvitationResponse = z
   .object({
     invitationId: uuid,
+    code: z.string().min(1),
   })
   .strict();
 
@@ -402,6 +415,7 @@ const invitationListItem = z
     customRoleId: uuid.nullable(),
     linksContact: z.boolean(),
     expiresAt: z.string(),
+    canResend: z.boolean(),
   })
   .strict();
 
@@ -422,9 +436,18 @@ export const invitationActionBody = z
 
 export type InvitationActionBody = z.infer<typeof invitationActionBody>;
 
+export const resendInvitationResponse = z
+  .object({
+    code: z.string().min(1),
+  })
+  .strict();
+
+export type ResendInvitationResponse = z.infer<typeof resendInvitationResponse>;
+
 export const acceptInvitationBody = z
   .object({
     token: z.string().max(120),
+    code: z.string().min(1).max(64),
   })
   .strict();
 
@@ -441,6 +464,7 @@ export type AcceptInvitationResponse = z.infer<typeof acceptInvitationResponse>;
 export const ACCESS_ERROR_CODES = [
   "user_not_member",
   "wrong_address",
+  "invitation_code_invalid",
   "role_not_found",
   "person_not_found",
   "invitation_invalid",

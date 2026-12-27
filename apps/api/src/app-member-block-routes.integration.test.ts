@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bootstrapOwner, enrolMember, grantRole } from "@community-hub/access";
+import {
+  acceptInvitation,
+  bootstrapOwner,
+  createInvitation,
+  enrolMember,
+} from "@community-hub/access";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -21,6 +26,7 @@ import { withRequest } from "@community-hub/kernel";
 import { createPerson, openCommunityKeySession } from "@community-hub/people";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { MemoryInvitationAddresses } from "../../../modules/core/access/infrastructure/testing.js";
 import { accessRoutes } from "./access-routes.js";
 import { authRoutes } from "./auth-routes.js";
 import type { Role } from "./checkout.js";
@@ -431,6 +437,28 @@ describe("blocking an app member from Contact Details", () => {
   const status = (scope: Scope, bearer: string, personId: string) =>
     post(API_HOSTNAME, APP_STATUS_PATH, { communitySlug: scope.slug, personId }, bearer);
 
+  // A role reaches an app member only through an invitation they accept.
+  async function roleByInvitation(scope: Scope, inviter: string, userId: string) {
+    const stub = new MemoryInvitationAddresses(() => now);
+    const invitationId = newId();
+    const address = `staff-${invitationId.slice(-12)}@example.test`;
+    const inScope = <T>(run: Parameters<typeof withAppTransaction<T>>[2]) =>
+      withRequest({ requestId: REQUEST_ID }, () => withAppTransaction(app, scope, run));
+    const created = await inScope((tx) =>
+      createInvitation(tx, stub, {
+        invitationId,
+        actorUserId: inviter,
+        address,
+        roleKey: "community_admin",
+        now,
+      }),
+    );
+    stub.userAddresses.set(userId, address);
+    await inScope((tx) =>
+      acceptInvitation(tx, stub, { token: created.token, code: created.code, userId, now }),
+    );
+  }
+
   it("shows the line to an owner: signed in, then blocked, and it names an opaque id only", async () => {
     const { scopeA1, ownerA } = await setupTwoOrgs();
     const member = await appMember(scopeA1);
@@ -499,17 +527,7 @@ describe("blocking an app member from Contact Details", () => {
     );
     expect(await (await status(scopeA1, ownerA.bearer, lone)).json()).toEqual({ app: null });
     // An account that holds a role is managed in Users & Roles.
-    await withRequest({ requestId: REQUEST_ID }, () =>
-      withAppTransaction(app, scopeA1, (tx) =>
-        grantRole(tx, {
-          now,
-          userId: other.userId,
-          roleKey: "community_admin",
-          customRoleId: null,
-          actorUserId: ownerA.userId,
-        }),
-      ),
-    );
+    await roleByInvitation(scopeA1, ownerA.userId, other.userId);
     expect(await (await status(scopeA1, ownerA.bearer, other.personId)).json()).toEqual({
       app: null,
     });
@@ -587,17 +605,7 @@ describe("blocking an app member from Contact Details", () => {
   it("fromApp refuses an account that holds a role with 403 and a denial row, and changes nothing", async () => {
     const { scopeA1, ownerA } = await setupTwoOrgs();
     const staff = await appMember(scopeA1);
-    await withRequest({ requestId: REQUEST_ID }, () =>
-      withAppTransaction(app, scopeA1, (tx) =>
-        grantRole(tx, {
-          now,
-          userId: staff.userId,
-          roleKey: "community_admin",
-          customRoleId: null,
-          actorUserId: ownerA.userId,
-        }),
-      ),
-    );
+    await roleByInvitation(scopeA1, ownerA.userId, staff.userId);
     await startMemberSessions(staff.userId, [scopeA1]);
     const refused = await post(
       API_HOSTNAME,

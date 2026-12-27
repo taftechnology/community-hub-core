@@ -457,7 +457,10 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ["POST /v1/billing/portal", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/billing/status", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/billing/plans", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
-  ["POST /v1/invitations/accept", { hostname: API_HOSTNAME, body: { token: "sample-token" } }],
+  [
+    "POST /v1/invitations/accept",
+    { hostname: API_HOSTNAME, body: { token: "sample-token", code: "sample-code" } },
+  ],
   ["POST /v1/account/profile/read", { hostname: API_HOSTNAME, body: {} }],
   ["POST /v1/account/profile/update", { hostname: API_HOSTNAME, body: { name: "Ada" } }],
   [

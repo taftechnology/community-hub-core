@@ -4,6 +4,7 @@ import { inspect } from "node:util";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { passkeyAuthenticateOptionsAnswer } from "@community-hub/contracts";
+import { opsSecondFactorResetResponse } from "@community-hub/contracts/ops";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -322,6 +323,13 @@ describe("the support reset's failure and reconciliation tests", () => {
     expect(answer.cacheControl).toBe("no-store");
   }
 
+  // The success answer: the set-up code, and nothing else, never cached.
+  function expectCode(answer: Answer): string {
+    expect(answer.status).toBe(200);
+    expect(answer.cacheControl).toBe("no-store");
+    return opsSecondFactorResetResponse.parse(JSON.parse(answer.text)).code;
+  }
+
   function expectError(answer: Answer, status: number, error: string): void {
     expect(answer.status).toBe(status);
     expect(JSON.parse(answer.text)).toEqual({ error });
@@ -598,6 +606,48 @@ describe("the support reset's failure and reconciliation tests", () => {
     return rows.map((row) => row.id);
   }
 
+  async function setupCodeRows(userId: string): Promise<number> {
+    const rows = await direct<{ n: number }[]>`
+      select count(*)::int as n from identity.setup_codes where user_id = ${userId}
+    `;
+    return rows[0]?.n ?? 0;
+  }
+
+  async function markedAt(userId: string): Promise<Date | null> {
+    const rows = await direct<{ setup_code_required_at: Date | null }[]>`
+      select setup_code_required_at from identity.users where id = ${userId}
+    `;
+    return rows[0]?.setup_code_required_at ?? null;
+  }
+
+  // An AFTER INSERT trigger on app.audit_events that, for P's reset_started_by_support row (inside
+  // S2), gives P a user-verified passkey of another site, so it is there when S3 runs.
+  async function addLeftoverPasskeyDuringS2(sentinel: string): Promise<void> {
+    await direct.unsafe(`
+      create function app.test_passkey_between() returns trigger
+      language plpgsql security definer as $$
+      begin
+        if NEW.action = '${STARTED}' and NEW.target_ids::text[] @> array['${sentinel}']::text[] then
+          insert into identity.passkey_credentials (
+            id, user_id, credential_id, cose_key, sign_count, rp_id, user_verified, created_at
+          )
+          select '${newId()}'::uuid, '${sentinel}'::uuid, convert_to('${newId()}', 'UTF8'),
+                 convert_to('${newId()}', 'UTF8'), 0, 'other.example.test', true, now()
+          where not exists (
+            select 1 from identity.passkey_credentials p
+            where p.user_id = '${sentinel}'::uuid and p.rp_id = 'other.example.test'
+          );
+        end if;
+        return NEW;
+      end;
+      $$
+    `);
+    await direct.unsafe(`
+      create trigger test_passkey_between after insert on app.audit_events
+      for each row execute function app.test_passkey_between()
+    `);
+  }
+
   async function supportResetRows(
     userId: string,
   ): Promise<{ event: string; operator_event_id: string | null }[]> {
@@ -779,6 +829,7 @@ describe("the support reset's failure and reconciliation tests", () => {
     );
     for (const table of [
       "operator_grants",
+      "setup_codes",
       "backup_codes",
       "totp_credentials",
       "passkey_credentials",
@@ -834,7 +885,7 @@ describe("the support reset's failure and reconciliation tests", () => {
 
     // The operator's retry, once the fault is gone, is a new event and completes.
     await dropSeams();
-    expectEmpty(await resetWithFreshCheck(operator, { email: target.email }), 204);
+    expectCode(await resetWithFreshCheck(operator, { email: target.email }));
     const retried = await eventsOf(target.userId);
     expect(retried).toHaveLength(2);
     const retry = retried.find((id) => id !== events[0]);
@@ -870,6 +921,8 @@ describe("the support reset's failure and reconciliation tests", () => {
       records: before.records + 1,
     });
     expect(await supportResetRows(target.userId)).toEqual([]);
+    expect(await setupCodeRows(target.userId)).toBe(0);
+    expect(await markedAt(target.userId)).toBeNull();
 
     // Runbook query (b) lists the event; query (a) does not.
     const events = await eventsOf(target.userId);
@@ -883,7 +936,7 @@ describe("the support reset's failure and reconciliation tests", () => {
     // The retry happens later, so its reset_by_support row is later than E1 (the tests' clock
     // is fixed unless a test moves it).
     currentTime = new Date(baseNow.getTime() + 60_000);
-    expectEmpty(await resetWithFreshCheck(operator, { email: target.email }), 204);
+    expectCode(await resetWithFreshCheck(operator, { email: target.email }));
     const retried = await eventsOf(target.userId);
     expect(retried).toHaveLength(2);
     expect(retried).toContain(first);
@@ -896,6 +949,7 @@ describe("the support reset's failure and reconciliation tests", () => {
     expect(after.totp).toBe(0);
     expect(after.backup).toBe(0);
     expect(after.passkeys).toEqual([OPS_RP_ID]);
+    expect(await setupCodeRows(target.userId)).toBe(1);
     expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_support" }]);
 
     // Query (b) lists events with a recorded-event row, no second_factor_events row that names the
@@ -946,6 +1000,44 @@ describe("the support reset's failure and reconciliation tests", () => {
     expect(await listed(RUNBOOK_QUERY_B)).toContain(events[0]);
   });
 
+  it("a leftover passkey that appears between S1 and S3 rolls S3 back in full: no code, factors kept, the grants S2 removed stay removed", async () => {
+    const operator = await newOperator("late-operator", ["platform_security"]);
+    const target = await newFixtureTarget("late-target");
+    const before = await snapshot(target.userId);
+
+    await addLeftoverPasskeyDuringS2(target.userId);
+    const answer = await resetWithFreshCheck(operator, { email: target.email });
+    expectEmpty(answer, 500);
+    expect(logged).toEqual(["ops_second_factor_reset_failed:s3"]);
+    expect(notice.calls).toEqual([]);
+
+    // The seam's passkey is the only change to the factors and sessions.
+    expect(await snapshot(target.userId)).toEqual({
+      ...before,
+      passkeys: [...before.passkeys, "other.example.test"].sort(),
+      operatorEvents: before.operatorEvents + 1,
+      records: before.records + 1,
+    });
+    expect(await supportResetRows(target.userId)).toEqual([]);
+    expect(await setupCodeRows(target.userId)).toBe(0);
+    expect(await markedAt(target.userId)).toBeNull();
+    for (const grants of await allGrantsOf(target.userId)) {
+      expect(grants.map((grant) => grant.role_key)).toEqual(["staff"]);
+    }
+    const events = await eventsOf(target.userId);
+    expect(await listed(RUNBOOK_QUERY_B)).toContain(events[0]);
+    expect(await listed(RUNBOOK_QUERY_A)).not.toContain(events[0]);
+
+    // The next attempt stops at S1 and writes nothing.
+    await dropSeams();
+    expectError(
+      await resetWithFreshCheck(operator, { email: target.email }),
+      409,
+      "other_passkey_remains",
+    );
+    expect(await eventsOf(target.userId)).toEqual(events);
+  });
+
   it("pin 43: an enrolment session of P, with no live grant left, is still live after a support reset", async () => {
     const operator = await newOperator("enrol-operator", ["platform_security"]);
     const target = await newFixtureTarget("enrol-target");
@@ -977,7 +1069,7 @@ describe("the support reset's failure and reconciliation tests", () => {
     expect(before.map((row) => row.kind)).toEqual(["enrolment", "operator"]);
     expect(before.every((row) => row.revoked_at === null)).toBe(true);
 
-    expectEmpty(await resetWithFreshCheck(operator, { email: target.email }), 204);
+    expectCode(await resetWithFreshCheck(operator, { email: target.email }));
 
     // The tenant sessions ended, and the enrolment and operator sessions did not.
     const tenant = await direct<{ n: number }[]>`
@@ -1081,7 +1173,7 @@ describe("the support reset's failure and reconciliation tests", () => {
         },
       }),
     );
-    await add("reset 204", 204, () => resetWithFreshCheck(operator, { email: okTarget.email }));
+    await add("reset 200", 200, () => resetWithFreshCheck(operator, { email: okTarget.email }));
 
     const hidden: [string, string][] = [
       ["an address", okTarget.email],

@@ -19,12 +19,10 @@ import {
   RESET_EMAIL_LABEL,
   RESET_FORBIDDEN_MESSAGE,
   RESET_HEADING,
-  RESET_DIALOG_MARK_NOTE,
   RESET_LOST_MESSAGE,
-  RESET_MARK_HELP,
-  RESET_MARK_LABEL,
   RESET_NOT_FOUND_MESSAGE,
   RESET_OPERATOR_TARGET_MESSAGE,
+  RESET_OTHER_PASSKEY_MESSAGE,
   RESET_PASSKEY_FAILED_MESSAGE,
   RESET_SELF_MESSAGE,
   RESET_SERVER_ERROR_MESSAGE,
@@ -32,6 +30,9 @@ import {
   RESET_TICKET_INVALID_MESSAGE,
   RESET_TICKET_LABEL,
   SESSION_ENDED_MESSAGE,
+  SETUP_CODE_HIDE_LABEL,
+  SETUP_CODE_INSTRUCTION,
+  SETUP_CODE_LABEL,
 } from "./messages.js";
 import { renderAt, stored, stubDeps, watchStorage, type StubRoutes } from "./test-support.js";
 
@@ -39,6 +40,9 @@ const ADDRESS = "member@parish.example.test";
 const TICKET = "SUP-1234";
 const OPTIONS_PATH = "/v1/ops/second-factor/reset/options";
 const RESET_PATH = "/v1/ops/second-factor/reset";
+// Built at runtime so no 16-character base32 literal sits in the source.
+const CODE = ["ABCD", "EFGH", "IJKL", "MNOP"].join("-");
+const DONE = { status: 200, body: { code: CODE } };
 
 const sampleOptions = {
   challenge: "dGVzdC1jaGFsbGVuZ2U",
@@ -125,7 +129,7 @@ describe("Second-factor reset screen", () => {
   });
 
   it("labels both fields, hints the ticket format and focuses the heading", async () => {
-    await openScreen(stubDeps(routesFor({ status: 204 })));
+    await openScreen(stubDeps(routesFor(DONE)));
     expect(emailField().type).toBe("email");
     expect(emailField().autocomplete).toBe("off");
     expect(ticketField().getAttribute("aria-describedby")).not.toBeNull();
@@ -136,7 +140,7 @@ describe("Second-factor reset screen", () => {
   });
 
   it("puts the form in a panel with a Before you start checklist: four steps and the invitation step", async () => {
-    await openScreen(stubDeps(routesFor({ status: 204 })));
+    await openScreen(stubDeps(routesFor(DONE)));
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 2, name: RESET_PANEL_TITLE })).not.toBeNull();
     const heading = screen.getByRole("heading", { level: 2, name: BEFORE_YOU_START_HEADING });
@@ -151,15 +155,15 @@ describe("Second-factor reset screen", () => {
   });
 
   it("shows Reset two-factor in the destructive style with the key icon", async () => {
-    await openScreen(stubDeps(routesFor({ status: 204 })));
+    await openScreen(stubDeps(routesFor(DONE)));
     const button = screen.getByRole("button", { name: RESET_BUTTON_LABEL });
     expect(button.querySelector("svg")).not.toBeNull();
     expect(button.className).toContain("destructive");
   });
 
-  it("pin 48: the email field is empty after a 204 and after a 404", async () => {
-    const deps204 = stubDeps(routesFor({ status: 204 }));
-    const first = await openScreen(deps204);
+  it("pin 48: the email field is empty after a success and after a 404", async () => {
+    const depsDone = stubDeps(routesFor(DONE));
+    const first = await openScreen(depsDone);
     fill(ADDRESS, TICKET);
     await confirm();
     await screen.findByText(RESET_DONE_MESSAGE);
@@ -175,7 +179,7 @@ describe("Second-factor reset screen", () => {
   });
 
   it("asks to confirm first, restating the effect, and sends nothing until then", async () => {
-    const deps = stubDeps(routesFor({ status: 204 }));
+    const deps = stubDeps(routesFor(DONE));
     await openScreen(deps);
     fill(ADDRESS, TICKET);
     const dialog = await openDialog();
@@ -185,6 +189,7 @@ describe("Second-factor reset screen", () => {
     expect(text).toContain("backup codes");
     expect(text).toContain("signed out of the admin");
     expect(text).toContain("set up again at their next sign-in");
+    expect(text).toContain("set-up code");
     expect(text).toContain("community_admin");
     expect(text).not.toContain(ADDRESS);
     expect(callsTo(deps, OPTIONS_PATH)).toHaveLength(0);
@@ -193,7 +198,7 @@ describe("Second-factor reset screen", () => {
   });
 
   it("Cancel and Escape send nothing, keep the form and return focus to the button", async () => {
-    const deps = stubDeps(routesFor({ status: 204 }));
+    const deps = stubDeps(routesFor(DONE));
     await openScreen(deps);
     fill(ADDRESS, TICKET);
 
@@ -214,7 +219,7 @@ describe("Second-factor reset screen", () => {
   });
 
   it("hides the page behind the open dialog from assistive technology", async () => {
-    await openScreen(stubDeps(routesFor({ status: 204 })));
+    await openScreen(stubDeps(routesFor(DONE)));
     fill(ADDRESS, TICKET);
     expect(screen.getByRole("button", { name: RESET_BUTTON_LABEL })).not.toBeNull();
     const dialog = await openDialog();
@@ -223,7 +228,7 @@ describe("Second-factor reset screen", () => {
   });
 
   it("wraps focus inside the open dialog on Tab and Shift+Tab", async () => {
-    await openScreen(stubDeps(routesFor({ status: 204 })));
+    await openScreen(stubDeps(routesFor(DONE)));
     fill(ADDRESS, TICKET);
     const dialog = await openDialog();
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
@@ -249,7 +254,7 @@ describe("Second-factor reset screen", () => {
   });
 
   it("runs the passkey step and posts the assertion, with POST only and the right bodies", async () => {
-    const deps = stubDeps(routesFor({ status: 204 }));
+    const deps = stubDeps(routesFor(DONE));
     await runReset(deps);
     await screen.findByText(RESET_DONE_MESSAGE);
 
@@ -291,9 +296,26 @@ describe("Second-factor reset screen", () => {
     name: string;
     reset: StubRoutes[string];
     message: string;
-    role: "status" | "alert";
+    role: "alert";
   }> = [
-    { name: "204", reset: { status: 204 }, message: RESET_DONE_MESSAGE, role: "status" },
+    {
+      name: "409 other_passkey_remains",
+      reset: { status: 409, body: { error: "other_passkey_remains" } },
+      message: RESET_OTHER_PASSKEY_MESSAGE,
+      role: "alert",
+    },
+    {
+      name: "a 409 of another kind",
+      reset: { status: 409, body: { error: "something_else" } },
+      message: RESET_SERVER_ERROR_MESSAGE,
+      role: "alert",
+    },
+    {
+      name: "200 with no code",
+      reset: { status: 200, body: {} },
+      message: RESET_LOST_MESSAGE,
+      role: "alert",
+    },
     { name: "404", reset: { status: 404 }, message: RESET_NOT_FOUND_MESSAGE, role: "alert" },
     {
       name: "422 operator_target",
@@ -375,7 +397,7 @@ describe("Second-factor reset screen", () => {
   });
 
   it("refuses an empty or malformed address before the dialog", async () => {
-    const deps = stubDeps(routesFor({ status: 204 }));
+    const deps = stubDeps(routesFor(DONE));
     await openScreen(deps);
     for (const bad of ["", "no-at-sign", "a b@parish.example.test", "x@"]) {
       fill(bad, TICKET);
@@ -395,7 +417,7 @@ describe("Second-factor reset screen", () => {
       null,
     ];
     for (const outcome of rejections) {
-      const deps = stubDeps(routesFor({ status: 204 }));
+      const deps = stubDeps(routesFor(DONE));
       if (outcome === null) {
         deps.credentials.get.mockResolvedValue(null);
       } else {
@@ -419,7 +441,7 @@ describe("Second-factor reset screen", () => {
   it("answers a failed options request with the generic message and sends no reset", async () => {
     for (const options of [{ status: 500 }, { status: 200, body: { challenge: "dGVzdA" } }]) {
       const deps = stubDeps({
-        ...routesFor({ status: 204 }),
+        ...routesFor(DONE),
         [`POST ${OPTIONS_PATH}`]: options,
       });
       const { unmount } = await openScreen(deps);
@@ -434,7 +456,7 @@ describe("Second-factor reset screen", () => {
 
   it("answers the options route's plain 403 with the not-allowed message", async () => {
     const deps = stubDeps({
-      ...routesFor({ status: 204 }),
+      ...routesFor(DONE),
       [`POST ${OPTIONS_PATH}`]: { status: 403 },
     });
     await runReset(deps);
@@ -445,7 +467,7 @@ describe("Second-factor reset screen", () => {
 
   it("a session that has ended goes back to sign-in with the ended message", async () => {
     const deps = stubDeps({
-      ...routesFor({ status: 204 }),
+      ...routesFor(DONE),
       [`POST ${OPTIONS_PATH}`]: { status: 401 },
       "POST /v1/ops/session/refresh": { status: 401 },
     });
@@ -457,7 +479,7 @@ describe("Second-factor reset screen", () => {
 
   it("refreshes once on a 401 and carries on", async () => {
     const deps = stubDeps({
-      ...routesFor({ status: 204 }),
+      ...routesFor(DONE),
       [`POST ${OPTIONS_PATH}`]: [
         { status: 401 },
         { status: 401 },
@@ -472,7 +494,7 @@ describe("Second-factor reset screen", () => {
 
   it("a reset POST that answers 401 is refreshed and repeated: one passkey prompt, then the done message", async () => {
     const deps = stubDeps({
-      ...routesFor([{ status: 401 }, { status: 401 }, { status: 204 }]),
+      ...routesFor([{ status: 401 }, { status: 401 }, DONE]),
       "POST /v1/ops/session/refresh": { status: 200 },
     });
     await runReset(deps);
@@ -508,7 +530,7 @@ describe("Second-factor reset screen", () => {
 
   it("ignores a second confirm while the passkey step is running", async () => {
     let release!: (credential: unknown) => void;
-    const deps = stubDeps(routesFor({ status: 204 }));
+    const deps = stubDeps(routesFor(DONE));
     deps.credentials.get.mockReturnValue(
       new Promise((resolve) => {
         release = resolve;
@@ -568,85 +590,73 @@ describe("Second-factor reset screen", () => {
     }
   });
 
-  it("offers a Mark for set-up code checkbox, off by default, with its help line", async () => {
-    await openScreen(stubDeps(routesFor({ status: 204 })));
-    const box = screen.getByLabelText(RESET_MARK_LABEL) as HTMLInputElement;
-    expect(box.type).toBe("checkbox");
-    expect(box.checked).toBe(false);
-    expect(RESET_MARK_HELP).toBe("Use after clearing an account the importer reported as in use");
-    expect(screen.getByText(RESET_MARK_HELP)).not.toBeNull();
-    expect(box.getAttribute("aria-describedby")).toBe(screen.getByText(RESET_MARK_HELP).id);
+  it("has no Mark for set-up code option: every reset marks the person", async () => {
+    await openScreen(stubDeps(routesFor(DONE)));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(document.body.textContent).not.toContain("Mark for set-up code");
   });
 
-  it("pin 46b: the request has no markForSetupCode when the box is off, and true when it is ticked", async () => {
-    const off = stubDeps(routesFor({ status: 204 }));
-    const first = await openScreen(off);
+  it("shows the code once after a reset, focused, with the call-back wording, and empties both fields", async () => {
+    const deps = stubDeps(routesFor(DONE));
+    await runReset(deps);
+    const panel = await screen.findByRole("status");
+    expect(panel.textContent).toContain(RESET_DONE_MESSAGE);
+    expect(panel.textContent).toContain(SETUP_CODE_INSTRUCTION);
+    expect(panel.textContent).toContain(SETUP_CODE_LABEL);
+    expect(within(panel).getByText(CODE)).not.toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(panel));
+    expect(emailField().value).toBe("");
+    expect(ticketField().value).toBe("");
+  });
+
+  it("removes the code when the operator says they are done, after leaving the screen and on a new attempt", async () => {
+    const deps = stubDeps(routesFor([DONE, DONE, { status: 404 }]));
+    await runReset(deps);
+    await screen.findByText(CODE);
+    fireEvent.click(screen.getByRole("button", { name: SETUP_CODE_HIDE_LABEL }));
+    expect(screen.queryByText(CODE)).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })),
+    );
+
     fill(ADDRESS, TICKET);
     await confirm();
-    await screen.findByText(RESET_DONE_MESSAGE);
-    const offBody = callsTo(off, RESET_PATH)[0]!.body as Record<string, unknown>;
-    expect("markForSetupCode" in offBody).toBe(false);
-    expect(callsTo(off, RESET_PATH)[0]!.rawBody).not.toContain("markForSetupCode");
-    first.unmount();
-
-    const on = stubDeps(routesFor({ status: 204 }));
-    await openScreen(on);
+    await screen.findByText(CODE);
     fill(ADDRESS, TICKET);
-    fireEvent.click(screen.getByLabelText(RESET_MARK_LABEL));
     await confirm();
-    await screen.findByText(RESET_DONE_MESSAGE);
-    const onBody = callsTo(on, RESET_PATH)[0]!.body as Record<string, unknown>;
-    expect(onBody.markForSetupCode).toBe(true);
-    expect(Object.keys(onBody).sort()).toEqual([
-      "assertion",
-      "email",
-      "markForSetupCode",
-      "ticketReference",
-    ]);
+    await screen.findByText(RESET_NOT_FOUND_MESSAGE);
+    expect(screen.queryByText(CODE)).toBeNull();
   });
 
-  it("restates the mark in the dialog only when the box is ticked", async () => {
-    await openScreen(stubDeps(routesFor({ status: 204 })));
-    fill(ADDRESS, TICKET);
-    const plain = await openDialog();
-    expect(plain.textContent).not.toContain(RESET_DIALOG_MARK_NOTE);
-    fireEvent.click(within(plain).getByRole("button", { name: RESET_DIALOG_CANCEL_LABEL }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-    fireEvent.click(screen.getByLabelText(RESET_MARK_LABEL));
-    const marked = await openDialog();
-    expect(marked.textContent).toContain(RESET_DIALOG_MARK_NOTE);
-  });
-
-  it("unticks the box after every outcome, so the next person is not marked by mistake", async () => {
-    for (const reset of [{ status: 204 }, { status: 404 }, { status: 500 }]) {
-      const deps = stubDeps(routesFor(reset));
-      const { unmount } = await openScreen(deps);
+  it("keeps the code out of storage, the URL, the title, the console and another visit to the screen", async () => {
+    const watcher = watchStorage();
+    const consoleSpies = (["log", "info", "warn", "error", "debug"] as const).map((m) =>
+      vi.spyOn(console, m).mockImplementation(() => {}),
+    );
+    try {
+      const deps = stubDeps(routesFor(DONE));
+      const view = await openScreen(deps);
       fill(ADDRESS, TICKET);
-      fireEvent.click(screen.getByLabelText(RESET_MARK_LABEL));
       await confirm();
-      await screen.findByRole(reset.status === 204 ? "status" : "alert");
-      expect((screen.getByLabelText(RESET_MARK_LABEL) as HTMLInputElement).checked).toBe(false);
-      unmount();
+      await screen.findByText(CODE);
+      expect(watcher.calls).toHaveLength(0);
+      expect(stored()).toEqual({ local: 0, session: 0 });
+      expect(location.href).not.toContain(CODE);
+      expect(document.title).not.toContain(CODE);
+      expect(document.cookie).not.toContain(CODE);
+      for (const spy of consoleSpies) {
+        expect(spy).not.toHaveBeenCalled();
+      }
+      view.unmount();
+      await openScreen(deps);
+      expect(screen.queryByText(CODE)).toBeNull();
+    } finally {
+      watcher.restore();
     }
   });
 
-  it("passes axe with the checkbox off and ticked", async () => {
-    const { container } = await openScreen(stubDeps(routesFor({ status: 204 })));
-    const options = { rules: { "color-contrast": { enabled: false } } };
-    let results = await axe.run(container, options);
-    expect(results.violations).toEqual([]);
-    fireEvent.click(screen.getByLabelText(RESET_MARK_LABEL));
-    results = await axe.run(container, options);
-    expect(results.violations).toEqual([]);
-    fill(ADDRESS, TICKET);
-    await openDialog();
-    results = await axe.run(document.body, options);
-    expect(results.violations).toEqual([]);
-  });
-
   it("passes axe on the screen, on the open dialog and with each kind of message", async () => {
-    const deps = stubDeps(routesFor({ status: 204 }));
+    const deps = stubDeps(routesFor(DONE));
     const { container } = await openScreen(deps);
     const options = { rules: { "color-contrast": { enabled: false } } };
 

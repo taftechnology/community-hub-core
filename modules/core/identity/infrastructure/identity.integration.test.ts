@@ -164,6 +164,8 @@ describe("identity key and email", () => {
         "dedupe_key",
         "expires_at",
         "closed_at",
+        "code_hash",
+        "code_failed_attempts",
       ] as const;
 
       const forbiddenColumns = ["invitation_id", "region", "created_at"] as const;
@@ -224,6 +226,18 @@ describe("identity key and email", () => {
           can_delete: false,
           can_truncate: false,
         });
+
+        // A table-level check does not see a column grant.
+        const columnGrants = await direct<{ attname: string; privilege: string }[]>`
+          select a.attname, p.privilege
+          from unnest(array['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) as p(privilege)
+          cross join pg_attribute a
+          where a.attrelid = 'identity.invitation_emails'::regclass
+            and a.attnum > 0
+            and not a.attisdropped
+            and has_column_privilege(${role}::name, a.attrelid, a.attnum, p.privilege)
+        `;
+        expect(columnGrants, `${role} holds a column right`).toEqual([]);
       }
     } finally {
       await direct.end({ timeout: 1 });

@@ -28,11 +28,12 @@ import {
 import {
   bootstrapOwner,
   enrolMember,
-  grantRole,
   memberAccess,
   selfDeleteMember,
   setMemberStatus,
 } from "../public/index.js";
+import { acceptInvitation, createInvitation } from "./invitations.js";
+import { MemoryInvitationAddresses } from "./testing.js";
 
 type Runtime = { productOnlyUrl: string; passwords: { app: string; platform: string } };
 type Scope = { orgId: string; communityId: string };
@@ -129,6 +130,31 @@ describe("member enrolment, re-check and self-delete", () => {
       const session = await openCommunityKeySession(tx, kms, KEY_ARN, { create: true });
       return (await session.contactIndexes({ email, phone: null })).emailBidx as Uint8Array;
     });
+  }
+
+  // A role reaches an app member only through an invitation they accept.
+  async function roleByInvitation(scope: Scope, inviter: string, userId: string) {
+    const stub = new MemoryInvitationAddresses(() => NOW);
+    const invitationId = newId();
+    const address = `staff-${invitationId.slice(-12)}@example.test`;
+    const created = await inScope(scope, (tx) =>
+      createInvitation(tx, stub, {
+        invitationId,
+        actorUserId: inviter,
+        address,
+        roleKey: "community_admin",
+        now: NOW,
+      }),
+    );
+    stub.userAddresses.set(userId, address);
+    await inScope(scope, (tx) =>
+      acceptInvitation(tx, stub, {
+        token: created.token,
+        code: created.code,
+        userId,
+        now: NOW,
+      }),
+    );
   }
 
   async function enrol(scope: Scope, userId: string, email: string) {
@@ -406,15 +432,7 @@ describe("member enrolment, re-check and self-delete", () => {
         bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner }),
       );
       await enrol(scope, userId, person.email!);
-      await inScope(scope, (tx) =>
-        grantRole(tx, {
-          now: NOW,
-          userId,
-          roleKey: "community_admin",
-          customRoleId: null,
-          actorUserId: owner,
-        }),
-      );
+      await roleByInvitation(scope, owner, userId);
       await expect(inScope(scope, (tx) => selfDeleteMember(tx, { userId }))).rejects.toMatchObject({
         code: "staff_account",
       });
@@ -474,15 +492,7 @@ describe("member enrolment, re-check and self-delete", () => {
         bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner }),
       );
       await enrol(scope, staffId, staffPerson.email!);
-      await inScope(scope, (tx) =>
-        grantRole(tx, {
-          now: NOW,
-          userId: staffId,
-          roleKey: "community_admin",
-          customRoleId: null,
-          actorUserId: owner,
-        }),
-      );
+      await roleByInvitation(scope, owner, staffId);
       await inScope(scope, (tx) =>
         hidePerson(tx, { personId: staffPerson.personId, actorUserId: newId() }),
       );
