@@ -13,6 +13,7 @@ github_repository_id       = "1374054927"
 github_repository_owner_id = "41717792"
 support_requests_enabled   = true
 form_mail_enabled          = true
+record_reminders_enabled   = true
 form_uploads_enabled       = true
 # Cloudflare's published "always passes" test site key, not a secret.
 turnstile_site_key     = "1x00000000000000000000AA"

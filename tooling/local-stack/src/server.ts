@@ -164,6 +164,8 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     PUBLIC_RATE_LIMIT_KEY: new Uint8Array(randomBytes(32)),
     // Both on: every email goes to the mail sink, and nothing leaves a local run.
     FORM_MAIL_ENABLED: true,
+    // Off: the reminder has no mail sink adapter.
+    RECORD_REMINDERS_ENABLED: false,
     BROADCAST_MAIL_ENABLED: true,
     BULK_MAIL_PER_SECOND: 1,
     // Uploads are on locally so that the stand-in is reached (Gate B). The bucket names and the
