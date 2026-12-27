@@ -73,3 +73,8 @@ Revert the pull request. The table and the purpose can stay, because older code 
 
 - **A1 (task 3).** An event's audit row holds ids only, so it shows how many pictures there are but not whether they were confirmed. A second row, `engagement.event.pictures_confirmed`, is written with the save that newly confirms pictures. It names the event and those pictures, and stays after a picture is deleted.
 - **A2 (task 6).** `infra/regions/au/tests/cell.tftest.hcl` also pins the admin's whole content policy, so it changes with the module's test.
+- **A3 (review).** Support operators (ADR 0034) may open and edit events, a decision made before events had pictures. Under §1 rule 4 a support session gets no link to a picture nobody at the community has confirmed, and it can't give the confirmation. The community's own staff confirm and publish.
+- **A4 (review).** `url` may be null: for A3, and when a link can't be made. A link that fails after a save doesn't make the save look failed.
+- **A5 (review).** The server's location check covers coordinates in a file's EXIF, in every directory, and in its XMP. It does not look for a place written in words, such as a city name. The browser's redraw drops those too, so only a file sent straight to the API could carry one.
+- **A6 (review).** An event that has ended is still published, so its pictures keep their public address until the event is moved to drafts or deleted, though the website and app no longer list it.
+- **A7 (task 6).** The proof tool's event steps and its policy test follow the new Media step and the picture address.
