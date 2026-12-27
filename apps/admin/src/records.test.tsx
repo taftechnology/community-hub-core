@@ -495,6 +495,73 @@ describe("Records screen", () => {
     });
   });
 
+  describe("refused and failed states", () => {
+    it.each([
+      [json(409, { code: "limit_reached" }), /A record holds up to 20 documents\. Remove one/],
+      [json(409, { code: "file_in_use" }), /already on a record/],
+      [json(409), /The upload did not finish/],
+      [json(500), /The documents could not be added/],
+    ])("says why documents were not added (%#)", async (answer, words) => {
+      await openRecord([], { ...uploadHandlers(), [ADD]: () => answer });
+      pick(file("a.pdf"));
+      fireEvent.click(screen.getByLabelText(TICK));
+      click("Add documents");
+      expect(await screen.findByText(words)).toBeTruthy();
+      expect(screen.queryByText(/document added/)).toBeNull();
+    });
+
+    it("says why a document was not opened or removed", async () => {
+      const document_ = makeDocument();
+      await openRecord([document_], {
+        [OPEN]: () => json(500),
+        [REMOVE]: () => json(500),
+      });
+      click(document_.name);
+      expect(await screen.findByText("The document could not be opened. Try again.")).toBeTruthy();
+      await menu(document_.name, "Remove");
+      const asked = await dialog("Remove document?");
+      fireEvent.click(within(asked).getByRole("button", { name: "Remove" }));
+      expect(
+        await within(asked).findByText("The document could not be removed. Try again."),
+      ).toBeTruthy();
+    });
+
+    it("offers Retry when the record cannot be read", async () => {
+      const record = makeRecord();
+      let reads = 0;
+      installApi({
+        [LIST]: () => json(200, listBody([record])),
+        [READ]: () => (++reads === 1 ? json(500) : json(200, { record, documents: [] })),
+      });
+      renderRecords();
+      fireEvent.click(await screen.findByRole("button", { name: record.title }));
+      expect(await screen.findByText("Couldn't load the record. Try again.")).toBeTruthy();
+      click("Retry");
+      expect(await screen.findByRole("heading", { name: record.title })).toBeTruthy();
+    });
+
+    it("offers Retry on the Documents tab, and says when the next page fails", async () => {
+      const first = makeListed({ name: "first.pdf" });
+      let calls = 0;
+      installApi({
+        [LIST]: () => json(200, listBody([])),
+        [DOCS]: (body) =>
+          ++calls === 1 || body.cursor
+            ? json(500)
+            : json(200, docsBody([first], { createdAt: first.createdAt, id: first.id })),
+      });
+      renderRecords();
+      await screen.findByText("No records yet");
+      fireEvent.click(screen.getByRole("tab", { name: "Documents" }));
+      expect(await screen.findByText("Couldn't load the documents. Try again.")).toBeTruthy();
+      click("Retry");
+      await screen.findByRole("button", { name: "first.pdf" });
+      click("Load more");
+      expect(await screen.findByText("Couldn't load the documents. Try again.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "first.pdf" })).toBeTruthy();
+    });
+  });
+
   describe("the Documents tab", () => {
     async function documentsTab(handler: Handler) {
       const api = installApi({ [LIST]: () => json(200, listBody([])), [DOCS]: handler });
