@@ -1,6 +1,6 @@
 # ADR 0051: A volunteer's check record outlives the contact
 
-- Status: draft
+- Status: accepted (2026-12-27, Abdus Salam)
 - Date: 2026-12-27
 - Spec: docs/specs/2026-12-27-volunteers.md
 - Plan: docs/plans/2026-12-27-volunteers.md

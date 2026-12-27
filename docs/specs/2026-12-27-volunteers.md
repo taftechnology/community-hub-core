@@ -1,7 +1,7 @@
 # Spec: Volunteers
 
 Slug: volunteers
-Status: draft
+Status: approved (2026-12-27, Abdus Salam)
 Architecture refs: §6.3, §11.3, §12.1, §12.3 point 7, §12.4, D16; ADR 0017, 0020, 0025, 0034, 0040, 0051 (new); AGENTS.md §1 rules 1 to 5
 Row: `Volunteers` (B10b)
 Depends on: `Records` (its module, timer and migration 0071 must be on `main` first)
@@ -216,13 +216,15 @@ All under the community key. SQL never filters, sorts or counts an encrypted col
 
 ## Out-of-band
 
-- **ADR 0051** (draft with this spec): what stays of a volunteer's record when the contact goes. It amends ADR 0020 and ADR 0040, and the wording of the account-closed email, which the project owner confirmed on 2026-12-17.
+- **ADR 0051** (accepted with this spec): what stays of a volunteer's record when the contact goes. It amends ADR 0020 and ADR 0040, and the wording of the account-closed email, which the project owner confirmed on 2026-12-17.
 - **Legal question for the parish's adviser, not blocking:** how long to keep check records after a person stops. The two official pages don't say.
 - No new vendor, AWS service or billed resource. Files are cents a month.
 - Sensitive: government identifiers and restricted files. It gets the second review.
 - Staging: the next milestone proof, which applies the variable.
 
 ## Decisions for the project owner
+
+The project owner approved V1 to V7 as recommended on 2026-12-27, with the added sentence of the account-closed email.
 
 - **V1.** Two chunks: the register and checks now, applications together with the website's form. Recommended: nothing can apply before the website exists.
 - **V2.** Adults only. Recommended: NSW, Victoria, Queensland and Western Australia generally ask no check of volunteers under 18, and a child's details have their own rules. A helper under 18 is not entered here.

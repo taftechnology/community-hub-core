@@ -1,7 +1,7 @@
 # Plan: Volunteers
 
 Spec: docs/specs/2026-12-27-volunteers.md
-Status: draft
+Status: approved (2026-12-27, Abdus Salam)
 Slug: volunteers
 
 Each task is one commit, test first. The branch starts from a `main` that holds Records. Existing code to follow: Records for the module, routes, files, timer, email and screen (`modules/features/records`, `apps/api/src/records-routes.ts`, `record-reminder-timer.ts`, `apps/admin/src/record*.tsx`); `apps/api/src/forms-contact-port.ts` for finding or making a contact; migration 0070 for the activity kinds; 0065 for the newest text of the two contact-deletion functions.
