@@ -127,6 +127,7 @@ import { createFormFilesFor } from "./forms-files-port.js";
 import type { SweepDeps } from "./contact-sweep.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
 import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
+import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
 import {
   certificationsChildViewRoutes,
   type CertificationsChildViewRouteDeps,
@@ -435,6 +436,7 @@ export type BoundServices = {
   enquiriesChildView: ChildViewRouteDeps;
   certifications: CertificationsRouteDeps;
   certificationsChildView: CertificationsChildViewRouteDeps;
+  records: RecordsRouteDeps;
 };
 
 export function bindServices(
@@ -1458,6 +1460,24 @@ export function bindServices(
           ? undefined
           : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
     },
+    records: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      sealer: createRecordsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+    },
     certificationsChildView: {
       checkout: shared.checkout,
       get kms() {
@@ -1911,6 +1931,7 @@ export function buildRoutes(
     ...enquiriesChildViewRoutes(bound.enquiriesChildView),
     ...certificationsRoutes(bound.certifications),
     ...certificationsChildViewRoutes(bound.certificationsChildView),
+    ...recordsRoutes(bound.records),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

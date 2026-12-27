@@ -305,6 +305,15 @@ POST /v1/certifications/attach tenant write
 POST /v1/certifications/delete tenant write
 POST /v1/certifications/child-field/view tenant read
 POST /v1/certifications/open tenant read
+POST /v1/records/list tenant read
+POST /v1/records/read tenant read
+POST /v1/records/create tenant write
+POST /v1/records/update tenant write
+POST /v1/records/delete tenant write
+POST /v1/records/documents/list tenant read
+POST /v1/records/documents/add tenant write
+POST /v1/records/documents/open tenant read
+POST /v1/records/documents/remove tenant write
 POST /v1/support/requests/create tenant write
 POST /v1/support/requests/list tenant read
 POST /v1/support/requests/get tenant read
