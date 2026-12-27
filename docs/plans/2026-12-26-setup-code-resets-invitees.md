@@ -248,6 +248,14 @@ Four commits after amendment A6.
 - `ADM/invitations.tsx`: a test submits the form while an invitation is pending (pin 52); a successful resend clears the message of an earlier missing code (pin 53).
 - Documents only (project owner, 2026-12-27): the reset runbook says how a passkey on another site is cleared, by the project owner running "Revoke an operator", and `ops-operator.md` links back.
 
+## Amendment A8 (2026-12-27, after the re-check of A6)
+
+Two commits after amendment A7. Tests and the proof harness only.
+
+- A test in the identity module sends a full session with a right code to the second sign-in step and expects a refusal (pin 54). The check it protects is on main already.
+- The leak search is proven by its planted rows, not only by its list of names (pin 55).
+- The proof waits for the answer when it accepts an invitation. A run that stopped right after the acceptance can be resumed (pin 56).
+
 ## Task 11: browser check and documents
 
 - Browser check in the open Brave, on synthetic data, at 1280px and 375px, light and dark: reset and code, sign in with it, invite and code, accept with a wrong code and then the right one, resend, and the ops reset screen.
@@ -314,6 +322,9 @@ Each row: the implementer makes the source change once, sees the named test fail
 | 51  | An invitation does not disturb the set-up code         | Erase the set-up code when an invitation is made               | A6                                                 |
 | 52  | A second invitation is not sent while one is pending   | Remove the guard in `submitInvite`                             | A7                                                 |
 | 53  | A resend clears the message of a missing code          | Leave the message                                              | A7                                                 |
+| 54  | A full session is refused at the second sign-in step   | Remove the kind check in `verifySecondStep`                    | A8                                                 |
+| 55  | Each planted code is found where it was planted        | Let one source of the search return a fixed text               | A8                                                 |
+| 56  | A run that stopped after the acceptance resumes        | Fail on a 404 on resume, then accept one the first time        | A8                                                 |
 
 ## Hard rules for implementers
 
