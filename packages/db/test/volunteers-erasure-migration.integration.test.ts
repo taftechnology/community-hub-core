@@ -33,17 +33,6 @@ async function asApp<T>(sql: Sql, scope: Scope | null, work: (tx: Tx) => Promise
   })) as T;
 }
 
-async function failureOf(work: () => Promise<unknown>) {
-  let caught: unknown = null;
-  try {
-    await work();
-  } catch (error) {
-    caught = error;
-  }
-  expect(caught, "the statement was expected to be refused").not.toBeNull();
-  return caught as { code?: string; constraint_name?: string; message: string };
-}
-
 describe("volunteers and a deleted contact, migration 0073", () => {
   let database: FreshDatabase;
   let sql: Sql;
