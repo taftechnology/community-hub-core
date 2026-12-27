@@ -272,3 +272,16 @@ export function createFakeFiles(): FakeFiles {
     },
   };
 }
+
+export async function documentFile(
+  direct: Direct,
+  scope: Scope,
+  options: { status?: string; purpose?: string; contentType?: string } = {},
+): Promise<string> {
+  const id = newId();
+  await direct`
+    insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, etag, object_key, created_by, created_at, updated_at)
+    values (${scope.orgId}, ${scope.communityId}, ${id}, ${options.purpose ?? "record_document"}, ${options.contentType ?? "application/pdf"}, 10, ${options.status ?? "ready"}, 'etag', ${`k/${id}`}, ${newId()}, now(), now())
+  `;
+  return id;
+}
