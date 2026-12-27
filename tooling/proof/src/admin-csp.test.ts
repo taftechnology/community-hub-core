@@ -11,7 +11,7 @@ const IMAGES = "${var.public_files_origin}";
 describe("the rehearsal admin's content security policy", () => {
   it("is the Terraform module's policy, with the local origins for the hosted ones", () => {
     expect(adminContentSecurityPolicy()).toBe(
-      "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://files.invalid; font-src 'self'; connect-src 'self' https://api.localhost https://auth.localhost http://127.0.0.1:*",
+      "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://files.invalid http://127.0.0.1:*; font-src 'self'; connect-src 'self' https://api.localhost https://auth.localhost http://127.0.0.1:*",
     );
   });
 
