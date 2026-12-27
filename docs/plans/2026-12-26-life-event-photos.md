@@ -49,7 +49,7 @@ Branch: `feat/2026-12-26-life-event-photos`, from `origin/main`. Six tasks, one 
 | No photo on a child's event           | Drop the trigger, then the service's test | A minor's event, in each layer           |
 | Erasing an event erases its files     | Drop the delete trigger                   | Each of the four erasing functions       |
 | The sweep removes the objects         | Skip the files sweep in `family-sweep.ts` | A family's and an event's erasing        |
-| Another community's file is refused   | Attach without `claimForAttach`           | A file of another community              |
+| An unusable file is refused           | Attach without `claimForAttach`           | A file that isn't checked and ready      |
 | Never a public copy                   | Remove `publicCopy: false`                | The purpose refuses a public copy        |
 | No location in a photo                | Remove `noLocation`                       | A JPEG with a location                   |
 | Only readers of sensitive records see | Ask for `people.view` on the photos route | A caller without the permission          |
@@ -59,6 +59,16 @@ Branch: `feat/2026-12-26-life-event-photos`, from `origin/main`. Six tasks, one 
 | Links and photos aren't stored        | Drop `no-store`                           | The answer's and the link's cache header |
 
 Each change is made once, seen to fail, and put back. The weakened tree is never committed.
+
+## Changed while building
+
+None of these changes what the spec promises.
+
+- The table's foreign key to its event needs a key on `(org_id, community_id, id)`, so the migration adds `life_events_org_community_id_unique`.
+- Without `claimForAttach`, a file of another community is still refused, by the foreign key. The row above now names what that call alone protects: the file's status.
+- The household routes now have the files service, so the contact sweep they already ran also deletes a purged contact's certificate PDFs. Before, those waited for the next sweep from the contact routes.
+- To complete an upload, the route reads the upload's stored purpose first, inside the caller's community, because the purpose decides which module is checked.
+- The form's part of the photos is in `life-event-photos.tsx` from task 4, not task 5. The shared file is `private-uploads.tsx`.
 
 ## Checks
 

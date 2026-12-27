@@ -32,6 +32,8 @@ Family Records and Life events on `main` let any caller with `people.restricted.
 8. **Known gap.** Until this chunk ships, `main` remains broader than this rule (for example Family Records and Life events). No client data may be imported until the gap closes.
    - Status note (2026-11-28): the gap is closed by `Children's data access`. See the implementation note below.
 
+   - Status note (2026-12-27, project owner): photos are allowed on an adult's and a family's life events, never on a child's. Whoever adds one confirms that no child can be seen in it, on both kinds of event. A child's event refuses a photo in the service and in the database, and a caller who is not a Community Admin gets the same answer for a child's event as for one that does not exist. Photos of children wait for the recorded media consent of architecture §12.3 point 4 (spec `docs/specs/2026-12-26-life-event-photos.md`).
+
 ## Implementation note (2026-11-28)
 
 `Children's data access` implements points 3, 5 and 7 as follows (decisions D1 to D6 of its spec).
