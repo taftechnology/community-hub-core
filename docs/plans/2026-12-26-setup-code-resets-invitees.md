@@ -17,7 +17,7 @@ Revert the merge. The two columns stay and old code ignores them. Accepting then
 
 ## Task 1: migration, schema and manifest
 
-Files: `packages/db/drizzle/0066_invitation_codes.sql` (next free number at the time; renumber as `docs/work-split.md` says if taken), its snapshot and journal entry; `ID/db/schema.ts`; `ID/module.manifest.ts`; `ID/domain/manifest.test.ts`; a new migration integration test in `packages/db/test`.
+Files: `packages/db/drizzle/0067_invitation_codes.sql` (next free number at the time; renumber as `docs/work-split.md` says if taken), its snapshot and journal entry; `ID/db/schema.ts`; `ID/module.manifest.ts`; `ID/domain/manifest.test.ts`; a new migration integration test in `packages/db/test`.
 
 - `identity.invitation_emails`: `code_hash bytea` null; `code_failed_attempts smallint not null default 0`.
 - Checks: `code_hash` is null or 32 bytes; attempts 0 to 5; **`code_hash` is null or attempts are under 5**, so the database itself refuses a live code after the fifth try.
@@ -48,7 +48,7 @@ One fix commit before Task 3. Files: `ID/infrastructure/invitation-email.ts` and
 - `app` and `platform` hold no right on any column of `identity.invitation_emails`, checked column by column, because a table-level check does not see a column grant (pin 41).
 - The sweep also erases a code whose address is already gone, which is what an old task leaves behind during a rollout (pin 42).
 
-Recorded from Tasks 1 and 2: migration `0066` also grants the `identity` role `UPDATE` on the two new columns, because that role may update named columns only. `ID/infrastructure/identity.integration.test.ts` and `API/invitation-routes.test.ts` changed with it.
+Recorded from Tasks 1 and 2: migration `0067` also grants the `identity` role `UPDATE` on the two new columns, because that role may update named columns only. `ID/infrastructure/identity.integration.test.ts` and `API/invitation-routes.test.ts` changed with it.
 
 ## Task 3: create and resend show the code
 
@@ -250,7 +250,7 @@ Three commits after amendment A6.
 ## Task 11: browser check and documents
 
 - Browser check in the open Brave, on synthetic data, at 1280px and 375px, light and dark: reset and code, sign in with it, invite and code, accept with a wrong code and then the right one, resend, and the ops reset screen.
-- `docs/adr/0049-set-up-codes-for-resets-and-invitees.md` (next free number): O1 to O4 and the leftover-passkey rule as the project owner answered them, D1 to D12, the rejected mark and why. It says plainly that both resets now refuse on a leftover passkey, where ADR 0024 point 15 commits without a mark.
+- `docs/adr/0050-set-up-codes-for-resets-and-invitees.md` (next free number): O1 to O4 and the leftover-passkey rule as the project owner answered them, D1 to D12, the rejected mark and why. It says plainly that both resets now refuse on a leftover passkey, where ADR 0024 point 15 commits without a mark.
 - Status notes on ADR 0022 point 7, ADR 0023 points 3, 8 and 10, ADR 0024 points 14, 15 and O3. `architecture.md` §11.1, §11.4 and the §12.1 table. `docs/ops-console.md`. `docs/runbooks/ops-second-factor-reset.md`: no checkbox, the code in the reset's answer, a row and a step for `409 other_passkey_remains`, and the pending-invitation step kept as an extra precaution. `docs/runbooks/apply-staging-au.md`: the apply-order rule gains resets and invitations (D12). Past proof records stay as they are.
 - `docs/roadmap.md` and `docs/work-split.md` (B4 done; an open item for an invitation whose last step fails), last. The proof that will cover this chunk is named.
 

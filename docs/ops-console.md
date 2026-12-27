@@ -82,7 +82,7 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 
 **What changed from the proposal.**
 
-- The owner is attached by a set-up code, not an email invitation (D2). This area marks an account through `first-owner.ts` only (ADR 0027 point 1). Both second-factor resets mark too ([ADR 0049](adr/0049-set-up-codes-for-resets-and-invitees.md)).
+- The owner is attached by a set-up code, not an email invitation (D2). This area marks an account through `first-owner.ts` only (ADR 0027 point 1). Both second-factor resets mark too ([ADR 0050](adr/0050-set-up-codes-for-resets-and-invitees.md)).
 - An address that cannot be used, or an organisation that already has a different owner, gives one answer, `owner_unavailable` (D7).
 - Suspend is built, and close is not (D3). A suspended community is read-only for staff (`423`), its public content stays up, and Stripe collection pauses only when every community of the organisation is suspended.
 - A community's slug cannot be changed, and organisations and communities have a name. Close and slug change come later.
@@ -443,7 +443,7 @@ Errors: `community_not_eligible`, `entitlement_missing`, `community_suspended`, 
 
 `platform_admin` and `platform_support` do not hold it.
 
-**Set-up code from the reset ([ADR 0049](adr/0049-set-up-codes-for-resets-and-invitees.md)).** There is no option: every support reset marks the person in the same transaction as the factor removal. The screen shows the code once, with a button to hide it, and clears it when the operator leaves the screen. The operator reads it to the person on the call-back. It works once and lasts 7 days. If it is lost, issue another (below).
+**Set-up code from the reset ([ADR 0050](adr/0050-set-up-codes-for-resets-and-invitees.md)).** There is no option: every support reset marks the person in the same transaction as the factor removal. The screen shows the code once, with a button to hide it, and clears it when the operator leaves the screen. The operator reads it to the person on the call-back. It works once and lasts 7 days. If it is lost, issue another (below).
 
 **Issue set-up code.** A `platform_security` operator issues a set-up code for a person who is marked and has no factor, when the product cannot serve them (a new or imported organisation's first owner, a sole owner, a person in two organisations, or a person whose code from a support reset was lost or has expired). The screen is **Issue set-up code** in `apps/ops`. It shows the link and the route only when `GET /v1/ops/me` grants `ops.second_factor.setup_code`. The operator enters the person's address and a ticket reference, confirms, and proves their own identity with a passkey. The code is shown once, with a button to hide it, and is cleared when the operator leaves the screen. The address is cleared after every answer. The operator reads the code to the person by phone after the call-back check in the runbook. It is never sent by email.
 

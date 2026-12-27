@@ -1,6 +1,6 @@
 # Ops second-factor reset
 
-This runbook describes how a `platform_security` operator resets a person's second factor from the ops console, how to check who is asking, and how the project owner reconciles a reset that stopped part-way. It also covers clearing an account the importer reported as in use, and issuing a set-up code. The design is in [ADR 0023](../adr/0023-staff-2fa-recovery.md), [ADR 0024](../adr/0024-staff-2fa-setup-code.md) and [ADR 0049](../adr/0049-set-up-codes-for-resets-and-invitees.md).
+This runbook describes how a `platform_security` operator resets a person's second factor from the ops console, how to check who is asking, and how the project owner reconciles a reset that stopped part-way. It also covers clearing an account the importer reported as in use, and issuing a set-up code. The design is in [ADR 0023](../adr/0023-staff-2fa-recovery.md), [ADR 0024](../adr/0024-staff-2fa-setup-code.md) and [ADR 0050](../adr/0050-set-up-codes-for-resets-and-invitees.md).
 
 ## Purpose and safety
 
@@ -43,7 +43,7 @@ Do this before you open the reset screen.
 
 Do this after the identity check and before you open the reset screen.
 
-A `community_admin` invitation sent to the person before the reset is still valid after it, and the reset does not cancel invitations (ADR 0023). Accepting it also needs its own invitation code, and setting up a factor needs the set-up code, so an inbox alone does not accept it (ADR 0049). Revoke it anyway, as an extra precaution.
+A `community_admin` invitation sent to the person before the reset is still valid after it, and the reset does not cancel invitations (ADR 0023). Accepting it also needs its own invitation code, and setting up a factor needs the set-up code, so an inbox alone does not accept it (ADR 0050). Revoke it anyway, as an extra precaution.
 
 1. Ask the parish to revoke any pending invitation that would give the person `community_admin`, in every community of every organisation they belong to. Ask the person which organisations those are, and whether any other organisation may have invited them. Ask each such organisation to revoke any pending `community_admin` invitation to the person. Contact each organisation on its number on record, never a number the person gives you. This step reduces the risk and does not remove it, because the person may not know about every invitation.
 2. Ask the parish, and each other organisation from step 1, not to send them a new `community_admin` invitation until the person has signed in and set up their new factor.

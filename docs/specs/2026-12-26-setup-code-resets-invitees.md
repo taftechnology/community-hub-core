@@ -2,7 +2,7 @@
 
 Slug: setup-code-resets-invitees
 Status: approved (2026-12-26, Adnan Bin Hossen)
-Architecture refs: §6.3, §11.1, §11.4, §12.1, §12.3, §19.2; ADR 0011, ADR 0017, ADR 0022 (point 7, D-4), ADR 0023 (points 3, 8 to 10; D5), ADR 0024 (points 1 to 6, 13 to 15; O3, O4), ADR 0027, new ADR 0049. AGENTS.md §1 rules 2, 4, 5, 8; §2; §6; §7; §8; §12. Lane B row B4, roadmap row `Set-up code for resets and invitees`.
+Architecture refs: §6.3, §11.1, §11.4, §12.1, §12.3, §19.2; ADR 0011, ADR 0017, ADR 0022 (point 7, D-4), ADR 0023 (points 3, 8 to 10; D5), ADR 0024 (points 1 to 6, 13 to 15; O3, O4), ADR 0027, new ADR 0050. AGENTS.md §1 rules 2, 4, 5, 8; §2; §6; §7; §8; §12. Lane B row B4, roadmap row `Set-up code for resets and invitees`.
 
 **Sensitive chunk** (authentication, tenancy, a migration). One chunk: two modules (`core/identity`, `core/access`), one migration, and every part closes the same window. Full spec and plan, and a second fresh-context review when the PR opens. Implementer: Claude Sonnet. Reviewer agent: Claude Opus 5.6. Independent check of this spec and the plan, and the second review: Claude Haiku.
 
@@ -13,7 +13,7 @@ Project owner (Abdus Salam), 2026-12-23: option (a). The person who resets or in
 - **R1.** Inviting an address that already has a two-factor account must not become an account oracle by showing or hiding a code.
 - **R2.** A test proves that accepting a pending `community_admin` invitation after a reset still meets the set-up code gate.
 
-Project owner (Abdus Salam), 2026-12-26, O1 to O3 approved for ADR 0049:
+Project owner (Abdus Salam), 2026-12-26, O1 to O3 approved for ADR 0050:
 
 - **O1. An invitee's code is checked at acceptance.** Every invitation has its own code, and accepting needs the emailed link and the code. ADR 0024's protections apply to it: stored only as an HMAC, shown once with `no-store`, limited tries, never emailed or logged. **A person who already has a second factor needs both:** their own factor to sign in, and the invitation code to accept. The alternative was ADR 0024's mark: mark the invitee's account when the invitation is made, and ask for the code before a first factor is set up. It was rejected for three reasons:
   1. It breaks tenancy. A set-up code belongs to the account, not to an organisation, and there is one per account. An inviter in organisation X could type the address of a person who is waiting for a code in organisation Y. X would replace Y's code, and would hold a working code for an account with Y's access. ADR 0024 point 5 refuses exactly this (`409 support_required`) for codes issued in the product.
@@ -23,7 +23,7 @@ Project owner (Abdus Salam), 2026-12-26, O1 to O3 approved for ADR 0049:
 - **O3. What stays open.** An address with no factor can still be claimed by whoever reads its inbox, as for any address on the platform. The real person would then need a support reset before they can sign in. Accepted on the statement that such an account opens nothing, because accepting an invitation needs the code. The independent check then showed that this is not true for a person who only uses the app and is given a role directly. O4 closes that case.
 - **Leftover passkey (D2).** Approved: refuse and change nothing, in both resets, and put the new refusal in the ops reset runbook.
 
-Project owner (Abdus Salam), 2026-12-26, O4 approved for ADR 0049:
+Project owner (Abdus Salam), 2026-12-26, O4 approved for ADR 0050:
 
 - **O4. A role given to someone who only uses the app.** Found by the independent check, and on `main` today. A parishioner who signs in to the app gets an organisation membership (source `mobile_app`) with no second factor. Users & Roles lists them, and `grantRole` asks only for a membership. So an owner can give them `community_admin` directly, with no invitation and no code. Whoever reads that inbox can then sign in to the admin, set up a factor and hold the role. Approved: fix it here (D11). An app-only member gets a staff role only through an invitation and its code. The server's grant route enforces it, not only the form, and accepting must handle a person who already has a membership. It also keeps the project owner's rule of 2026-11-14, that grants "should accept only users who have accepted an invitation to that organisation".
 
@@ -72,7 +72,7 @@ In:
 6. A role for an app-only member goes through an invitation (O4, D11).
 7. Email wording: the invitation and the two reset notices.
 8. The staging proof harness (`tooling/proof`) carries the invitation code from the inviter's screen to the accept screen, and passes the local rehearsal.
-9. ADR 0049; status notes on ADR 0022 point 7, ADR 0023 points 3, 8 and 10, and ADR 0024 points 14 and 15 and O3; architecture §11.1, §11.4 and the §12.1 data table; `docs/ops-console.md`; `docs/runbooks/ops-second-factor-reset.md` (no checkbox, the code in the answer, and what to do on `409 other_passkey_remains`); the apply-order rule in `docs/runbooks/apply-staging-au.md`. Records of past proofs are not edited.
+9. ADR 0050; status notes on ADR 0022 point 7, ADR 0023 points 3, 8 and 10, and ADR 0024 points 14 and 15 and O3; architecture §11.1, §11.4 and the §12.1 data table; `docs/ops-console.md`; `docs/runbooks/ops-second-factor-reset.md` (no checkbox, the code in the answer, and what to do on `409 other_passkey_remains`); the apply-order rule in `docs/runbooks/apply-staging-au.md`. Records of past proofs are not edited.
 10. `docs/roadmap.md` and `docs/work-split.md`, last commit.
 
 Out:
@@ -120,7 +120,7 @@ Out:
 
 ## Data
 
-One migration, expand only (`0066` unless another lane takes the number first). Identity schema, so no `org_id` (AGENTS.md §1 rule 2).
+One migration, expand only (`0067` unless another lane takes the number first). Identity schema, so no `org_id` (AGENTS.md §1 rule 2).
 
 | Column                                            | Type                        | Class    | Notes                                                                                   |
 | ------------------------------------------------- | --------------------------- | -------- | --------------------------------------------------------------------------------------- |
@@ -167,7 +167,7 @@ The admin, the ops console and the API ship from one merge. The app does not cal
 - **The issuer also reads the inbox.** They can claim the account or the invitation. This is ADR 0024's O4 residual, already accepted, and it is audited.
 - **Someone reading the inbox uses up the five tries.** The inviter resends, three times in 24 hours at most. Accepted, like ADR 0024's lock-out.
 - **The support reset stops between its steps.** The order is unchanged: S2 removes `community_admin` grants, then S3. If S3 fails, the factors are untouched, no code is shown, and the operator runs it again.
-- **A deploy with old and new tasks running together.** An old task accepts an invitation without a code, and resets without a mark. D12 is the rule against it, and ADR 0049 records it. An unmarked person can be reset again.
+- **A deploy with old and new tasks running together.** An old task accepts an invitation without a code, and resets without a mark. D12 is the rule against it, and ADR 0050 records it. An unmarked person can be reset again.
 - **An acceptance that overlaps a reset.** A person who had already signed in, and has the invitation code, can finish accepting while they are being reset. The role is then granted just after. Same class as ADR 0023 point 10, and it needed their factor and the code.
 - **Rollback.** Revert the merge. The columns stay and old code ignores them. Accepting needs only the link again. People already marked stay gated, because that code shipped with ADR 0024.
 - **Overlap with PR #183.** It changes the same proof journeys and ADR 0024. This branch merges `main` in after #183 lands.
@@ -178,6 +178,6 @@ None. This chunk replaces no Laravel screen. Laravel creates a staff user direct
 
 ## Out-of-band
 
-- **Architecture change: yes.** ADR 0049, which the project owner approves with O1 to O3.
+- **Architecture change: yes.** ADR 0050, which the project owner approves with O1 to O3.
 - Legal sign-off: no. New subprocessor: no. New AWS resource or cost: none.
 - **Staging:** stays parked. The phone proof, or the next milestone proof if that has already run, covers one reset with its code and one invitation accepted with its code. The PR body names it.

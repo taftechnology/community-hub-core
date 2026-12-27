@@ -1,4 +1,4 @@
-# ADR 0049: Set-up codes for resets and invitees
+# ADR 0050: Set-up codes for resets and invitees
 
 - Status: accepted (2026-12-26, Abdus Salam)
 - Date: 2026-12-26

@@ -37,7 +37,7 @@ A task from before `Staff 2FA set-up code` has no gate: it does not read the set
 2. Only then run `provision-owner`, a reset of either kind or an import, or let anyone invite. Apply the migration that adds the mark columns first, as for any expand-only migration.
 3. To roll back the image, stop marking first. A marked account on a reverted build is back in the window ADR 0022 point 7 accepted.
 
-Since `Set-up code for resets and invitees` ([ADR 0049](../adr/0049-set-up-codes-for-resets-and-invitees.md)) the same rule covers resets, invitations and roles: no admin reset, support reset or invitation, and no role given in Users & Roles, until every API task runs the build that contains it. A task from before it resets without a mark, accepts an invitation without its code, and gives an app-only member a role directly. Apply the migration that adds the invitation code columns first. On a reverted build, accepting needs only the emailed link again, and people already marked stay gated.
+Since `Set-up code for resets and invitees` ([ADR 0050](../adr/0050-set-up-codes-for-resets-and-invitees.md)) the same rule covers resets, invitations and roles: no admin reset, support reset or invitation, and no role given in Users & Roles, until every API task runs the build that contains it. A task from before it resets without a mark, accepts an invitation without its code, and gives an app-only member a role directly. Apply the migration that adds the invitation code columns first. On a reverted build, accepting needs only the emailed link again, and people already marked stay gated.
 
 ### Apply order for `Settings the public and app routes need`
 

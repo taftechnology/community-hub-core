@@ -98,7 +98,7 @@ export async function holdsAnyRole(tx: AppTransaction, userId: string): Promise<
 }
 
 /**
- * The app-only members among `userIds` (ADR 0049): a `mobile_app` membership and no role anywhere
+ * The app-only members among `userIds` (ADR 0050): a `mobile_app` membership and no role anywhere
  * in the organisation. A role reaches such a member only through an invitation they accept.
  */
 export async function readAppOnlyMembers(

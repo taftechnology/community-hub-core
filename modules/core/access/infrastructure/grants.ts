@@ -582,7 +582,7 @@ async function grantCustomRole(
   ) {
     await deny(tx, actorUserId);
   }
-  // An app-only member answers as a stranger: their role comes by invitation (ADR 0049).
+  // An app-only member answers as a stranger: their role comes by invitation (ADR 0050).
   if (!(await isMember(tx, userId)) || (await isAppOnlyMember(tx, userId))) {
     await denyNotMember(tx, actorUserId);
   }
