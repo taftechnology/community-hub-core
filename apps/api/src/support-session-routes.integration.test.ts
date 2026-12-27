@@ -648,6 +648,100 @@ describe("the routes an admin session may call", () => {
     }
   });
 
+  it("refuses a support session a life event photo, to start and to complete", async () => {
+    const store = new FakeObjectStore();
+    const scope = { orgId: a.orgId, communityId: a.communityId };
+    const files = (sql: unknown) =>
+      createFilesService({
+        sql: sql as never,
+        store,
+        cdn: new FakePublicFileCdn(),
+        now: () => now,
+      });
+    const fileRoutes = filesRoutes({
+      checkout: (async (role: Role, run: (sql: unknown) => Promise<unknown>) =>
+        run(role === "app" ? appSql : role === "identity" ? identitySql : platformSql)) as never,
+      kms: localKms,
+      keyArn: KEY_ARN,
+      now: () => now,
+      apiHostname: API_HOSTNAME,
+      log: () => undefined,
+      guardLog: () => undefined,
+      files,
+    });
+    const post = async (pattern: string, body: unknown) => {
+      const route = fileRoutes.find((r) => r.pattern === pattern)!;
+      const response = await withRequest({ requestId: REQUEST_ID }, () =>
+        Promise.resolve(
+          route.handle(
+            new Request(`http://127.0.0.1${pattern}`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-community-hub-hostname": API_HOSTNAME,
+                authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify(body),
+            }),
+            { billing: route.billing, pattern: route.pattern },
+          ),
+        ),
+      );
+      return { status: response.status, text: await response.text() };
+    };
+    // Family Records on, so the refusal is the permissions' and not the module's. assignPlan also
+    // clears the cached entitlements.
+    const planKey = `ss_plan_records_${a.orgId.slice(-8)}`;
+    await upsertPlan(platformSql, {
+      key: planKey,
+      entitlements: ["module.engagement", "module.giving", "groups.basic", "people.households"].map(
+        (key) => ({ key, limit: null }),
+      ),
+    });
+    await assignPlan(platformSql, { organisationId: a.orgId, planKey, now });
+    const staff = {
+      userId: newId(),
+      permissions: ["people.manage", "people.restricted.read"],
+    };
+    const upload = await files(appSql).createUpload(scope, staff, {
+      purpose: "life_event_photo",
+      contentType: "image/jpeg",
+      size: jpeg().length,
+      sweep: false,
+    });
+    store.put(`uploads/${a.orgId}/${a.communityId}/${upload.uploadId}`, jpeg(), "image/jpeg");
+    const rows = async (): Promise<string[]> =>
+      (
+        (await directSql.unsafe(
+          `select status from app.files where org_id = '${a.orgId}'::uuid and purpose = 'life_event_photo'`,
+        )) as unknown as { status: string }[]
+      ).map((row) => row.status);
+
+    const refusals = async (): Promise<number> =>
+      (
+        await auditFor(
+          a,
+          "and actor_id = '" + operatorUserId + "'::uuid and action = 'support.session.refused'",
+        )
+      ).length;
+    const refusedBefore = await refusals();
+    const started = await post("/v1/files/uploads", {
+      communitySlug: a.slug,
+      purpose: "life_event_photo",
+      contentType: "image/jpeg",
+      size: 100,
+    });
+    expect(started).toEqual({ status: 403, text: "" });
+    const done = await post("/v1/files/uploads/complete", {
+      communitySlug: a.slug,
+      uploadId: upload.uploadId,
+    });
+    expect(done).toEqual({ status: 403, text: "" });
+    expect(await rows()).toEqual(["pending"]);
+    // Refused by the permissions, not by the module: each attempt is on the community's record.
+    expect((await refusals()) - refusedBefore).toBe(2);
+  });
+
   it("does not count an operator's view of a bulletin, a notice or an event", async () => {
     const bulletin = await call(
       "/v1/engagement/bulletins/save",

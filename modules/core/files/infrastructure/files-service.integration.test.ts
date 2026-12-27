@@ -16,6 +16,7 @@ import {
   createFilesService,
   fileKey,
   purposeRule,
+  requiredPermissions,
   uploadKey,
   type FileActor,
   type FilePurpose,
@@ -1383,7 +1384,10 @@ describe("event pictures", () => {
 });
 
 describe("life event photos", () => {
-  const staff: FileActor = { userId: randomUUID(), permissions: ["people.manage"] };
+  const staff: FileActor = {
+    userId: randomUUID(),
+    permissions: ["people.manage", "people.restricted.read"],
+  };
 
   async function uploaded(bytes: Uint8Array): Promise<string> {
     const created = await service.createUpload(scope, staff, {
@@ -1422,6 +1426,33 @@ describe("life event photos", () => {
     store.calls.length = 0;
     await expect(service.publishCopy(scope, id)).rejects.toMatchObject({ code: "invalid_input" });
     expect(store.calls).toEqual([]);
+  });
+
+  it("needs both permissions to start and to complete an upload", async () => {
+    const id = await uploaded(jpeg());
+    for (const permission of ["people.manage", "people.restricted.read"]) {
+      const one: FileActor = { userId: randomUUID(), permissions: [permission] };
+      await expect(
+        service.createUpload(scope, one, {
+          purpose: "life_event_photo",
+          contentType: "image/jpeg",
+          size: 100,
+        }),
+        permission,
+      ).rejects.toMatchObject({ code: "forbidden" });
+      await expect(service.completeUpload(scope, one, id), permission).rejects.toMatchObject({
+        code: "forbidden",
+      });
+    }
+  });
+
+  it("names an upload's purpose inside its own community only", async () => {
+    const id = await uploaded(jpeg());
+    expect(await service.uploadPurpose(scope, id)).toBe("life_event_photo");
+    expect(await service.uploadPurpose(scope, randomUUID())).toBeNull();
+    expect(await service.uploadPurpose(scope, "not-an-id")).toBeNull();
+    const other = { orgId: scope.orgId, communityId: randomUUID() };
+    expect(await service.uploadPurpose(other, id)).toBeNull();
   });
 
   async function attached(): Promise<string> {
@@ -1522,7 +1553,7 @@ describe("form attachments: the visitor actor (Task 7)", () => {
       // under test is the visitor's completion.
       const holder: UserFileActor = {
         userId: randomUUID(),
-        permissions: rule.permission === null ? [] : [rule.permission],
+        permissions: requiredPermissions(rule) ?? [],
       };
       const created = await service.createUpload(scope, holder, {
         purpose,

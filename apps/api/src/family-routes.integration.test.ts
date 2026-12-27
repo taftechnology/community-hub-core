@@ -2434,7 +2434,10 @@ describe("family parity routes against a real database", () => {
       subject: { householdId: string } | { personId: string },
     ): Promise<{ eventId: string; fileId: string }> {
       const scope = scopeOf(org);
-      const actor = { userId: org.owner.userId, permissions: ["people.manage"] };
+      const actor = {
+        userId: org.owner.userId,
+        permissions: ["people.manage", "people.restricted.read"],
+      };
       const picture = jpeg();
       const files = filesFor(app);
       const created = await files.createUpload(scope, actor, {

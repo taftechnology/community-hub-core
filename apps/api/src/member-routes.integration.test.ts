@@ -810,7 +810,10 @@ describe("member start, verify and register routes, real database", { timeout: 1
     const cdn = new FakePublicFileCdn();
     const filesFor = (sql: unknown) => createFilesService({ sql: sql as typeof app, store, cdn });
 
-    const staff = { userId: randomUUID(), permissions: ["people.manage"] };
+    const staff = {
+      userId: randomUUID(),
+      permissions: ["people.manage", "people.restricted.read"],
+    };
     const picture = jpeg();
     const files = filesFor(app);
     const created = await files.createUpload(w, staff, {

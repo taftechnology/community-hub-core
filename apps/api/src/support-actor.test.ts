@@ -5,6 +5,7 @@ vi.mock("@community-hub/identity", () => identity);
 const db = vi.hoisted(() => ({ appendAuditEvent: vi.fn() }));
 vi.mock("@community-hub/db", () => db);
 
+import { PURPOSES, requiredPermissions } from "@community-hub/files";
 import {
   auditActor,
   auditWrite,
@@ -64,6 +65,14 @@ describe("the support actor", () => {
     identity.readSession.mockResolvedValue({ userId: OTHER, sessionId: "s" });
     expect(await resolve("POST /v1/auth/session/end")).toEqual({ kind: "user", userId: OTHER });
     expect(identity.readSupportSession).not.toHaveBeenCalled();
+  });
+
+  it("holds none of the permissions a life event photo needs", () => {
+    const needed = requiredPermissions(PURPOSES.life_event_photo) ?? [];
+    expect(needed).toHaveLength(2);
+    for (const permission of needed) {
+      expect(SUPPORT_PERMISSIONS.has(permission), permission).toBe(false);
+    }
   });
 
   it("gives a support caller only the support permissions", () => {

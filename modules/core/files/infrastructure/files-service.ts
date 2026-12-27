@@ -15,7 +15,12 @@ import {
   type KeyScope,
 } from "../domain/keys.js";
 import { jpegLocation } from "../domain/jpeg-location.js";
-import { allowsPublicCopy, purposeRule, type FilePurpose } from "../domain/purposes.js";
+import {
+  allowsPublicCopy,
+  purposeRule,
+  requiredPermissions,
+  type FilePurpose,
+} from "../domain/purposes.js";
 import { checkContent, readPlan, TEXT_WINDOW_BYTES } from "../domain/signature.js";
 import type {
   FilesLogEvent,
@@ -213,10 +218,11 @@ export function createFilesService(deps: FilesServiceDeps) {
       }
       throw new FilesError("forbidden");
     }
-    if (!isUuid(actor.userId) || rule.permission === null) {
+    const needed = requiredPermissions(rule);
+    if (!isUuid(actor.userId) || needed === null) {
       throw new FilesError("forbidden");
     }
-    if (!actor.permissions.includes(rule.permission)) {
+    if (!needed.every((permission) => actor.permissions.includes(permission))) {
       throw new FilesError("forbidden");
     }
   }
@@ -377,6 +383,16 @@ export function createFilesService(deps: FilesServiceDeps) {
       outcome: "ok",
     });
     return { uploadId, post };
+  }
+
+  /**
+   * The stored purpose of an upload of this community, or null. It checks no permission: a route
+   * asks it which module's rules apply, and `completeUpload` still checks the caller.
+   */
+  async function uploadPurpose(scope: Scope, uploadId: string): Promise<string | null> {
+    assertScope(scope);
+    const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, uploadId, false));
+    return row?.purpose ?? null;
   }
 
   async function completeUpload(scope: Scope, actor: FileActor, uploadId: string): Promise<string> {
@@ -982,6 +998,7 @@ export function createFilesService(deps: FilesServiceDeps) {
   return {
     createUpload,
     completeUpload,
+    uploadPurpose,
     prepareAttach,
     deleteUploadSource,
     claimForAttach,

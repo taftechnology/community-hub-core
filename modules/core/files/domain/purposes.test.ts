@@ -5,6 +5,7 @@ import {
   allowsPublicCopy,
   isPurpose,
   purposeRule,
+  requiredPermissions,
   type PurposeRule,
 } from "./purposes.js";
 
@@ -14,6 +15,7 @@ describe("purposes", () => {
       contentTypes: ["application/pdf"],
       maxBytes: 52_428_800,
       permission: "bulletins.manage",
+      module: "module.engagement",
     });
   });
 
@@ -22,6 +24,7 @@ describe("purposes", () => {
       contentTypes: ["image/png", "image/jpeg", "image/webp"],
       maxBytes: 2_097_152,
       permission: "settings.manage",
+      module: "module.engagement",
     });
     expect(isPurpose("community_logo")).toBe(true);
   });
@@ -31,6 +34,7 @@ describe("purposes", () => {
       contentTypes: ["image/png", "image/jpeg", "image/webp"],
       maxBytes: 2_097_152,
       permission: "settings.manage",
+      module: "module.engagement",
     });
     expect(isPurpose("mobile_home_picture")).toBe(true);
   });
@@ -40,6 +44,7 @@ describe("purposes", () => {
       contentTypes: ["application/pdf"],
       maxBytes: 10_485_760,
       permission: "certifications.manage",
+      module: "module.engagement",
       publicCopy: false,
       downloadName: "certificate.pdf",
     });
@@ -51,6 +56,7 @@ describe("purposes", () => {
       contentTypes: ["image/jpeg"],
       maxBytes: 2_097_152,
       permission: "events.manage",
+      module: "module.engagement",
       noLocation: true,
     });
   });
@@ -59,7 +65,8 @@ describe("purposes", () => {
     expect(PURPOSES.life_event_photo).toEqual({
       contentTypes: ["image/jpeg"],
       maxBytes: 2_097_152,
-      permission: "people.manage",
+      permission: ["people.manage", "people.restricted.read"],
+      module: "people.households",
       publicCopy: false,
       restricted: true,
       noLocation: true,
@@ -76,6 +83,23 @@ describe("purposes", () => {
     expect(allowsPublicCopy("event_picture")).toBe(true);
     expect(allowsPublicCopy("certificate_pdf")).toBe(false);
     expect(allowsPublicCopy("avatar")).toBe(false);
+  });
+
+  it("names the permissions a staff user needs, every one of them", () => {
+    expect(requiredPermissions(PURPOSES.life_event_photo)).toEqual([
+      "people.manage",
+      "people.restricted.read",
+    ]);
+    expect(requiredPermissions(PURPOSES.bulletin_pdf)).toEqual(["bulletins.manage"]);
+    expect(requiredPermissions(PURPOSES.form_attachment)).toBeNull();
+  });
+
+  it("only the life event photo belongs to Family Records", () => {
+    for (const [purpose, rule] of Object.entries(PURPOSES)) {
+      expect(rule.module, purpose).toBe(
+        purpose === "life_event_photo" ? "people.households" : "module.engagement",
+      );
+    }
   });
 
   it("refuses an unknown purpose, including inherited names", () => {
@@ -105,6 +129,7 @@ describe("form attachment purpose (Task 7)", () => {
       ],
       maxBytes: 10_485_760,
       permission: null,
+      module: "module.engagement",
       publicCopy: false,
       visitorUpload: true,
       restricted: true,

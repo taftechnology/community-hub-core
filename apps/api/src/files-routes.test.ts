@@ -1,6 +1,6 @@
 import { BillingReadOnly } from "@community-hub/billing";
 import type { EntitlementSnapshot } from "@community-hub/entitlements-eval";
-import { FileRejected, FilesError } from "@community-hub/files";
+import { FileRejected, FilesError, PURPOSES } from "@community-hub/files";
 import { withRequest } from "@community-hub/kernel";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -92,6 +92,7 @@ describe("files routes", () => {
   const service = {
     createUpload: vi.fn(),
     completeUpload: vi.fn(),
+    uploadPurpose: vi.fn(),
   };
 
   function makeDeps(overrides: Partial<FilesRouteDeps> = {}): FilesRouteDeps {
@@ -161,6 +162,7 @@ describe("files routes", () => {
       post: { url: "https://bucket.invalid", fields: { key: "k" } },
     });
     service.completeUpload.mockResolvedValue("00000000-0000-4000-8000-000000000040");
+    service.uploadPurpose.mockResolvedValue("bulletin_pdf");
   });
 
   it("registers the two routes as tenant writes, with the slug in the body and none in the path", () => {
@@ -303,6 +305,7 @@ describe("files routes", () => {
             "settings.manage",
             "events.manage",
             "people.manage",
+            "people.restricted.read",
             "certifications.manage",
           ],
         },
@@ -367,6 +370,7 @@ describe("files routes", () => {
             "settings.manage",
             "events.manage",
             "people.manage",
+            "people.restricted.read",
             "certifications.manage",
           ],
         },
@@ -423,6 +427,85 @@ describe("files routes", () => {
       const failed = await call(COMPLETE, completeBody);
       expect(failed.status).toBe(502);
       expect(await failed.json()).toEqual({ error: "files_failed" });
+    });
+  });
+
+  describe("the module and the permissions of a purpose", () => {
+    const photoBody = { ...uploadBody, purpose: "life_event_photo", contentType: "image/jpeg" };
+
+    function only(key: "module.engagement" | "people.households"): void {
+      entitlements.readSnapshot.mockResolvedValue(
+        snapshot({ planEntitlements: [{ key, limit: null }], allocations: [key] }),
+      );
+    }
+
+    async function both(purpose: string): Promise<number[]> {
+      service.uploadPurpose.mockResolvedValue(purpose);
+      const started = await call(UPLOADS, { ...uploadBody, purpose });
+      const done = await call(COMPLETE, completeBody);
+      return [started.status, done.status];
+    }
+
+    it("asks for Family Records, not Engagement, for a life event photo", async () => {
+      only("people.households");
+      expect(await both("life_event_photo")).toEqual([200, 200]);
+      expect(service.uploadPurpose).toHaveBeenCalledWith(
+        { orgId: ORG, communityId: COMMUNITY },
+        UPLOAD,
+      );
+      only("module.engagement");
+      service.createUpload.mockClear();
+      service.completeUpload.mockClear();
+      expect(await both("life_event_photo")).toEqual([403, 403]);
+      expect(service.createUpload).not.toHaveBeenCalled();
+      expect(service.completeUpload).not.toHaveBeenCalled();
+    });
+
+    it.each(Object.keys(PURPOSES).filter((purpose) => purpose !== "life_event_photo"))(
+      "keeps the Engagement check for %s on both routes",
+      async (purpose) => {
+        only("people.households");
+        expect(await both(purpose)).toEqual([403, 403]);
+        expect(service.createUpload).not.toHaveBeenCalled();
+        expect(service.completeUpload).not.toHaveBeenCalled();
+      },
+    );
+
+    it("answers an upload id that is not there under the Engagement rules, as before", async () => {
+      service.uploadPurpose.mockResolvedValue(null);
+      service.completeUpload.mockRejectedValue(new FilesError("not_found"));
+      expect((await call(COMPLETE, completeBody)).status).toBe(404);
+      only("people.households");
+      expect((await call(COMPLETE, completeBody)).status).toBe(403);
+    });
+
+    it("looks up no purpose before the session and the community are known", async () => {
+      identity.readSession.mockResolvedValue(null);
+      expect((await call(COMPLETE, completeBody)).status).toBe(401);
+      identity.readSession.mockResolvedValue({ userId: USER });
+      tenancy.findCommunityBySlug.mockResolvedValue(null);
+      expect((await call(COMPLETE, completeBody)).status).toBe(403);
+      expect(service.uploadPurpose).not.toHaveBeenCalled();
+    });
+
+    it("audits a refused life event photo as a people denial, on both routes", async () => {
+      only("people.households");
+      service.uploadPurpose.mockResolvedValue("life_event_photo");
+      service.createUpload.mockRejectedValue(new FilesError("forbidden"));
+      service.completeUpload.mockRejectedValue(new FilesError("forbidden"));
+      expect((await call(UPLOADS, photoBody)).status).toBe(403);
+      expect((await call(COMPLETE, completeBody)).status).toBe(403);
+      const events = db.appendAuditEvent.mock.calls.map(
+        (made) => (made as unknown as [unknown, unknown])[1],
+      );
+      const denial = {
+        actorKind: "user",
+        actorId: USER,
+        action: "people.permission.denied",
+        purpose: "people.permission.denied",
+        targetIds: [ORG, COMMUNITY],
+      };
+      expect(events).toEqual([denial, denial]);
     });
   });
 });

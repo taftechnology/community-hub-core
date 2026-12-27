@@ -113,14 +113,14 @@ async function uploaded(
   const files = service();
   const created = await files.createUpload(
     scope,
-    { userId: STAFF, permissions: ["people.manage", "events.manage"] },
+    { userId: STAFF, permissions: ["people.manage", "people.restricted.read", "events.manage"] },
     { purpose, contentType: "image/jpeg", size: PICTURE.length },
   );
   store.put(uploadKey(scope, created.uploadId), PICTURE, "image/jpeg");
   if (options.finished !== false) {
     await files.completeUpload(
       scope,
-      { userId: STAFF, permissions: ["people.manage", "events.manage"] },
+      { userId: STAFF, permissions: ["people.manage", "people.restricted.read", "events.manage"] },
       created.uploadId,
     );
   }

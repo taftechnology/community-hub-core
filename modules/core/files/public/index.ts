@@ -10,6 +10,7 @@ export {
   allowsPublicCopy,
   isPurpose,
   purposeRule,
+  requiredPermissions,
   type FilePurpose,
   type PurposeRule,
 } from "../domain/purposes.js";

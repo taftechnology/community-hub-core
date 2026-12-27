@@ -2,10 +2,13 @@ export interface PurposeRule {
   readonly contentTypes: readonly string[];
   readonly maxBytes: number;
   /**
-   * The permission a staff user must hold. Null for a purpose no staff user may create, complete or
-   * open (a visitor's form attachment): every user actor is refused for it.
+   * The permission a staff user must hold, or several that are all needed. Null for a purpose no
+   * staff user may create, complete or open (a visitor's form attachment): every user actor is
+   * refused for it.
    */
-  readonly permission: string | null;
+  readonly permission: string | readonly [string, ...string[]] | null;
+  /** The module a community must have switched on to upload for this purpose. */
+  readonly module: "module.engagement" | "people.households";
   /**
    * False for a purpose whose file is never copied to the public bucket. `publishCopy` refuses it
    * before any store call. Absent means a public copy is allowed.
@@ -26,16 +29,19 @@ export const PURPOSES = {
     contentTypes: ["application/pdf"],
     maxBytes: 52_428_800,
     permission: "bulletins.manage",
+    module: "module.engagement",
   },
   community_logo: {
     contentTypes: ["image/png", "image/jpeg", "image/webp"],
     maxBytes: 2_097_152,
     permission: "settings.manage",
+    module: "module.engagement",
   },
   mobile_home_picture: {
     contentTypes: ["image/png", "image/jpeg", "image/webp"],
     maxBytes: 2_097_152,
     permission: "settings.manage",
+    module: "module.engagement",
   },
   // The browser redraws every picture to JPEG, which leaves its location behind; this refuses one
   // that still has it (spec 2026-12-25-event-images).
@@ -43,6 +49,7 @@ export const PURPOSES = {
     contentTypes: ["image/jpeg"],
     maxBytes: 2_097_152,
     permission: "events.manage",
+    module: "module.engagement",
     noLocation: true,
   },
   // A photo on an adult's or a family's life event, a religious record: private bucket only, never a
@@ -50,7 +57,8 @@ export const PURPOSES = {
   life_event_photo: {
     contentTypes: ["image/jpeg"],
     maxBytes: 2_097_152,
-    permission: "people.manage",
+    permission: ["people.manage", "people.restricted.read"],
+    module: "people.households",
     publicCopy: false,
     restricted: true,
     noLocation: true,
@@ -62,6 +70,7 @@ export const PURPOSES = {
     contentTypes: ["application/pdf"],
     maxBytes: 10_485_760,
     permission: "certifications.manage",
+    module: "module.engagement",
     publicCopy: false,
     downloadName: "certificate.pdf",
   },
@@ -83,6 +92,7 @@ export const PURPOSES = {
     ],
     maxBytes: 10_485_760,
     permission: null,
+    module: "module.engagement",
     publicCopy: false,
     visitorUpload: true,
     restricted: true,
@@ -97,6 +107,11 @@ export function isPurpose(value: unknown): value is FilePurpose {
 
 export function purposeRule(purpose: string): PurposeRule | null {
   return isPurpose(purpose) ? PURPOSES[purpose] : null;
+}
+
+/** Every permission a staff user needs for a purpose. Null where no staff user may have it. */
+export function requiredPermissions(rule: PurposeRule): readonly string[] | null {
+  return typeof rule.permission === "string" ? [rule.permission] : rule.permission;
 }
 
 /** False for a purpose with no public copy, and for a purpose that does not exist. */

@@ -3158,6 +3158,7 @@ describe("billing guard against a real database", () => {
         keyArn: KEY_ARN,
         now: () => now,
         apiHostname: API_HOSTNAME,
+        files: undefined,
         log: () => undefined,
         guardLog: () => undefined,
       }),
@@ -3170,8 +3171,9 @@ describe("billing guard against a real database", () => {
         log: () => undefined,
         guardLog: () => undefined,
       }),
-      // The files service is never built here: the billing guard answers first, and no test in
-      // this file may reach S3.
+      // No upload is made or checked here: the billing guard answers first, and no test in this
+      // file may reach S3. The complete route reads the stored purpose before the guard, from the
+      // database alone.
       ...filesRoutes({
         checkout,
         kms,
@@ -3180,9 +3182,11 @@ describe("billing guard against a real database", () => {
         apiHostname: API_HOSTNAME,
         log: () => undefined,
         guardLog: () => undefined,
-        files: () => {
-          throw new Error("no S3 in this test");
-        },
+        files: () => ({
+          createUpload: () => Promise.reject(new Error("no S3 in this test")),
+          completeUpload: () => Promise.reject(new Error("no S3 in this test")),
+          uploadPurpose: () => Promise.resolve(null),
+        }),
       }),
       ...bulletinRoutes({
         checkout,
