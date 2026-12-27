@@ -30,6 +30,7 @@ Print lengths and words only, never an account id, a zone id or a token.
 
 6. **Check the daily limit.** Every email shares the account's daily limit. The service keeps half of it for sign-in codes and other single emails: at half, broadcasts, announcements and newsletter confirmations wait. A message still waiting 48 hours after its time stops. So compare half of the daily limit with the emails you expect on the busiest day, such as Easter, and ask AWS for more if it's close. There is no cap for each community, so one large parish can use most of that half.
 7. **Switch on.** In the same pull request set `broadcast_mail_enabled = true` and update its test. Merge, plan and apply. Send one broadcast in a test community to your own address, then use its unsubscribe link. The log must not show `send_brake_on`. If it does with an error class, the service can't read the limits, and nothing on a list is sent.
+8. **Record reminders.** Staff get an email before a parish record is due only when `record_reminders_enabled = true` is in `prod.tfvars`. Turn it on the same way, when the project owner decides, and change the test that says the file doesn't mention it.
 
 ## If an alarm goes off
 
