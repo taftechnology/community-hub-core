@@ -34,6 +34,8 @@ defineAuditAction("engagement.event.duplicated");
 defineAuditPurpose("engagement.event.duplicated");
 defineAuditAction("engagement.event.deleted");
 defineAuditPurpose("engagement.event.deleted");
+defineAuditAction("engagement.event.pictures_confirmed");
+defineAuditPurpose("engagement.event.pictures_confirmed");
 defineAuditAction("engagement.event.rsvp_added");
 defineAuditPurpose("engagement.event.rsvp_added");
 defineAuditAction("engagement.event.rsvp_unlinked");

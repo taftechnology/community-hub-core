@@ -541,6 +541,89 @@ describe("event pictures: save", () => {
   });
 });
 
+describe("event pictures: the confirmation hook", () => {
+  const ids = (event: EventDetail) =>
+    [...(event.banner === null ? [] : [event.banner]), ...event.gallery].map((p) => p.id);
+
+  it("reports only the pictures a save newly confirms", async () => {
+    const calls: { eventId: string; pictureIds: readonly string[] }[] = [];
+    const hooks = {
+      onPicturesConfirmed: (_tx: unknown, eventId: string, pictureIds: readonly string[]) => {
+        calls.push({ eventId, pictureIds });
+        return Promise.resolve();
+      },
+    };
+    const banner = await shown("banner");
+    const made = await repo.create(a1, fields({ banner, noChildrenConfirmed: true }), actor, hooks);
+    expect(calls).toEqual([{ eventId: made.id, pictureIds: ids(made) }]);
+
+    const save = (event: EventDetail, over: Partial<CreateEventInput>) => {
+      tick();
+      calls.length = 0;
+      return repo.update(
+        a1,
+        { ...fields(over), id: event.id, expectedUpdatedAt: event.updatedAt, actorUserId: ACTOR },
+        hooks,
+      );
+    };
+    const words = await save(made, { title: "New words", noChildrenConfirmed: true });
+    expect(calls).toEqual([]);
+    const added = await save(words, { gallery: [await shown()], noChildrenConfirmed: true });
+    expect(calls).toEqual([{ eventId: made.id, pictureIds: [added.gallery[0]?.id] }]);
+    const draft = await save(added, { action: "draft", noChildrenConfirmed: true });
+    expect(calls).toEqual([]);
+    const again = await save(draft, { noChildrenConfirmed: true });
+    expect(calls).toEqual([{ eventId: made.id, pictureIds: ids(again) }]);
+
+    calls.length = 0;
+    await repo.create(a1, fields({ action: "draft", banner: await shown() }), actor, hooks);
+    tick();
+    const out = await repo.unpublish(
+      a1,
+      {
+        id: again.id,
+        expectedUpdatedAt: again.updatedAt,
+        actorUserId: ACTOR,
+        timeZone: SYDNEY,
+      },
+      hooks,
+    );
+    await repo.duplicate(a1, { id: out.id, timeZone: SYDNEY }, actor, hooks);
+    await repo.delete(a1, { id: out.id });
+    expect(calls).toEqual([]);
+  });
+
+  it("rolls the save back when the hook fails", async () => {
+    const onPicturesConfirmed = () => Promise.reject(new Error("audit down"));
+    const banner = await shown("banner");
+    await expect(
+      repo.create(a1, fields({ banner, noChildrenConfirmed: true }), actor, {
+        onPicturesConfirmed,
+      }),
+    ).rejects.toThrow("audit down");
+    expect(await eventCount()).toBe(0);
+    expect(publicKeys()).toEqual([]);
+
+    const draft = await repo.create(a1, fields({ action: "draft", banner }), actor);
+    tick();
+    await expect(
+      repo.update(
+        a1,
+        {
+          ...fields({ title: "New words", noChildrenConfirmed: true }),
+          id: draft.id,
+          expectedUpdatedAt: draft.updatedAt,
+          actorUserId: ACTOR,
+        },
+        { onPicturesConfirmed },
+      ),
+    ).rejects.toThrow("audit down");
+    expect((await repo.get(a1, { id: draft.id, timeZone: SYDNEY })).title).toBe(draft.title);
+    expect((await rows(draft.id))[0]?.confirmed_at).toBeNull();
+    expect(publicKeys()).toEqual([]);
+  });
+});
+
 describe("event pictures: a scheduled event", () => {
   async function scheduled(start = "2026-06-20"): Promise<EventDetail> {
     return repo.create(

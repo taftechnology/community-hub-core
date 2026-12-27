@@ -1034,6 +1034,7 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
     expect(rows.map((row) => row.action)).toEqual([
       "engagement.event.saved",
       "engagement.event.saved",
+      "engagement.event.pictures_confirmed",
       "engagement.event.duplicated",
       "engagement.event.deleted",
     ]);
@@ -1041,13 +1042,56 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
     expect(rows.map((row) => row.target_ids[0])).toEqual([
       draft.id,
       draft.id,
+      draft.id,
       duplicate.id,
       draft.id,
     ]);
-    expect(rows.map((row) => row.target_ids.length)).toEqual([3, 3, 3, 3]);
+    expect(rows.map((row) => row.target_ids.length)).toEqual([3, 3, 3, 3, 3]);
     expect(rows[1]?.target_ids).toEqual(rows[0]?.target_ids);
-    expect(rows[3]?.target_ids).toEqual(rows[0]?.target_ids);
+    // Both pictures were confirmed by that save.
+    expect(rows[2]?.target_ids).toEqual(rows[0]?.target_ids);
+    expect(rows[4]?.target_ids).toEqual(rows[0]?.target_ids);
     expect(JSON.stringify([rows, capturedLogs])).not.toContain("Alt Sentinel");
+  });
+
+  it("rolls the save back when the confirmation's audit row can't be written", async () => {
+    const { a } = world;
+    const scope = a.scopes[0] as Scope;
+    const banner = { fileId: await uploadPicture(scope, a.owner.userId) };
+    const eventsBefore = await countEvents(a.orgId, scope.communityId);
+    const auditBefore = (await auditRows(a.orgId)).length;
+    await direct
+      .unsafe(
+        `
+      create function public.evt_test_confirm_failure() returns trigger language plpgsql as
+      $$ begin raise exception 'synthetic audit failure'; end $$;
+      create trigger evt_test_confirm_failure before insert on app.audit_events
+      for each row when (new.org_id = '${a.orgId}'::uuid
+        and new.action = 'engagement.event.pictures_confirmed')
+      execute function public.evt_test_confirm_failure();
+    `,
+      )
+      .simple();
+    try {
+      const failed = await post(
+        `${BASE}/create`,
+        createBody(a.slug, { banner, noChildrenConfirmed: true }),
+        a.owner.accessToken,
+      );
+      expect(failed.status).toBe(500);
+      expect(failed.text).toBe("");
+    } finally {
+      await direct
+        .unsafe(
+          `
+        drop trigger evt_test_confirm_failure on app.audit_events;
+        drop function public.evt_test_confirm_failure();
+      `,
+        )
+        .simple();
+    }
+    expect(await countEvents(a.orgId, scope.communityId)).toBe(eventsBefore);
+    expect((await auditRows(a.orgId)).length).toBe(auditBefore);
   });
 
   it("answers 502 and saves nothing when a picture can't be published", async () => {

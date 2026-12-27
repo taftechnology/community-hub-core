@@ -2581,7 +2581,7 @@ describe("hooks, usage, audit names, logs, and time", () => {
     expect(laExport[0]?.appliedAt).toBe("2026-06-10");
   });
 
-  it("registers all eight audit actions and purposes and exposes expected public exports", () => {
+  it("registers all nine audit actions and purposes and exposes expected public exports", () => {
     expect(engagementPublic.EventsError).toBe(EventsError);
     const names = [
       "engagement.event.saved",
@@ -2592,6 +2592,7 @@ describe("hooks, usage, audit names, logs, and time", () => {
       "engagement.event.rsvp_deleted",
       "engagement.event.rsvps_listed",
       "engagement.event.rsvps_exported",
+      "engagement.event.pictures_confirmed",
     ];
     for (const name of names) {
       expect(name.split(".")).toHaveLength(3);

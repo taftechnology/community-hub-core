@@ -24,7 +24,7 @@ import {
   type RsvpRow,
   type RsvpsListResponse,
 } from "@community-hub/contracts/events";
-import { withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import {
   EventsError,
   eventsCsv,
@@ -58,6 +58,7 @@ import { storedZone, withZone } from "./community-zone.js";
 import { empty } from "./people-routes.js";
 import {
   auditDenied,
+  auditActor,
   auditWrite,
   callerOf,
   holds,
@@ -81,6 +82,7 @@ const SAVED = "engagement.event.saved";
 const UNPUBLISHED = "engagement.event.unpublished";
 const DUPLICATED = "engagement.event.duplicated";
 const DELETED = "engagement.event.deleted";
+const PICTURES_CONFIRMED = "engagement.event.pictures_confirmed";
 const RSVP_ADDED = "engagement.event.rsvp_added";
 const RSVP_DELETED = "engagement.event.rsvp_deleted";
 const RSVPS_LISTED = "engagement.event.rsvps_listed";
@@ -213,6 +215,21 @@ function toPicture(picture: PictureRecord) {
 function auditTargets(record: EventDetail): string[] {
   const banner = record.banner === null ? [] : [record.banner];
   return [record.id, ...[...banner, ...record.gallery].map((picture) => picture.id)];
+}
+
+/**
+ * Who confirmed that no child is in the pictures. The picture row that says so is deleted with the
+ * picture. Not through `auditWrite`, so a support write still leaves one session row.
+ */
+function confirmationAudit(caller: Caller) {
+  return async (tx: AppTransaction, eventId: string, pictureIds: readonly string[]) => {
+    await appendAuditEvent(tx, {
+      ...auditActor(caller),
+      action: PICTURES_CONFIRMED,
+      purpose: PICTURES_CONFIRMED,
+      targetIds: [eventId, ...pictureIds],
+    });
+  };
 }
 
 function toDetail(record: EventDetail, organiser: string): EventDetailJson {
@@ -673,7 +690,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
           scope,
           { ...writeInput(body), announcement },
           { actorUserId: userId },
-          { onCommitting: (tx, row) => audit(tx, SAVED, auditTargets(row), true) },
+          {
+            onCommitting: (tx, row) => audit(tx, SAVED, auditTargets(row), true),
+            onPicturesConfirmed: confirmationAudit(caller),
+          },
         );
         return Response.json(await itemOf(sql, scope, caller, saved));
       },
@@ -707,7 +727,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
             actorUserId: userId,
           },
-          { onCommitting: (tx, row) => audit(tx, SAVED, auditTargets(row), true) },
+          {
+            onCommitting: (tx, row) => audit(tx, SAVED, auditTargets(row), true),
+            onPicturesConfirmed: confirmationAudit(caller),
+          },
         );
         return Response.json(await itemOf(sql, scope, caller, saved));
       },

@@ -237,6 +237,12 @@ export interface EventActor {
 
 export interface EventWriteHooks {
   readonly onCommitting?: (tx: AppTransaction, record: EventDetail) => Promise<void>;
+  /** Only for a create or update that newly confirms pictures, in its transaction. */
+  readonly onPicturesConfirmed?: (
+    tx: AppTransaction,
+    eventId: string,
+    pictureIds: readonly string[],
+  ) => Promise<void>;
   readonly afterRead?: (tx: AppTransaction) => Promise<void>;
 }
 
@@ -1383,7 +1389,6 @@ type LiveColumns = Pick<
   "status" | "publish_at" | "start_date" | "end_date" | "end_time"
 >;
 
-/** When the event is or was published; null for a draft. */
 /** The live, unfinished events with a confirmed picture and no public copy of it, soonest first. */
 export async function dueForPictures(
   tx: AppTransaction,
@@ -1415,8 +1420,23 @@ export async function dueForPictures(
   return rows.map((row) => row.id);
 }
 
+/** When the event is or was published; null for a draft. */
 function liveAtOf(row: LiveColumns): Date | null {
   return row.status === "published" ? row.publish_at : null;
+}
+
+async function reportConfirmed(
+  tx: AppTransaction,
+  hooks: EventWriteHooks | undefined,
+  eventId: string,
+  before: readonly StoredPicture[],
+  after: readonly StoredPicture[],
+): Promise<void> {
+  const already = new Set(before.filter((p) => p.confirmedAt !== null).map((p) => p.id));
+  const ids = after.filter((p) => p.confirmedAt !== null && !already.has(p.id)).map((p) => p.id);
+  if (ids.length > 0) {
+    await hooks?.onPicturesConfirmed?.(tx, eventId, ids);
+  }
 }
 
 export function createEventsRepository(deps: EventsRepositoryDeps) {
@@ -1827,6 +1847,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           });
           const written = toDetail(row, at, today, { seatsTaken: 0, rsvpTotal: 0 }, stored);
           await hooks?.onCommitting?.(tx, written);
+          await reportConfirmed(tx, hooks, id, [], stored);
           return written;
         });
       } catch (error) {
@@ -1974,6 +1995,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         await announce(tx, scope, { ...told, after: written });
         const record = toDetail(written, at, today, counts, stored);
         await hooks?.onCommitting?.(tx, record);
+        await reportConfirmed(tx, hooks, input.id, current, stored);
         return record;
       };
 
