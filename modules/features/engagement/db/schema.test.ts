@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getTableColumns } from "drizzle-orm";
 import { pgSchema, uuid } from "drizzle-orm/pg-core";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { applyProductMigrations, withAppTransaction } from "@community-hub/db";
 import { createPlaintextAppSql, createPlaintextDirectSql } from "@community-hub/db/plaintext";
@@ -824,5 +825,143 @@ describe("engagement events and event_rsvps schema", () => {
 
   it("has no db value import in the schema source", () => {
     expect(hasDbImportOrExport(readFileSync(SCHEMA, "utf8"))).toBe(false);
+  });
+});
+
+describe("engagement event_pictures schema", () => {
+  const org = "f1111111-1111-4111-8111-111111111111";
+  const community = "f2222222-2222-4222-8222-222222222222";
+  const otherCommunity = "f3333333-3333-4333-8333-333333333333";
+  const event = "f4444444-4444-4444-8444-444444444444";
+  const scope = { orgId: org, communityId: community };
+
+  let direct: ReturnType<typeof createPlaintextDirectSql>;
+  let appSql: ReturnType<typeof createPlaintextAppSql>;
+
+  async function file(communityId = community, id: string = randomUUID()): Promise<string> {
+    await direct.unsafe(
+      `${FILE_INSERT_SQL} values ('${org}', '${communityId}', '${id}', 'event_picture', 'image/jpeg', 5, 'ready', 'k', gen_random_uuid(), now(), now())`,
+    );
+    return id;
+  }
+
+  type Over = {
+    role?: string;
+    position?: number;
+    alt?: string | null;
+    fileId?: string;
+    key?: string | null;
+    at?: Date | null;
+    by?: string | null;
+  };
+
+  async function picture(over: Over = {}) {
+    const fileId = over.fileId ?? (await file());
+    return direct`
+      insert into app.event_pictures (org_id, community_id, id, event_id, role, position, file_id, alt, public_object_key, no_children_confirmed_at, no_children_confirmed_by_user_id, created_at)
+      values (${org}, ${community}, gen_random_uuid(), ${event}, ${over.role ?? "gallery"}, ${over.position ?? 0}, ${fileId}, ${over.alt ?? null}, ${over.key ?? null}, ${over.at ?? null}, ${over.by ?? null}, now())
+    `;
+  }
+
+  async function clean() {
+    await direct`delete from app.events where org_id = ${org}`;
+    await direct`delete from app.files where org_id = ${org}`;
+  }
+
+  beforeAll(async () => {
+    const runtime = loadRuntime();
+    direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    appSql = createPlaintextAppSql(roleUrl(runtime, "app"));
+  });
+
+  afterAll(async () => {
+    await appSql.end({ timeout: 1 });
+    await direct.end({ timeout: 1 });
+  });
+
+  beforeEach(async () => {
+    await clean();
+    await direct`
+      insert into app.events (org_id, community_id, id, title, status, author_user_id, created_at, updated_at)
+      values (${org}, ${community}, ${event}, 'Synthetic', 'draft', gen_random_uuid(), now(), now())
+    `;
+  });
+
+  afterEach(clean);
+
+  it("has the spec's columns in order", () => {
+    const app = pgSchema("app");
+    const tables = engagementTables(app, filesRefs(app));
+    expect(Object.values(getTableColumns(tables.eventPictures)).map((c) => c.name)).toEqual([
+      "org_id",
+      "community_id",
+      "id",
+      "event_id",
+      "role",
+      "position",
+      "file_id",
+      "alt",
+      "public_object_key",
+      "no_children_confirmed_at",
+      "no_children_confirmed_by_user_id",
+      "created_at",
+    ]);
+  });
+
+  it("has RLS and FORCE RLS on the live table", async () => {
+    const [rel] = await direct<{ relrowsecurity: boolean; relforcerowsecurity: boolean }[]>`
+      select c.relrowsecurity, c.relforcerowsecurity
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'app' and c.relname = 'event_pictures'
+    `;
+    expect(rel).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
+  });
+
+  it("shows another community nothing", async () => {
+    await picture();
+    await withAppTransaction(appSql, scope, async (tx) => {
+      expect(await tx`select id from app.event_pictures`).toHaveLength(1);
+    });
+    await withAppTransaction(appSql, { orgId: org, communityId: otherCommunity }, async (tx) => {
+      expect(await tx`select id from app.event_pictures`).toHaveLength(0);
+      expect(await tx`delete from app.event_pictures returning id`).toHaveLength(0);
+    });
+  });
+
+  it("A public key without a confirmation is refused", async () => {
+    await expect(picture({ key: "k/1.jpg" })).rejects.toMatchObject({ code: "23514" });
+    await picture({ key: "k/2.jpg", at: new Date(), by: randomUUID() });
+  });
+
+  it("refuses a second banner, a 13th position, half a confirmation and a bad description", async () => {
+    await picture({ role: "banner" });
+    await expect(picture({ role: "banner" })).rejects.toMatchObject({ code: "23505" });
+    await picture({ position: 11 });
+    for (const bad of [
+      { position: 12 },
+      { position: -1 },
+      { role: "poster" },
+      { at: new Date() },
+      { by: randomUUID() },
+      { alt: "" },
+      { alt: "x".repeat(201) },
+    ]) {
+      await expect(picture(bad), JSON.stringify(bad)).rejects.toMatchObject({ code: "23514" });
+    }
+    await picture({ alt: "x".repeat(200) });
+  });
+
+  it("holds a file once, and refuses a file of another community", async () => {
+    const id = await file();
+    await picture({ fileId: id });
+    await expect(picture({ fileId: id, position: 1 })).rejects.toMatchObject({ code: "23505" });
+    const foreign = await file(otherCommunity);
+    await expect(picture({ fileId: foreign })).rejects.toMatchObject({ code: "23503" });
+  });
+
+  it("drops the picture rows with their event", async () => {
+    await picture();
+    await direct`delete from app.events where org_id = ${org}`;
+    expect(await direct`select id from app.event_pictures where org_id = ${org}`).toHaveLength(0);
   });
 });

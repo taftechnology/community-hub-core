@@ -46,7 +46,7 @@ export function filesTables(app: PgSchema) {
         ),
         check(
           "files_purpose",
-          sql`${t.purpose} in ('bulletin_pdf', 'community_logo', 'mobile_home_picture', 'certificate_pdf', 'form_attachment')`,
+          sql`${t.purpose} in ('bulletin_pdf', 'community_logo', 'mobile_home_picture', 'event_picture', 'certificate_pdf', 'form_attachment')`,
         ),
         check(
           "files_content_type",
@@ -54,7 +54,7 @@ export function filesTables(app: PgSchema) {
         ),
         check(
           "files_purpose_content_type",
-          sql`(${t.purpose} in ('bulletin_pdf', 'certificate_pdf') and ${t.contentType} = 'application/pdf') or (${t.purpose} in ('community_logo', 'mobile_home_picture') and ${t.contentType} in ('image/png', 'image/jpeg', 'image/webp')) or (${t.purpose} = 'form_attachment' and ${t.contentType} in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/plain', 'text/csv'))`,
+          sql`(${t.purpose} in ('bulletin_pdf', 'certificate_pdf') and ${t.contentType} = 'application/pdf') or (${t.purpose} in ('community_logo', 'mobile_home_picture') and ${t.contentType} in ('image/png', 'image/jpeg', 'image/webp')) or (${t.purpose} = 'event_picture' and ${t.contentType} = 'image/jpeg') or (${t.purpose} = 'form_attachment' and ${t.contentType} in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/plain', 'text/csv'))`,
         ),
         check("files_size_bytes", sql`${t.sizeBytes} between 1 and 52428800`),
         check("files_status", sql`${t.status} in ('pending', 'checked', 'ready', 'discarded')`),

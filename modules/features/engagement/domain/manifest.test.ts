@@ -95,6 +95,21 @@ const EVENT_RSVP_CLASSES = {
   "event_rsvps.source": "internal",
 };
 
+const EVENT_PICTURE_CLASSES = {
+  "event_pictures.org_id": "internal",
+  "event_pictures.community_id": "internal",
+  "event_pictures.id": "internal",
+  "event_pictures.event_id": "internal",
+  "event_pictures.role": "internal",
+  "event_pictures.position": "internal",
+  "event_pictures.file_id": "internal",
+  "event_pictures.alt": "public",
+  "event_pictures.public_object_key": "internal",
+  "event_pictures.no_children_confirmed_at": "internal",
+  "event_pictures.no_children_confirmed_by_user_id": "internal",
+  "event_pictures.created_at": "internal",
+};
+
 function engagementTestRefs(app: ReturnType<typeof pgSchema>) {
   return {
     files: app.table("files", {
@@ -145,6 +160,7 @@ describe("engagement manifest", () => {
         ...NOTICE_CLASSES,
         ...EVENT_CLASSES,
         ...EVENT_RSVP_CLASSES,
+        ...EVENT_PICTURE_CLASSES,
       },
     });
   });
@@ -161,6 +177,7 @@ describe("engagement manifest", () => {
       ...Object.keys(NOTICE_CLASSES),
       ...Object.keys(EVENT_CLASSES),
       ...Object.keys(EVENT_RSVP_CLASSES),
+      ...Object.keys(EVENT_PICTURE_CLASSES),
     ];
     expect(Object.keys(engagementModule.dataClasses ?? {}).sort()).toEqual(expectedColumns.sort());
   });
