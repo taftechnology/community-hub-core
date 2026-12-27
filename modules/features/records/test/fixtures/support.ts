@@ -256,7 +256,8 @@ export function createFakeFiles(): FakeFiles {
     async claimForAttach(tx, _scope, fileId, purpose) {
       calls.push({ op: "claim", fileId });
       const rows = await tx<{ purpose: string }[]>`
-        update app.files set status = 'ready' where id = ${fileId}::uuid returning purpose
+        update app.files set status = 'ready'
+        where id = ${fileId}::uuid and status in ('checked', 'ready') returning purpose
       `;
       if (rows[0]?.purpose !== purpose) {
         throw new Error("invalid_input");

@@ -112,3 +112,30 @@ export function parseRecord(input: {
     state: state as RecordState,
   };
 }
+
+export const MAX_DOCUMENTS_AT_ONCE = 10;
+export const MAX_DOCUMENTS = 20;
+export const DOCUMENTS_PAGE = 50;
+export const MAX_FILE_NAME = 255;
+
+export const DOCUMENT_PERIODS = ["today", "week", "month", "year"] as const;
+export type DocumentPeriod = (typeof DOCUMENT_PERIODS)[number];
+
+/** The first and last day of a period that ends today. A week starts on Monday. */
+export function periodRange(period: DocumentPeriod, today: string): { from: string; to: string } {
+  const sinceMonday = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
+  const from = {
+    today,
+    week: addDays(today, -sinceMonday),
+    month: `${today.slice(0, 7)}-01`,
+    year: `${today.slice(0, 4)}-01-01`,
+  }[period];
+  return { from, to: today };
+}
+
+/** The uploader's file name as it is stored, or null when nothing or too much is left of it. */
+export function cleanFileName(value: string): string | null {
+  const name = value.replace(/\p{Cc}/gu, "").trim();
+  const length = [...name].length;
+  return length < 1 || length > MAX_FILE_NAME ? null : name;
+}

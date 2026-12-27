@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   addDays,
+  cleanFileName,
   hourIn,
   isDateOnly,
   parseRecord,
+  periodRange,
   statusOn,
   todayIn,
   type RecordState,
@@ -94,5 +96,31 @@ describe("parseRecord", () => {
   it("refuses a date that does not exist and an unknown state", () => {
     expect(parseRecord({ ...body, dueDate: "2027-02-30" })).toBeNull();
     expect(parseRecord({ ...body, state: "due" })).toBeNull();
+  });
+});
+
+describe("periodRange", () => {
+  it.each([
+    ["today", "2027-03-10", "2027-03-10"],
+    ["week", "2027-03-08", "2027-03-10"],
+    ["month", "2027-03-01", "2027-03-10"],
+    ["year", "2027-01-01", "2027-03-10"],
+  ] as const)("%s runs from %s", (period, from, to) => {
+    // 10 March 2027 is a Wednesday.
+    expect(periodRange(period, "2027-03-10")).toEqual({ from, to });
+  });
+
+  it("starts a week on Monday, also on a Monday and a Sunday", () => {
+    expect(periodRange("week", "2027-03-08").from).toBe("2027-03-08");
+    expect(periodRange("week", "2027-03-14").from).toBe("2027-03-08");
+  });
+});
+
+describe("cleanFileName", () => {
+  it("removes control characters and keeps 1 to 255 characters", () => {
+    expect(cleanFileName(" Po\u0000li\ncy.pdf ")).toBe("Policy.pdf");
+    expect(cleanFileName("x".repeat(255))).toHaveLength(255);
+    expect(cleanFileName("x".repeat(256))).toBeNull();
+    expect(cleanFileName("\n\t")).toBeNull();
   });
 });
