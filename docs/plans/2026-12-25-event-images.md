@@ -68,3 +68,8 @@ Each change is made once, seen to fail, and put back. The weakened tree is never
 ## Rollback
 
 Revert the pull request. The table and the purpose can stay, because older code ignores them. Before the revert, move every event with a picture to drafts, which removes the public copies. A copy left behind stays at an address that nothing links to. If the policy was applied, the next apply puts the old one back.
+
+## Amendments
+
+- **A1 (task 3).** An event's audit row holds ids only, so it shows how many pictures there are but not whether they were confirmed. A second row, `engagement.event.pictures_confirmed`, is written with the save that newly confirms pictures. It names the event and those pictures, and stays after a picture is deleted.
+- **A2 (task 6).** `infra/regions/au/tests/cell.tftest.hcl` also pins the admin's whole content policy, so it changes with the module's test.
