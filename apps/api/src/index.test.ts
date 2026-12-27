@@ -846,6 +846,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
 
       const expectedLifeEventRoutes = [
         { method: "POST", pattern: "/v1/people/life-events/list", billing: "read" },
+        { method: "POST", pattern: "/v1/people/life-events/photos", billing: "read" },
         { method: "POST", pattern: "/v1/people/life-events/create", billing: "write" },
         { method: "POST", pattern: "/v1/people/life-events/update", billing: "write" },
         { method: "POST", pattern: "/v1/people/life-events/delete", billing: "write" },
@@ -1000,7 +1001,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(409);
+    expect(routes).toHaveLength(410);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1058,6 +1059,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/groups/members/list", "read"],
         ["POST /v1/groups/export", "read"],
         ["POST /v1/people/life-events/list", "read"],
+        ["POST /v1/people/life-events/photos", "read"],
         ["POST /v1/people/minors/view", "read"],
         ["POST /v1/people/minors/life-events/view", "read"],
         ["POST /v1/households/list", "read"],

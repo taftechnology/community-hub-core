@@ -257,6 +257,7 @@ describe("contact delete routes against a real database", () => {
       keyArn: KEY_ARN,
       now: () => now,
       apiHostname: API_HOSTNAME,
+      files: undefined,
       log,
       guardLog,
     };

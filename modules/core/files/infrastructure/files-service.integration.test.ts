@@ -16,6 +16,7 @@ import {
   createFilesService,
   fileKey,
   purposeRule,
+  requiredPermissions,
   uploadKey,
   type FileActor,
   type FilePurpose,
@@ -1382,6 +1383,113 @@ describe("event pictures", () => {
   });
 });
 
+describe("life event photos", () => {
+  const staff: FileActor = {
+    userId: randomUUID(),
+    permissions: ["people.manage", "people.restricted.read"],
+  };
+
+  async function uploaded(bytes: Uint8Array): Promise<string> {
+    const created = await service.createUpload(scope, staff, {
+      purpose: "life_event_photo",
+      contentType: "image/jpeg",
+      size: bytes.length,
+    });
+    store.put(uploadKey(scope, created.uploadId), bytes);
+    return created.uploadId;
+  }
+
+  it("takes a JPEG up to 2 MB and refuses PNG, SVG and anything larger", async () => {
+    const create = (contentType: string, size: number) =>
+      service.createUpload(scope, staff, { purpose: "life_event_photo", contentType, size });
+    await expect(create("image/jpeg", 2_097_152)).resolves.toBeDefined();
+    for (const contentType of ["image/png", "image/svg+xml", "image/webp"]) {
+      await expect(create(contentType, 100), contentType).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+    }
+    await expect(create("image/jpeg", 2_097_153)).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
+  it("refuses a JPEG with a location and removes the object", async () => {
+    const id = await uploaded(jpeg(exifSegment([GPS_TAG])));
+    await expect(service.completeUpload(scope, staff, id)).rejects.toMatchObject({
+      reason: "wrong_type",
+    });
+    expect(store.objects.has(uploadKey(scope, id))).toBe(false);
+  });
+
+  it("never makes a public copy", async () => {
+    const id = await uploaded(jpeg(exifSegment([ORIENTATION_TAG])));
+    await service.completeUpload(scope, staff, id);
+    await service.prepareAttach(scope, id, "life_event_photo");
+    store.calls.length = 0;
+    await expect(service.publishCopy(scope, id)).rejects.toMatchObject({ code: "invalid_input" });
+    expect(store.calls).toEqual([]);
+  });
+
+  it("needs both permissions to start and to complete an upload", async () => {
+    const id = await uploaded(jpeg());
+    for (const permission of ["people.manage", "people.restricted.read"]) {
+      const one: FileActor = { userId: randomUUID(), permissions: [permission] };
+      await expect(
+        service.createUpload(scope, one, {
+          purpose: "life_event_photo",
+          contentType: "image/jpeg",
+          size: 100,
+        }),
+        permission,
+      ).rejects.toMatchObject({ code: "forbidden" });
+      await expect(service.completeUpload(scope, one, id), permission).rejects.toMatchObject({
+        code: "forbidden",
+      });
+    }
+  });
+
+  it("names an upload's purpose inside its own community only", async () => {
+    const id = await uploaded(jpeg());
+    expect(await service.uploadPurpose(scope, id)).toBe("life_event_photo");
+    expect(await service.uploadPurpose(scope, randomUUID())).toBeNull();
+    expect(await service.uploadPurpose(scope, "not-an-id")).toBeNull();
+    const other = { orgId: scope.orgId, communityId: randomUUID() };
+    expect(await service.uploadPurpose(other, id)).toBeNull();
+  });
+
+  async function attached(): Promise<string> {
+    const id = await uploaded(jpeg(exifSegment([ORIENTATION_TAG])));
+    await service.completeUpload(scope, staff, id);
+    await service.prepareAttach(scope, id, "life_event_photo");
+    await withAppTransaction(app, scope, (tx) =>
+      service.claimForAttach(tx, scope, id, "life_event_photo"),
+    );
+    store.calls.length = 0;
+    return id;
+  }
+
+  it("links only for its own purpose, under a fixed name, never cached", async () => {
+    const id = await attached();
+    await expect(service.openUrl(scope, id, "inline")).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+    expect(store.calls).toEqual([]);
+    await service.openUrl(scope, id, "inline", { purpose: "life_event_photo" });
+    await service.openUrl(scope, id, "inline", {
+      purpose: "life_event_photo",
+      filename: "Ada-and-Sam.jpg",
+      cacheControl: "public, max-age=3600",
+    });
+    const args = {
+      key: fileKey(scope, id),
+      expiresSeconds: 300,
+      filename: "photo.jpg",
+      contentType: "image/jpeg",
+      disposition: "inline",
+      cacheControl: "no-store",
+    };
+    expect(store.callsOf("presignGet").map((call) => call.args)).toEqual([args, args]);
+  });
+});
+
 describe("form attachments: the visitor actor (Task 7)", () => {
   const visitor: FileActor = { kind: "visitor" };
 
@@ -1445,7 +1553,7 @@ describe("form attachments: the visitor actor (Task 7)", () => {
       // under test is the visitor's completion.
       const holder: UserFileActor = {
         userId: randomUUID(),
-        permissions: rule.permission === null ? [] : [rule.permission],
+        permissions: requiredPermissions(rule) ?? [],
       };
       const created = await service.createUpload(scope, holder, {
         purpose,

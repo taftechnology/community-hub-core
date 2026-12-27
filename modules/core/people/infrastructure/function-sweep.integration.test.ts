@@ -193,6 +193,15 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   restoreLifeEvent: ["writer", "returns an id and a version; a child's only for a Community Admin"],
   listDeletedLifeEvents: ["checked", "a minor's events are ids, versions and dates only"],
   purgeDeletedLifeEvents: ["writer", "returns ids of purged life events"],
+  LIFE_EVENT_PHOTO_LIMIT: ["type-or-constant", "a constant number"],
+  prepareLifeEventPhotos: [
+    "minor-refused",
+    "takes a person or event id and a child view; a child's is not found, or takes no photo",
+  ],
+  readLifeEventPhotoFiles: ["minor-refused", "a child's event is not found"],
+  addLifeEventPhotos: ["adult-only", "a child's item is returned as it was given"],
+  linkLifeEventPhotos: ["type-or-constant", "file ids in, links out; touches no person"],
+  purgeRemovedLifeEventPhotos: ["type-or-constant", "removes file objects; touches no person"],
   openMinorField: [
     "field-opener",
     "the one reader of a child's field; see minor-field.integration",
@@ -1125,6 +1134,41 @@ addForEachChild("updateLifeEvent", false, (x, child) =>
     actorUserId: x.actor,
     now: NOW,
   }),
+);
+// No file is ever reached for a child: a port that answers is enough.
+const NO_FILES: people.LifeEventPhotoFiles = {
+  prepare: async () => undefined,
+  claim: async () => undefined,
+  purge: async () => undefined,
+  link: async () => "https://files.invalid/x",
+};
+// The scope the call runs in, for the exports that open a transaction of their own.
+async function runningScope(tx: AppTransaction): Promise<Scope> {
+  const rows = await tx<{ org_id: string; community_id: string }[]>`
+    select current_setting('app.org_id') as org_id,
+      current_setting('app.community_id') as community_id
+  `;
+  return { orgId: rows[0]!.org_id, communityId: rows[0]!.community_id };
+}
+addForEachChild("prepareLifeEventPhotos", true, async (x, child) =>
+  people.prepareLifeEventPhotos(app, await runningScope(x.tx), {
+    eventId: child.eventId,
+    photos: { files: NO_FILES, fileIds: [], childView: x.view },
+  }),
+);
+addForEachChild("readLifeEventPhotoFiles", false, (x, child) =>
+  people.readLifeEventPhotoFiles(x.tx, { eventId: child.eventId }),
+);
+addForEachChild("addLifeEventPhotos", false, async (x, child) =>
+  people.addLifeEventPhotos(
+    app,
+    await runningScope(x.tx),
+    [{ eventId: child.eventId, version: 1 }],
+    {
+      files: NO_FILES,
+      log: () => undefined,
+    },
+  ),
 );
 add("saveEmergencyContacts", false, "", (x) =>
   people.saveEmergencyContacts(x.tx, x.kms, KEY_ARN, {

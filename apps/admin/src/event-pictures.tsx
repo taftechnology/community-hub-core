@@ -1,13 +1,26 @@
-import { Button, Checkbox, Field, Input } from "@community-hub/ui";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Button, Field, Input } from "@community-hub/ui";
+import { useId, useState } from "react";
 
 import type { EventDetail, EventPicture, EventPictureInput } from "./events-api";
-import { completeUpload, requestUpload, type Sending, sendToStore } from "./file-upload";
-import { PICTURE_SOURCE_TYPES, shrinkPicture } from "./picture-shrink";
+import {
+  ConfirmBox,
+  FileChooser,
+  LinkedPicture,
+  moved,
+  openChooser,
+  type PrivateLinks,
+  RetryButton,
+  UploadCard,
+  type UploadItem,
+  UploadList,
+  useFocusAfterRender,
+  useUploads,
+} from "./private-uploads";
 import { isSupportSession } from "./support-session.js";
 
-// The pictures of an event: the form's Media step, the "no children" box and the private links.
-// A picture is redrawn and uploaded when it is chosen and attached when the form is saved.
+export { type PrivateLinks, usePrivateLinks } from "./private-uploads";
+
+// The pictures of an event: the form's Media step and the "no children" box.
 
 export const PICTURE_GALLERY_MAX = 12;
 const ALT_MAX = 200;
@@ -27,13 +40,8 @@ const TEXT = {
   boxError: "Confirm that no child can be seen in the pictures, or remove them.",
 } as const;
 
-interface Item {
-  readonly key: string;
-  readonly fileId: string | null;
+interface Item extends UploadItem {
   readonly alt: string;
-  readonly url: string | null;
-  readonly confirmed: boolean;
-  readonly upload: "done" | "sending" | { readonly message: string; readonly again: File | null };
 }
 
 interface Held {
@@ -64,28 +72,11 @@ const input = (item: { fileId: string; alt: string | null }): EventPictureInput 
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** A link to a private picture works for five minutes: the first failure reads them again, once. */
-export function usePrivateLinks(reload: () => Promise<void>) {
-  const [state, setState] = useState({ turn: 0, broken: new Set<string>() });
-  const phase = useRef<"fresh" | "reading" | "read">("fresh");
-  return {
-    turn: state.turn,
-    broken: (id: string) => state.broken.has(id),
-    failed: (id: string) => {
-      if (phase.current === "fresh") {
-        phase.current = "reading";
-        void reload().finally(() => {
-          phase.current = "read";
-          setState((current) => ({ ...current, turn: current.turn + 1 }));
-        });
-      } else if (phase.current === "read") {
-        setState((current) => ({ ...current, broken: new Set(current.broken).add(id) }));
-      }
-    },
-  };
-}
-
-export type PrivateLinks = ReturnType<typeof usePrivateLinks>;
+// A support session is given no link to a picture nobody at the community has confirmed.
+const wordsFor = (confirmed: boolean) => ({
+  broken: TEXT.broken,
+  ...(!confirmed && isSupportSession() ? { hidden: TEXT.hidden } : {}),
+});
 
 export function PrivatePicture(props: {
   id: string;
@@ -95,25 +86,8 @@ export function PrivatePicture(props: {
   links: PrivateLinks;
   className: string;
 }) {
-  const { id, url, confirmed, alt, links, className } = props;
-  if (url === null || links.broken(id)) {
-    // A support session is given no link to a picture nobody at the community has confirmed.
-    const hidden = url === null && !confirmed && isSupportSession();
-    return (
-      <p className="m-0 text-[13px] text-muted-foreground">{hidden ? TEXT.hidden : TEXT.broken}</p>
-    );
-  }
-  return (
-    <img
-      key={links.turn}
-      src={url}
-      alt={alt}
-      className={className}
-      onError={() => {
-        links.failed(id);
-      }}
-    />
-  );
+  const { confirmed, ...rest } = props;
+  return <LinkedPicture {...rest} words={wordsFor(confirmed)} />;
 }
 
 export function useEventPictures(communitySlug: string) {
@@ -123,31 +97,6 @@ export function useEventPictures(communitySlug: string) {
   // The server asked for the box although the form thought every picture confirmed.
   const [asked, setAsked] = useState(false);
   const [status, setStatus] = useState("");
-  const sends = useRef(new Map<string, Sending>());
-  const gone = useRef(new Set<string>());
-  const previews = useRef<string[]>([]);
-  const mounted = useRef(false);
-  const count = useRef(0);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      for (const sending of sends.current.values()) {
-        sending.cancel();
-      }
-    };
-  }, []);
-
-  useEffect(
-    () => () => {
-      for (const url of previews.current) {
-        URL.revokeObjectURL(url);
-      }
-      previews.current = [];
-    },
-    [],
-  );
 
   function patch(key: string, change: Partial<Item>) {
     const one = (item: Item) => (item.key === key ? { ...item, ...change } : item);
@@ -158,62 +107,30 @@ export function useEventPictures(communitySlug: string) {
     }));
   }
 
-  async function send(key: string, source: File) {
-    const wanted = () => mounted.current && !gone.current.has(key);
-    const failed = (message: string, again: File | null) => {
-      if (wanted()) {
-        patch(key, { upload: { message, again } });
-      }
-    };
-    patch(key, { upload: "sending" });
-    const shrunk = await shrinkPicture(source);
-    if (shrunk.kind !== "ok") {
-      failed(shrunk.message, null);
-      return;
-    }
-    if (!wanted()) {
-      return;
-    }
-    const presigned = await requestUpload(communitySlug, shrunk.file, PURPOSE);
-    if (presigned.kind !== "ok" || !wanted()) {
-      failed(TEXT.uploadFailed, source);
-      return;
-    }
-    const sending = sendToStore(presigned.data, shrunk.file, () => undefined);
-    sends.current.set(key, sending);
-    const sent = await sending.result;
-    sends.current.delete(key);
-    if (sent !== "sent" || !wanted()) {
-      failed(TEXT.uploadFailed, source);
-      return;
-    }
-    const done = await completeUpload(communitySlug, presigned.data.uploadId);
-    if (done.kind !== "ok" || !wanted()) {
-      failed(TEXT.uploadFailed, source);
-      return;
-    }
-    let url: string | null = null;
-    if (typeof URL.createObjectURL === "function") {
-      url = URL.createObjectURL(shrunk.file);
-      previews.current.push(url);
-    }
-    setHeld((current) => {
-      const arrived = (item: Item): Item => ({
-        ...item,
-        fileId: done.data.fileId,
-        url,
-        upload: "done",
+  const uploads = useUploads({
+    communitySlug,
+    purpose: PURPOSE,
+    failedMessage: TEXT.uploadFailed,
+    setUpload: (key, upload) => {
+      patch(key, { upload });
+    },
+    arrived: (key, fileId, url) => {
+      setHeld((current) => {
+        const arrived = (item: Item): Item => ({ ...item, fileId, url, upload: "done" });
+        if (current.next?.key === key) {
+          return { ...current, banner: arrived(current.next), next: null };
+        }
+        return {
+          ...current,
+          gallery: current.gallery.map((i) => (i.key === key ? arrived(i) : i)),
+        };
       });
-      if (current.next?.key === key) {
-        return { ...current, banner: arrived(current.next), next: null };
-      }
-      return { ...current, gallery: current.gallery.map((i) => (i.key === key ? arrived(i) : i)) };
-    });
-  }
+    },
+  });
 
   function added(files: readonly File[], place: "banner" | "gallery") {
     const items = files.map((): Item => ({
-      key: `new-${String(++count.current)}`,
+      key: uploads.nextKey(),
       fileId: null,
       alt: "",
       url: null,
@@ -222,7 +139,7 @@ export function useEventPictures(communitySlug: string) {
     }));
     // The banner on its way is replaced: it is not completed for nothing.
     if (place === "banner" && held.next !== null) {
-      cancel(held.next.key);
+      uploads.cancel(held.next.key);
     }
     // A new picture has not been looked at when the box was ticked.
     setTicked(false);
@@ -232,17 +149,12 @@ export function useEventPictures(communitySlug: string) {
         : { ...current, gallery: [...current.gallery, ...items] },
     );
     items.forEach((item, index) => {
-      void send(item.key, files[index]!);
+      void uploads.send(item.key, files[index]!);
     });
   }
 
-  function cancel(key: string) {
-    gone.current.add(key);
-    sends.current.get(key)?.cancel();
-  }
-
   function drop(key: string) {
-    cancel(key);
+    uploads.cancel(key);
     setStatus("Picture removed");
     setHeld((current) => ({
       banner: current.banner?.key === key ? null : current.banner,
@@ -285,23 +197,21 @@ export function useEventPictures(communitySlug: string) {
     },
     add: added,
     retry: (key: string, source: File) => {
-      void send(key, source);
+      void uploads.send(key, source);
     },
     drop,
     describe: (key: string, alt: string) => {
       patch(key, { alt });
     },
     move: (key: string, by: -1 | 1) => {
-      const from = held.gallery.findIndex((item) => item.key === key);
-      const to = from + by;
-      if (from < 0 || to < 0 || to >= held.gallery.length) {
+      const order = moved(held.gallery, key, by);
+      if (order === null) {
         return;
       }
-      const gallery = [...held.gallery];
-      const [moved] = gallery.splice(from, 1);
-      gallery.splice(to, 0, moved!);
-      setStatus(`Picture moved to position ${String(to + 1)} of ${String(gallery.length)}`);
-      setHeld((current) => ({ ...current, gallery }));
+      setStatus(
+        `Picture moved to position ${String(order.to + 1)} of ${String(order.list.length)}`,
+      );
+      setHeld((current) => ({ ...current, gallery: order.list }));
     },
     tick: (value: boolean) => {
       setTicked(value);
@@ -353,48 +263,15 @@ export function NoChildrenBox({ pictures, id }: { pictures: EventPictures; id: s
       </p>
     );
   }
-  const hintId = `${id}-hint`;
-  const errorId = `${id}-error`;
   return (
-    <div className="grid justify-items-start gap-1">
-      <Checkbox
-        id={id}
-        label={TEXT.box}
-        checked={pictures.ticked}
-        aria-describedby={pictures.boxError ? `${hintId} ${errorId}` : hintId}
-        aria-invalid={pictures.boxError}
-        onChange={(event) => {
-          pictures.tick(event.target.checked);
-        }}
-      />
-      <p id={hintId} className="m-0 text-[13px] text-muted-foreground">
-        {TEXT.boxHint}
-      </p>
-      {pictures.boxError ? (
-        <p id={errorId} role="alert" className="m-0 text-sm leading-5 text-destructive-ink">
-          {TEXT.boxError}
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function Chooser(props: { label: string; several: boolean; onFiles: (files: File[]) => void }) {
-  return (
-    <input
-      type="file"
-      accept={PICTURE_SOURCE_TYPES.join(",")}
-      multiple={props.several}
-      className="sr-only"
-      aria-label={props.label}
-      tabIndex={-1}
-      onChange={(event) => {
-        const files = Array.from(event.target.files ?? []);
-        event.target.value = "";
-        if (files.length > 0) {
-          props.onFiles(files);
-        }
-      }}
+    <ConfirmBox
+      id={id}
+      label={TEXT.box}
+      hint={TEXT.boxHint}
+      errorText={TEXT.boxError}
+      invalid={pictures.boxError}
+      checked={pictures.ticked}
+      onChange={pictures.tick}
     />
   );
 }
@@ -403,56 +280,19 @@ export function PicturesStep(props: { pictures: EventPictures; links: PrivateLin
   const { pictures, links } = props;
   const { banner, next, gallery } = pictures.held;
   const prefix = useId();
-  const root = useRef<HTMLDivElement>(null);
-  // Where focus goes after the next render, first choice first.
-  const [focus, setFocus] = useState<readonly string[] | null>(null);
-  useLayoutEffect(() => {
-    if (focus === null) {
-      return;
-    }
-    for (const name of focus) {
-      const found = root.current?.querySelector<HTMLButtonElement>(`[data-focus="${name}"]`);
-      if (found && !found.disabled) {
-        found.focus();
-        return;
-      }
-    }
-  }, [focus]);
+  const { root, setFocus } = useFocusAfterRender();
 
-  const full = gallery.length >= PICTURE_GALLERY_MAX;
-  const pick = (name: string) => {
-    root.current?.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)?.click();
-  };
-
-  /** A picture: what failed, the preview, its description and the buttons `actions` adds. */
+  /** A picture, its description and the buttons `actions` adds. */
   function card(item: Item, name: string, actions: React.ReactNode) {
-    const errorId = `${prefix}${item.key}-error`;
-    const problem = typeof item.upload === "string" ? null : item.upload;
     return (
-      <div
-        role="group"
-        aria-label={name}
-        {...(problem ? { "aria-describedby": errorId } : {})}
-        className="grid gap-2 rounded-lg border border-border bg-card p-3"
+      <UploadCard
+        item={item}
+        name={name}
+        alt={item.alt === "" ? name : item.alt}
+        links={links}
+        words={wordsFor(item.confirmed)}
+        actions={actions}
       >
-        {problem ? (
-          <p id={errorId} role="alert" className="m-0 text-sm leading-5 text-destructive-ink">
-            {problem.message}
-          </p>
-        ) : null}
-        {item.upload === "sending" ? (
-          <p className="m-0 text-[13px] text-muted-foreground">Uploading</p>
-        ) : null}
-        {item.upload === "done" ? (
-          <PrivatePicture
-            id={item.fileId ?? item.key}
-            url={item.url}
-            confirmed={item.confirmed}
-            alt={item.alt === "" ? name : item.alt}
-            links={links}
-            className="h-32 w-auto max-w-full justify-self-start rounded-md object-contain"
-          />
-        ) : null}
         <Field label="Describe this picture" help={TEXT.altHint}>
           <Input
             value={item.alt}
@@ -463,27 +303,7 @@ export function PicturesStep(props: { pictures: EventPictures; links: PrivateLin
             }}
           />
         </Field>
-        <div className="flex flex-wrap gap-2">{actions}</div>
-      </div>
-    );
-  }
-
-  /** `then` is a button that is still there when the picture has arrived. */
-  function again(item: Item, label: string, then: string) {
-    const source = typeof item.upload === "string" ? null : item.upload.again;
-    return source === null ? null : (
-      <Button
-        type="button"
-        variant="outline"
-        data-focus={`${item.key}:again`}
-        aria-label={label}
-        onClick={() => {
-          setFocus([then]);
-          pictures.retry(item.key, source);
-        }}
-      >
-        Try again
-      </Button>
+      </UploadCard>
     );
   }
 
@@ -503,7 +323,14 @@ export function PicturesStep(props: { pictures: EventPictures; links: PrivateLin
               next,
               "New banner",
               <>
-                {again(next, "Try again, new banner", "banner")}
+                <RetryButton
+                  item={next}
+                  label="Try again, new banner"
+                  onRetry={(source) => {
+                    setFocus(["banner"]);
+                    pictures.retry(next.key, source);
+                  }}
+                />
                 <Button
                   type="button"
                   variant="outline"
@@ -536,7 +363,7 @@ export function PicturesStep(props: { pictures: EventPictures; links: PrivateLin
               </Button>,
             )
           : null}
-        <Chooser
+        <FileChooser
           label="Banner file"
           several={false}
           onFiles={(files) => {
@@ -550,7 +377,7 @@ export function PicturesStep(props: { pictures: EventPictures; links: PrivateLin
             data-focus="banner"
             {...(banner === null ? {} : { "aria-label": "Change banner" })}
             onClick={() => {
-              pick("Banner file");
+              openChooser(root.current, "Banner file");
             }}
           >
             {bannerName}
@@ -562,79 +389,22 @@ export function PicturesStep(props: { pictures: EventPictures; links: PrivateLin
         <h3 id={`${prefix}gallery`} className="m-0 text-[15px] font-semibold">
           Gallery
         </h3>
-        {gallery.length > 0 ? (
-          <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2">
-            {gallery.map((item, index) => {
-              const n = String(index + 1);
-              const moveButton = (by: -1 | 1) => {
-                const way = by === -1 ? "earlier" : "later";
-                const other = by === -1 ? "later" : "earlier";
-                return (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    data-focus={`${item.key}:${way}`}
-                    aria-label={`Move ${way}, picture ${n}`}
-                    disabled={by === -1 ? index === 0 : index === gallery.length - 1}
-                    onClick={() => {
-                      setFocus([`${item.key}:${way}`, `${item.key}:${other}`]);
-                      pictures.move(item.key, by);
-                    }}
-                  >
-                    {`Move ${way}`}
-                  </Button>
-                );
-              };
-              return (
-                <li key={item.key}>
-                  {card(
-                    item,
-                    `Picture ${n}`,
-                    <>
-                      {again(item, `Try again, picture ${n}`, `${item.key}:remove`)}
-                      {moveButton(-1)}
-                      {moveButton(1)}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        data-focus={`${item.key}:remove`}
-                        aria-label={`Remove picture ${n}`}
-                        onClick={() => {
-                          const neighbour = gallery[index + 1] ?? gallery[index - 1];
-                          setFocus([neighbour ? `${neighbour.key}:remove` : "add"]);
-                          pictures.drop(item.key);
-                        }}
-                      >
-                        Remove
-                      </Button>
-                    </>,
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        ) : null}
-        <Chooser
-          label="Gallery files"
-          several
+        <UploadList
+          items={gallery}
+          noun="picture"
+          max={PICTURE_GALLERY_MAX}
+          fullText={TEXT.full}
+          addLabel="Add pictures"
+          chooserLabel="Gallery files"
+          setFocus={setFocus}
           onFiles={(files) => {
-            pictures.add(files.slice(0, PICTURE_GALLERY_MAX - gallery.length), "gallery");
+            pictures.add(files, "gallery");
           }}
+          onRetry={pictures.retry}
+          onMove={pictures.move}
+          onRemove={pictures.drop}
+          card={card}
         />
-        <div>
-          <Button
-            type="button"
-            variant="outline"
-            data-focus="add"
-            disabled={full}
-            onClick={() => {
-              pick("Gallery files");
-            }}
-          >
-            Add pictures
-          </Button>
-        </div>
-        {full ? <p className="m-0 text-[13px] text-muted-foreground">{TEXT.full}</p> : null}
       </section>
     </div>
   );

@@ -477,6 +477,13 @@
       "when": 1798348694303,
       "tag": "0068_invitation_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1798362565917,
+      "tag": "0069_life_event_photos",
+      "breakpoints": true
     }
   ]
 }

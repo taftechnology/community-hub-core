@@ -90,6 +90,7 @@ POST /v1/households/members/minor/move tenant write
 POST /v1/households/members/minor/delete tenant write
 POST /v1/households/members/minor/restore tenant write
 POST /v1/people/life-events/list tenant read
+POST /v1/people/life-events/photos tenant read
 POST /v1/people/life-events/create tenant write
 POST /v1/people/life-events/update tenant write
 POST /v1/people/life-events/delete tenant write

@@ -85,6 +85,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
         date: "2010-04-15",
         place: "St Stephen Parish",
         notes: "Godparents present",
+        photoCount: 0,
+        firstPhotoUrl: null,
       },
       {
         eventId: "00000000-0000-4000-8000-000000000002",
@@ -94,6 +96,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
         date: "2018-05-20",
         place: null,
         notes: null,
+        photoCount: 0,
+        firstPhotoUrl: null,
       },
     ];
 
@@ -141,6 +145,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
                 date: "2010-04-15",
                 place: null,
                 notes: null,
+                photoCount: 0,
+                firstPhotoUrl: null,
               },
             ],
           }),
@@ -197,6 +203,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
             date: b.date,
             place: b.place ?? null,
             notes: b.notes ?? null,
+            photoCount: 0,
+            firstPhotoUrl: null,
           },
         ];
         return new Response(
@@ -258,6 +266,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
         date: "2010-04-15",
         place: "Old Church",
         notes: "Old notes",
+        photoCount: 0,
+        firstPhotoUrl: null,
       },
     ];
     const calls: { path: string; body: unknown }[] = [];
@@ -291,6 +301,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
             date: b.date,
             place: b.place ?? null,
             notes: b.notes ?? null,
+            photoCount: 0,
+            firstPhotoUrl: null,
           },
         ];
         return new Response(JSON.stringify({ version: b.version + 1 }), {
@@ -340,6 +352,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       date: "2010-04-15",
       place: "Old Church",
       notes: null,
+      photoCount: 0,
+      firstPhotoUrl: null,
     };
     const refreshedEvent: LifeEvent = {
       ...initialEvent,
@@ -390,6 +404,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     date: "2010-04-15",
     place: "Old Church",
     notes: null,
+    photoCount: 0,
+    firstPhotoUrl: null,
   };
 
   function mockSave(route: "create" | "update", saveStatus: number | "network") {
@@ -510,6 +526,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
                 date: "2021-03-01",
                 place: null,
                 notes: null,
+                photoCount: 0,
+                firstPhotoUrl: null,
               },
             ],
           }),
@@ -562,6 +580,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
                 date: "2010-01-01",
                 place: null,
                 notes: null,
+                photoCount: 0,
+                firstPhotoUrl: null,
               },
             ],
           }),
@@ -627,6 +647,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
         date: "2010-04-15",
         place: "St Timothy Chapel",
         notes: "Recorded by parish registrar",
+        photoCount: 0,
+        firstPhotoUrl: null,
       },
     ];
 
@@ -674,6 +696,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
         date: "2010-04-15",
         place: null,
         notes: null,
+        photoCount: 0,
+        firstPhotoUrl: null,
       },
     ];
 
@@ -809,6 +833,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
         date: "2010-04-15",
         place: "St Timothy Chapel",
         notes: "Recorded by parish registrar",
+        photoCount: 0,
+        firstPhotoUrl: null,
       },
     ];
 
@@ -848,6 +874,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       date: "2024-05-12",
       place: "St Jude",
       notes: "First note",
+      photoCount: 0,
+      firstPhotoUrl: null,
     };
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (info) => {
@@ -876,6 +904,8 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
       date: "2010-04-15",
       place: "St Timothy Chapel",
       notes: "Recorded by parish registrar",
+      photoCount: 0,
+      firstPhotoUrl: null,
     };
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (info) => {
@@ -1097,6 +1127,8 @@ describe("LifeEventsPanel parity: title, delete, restore and the family mode", (
       date: "2020-02-02",
       place: null,
       notes: null,
+      photoCount: 0,
+      firstPhotoUrl: null,
       ...over,
     };
   }

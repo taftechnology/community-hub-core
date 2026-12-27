@@ -20,6 +20,13 @@ export type LifeEventType = (typeof LIFE_EVENT_TYPES)[number];
 
 export const lifeEventTypeSchema = z.enum(LIFE_EVENT_TYPES);
 
+// The event's photos after the save, in order. Left out, its photos stay as they are.
+const photoFields = {
+  photos: z.array(uuid).max(12).optional(),
+  // The promise that no child can be seen. Asked for when a photo is new to the event.
+  noChildrenConfirmed: z.literal(true).optional(),
+};
+
 function isValidLifeEventDate(val: string): boolean {
   const match = DATE_REGEX.exec(val);
   if (!match) return false;
@@ -103,6 +110,7 @@ const createLifeEventFields = {
   date: lifeEventDateSchema,
   place: z.string().max(200).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
+  ...photoFields,
 };
 
 // An event is a person's or a family's: exactly one of the two ids. Each shape is strict, so a
@@ -122,9 +130,14 @@ export const updateLifeEventBody = z
     date: lifeEventDateSchema,
     place: z.string().max(200).nullable().optional(),
     notes: z.string().max(2000).nullable().optional(),
+    ...photoFields,
   })
   .strict();
 
+// The photos of one event.
+export const listLifeEventPhotosBody = z.object({ communitySlug: slug, eventId: uuid }).strict();
+
+export type ListLifeEventPhotosBody = z.infer<typeof listLifeEventPhotosBody>;
 export type ListLifeEventsBody = z.infer<typeof listLifeEventsBody>;
 export type ListFamilyLifeEventsBody = z.infer<typeof listFamilyLifeEventsBody>;
 export type ListLifeEventsRouteBody = z.infer<typeof listLifeEventsRouteBody>;
@@ -143,6 +156,9 @@ export const lifeEventItemSchema = z
     date: z.string().regex(DATE_REGEX),
     place: z.string().nullable(),
     notes: z.string().nullable(),
+    photoCount: z.number().int().nonnegative(),
+    // A short-lived private link. Null when there is no photo or no link can be made.
+    firstPhotoUrl: z.string().url().nullable(),
   })
   .strict();
 
@@ -194,3 +210,19 @@ export type FamilyLifeEventItem = z.infer<typeof familyLifeEventItemSchema>;
 export type ListFamilyLifeEventsResponse = z.infer<typeof listFamilyLifeEventsResponse>;
 export type CreateLifeEventResponse = z.infer<typeof createLifeEventResponse>;
 export type UpdateLifeEventResponse = z.infer<typeof updateLifeEventResponse>;
+
+export const listLifeEventPhotosResponse = z
+  .object({
+    photos: z.array(z.object({ fileId: uuid, url: z.string().url().nullable() }).strict()).max(12),
+  })
+  .strict();
+
+// The body of a 422 from a save that names photos.
+export const lifeEventPhotoRefusal = z
+  .object({
+    error: z.enum(["no_children_confirmation", "photo_unusable", "photo_not_allowed"]),
+  })
+  .strict();
+
+export type ListLifeEventPhotosResponse = z.infer<typeof listLifeEventPhotosResponse>;
+export type LifeEventPhotoRefusal = z.infer<typeof lifeEventPhotoRefusal>;

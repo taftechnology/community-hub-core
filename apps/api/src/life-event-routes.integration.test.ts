@@ -206,6 +206,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       keyArn: KEY_ARN,
       now: () => now,
       apiHostname: API_HOSTNAME,
+      files: undefined,
       log: (() => undefined) as LifeEventLog,
       guardLog: () => undefined,
     });

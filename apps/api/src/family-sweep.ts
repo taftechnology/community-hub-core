@@ -2,7 +2,7 @@ import { withAppTransaction } from "@community-hub/db";
 import { purgeDeletedHouseholds, purgeDeletedLifeEvents } from "@community-hub/people";
 
 import { type CommunityScope, guardWrite } from "./billing-guard.js";
-import { errorClassFor, type SweepDeps } from "./contact-sweep.js";
+import { errorClassFor, sweepFiles, type SweepDeps } from "./contact-sweep.js";
 import type { RouteContext } from "./gate.js";
 
 // One call purges at most this many households, and this many life events; the people functions
@@ -13,6 +13,7 @@ const SWEEP_LIMIT = 50;
 // or more.
 // Called by the household routes after a permitted 200 (household list, Deleted list, delete, restore),
 // once the route's own transaction has committed, and awaited before the response returns.
+// A purge that erased anything may have marked a life event's photos, so the files sweep follows.
 // It never changes the route's answer: a read-only community, a failed billing check and a
 // failed purge all return quietly, and a failure is logged by error class only.
 export async function sweepDeletedHouseholds(
@@ -38,16 +39,21 @@ export async function sweepDeletedHouseholds(
   }
 
   // Each purge in its own transaction, so one failing does not stop the other.
+  let erased = false;
   for (const purge of [purgeDeletedHouseholds, purgeDeletedLifeEvents]) {
     try {
-      await deps.checkout("app", (sql) =>
+      const ids = await deps.checkout("app", (sql) =>
         withAppTransaction(sql, scope, (tx) => purge(tx, SWEEP_LIMIT)),
       );
+      erased ||= ids.length > 0;
     } catch (error) {
       deps.log("family_sweep_failed", {
         errorClass: errorClassFor(error),
         path: context.pattern,
       });
     }
+  }
+  if (erased) {
+    await sweepFiles(deps, scope, context.pattern);
   }
 }

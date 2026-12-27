@@ -127,6 +127,13 @@ export function statusForPeople(error: PeopleError): Response | undefined {
   ) {
     return empty(409);
   }
+  if (
+    error.code === "no_children_confirmation" ||
+    error.code === "photo_unusable" ||
+    error.code === "photo_not_allowed"
+  ) {
+    return Response.json({ error: error.code }, { status: 422 });
+  }
   if (error.code === "not_found" || error.code === "life_event_not_found") {
     return empty(404);
   }

@@ -58,9 +58,10 @@ const PEOPLE_TABLES = [
   "person_tag_links",
   "person_activity",
   "life_events",
+  "life_event_photos",
 ] as const;
 
-const DELETABLE = new Set(["guardian_links", "person_tag_links"]);
+const DELETABLE = new Set(["guardian_links", "person_tag_links", "life_event_photos"]);
 const UPDATABLE = new Set<string>();
 
 type Privilege = "SELECT" | "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE";
@@ -100,7 +101,7 @@ describe("people table privileges", () => {
     }
   });
 
-  it("takes update and truncate from app everywhere, and delete except on the two link tables", async () => {
+  it("takes update and truncate from app everywhere, and delete except on the link tables and event photos", async () => {
     const runtime = loadRuntime();
     const sql = createPlaintextDirectSql(runtime.productOnlyUrl);
     try {
