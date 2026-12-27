@@ -624,3 +624,67 @@ describe("event pictures: a scheduled event", () => {
     expect(publicKeys()).toHaveLength(2);
   });
 });
+
+describe("event pictures: the website collection", () => {
+  const read = () => repo.readPublic(a1, { timeZone: SYDNEY });
+  const address = (fileKeys: string[]) => fileKeys.map((key) => `${BASE_URL}/${key}`).sort();
+
+  it("gives a published event its banner and gallery, and others neither key", async () => {
+    const event = await published(3);
+    const [item] = await read();
+    expect(item?.banner?.alt).toBe("banner");
+    expect(item?.gallery?.map((p) => p.alt)).toEqual(["picture 1", "picture 2"]);
+    expect([item?.banner?.url, ...(item?.gallery ?? []).map((p) => p.url)].sort()).toEqual(
+      address(publicKeys()),
+    );
+    tick();
+    await change(event, { banner: null, gallery: [] });
+    const [bare] = await read();
+    expect(bare).not.toHaveProperty("banner");
+    expect(bare).not.toHaveProperty("gallery");
+  });
+
+  it("gives no address for a draft, a removed picture or a scheduled event before its time", async () => {
+    await repo.create(a1, fields({ action: "draft", banner: await shown() }), actor);
+    await repo.create(
+      a1,
+      fields({ publishAt: LATER, banner: await shown(), noChildrenConfirmed: true }),
+      actor,
+    );
+    expect(await read()).toEqual([]);
+    expect(publicKeys()).toEqual([]);
+    const event = await published(2);
+    tick();
+    await change(event, { gallery: [] });
+    const [item] = await read();
+    expect(item?.banner).toBeDefined();
+    expect(item).not.toHaveProperty("gallery");
+  });
+
+  it("makes a due event's copies on the first read, one set for two reads at once", async () => {
+    await repo.create(
+      a1,
+      fields({ publishAt: LATER, banner: await shown(), noChildrenConfirmed: true }),
+      actor,
+    );
+    clock = new Date(LATER.getTime() + 1);
+    const [first, second] = await Promise.all([read(), read()]);
+    expect(publicKeys()).toHaveLength(1);
+    expect((await read())[0]?.banner).toEqual({ url: address(publicKeys())[0] });
+    expect([first[0]?.banner, second[0]?.banner].some((banner) => banner !== undefined)).toBe(true);
+  });
+
+  it("answers the event without pictures when its copy fails", async () => {
+    await repo.create(
+      a1,
+      fields({ publishAt: LATER, banner: await shown(), noChildrenConfirmed: true }),
+      actor,
+    );
+    clock = new Date(LATER.getTime() + 1);
+    store.failOn.add("putPublicCopy");
+    const [item] = await read();
+    expect(item?.title).toBe("Synthetic picnic");
+    expect(item).not.toHaveProperty("banner");
+    expect(publicKeys()).toEqual([]);
+  });
+});

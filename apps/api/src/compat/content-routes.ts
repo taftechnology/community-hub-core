@@ -1,6 +1,8 @@
 import { listPushesToEveryone, pushTitle, type SentPush } from "@community-hub/communications";
 import { readCommunityFacts } from "@community-hub/community-info";
+import { withAppTransaction } from "@community-hub/db";
 import {
+  dueForPictures,
   listCurrentNoticesIn,
   listPublishedBulletinsIn,
   listPublishedEventsIn,
@@ -11,6 +13,7 @@ import {
   type PublicNotice,
 } from "@community-hub/engagement";
 
+import { canWrite } from "../billing-guard.js";
 import { planHolds } from "../community-plan.js";
 import type { GateRoute } from "../gate.js";
 import { servePublicRead, type MobileHomePublicDeps } from "../mobile-home-public-routes.js";
@@ -107,9 +110,8 @@ export function mapEvent(event: PublicEvent, today: string) {
     time: event.startTime === undefined ? "All Day" : clockTime(event.startTime),
     location: event.address ?? null,
     badge: ongoing ? "Ongoing" : "Upcoming",
-    // Laravel sends a stock placeholder picture when an event has none. Core has no event picture
-    // field and sends none.
-    image: null,
+    // Laravel sends a stock placeholder picture when an event has none. Core sends none.
+    image: event.banner?.url ?? null,
     require_rsvp: event.requireRsvp,
     // Core has no price on an event: ticketing is the external address.
     is_free: true,
@@ -168,23 +170,57 @@ export function contentSpecs(deps: MobileHomePublicDeps): CompatSpec[] {
     scope: Parameters<typeof readCommunityFacts>[1],
   ): Promise<string> => (await readCommunityFacts(tx, scope)).timeZone ?? FALLBACK_ZONE;
 
+  const listEvents = (
+    tx: Parameters<typeof listPublishedEventsIn>[0],
+    scope: Parameters<typeof listPublishedEventsIn>[1],
+    timeZone: string,
+  ) =>
+    listPublishedEventsIn(tx, scope, {
+      now: deps.now(),
+      timeZone,
+      publicBaseUrl: deps.publicBaseUrl,
+    });
+
   const events: CompatSpec["run"] = async ({ community, address }) => {
     const result = await servePublicRead(deps, {
       communityId: community.id,
       address,
-      work: async (tx, scope) =>
-        listPublishedEventsIn(tx, scope, { now: deps.now(), timeZone: await zoneOf(tx, scope) }),
+      work: async (tx, scope) => {
+        const timeZone = await zoneOf(tx, scope);
+        const listed = await listEvents(tx, scope, timeZone);
+        const due = await dueForPictures(tx, scope, deps.now(), listed.today);
+        return { ...listed, scope, timeZone, due: due.length > 0 };
+      },
     });
-    return result.kind === "ok"
-      ? legacyJson(
-          200,
-          {
-            success: true,
-            data: result.body.items.map((event) => mapEvent(event, result.body.today)),
-          },
-          CACHE,
-        )
-      : readRefusal(result);
+    if (result.kind !== "ok") {
+      return readRefusal(result);
+    }
+    let listed: { readonly items: PublicEvent[]; readonly today: string } = result.body;
+    const { scope, timeZone, due } = result.body;
+    if (due && deps.promoteEventPictures !== undefined) {
+      // A failure leaves the list as read: without the pictures, and due again for the next read.
+      try {
+        if (
+          (await canWrite(deps, scope)) &&
+          (await deps.promoteEventPictures(scope, { timeZone })) > 0
+        ) {
+          listed = await deps.checkout("app", (sql) =>
+            withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, (tx) =>
+              listEvents(tx, scope, timeZone),
+            ),
+          );
+        }
+      } catch (error) {
+        deps.log("events.pictures.promote_failed", {
+          errorClass: error instanceof Error ? error.name : "unknown",
+        });
+      }
+    }
+    return legacyJson(
+      200,
+      { success: true, data: listed.items.map((event) => mapEvent(event, listed.today)) },
+      CACHE,
+    );
   };
 
   const bulletins: CompatSpec["run"] = async ({ community, address }) => {

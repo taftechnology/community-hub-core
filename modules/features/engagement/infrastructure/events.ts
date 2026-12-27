@@ -34,11 +34,7 @@ import {
 } from "../domain/events.js";
 import type { EventCsvRow, RsvpCsvRow } from "../domain/events-csv.js";
 import { EventsError } from "../domain/events-error.js";
-import {
-  toPublicEvents,
-  type EventSourceRow,
-  type PublicEvent,
-} from "../domain/events-projection.js";
+import { type PublicEvent } from "../domain/events-projection.js";
 import {
   capacityAllowed,
   matchRsvp,
@@ -46,6 +42,7 @@ import {
   wouldExceedCapacity,
 } from "../domain/events-rsvps.js";
 import { eventOver, usableZone } from "../domain/announcement-times.js";
+import { listPublishedEventsIn } from "./public-reads.js";
 import {
   createEventPictures,
   decidePictures,
@@ -2545,7 +2542,13 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         return true;
       });
     } catch (error) {
-      log({ event: "events.pictures.promote_failed", eventId, errorClass: errorClass(error) });
+      const outcome = "error";
+      log({
+        event: "events.pictures.promote_failed",
+        eventId,
+        outcome,
+        errorClass: errorClass(error),
+      });
     }
     await tool.deleteCopies(copies.values());
     return applied;
@@ -2575,6 +2578,10 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
     return done.filter(Boolean).length;
   }
 
+  /**
+   * The website collection. A due event's copies are made first, so a caller must make sure the
+   * community can write, as with bulletins.
+   */
   function readPublic(
     scope: EventScope,
     options: { readonly timeZone?: string } = {},
@@ -2583,33 +2590,15 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
       assertScope(scope);
       const timeZone = options.timeZone ?? DEFAULT_TIME_ZONE;
       assertZone(timeZone);
-      const at = now();
-      const today = todayInZone(at, timeZone);
-      const rows = await withAppTransaction(
-        sql,
-        scope,
-        (tx) => tx<EventSourceRow[]>`
-          select id, title, description, categories, tags,
-                 start_date::text as start_date,
-                 to_char(start_time, 'HH24:MI') as start_time,
-                 end_date::text as end_date,
-                 to_char(end_time, 'HH24:MI') as end_time,
-                 location_type, address, city, state, postcode,
-                 online_platform, meeting_link, capacity, require_rsvp,
-                 external_ticketing_url, video_url, status, publish_at
-          from app.events
-          where org_id = ${scope.orgId}::uuid
-            and community_id = ${scope.communityId}::uuid
-            and status = 'published'
-            and publish_at is not null
-            and publish_at <= ${at}::timestamptz
-            and start_date is not null
-            and end_date is not null
-            and end_date >= ${today}::date
-          order by start_date asc, start_time asc nulls last, id asc
-        `,
+      await promotePictures(scope, { timeZone });
+      const listed = await withAppTransaction(sql, scope, (tx) =>
+        listPublishedEventsIn(tx, scope, {
+          now: now(),
+          timeZone,
+          ...(deps.pictures === undefined ? {} : { publicBaseUrl: deps.pictures.publicBaseUrl }),
+        }),
       );
-      return toPublicEvents(rows, at, today);
+      return listed.items;
     });
   }
 

@@ -722,6 +722,43 @@ describe("event pictures on the admin routes", () => {
   });
 });
 
+describe("event pictures in the website collection", () => {
+  const item = {
+    id: RSVP_ID,
+    title: "Picnic",
+    categories: [],
+    tags: [],
+    startDate: "2026-12-20",
+    endDate: "2026-12-20",
+    locationType: "online" as const,
+    requireRsvp: false,
+  };
+  const picture = { url: "https://cdn.example.test/public/a.jpg" };
+
+  it("takes a banner and a gallery, each an https address and an optional description", () => {
+    expect(eventsCollectionItem.safeParse(item).success).toBe(true);
+    expect(
+      eventsCollectionItem.safeParse({
+        ...item,
+        banner: { ...picture, alt: "A hall" },
+        gallery: Array.from({ length: 12 }, () => picture),
+      }).success,
+    ).toBe(true);
+  });
+
+  it("refuses anything else about a picture", () => {
+    for (const extra of [
+      { banner: null },
+      { banner: { ...picture, fileId: RSVP_ID } },
+      { banner: { url: "http://cdn.example.test/a.jpg" } },
+      { gallery: Array.from({ length: 13 }, () => picture) },
+      { image: picture.url },
+    ]) {
+      expect(eventsCollectionItem.safeParse({ ...item, ...extra }).success).toBe(false);
+    }
+  });
+});
+
 describe("event responses", () => {
   it("parses strict event rows, details, list responses, delete responses and error bodies", () => {
     expect(eventRow.safeParse(sampleRow).success).toBe(true);

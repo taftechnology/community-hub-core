@@ -36,6 +36,37 @@ export const PUBLIC_EVENT_STRUCTURAL_COLUMNS = ["id", "status", "publish_at"] as
  */
 export const PUBLIC_EVENT_DERIVED = ["id"] as const;
 
+/** The public-class picture column. */
+export const PUBLIC_EVENT_PICTURE_COLUMNS = ["alt"] as const;
+
+/** Read to place and address a picture. The key leaves only as part of its CDN address. */
+export const PUBLIC_EVENT_PICTURE_STRUCTURAL_COLUMNS = [
+  "event_id",
+  "role",
+  "position",
+  "public_object_key",
+] as const;
+
+export interface EventPictureSourceRow {
+  readonly event_id: string;
+  readonly role: "banner" | "gallery";
+  readonly position: number;
+  readonly alt: string | null;
+  /** Null until the event is live: such a picture is never listed. */
+  readonly public_object_key: string | null;
+}
+
+export interface EventPictureSources {
+  /** Without an https one the pictures are left out. */
+  readonly publicBaseUrl: string;
+  readonly pictures: readonly EventPictureSourceRow[];
+}
+
+export interface PublicEventPicture {
+  readonly url: string;
+  readonly alt?: string;
+}
+
 /** What the projection reads. A row from the database carries more; none of it is used. */
 export interface EventSourceRow {
   readonly id: string;
@@ -87,6 +118,8 @@ export interface PublicEvent {
   readonly requireRsvp: boolean;
   readonly externalTicketingUrl?: string;
   readonly videoUrl?: string;
+  readonly banner?: PublicEventPicture;
+  readonly gallery?: readonly PublicEventPicture[];
 }
 
 interface MutablePublicEvent {
@@ -110,6 +143,34 @@ interface MutablePublicEvent {
   requireRsvp: boolean;
   externalTicketingUrl?: string;
   videoUrl?: string;
+  banner?: PublicEventPicture;
+  gallery?: PublicEventPicture[];
+}
+
+/** An event's pictures, built field by field. Absent keys when it has none to show. */
+function addPictures(item: MutablePublicEvent, sources: EventPictureSources): void {
+  if (!sources.publicBaseUrl.startsWith("https://")) {
+    return;
+  }
+  const base = sources.publicBaseUrl.replace(/\/+$/, "");
+  const shown = sources.pictures
+    .filter((row) => row.event_id === item.id && row.public_object_key !== null)
+    .sort((a, b) => a.position - b.position);
+  const gallery: PublicEventPicture[] = [];
+  for (const row of shown) {
+    const picture = {
+      url: `${base}/${row.public_object_key}`,
+      ...(row.alt === null ? {} : { alt: row.alt }),
+    };
+    if (row.role === "banner") {
+      item.banner = picture;
+    } else {
+      gallery.push(picture);
+    }
+  }
+  if (gallery.length > 0) {
+    item.gallery = gallery;
+  }
 }
 
 function compareStartTime(a: string | undefined, b: string | undefined): number {
@@ -137,6 +198,7 @@ export function toPublicEvents(
   rows: readonly EventSourceRow[],
   now: Date,
   today: string,
+  media?: EventPictureSources,
 ): PublicEvent[] {
   const items: PublicEvent[] = [];
   const nowMs = now.getTime();
@@ -204,6 +266,9 @@ export function toPublicEvents(
       item.videoUrl = row.video_url;
     }
 
+    if (media !== undefined) {
+      addPictures(item, media);
+    }
     items.push(item);
   }
 

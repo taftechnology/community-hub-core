@@ -32,11 +32,16 @@ const httpsUrl = z.string().url().max(EVENT_LINK_MAX).refine(isHttpsUrl, {
 export const EVENT_LOCATION_TYPES = ["physical", "online", "hybrid"] as const;
 export type EventLocationType = (typeof EVENT_LOCATION_TYPES)[number];
 
+/** A published event's picture: a public CDN address, and what it shows when someone said. */
+const eventsCollectionPicture = z
+  .object({ url: httpsUrl, alt: z.string().min(1).optional() })
+  .strict();
+
 /**
  * One item of the `engagement.events` collection (architecture 15.5). An allow-list: the nineteen
  * public columns of `app.events` plus the opaque `id` (`internal`, returned on purpose as the
- * item id). Draft, scheduled and completed events are never items, and there is no image, banner,
- * gallery, organiser or RSVP count field.
+ * item id), and the banner and gallery when the event has them. Draft, scheduled and completed
+ * events are never items, and there is no organiser or RSVP count field.
  */
 export const eventsCollectionItem = z
   .object({
@@ -60,6 +65,8 @@ export const eventsCollectionItem = z
     requireRsvp: z.boolean(),
     externalTicketingUrl: httpsUrl.optional(),
     videoUrl: httpsUrl.optional(),
+    banner: eventsCollectionPicture.optional(),
+    gallery: z.array(eventsCollectionPicture).min(1).max(12).optional(),
   })
   .strict();
 export type EventsCollectionItem = z.infer<typeof eventsCollectionItem>;

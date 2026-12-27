@@ -1,4 +1,9 @@
+import { randomUUID } from "node:crypto";
+
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
+import { createEventsRepository } from "@community-hub/engagement";
+import { uploadKey } from "@community-hub/files";
+import { jpeg } from "@community-hub/files/test-support";
 import {
   createPlaintextAppSql,
   createPlaintextDirectSql,
@@ -47,7 +52,6 @@ const iso = (d: Date) => d.toISOString();
 describe("compat content routes, real database", { timeout: 180_000 }, () => {
   beforeAll(async () => {
     await h.start();
-    const now = () => new Date(CLOCK.getTime());
     const home: MobileHomePublicDeps = {
       checkout: h.checkout as MobileHomePublicDeps["checkout"],
       now,
@@ -62,6 +66,7 @@ describe("compat content routes, real database", { timeout: 180_000 }, () => {
           sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
           now,
         }),
+      promoteEventPictures: (scope, options) => eventsRepo().promotePictures(scope, options),
     };
     h.setRoutes(compatContentRoutes(h.compatDeps, home));
   });
@@ -70,6 +75,93 @@ describe("compat content routes, real database", { timeout: 180_000 }, () => {
   });
 
   const get = (w: { host: string }, path: string) => h.call(w, "GET", path);
+
+  const now = () => new Date(CLOCK.getTime());
+  const eventsRepo = () =>
+    createEventsRepository({
+      sql: h.app as Parameters<typeof createEventsRepository>[0]["sql"],
+      // No call here reads a person.
+      people: {} as Parameters<typeof createEventsRepository>[0]["people"],
+      now,
+      pictures: { files: h.filesFor(h.app), publicBaseUrl: "https://files.example.test" },
+    });
+
+  /** A published event with a confirmed banner and no public copy yet: what "due" looks like. */
+  async function withBanner(w: W, title: string, start: string): Promise<string> {
+    const id = await event(w, { title, start });
+    const scope = { orgId: w.orgId, communityId: w.communityId };
+    const files = h.filesFor(h.app);
+    const editor = { userId: randomUUID(), permissions: ["events.manage"] };
+    const bytes = jpeg();
+    const created = await files.createUpload(scope, editor, {
+      purpose: "event_picture",
+      contentType: "image/jpeg",
+      size: bytes.length,
+    });
+    h.store.put(uploadKey(scope, created.uploadId), bytes);
+    const fileId = await withRequest({ requestId: REQUEST_ID }, () =>
+      files.completeUpload(scope, editor, created.uploadId),
+    );
+    await files.prepareAttach(scope, fileId, "event_picture");
+    await h.direct`update app.files set status = 'ready' where id = ${fileId}::uuid`;
+    await h.direct`
+      insert into app.event_pictures (org_id, community_id, id, event_id, role, position, file_id,
+                                      no_children_confirmed_at, no_children_confirmed_by_user_id, created_at)
+      values (${w.orgId}::uuid, ${w.communityId}::uuid, ${newId()}::uuid, ${id}::uuid, 'banner', 0,
+              ${fileId}::uuid, ${iso(CLOCK)}::timestamptz, ${editor.userId}::uuid, ${iso(CLOCK)}::timestamptz)
+    `;
+    return id;
+  }
+
+  const images = (answer: { json: unknown }) =>
+    (answer.json as { data: { image: string | null }[] }).data.map((e) => e.image);
+
+  it("gives an event its banner's address as image, copying a due one on the first read", async () => {
+    const w = await h.world("evp");
+    await withBanner(w, "Banner", "2026-12-20");
+    await event(w, { title: "Bare", start: "2026-12-21" });
+    const before = h.store.publicObjects.size;
+    const answer = await get(w, "/api/mobile-app/events");
+    expect(answer.status).toBe(200);
+    expect(h.store.publicObjects.size).toBe(before + 1);
+    const [banner, bare] = images(answer);
+    expect(banner).toMatch(/^https:\/\/files\.example\.test\/p\/.+\.jpg$/);
+    expect(bare).toBeNull();
+    expect(images(await get(w, "/api/mobile-app/events"))).toEqual([banner, null]);
+    expect(h.store.publicObjects.size).toBe(before + 1);
+  });
+
+  it("copies three due events in one read, soonest first", async () => {
+    const w = await h.world("ev4");
+    for (const day of ["23", "21", "24", "22"]) {
+      await withBanner(w, day, `2026-12-${day}`);
+    }
+    const before = h.store.publicObjects.size;
+    const first = images(await get(w, "/api/mobile-app/events"));
+    expect(first.map((image) => image !== null)).toEqual([true, true, true, false]);
+    expect(h.store.publicObjects.size).toBe(before + 3);
+    const second = images(await get(w, "/api/mobile-app/events"));
+    expect(second.every((image) => image !== null)).toBe(true);
+  });
+
+  it("copies nothing for a read-only or a suspended community", async () => {
+    const readOnly = await h.world("evr");
+    const suspended = await h.world("evs");
+    await withBanner(readOnly, "Waits", "2026-12-20");
+    await withBanner(suspended, "Waits", "2026-12-20");
+    await h.direct`
+      update platform.billing_accounts set stripe_status = 'canceled'
+      where organisation_id = ${readOnly.orgId}::uuid
+    `;
+    await h.direct`
+      update platform.communities set suspended_at = now(), suspended_reason = 'other'
+      where id = ${suspended.communityId}::uuid
+    `;
+    const before = h.store.publicObjects.size;
+    expect(images(await get(readOnly, "/api/mobile-app/events"))).toEqual([null]);
+    await get(suspended, "/api/mobile-app/events");
+    expect(h.store.publicObjects.size).toBe(before);
+  });
 
   async function event(
     w: W,
