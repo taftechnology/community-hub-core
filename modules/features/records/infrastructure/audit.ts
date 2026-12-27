@@ -48,3 +48,29 @@ export const CHILD_FIELD_AUDIT_IDS = {
   person: "00000000-0000-4000-8000-0000000000a2",
   purpose: "00000000-0000-4000-8000-0000000000a3",
 } as const;
+
+/** The parish records half. Rows hold ids only: never a title or a file name. */
+export const RECORD_AUDIT = {
+  created: "records.record.created",
+  updated: "records.record.updated",
+  deleted: "records.record.deleted",
+  documentAdded: "records.document.added",
+  documentOpened: "records.document.opened",
+  documentRemoved: "records.document.removed",
+  denied: "records.permission.denied",
+} as const;
+
+defineAuditAction("records.record.created");
+defineAuditPurpose("records.record.created");
+defineAuditAction("records.record.updated");
+defineAuditPurpose("records.record.updated");
+defineAuditAction("records.record.deleted");
+defineAuditPurpose("records.record.deleted");
+defineAuditAction("records.document.added");
+defineAuditPurpose("records.document.added");
+defineAuditAction("records.document.opened");
+defineAuditPurpose("records.document.opened");
+defineAuditAction("records.document.removed");
+defineAuditPurpose("records.document.removed");
+defineAuditAction("records.permission.denied");
+defineAuditPurpose("records.permission.denied");

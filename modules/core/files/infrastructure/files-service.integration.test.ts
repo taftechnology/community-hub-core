@@ -2179,3 +2179,39 @@ describe("form attachments: verified facts and the source delete (Task 17, A20)"
     expect(JSON.stringify(logger.events)).not.toContain("fake_delete_failed");
   });
 });
+
+describe("record documents", () => {
+  it.each([
+    ["application/pdf", "pdf"],
+    ["application/msword", "doc"],
+    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
+    ["application/vnd.ms-excel", "xls"],
+    ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
+    ["text/plain", "txt"],
+    ["image/jpeg", "jpg"],
+    ["image/png", "png"],
+  ])("saves %s as document.%s, never under another name", async (contentType, ending) => {
+    const id = randomUUID();
+    await direct`
+      insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, etag, object_key, created_by, created_at, updated_at)
+      values (${scope.orgId}, ${scope.communityId}, ${id}, 'record_document', ${contentType}, 10, 'ready', 'etag', ${`k/${id}`}, ${randomUUID()}, now(), now())
+    `;
+    await expect(service.openUrl(scope, id, "attachment")).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+    await service.openUrl(scope, id, "attachment", { purpose: "record_document" });
+    expect(store.callsOf("presignGet")).toEqual([
+      {
+        op: "presignGet",
+        args: {
+          key: fileKey(scope, id),
+          filename: `document.${ending}`,
+          contentType,
+          expiresSeconds: 300,
+          disposition: "attachment",
+          cacheControl: "no-store",
+        },
+      },
+    ]);
+  });
+});

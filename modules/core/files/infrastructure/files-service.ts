@@ -41,6 +41,10 @@ export const PUBLIC_CACHE_CONTROL = "public, max-age=3600";
 
 /** The name a browser saves a file under: fixed, and never the uploader's. */
 function downloadName(purpose: string, contentType: string): string {
+  if (purpose === "record_document") {
+    // Eight types, each saved with its own ending.
+    return `document.${downloadExtensionFor(contentType) ?? "pdf"}`;
+  }
   const fixed = purposeRule(purpose)?.downloadName;
   if (fixed !== undefined) {
     return fixed;

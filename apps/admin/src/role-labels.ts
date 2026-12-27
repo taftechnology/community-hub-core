@@ -41,6 +41,7 @@ export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   "settings.manage": "View and edit the community information",
   "certifications.manage": "Work certificate requests: update, upload and delete",
   "broadcasts.send": "Send email to the community (Broadcast Messages)",
+  "records.manage": "Keep parish records and their documents",
 };
 
 export function roleDescription(key: string): string | undefined {

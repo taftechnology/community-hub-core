@@ -7,7 +7,7 @@ import { isAuditAction, isAuditPurpose } from "@community-hub/kernel/module";
 
 import "../public/index.js";
 import "../child-view/index.js";
-import { AUDIT } from "./audit.js";
+import { AUDIT, RECORD_AUDIT } from "./audit.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -84,5 +84,12 @@ describe("audit registrations", () => {
       expect(isAuditPurpose(name), name).toBe(true);
     }
     expect(Object.values(AUDIT)).toContain("certifications.request.child_field_viewed");
+  });
+
+  it("registers every parish record action and purpose", () => {
+    for (const name of Object.values(RECORD_AUDIT)) {
+      expect(isAuditAction(name), name).toBe(true);
+      expect(isAuditPurpose(name), name).toBe(true);
+    }
   });
 });

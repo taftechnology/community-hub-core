@@ -63,6 +63,7 @@ describe("catalogue", () => {
       "settings.manage",
       "certifications.manage",
       "broadcasts.send",
+      "records.manage",
     ]);
   });
 
@@ -258,6 +259,25 @@ describe("bundle", () => {
       "content_editor",
     ]) {
       expect(bundle(role) ?? [], role).not.toContain("certifications.manage");
+    }
+  });
+
+  // records.manage (Records): the three admin roles, and no other built-in role.
+  it("grants records.manage to org_owner, org_admin and community_admin only", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      expect(bundle(role) ?? [], role).toContain("records.manage");
+    }
+    for (const role of [
+      "org_billing",
+      "org_auditor",
+      "staff",
+      "finance",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+      "content_editor",
+      "member",
+    ]) {
+      expect(bundle(role) ?? [], role).not.toContain("records.manage");
     }
   });
 

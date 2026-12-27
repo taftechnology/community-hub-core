@@ -919,6 +919,19 @@ describe("FORM_MAIL_ENABLED", () => {
   });
 });
 
+describe("RECORD_REMINDERS_ENABLED", () => {
+  it("is off when it is not set, and on only for the exact text true", () => {
+    const unset = readServiceEnv(complete(), pem);
+    expect(unset.ok && unset.env.RECORD_REMINDERS_ENABLED).toBe(false);
+    for (const value of ["", "false", "TRUE", "1", "yes", " true", "true "]) {
+      const read = readServiceEnv({ ...complete(), RECORD_REMINDERS_ENABLED: value }, pem);
+      expect(read.ok && read.env.RECORD_REMINDERS_ENABLED, JSON.stringify(value)).toBe(false);
+    }
+    const on = readServiceEnv({ ...complete(), RECORD_REMINDERS_ENABLED: "true" }, pem);
+    expect(on.ok && on.env.RECORD_REMINDERS_ENABLED).toBe(true);
+  });
+});
+
 describe("FORM_UPLOADS_ENABLED", () => {
   it("FU-25 defaults off when it is not set, and is on only for the exact text true", () => {
     const unset = readServiceEnv(complete(), pem);

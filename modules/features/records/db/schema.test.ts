@@ -22,6 +22,25 @@ function tables() {
   return recordsTables(app, { persons, files });
 }
 
+const RECORD_COLUMNS = [
+  "org_id",
+  "community_id",
+  "id",
+  "version",
+  "title",
+  "due_date",
+  "notify_before_days",
+  "remind_on",
+  "auto_renewal",
+  "closed_as",
+  "created_by",
+  "created_at",
+  "updated_at",
+  "reminded_at",
+  "reminder_next_at",
+  "reminder_attempts",
+];
+
 // The classification of every column, restated here from the spec's Data section so a change to
 // the manifest alone fails this test.
 const CLASSES: Record<string, string> = {
@@ -48,10 +67,19 @@ const CLASSES: Record<string, string> = {
   "certificate_request_keys.wrapped": "internal",
   "certificate_request_keys.key_version": "internal",
   "certificate_request_keys.parent_key_id": "internal",
+  ...Object.fromEntries(RECORD_COLUMNS.map((column) => [`records.${column}`, "internal"])),
+  "record_documents.org_id": "internal",
+  "record_documents.community_id": "internal",
+  "record_documents.id": "internal",
+  "record_documents.record_id": "internal",
+  "record_documents.file_id": "internal",
+  "record_documents.name": "confidential",
+  "record_documents.created_by": "internal",
+  "record_documents.created_at": "internal",
 };
 
 describe("records schema", () => {
-  it("has org_id and community_id on both tables", () => {
+  it("has org_id and community_id on every table", () => {
     for (const table of Object.values(tables())) {
       const columns = Object.values(getTableColumns(table)).map((c) => c.name);
       expect(columns).toContain("org_id");
@@ -60,8 +88,10 @@ describe("records schema", () => {
   });
 
   it("classifies exactly the declared columns, as the spec's Data section says", () => {
-    const { certificateRequests, certificateRequestKeys } = tables();
+    const { certificateRequests, certificateRequestKeys, records, recordDocuments } = tables();
     const declared = [
+      ...Object.values(getTableColumns(records)).map((c) => `records.${c.name}`),
+      ...Object.values(getTableColumns(recordDocuments)).map((c) => `record_documents.${c.name}`),
       ...Object.values(getTableColumns(certificateRequests)).map(
         (c) => `certificate_requests.${c.name}`,
       ),
@@ -80,10 +110,10 @@ describe("records schema", () => {
     expect(Object.values(recordsModule.dataClasses ?? {})).not.toContain("public");
   });
 
-  it("declares the one permission and no feature, event or website key", () => {
+  it("declares the two permissions, the Records plan key, and no event or website key", () => {
     expect(recordsModule.key).toBe("records");
-    expect(recordsModule.permissions).toEqual(["certifications.manage"]);
-    expect(recordsModule.features).toEqual([]);
+    expect(recordsModule.permissions).toEqual(["certifications.manage", "records.manage"]);
+    expect(recordsModule.features).toEqual(["module.records"]);
     expect(recordsModule.publishes).toEqual([]);
     expect(recordsModule.subscribes).toEqual([]);
     expect(recordsModule.website).toBeUndefined();
@@ -135,5 +165,31 @@ describe("certifications migration 0055 text", () => {
       "GRANT UPDATE (status, estimated_days, file_id, updated_at) ON app.certificate_requests TO app",
     );
     expect(sql).toContain("REVOKE UPDATE, TRUNCATE ON TABLE app.certificate_request_keys FROM app");
+  });
+});
+
+describe("records migration 0071 text", () => {
+  const sql = readFileSync(
+    path.resolve(HERE, "../../../../packages/db/drizzle/0071_records.sql"),
+    "utf8",
+  );
+
+  it("enables and forces row level security on both tables, with one community policy each", () => {
+    for (const table of ["records", "record_documents"]) {
+      expect(sql).toContain(`ALTER TABLE "app"."${table}" ENABLE ROW LEVEL SECURITY`);
+      expect(sql).toContain(`ALTER TABLE "app"."${table}" FORCE ROW LEVEL SECURITY`);
+      expect(sql).toContain(`CREATE POLICY "community_isolation" ON "app"."${table}"`);
+    }
+  });
+
+  it("restricts both keys of a document and grants updates by column", () => {
+    expect(sql).toContain(
+      'FOREIGN KEY ("org_id","community_id","record_id") REFERENCES "app"."records"("org_id","community_id","id") ON DELETE restrict',
+    );
+    expect(sql).toContain(
+      'FOREIGN KEY ("org_id","community_id","file_id") REFERENCES "app"."files"("org_id","community_id","id") ON DELETE restrict',
+    );
+    expect(sql).toContain("REVOKE UPDATE, TRUNCATE ON TABLE app.records, app.record_documents");
+    expect(sql).toContain("GRANT DELETE ON TABLE app.records, app.record_documents TO app");
   });
 });

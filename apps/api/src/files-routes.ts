@@ -54,6 +54,7 @@ const DEFAULT_MODULE: UploadModule = "module.engagement";
 const DENIED: Record<UploadModule, string> = {
   "module.engagement": "engagement.permission.denied",
   "people.households": "people.permission.denied",
+  "module.records": "records.permission.denied",
 };
 
 type Scope = { orgId: string; communityId: string };

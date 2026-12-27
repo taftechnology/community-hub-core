@@ -1415,6 +1415,58 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       body: { communitySlug: slug, id: ZERO_UUID, field: "person" },
     },
   ],
+  ["POST /v1/records/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/records/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/records/create",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, title: "Lease", dueDate: "2027-06-01", autoRenewal: false },
+    },
+  ],
+  [
+    "POST /v1/records/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        id: ZERO_UUID,
+        version: 1,
+        title: "Lease",
+        dueDate: "2027-06-01",
+        autoRenewal: false,
+        state: "open",
+      },
+    },
+  ],
+  [
+    "POST /v1/records/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/records/documents/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/records/documents/add",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        recordId: ZERO_UUID,
+        files: [{ fileId: ZERO_UUID, name: "a.pdf" }],
+        noChildDetails: true,
+      },
+    },
+  ],
+  [
+    "POST /v1/records/documents/open",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/records/documents/remove",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
   [
     "POST /v1/engagement/events/rsvps/list",
     {

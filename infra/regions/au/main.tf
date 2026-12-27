@@ -269,6 +269,7 @@ module "ingress" {
   proof_inbox_domain       = var.environment == "staging" ? local.proof_inbox_domain : null
   support_requests_enabled = var.support_requests_enabled
   form_mail_enabled        = var.form_mail_enabled
+  record_reminders_enabled = var.record_reminders_enabled
   form_uploads_enabled     = var.form_uploads_enabled
   ses_configuration_set    = local.ses_enabled ? aws_sesv2_configuration_set.mail[0].configuration_set_name : null
   broadcast_mail_enabled   = var.broadcast_mail_enabled

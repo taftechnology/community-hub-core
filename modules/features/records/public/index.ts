@@ -25,7 +25,7 @@ export {
 } from "../domain/request.js";
 export { isAdultsRequest, normaliseName, type FamilyFacts } from "../domain/decision.js";
 export { RECORDS_ERROR_CODES, RecordsError, type RecordsErrorCode } from "../domain/error.js";
-export { AUDIT as CERTIFICATE_AUDIT } from "../infrastructure/audit.js";
+export { AUDIT as CERTIFICATE_AUDIT, RECORD_AUDIT } from "../infrastructure/audit.js";
 export {
   cancelRequestIn,
   createRequestIn,
@@ -56,3 +56,54 @@ export type {
   RecordsSealSession,
   RequestSeal,
 } from "../infrastructure/ports.js";
+export {
+  DEFAULT_NOTIFY_DAYS,
+  DOCUMENTS_PAGE,
+  DOCUMENT_PERIODS,
+  MAX_DOCUMENTS,
+  MAX_DOCUMENTS_AT_ONCE,
+  MAX_FILE_NAME,
+  MAX_NOTIFY_DAYS,
+  MAX_TITLE,
+  RECORD_LIMIT,
+  RECORD_STATES,
+  RECORD_STATUSES,
+  addDays,
+  cleanFileName,
+  hourIn,
+  isDateOnly,
+  parseRecord,
+  periodRange,
+  statusOn,
+  todayIn,
+  type DocumentPeriod,
+  type RecordInput,
+  type RecordState,
+  type RecordStatus,
+} from "../domain/record.js";
+export {
+  createRecordIn,
+  deleteRecordIn,
+  listRecordsIn,
+  readRecordIn,
+  updateRecordIn,
+  type RecordRow,
+} from "../infrastructure/records.js";
+export {
+  addDocumentsIn,
+  listDocumentsIn,
+  listRecordDocumentsIn,
+  openDocumentIn,
+  removeDocumentIn,
+  type DocumentCursor,
+  type DocumentListInput,
+  type DocumentRow,
+  type ListedDocument,
+} from "../infrastructure/documents.js";
+export {
+  REMINDER_ATTEMPTS,
+  REMINDER_RETRY_MINUTES,
+  claimReminderIn,
+  finishReminderIn,
+  type ReminderClaim,
+} from "../infrastructure/reminders.js";

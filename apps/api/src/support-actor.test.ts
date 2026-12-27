@@ -75,6 +75,14 @@ describe("the support actor", () => {
     }
   });
 
+  it("holds none of the permissions a record document needs", () => {
+    const needed = requiredPermissions(PURPOSES.record_document) ?? [];
+    expect(needed).toEqual(["records.manage"]);
+    for (const permission of needed) {
+      expect(SUPPORT_PERMISSIONS.has(permission), permission).toBe(false);
+    }
+  });
+
   it("gives a support caller only the support permissions", () => {
     for (const permission of SUPPORT_PERMISSIONS) {
       expect(supportAllows(support, permission)).toBe(true);

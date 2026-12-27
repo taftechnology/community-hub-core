@@ -11,6 +11,7 @@ const entitlementMap: Readonly<Record<string, string>> = {
   Engagement: "module.engagement",
   "Contacts & Members": "people.directory",
   "Family Records": "people.households",
+  Records: "module.records",
   Certifications: "people.households",
   Donations: "module.giving",
   Enquiries: "module.forms",
@@ -111,6 +112,13 @@ export function useSidebarItems(): {
   const showBroadcasts = access.permissions["broadcasts.send"] === true;
   if (showBroadcasts) {
     entitledKeys.push("communications.email");
+  }
+
+  // Records, like Broadcast Messages, needs only its permission to be listed: the page shows the
+  // upgrade prompt when the plan lacks module.records.
+  const showRecords = access.permissions["records.manage"] === true;
+  if (showRecords) {
+    entitledKeys.push("module.records");
   }
 
   const shown = visibleLabels(labels, entitledKeys, entitlementMap);
@@ -221,6 +229,10 @@ export function useSidebarItems(): {
           heading: "People",
           href: "/family-records",
         });
+      }
+    } else if (label === "Records") {
+      if (showRecords) {
+        items.push({ id: "records", label: "Records", href: "/records" });
       }
     } else if (label === "Certifications") {
       if (showCertifications) {

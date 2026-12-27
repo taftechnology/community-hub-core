@@ -6,6 +6,7 @@ import {
   boolean,
   check,
   customType,
+  date,
   foreignKey,
   index,
   integer,
@@ -165,5 +166,93 @@ export function recordsTables(app: PgSchema, refs: RecordsSchemaRefs) {
     )
     .enableRLS();
 
-  return { certificateRequests, certificateRequestKeys };
+  // Parish records (spec 2026-12-27-records). The title is about the parish, not a person, so it is
+  // clear: the list searches it. Upcoming, Due and Overdue are never stored.
+  const records = app
+    .table(
+      "records",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        version: integer("version").notNull(),
+        title: text("title").notNull(),
+        dueDate: date("due_date", { mode: "string" }).notNull(),
+        notifyBeforeDays: integer("notify_before_days").notNull(),
+        remindOn: date("remind_on", { mode: "string" }).generatedAlwaysAs(
+          sql`due_date - notify_before_days`,
+        ),
+        autoRenewal: boolean("auto_renewal").notNull(),
+        // Null while the record is open.
+        closedAs: text("closed_as"),
+        createdBy: uuid("created_by").notNull(),
+        createdAt: tz("created_at").notNull(),
+        updatedAt: tz("updated_at").notNull(),
+        remindedAt: tz("reminded_at"),
+        reminderNextAt: tz("reminder_next_at"),
+        reminderAttempts: integer("reminder_attempts").notNull().default(0),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        // The target of the document table's composite foreign key.
+        unique("records_org_community_id_unique").on(t.orgId, t.communityId, t.id),
+        index("records_newest_idx").on(t.orgId, t.communityId, t.createdAt.desc()),
+        check("records_title", sql`char_length(${t.title}) between 1 and 255`),
+        check("records_notify_before_days", sql`${t.notifyBeforeDays} between 0 and 365`),
+        check("records_closed_as", sql`${t.closedAs} in ('completed', 'renewed')`),
+        check("records_reminder_attempts", sql`${t.reminderAttempts} >= 0`),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
+  const recordDocuments = app
+    .table(
+      "record_documents",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        recordId: uuid("record_id").notNull(),
+        fileId: uuid("file_id").notNull(),
+        // The uploader's file name, sealed under the community key.
+        name: bytea("name").notNull(),
+        createdBy: uuid("created_by").notNull(),
+        createdAt: tz("created_at").notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        unique("record_documents_file_id_unique").on(t.fileId),
+        // RESTRICT: a delete that forgets the documents fails instead of leaving their files.
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.recordId],
+          foreignColumns: [records.orgId, records.communityId, records.id],
+          name: "record_documents_record_fk",
+        }).onDelete("restrict"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.fileId],
+          foreignColumns: [refs.files.orgId, refs.files.communityId, refs.files.id],
+          name: "record_documents_file_fk",
+        }).onDelete("restrict"),
+        index("record_documents_record_idx").on(t.orgId, t.communityId, t.recordId),
+        index("record_documents_newest_idx").on(
+          t.orgId,
+          t.communityId,
+          t.createdAt.desc(),
+          t.id.desc(),
+        ),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
+  return { certificateRequests, certificateRequestKeys, records, recordDocuments };
 }
