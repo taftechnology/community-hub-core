@@ -20,7 +20,7 @@ Out:
 
 - A link from the contact to the family or to the enquiry. The old site has neither.
 - Submissions linked before this release. Production has none, and the Laravel migration chunk decides about old history.
-- A second line for an event RSVP: it already writes its own. Newsletter sign-ups are not form submissions, and the contact page already shows them.
+- A second line for an event RSVP: it already writes its own. Newsletter sign-ups are not form submissions in core, and the contact page already shows them (F3).
 - Children. They have no contact page and no activity (ADR 0017), and a child's submission is never linked to a contact.
 
 ## Behaviour
@@ -59,14 +59,14 @@ A line is erased with the contact, as every activity line is.
 
 ## Rules touched
 
-- **Entitlements and permissions.** No new key. The family read needs `people.households`, then `people.restricted.read`, the two that Family Records needs to show a family's name.
+- **Entitlements and permissions.** No new key. The family read needs `people.directory`, as every contact route does, then `people.households`, then `people.restricted.read`, the two that Family Records needs to show a family's name.
 - **Audit.** Each family read that opens a family writes `people.household.read` with the household's and the person's ids. A refusal writes `people.permission.denied`. The activity read is unchanged.
 - **Children.** A child's id gets the same empty 404 as an unknown one, whoever asks. A family's name can't hold a child's name (the existing check when it is saved).
 - **Support sessions.** The new route is not on the support session's list, so an operator can't read a family's name.
 
 ## Contracts
 
-- New `POST /v1/people/family`: `{ communitySlug, personId }` answers `{ family: { householdId, label } | null }`, where `label` may be null. 403 without the entitlement or the permission, 404 for a child, another community's or an unknown contact. `no-store`. No personal data in the address.
+- New `POST /v1/people/family`: `{ communitySlug, personId }` answers `{ family: { label } | null }`, where `label` may be null. 403 without the entitlement or the permission, 404 for a child, another community's or an unknown contact. `no-store`. No personal data in the address.
 - `POST /v1/people/activity`: the kind `form_submission`, with `detail` `{ submissionId, formTitle? }`. `formTitle` is only in the answer, never stored. An admin that doesn't know the kind skips the line.
 - `forms` exports `readSubmissionFormTitlesIn`. No event, port, island or website collection changes.
 
@@ -80,13 +80,15 @@ A line is erased with the contact, as every activity line is.
 
 ## Laravel parity
 
-| Laravel                                                       | Core                                                                                                  |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| "Member in <family>" on the contact page                      | Kept, for staff who may see family names                                                              |
-| "Member" when the contact has no family                       | Changed: "Not in a family", which says what it means (F2)                                             |
-| Activity line "Submitted form: <title>"                       | Kept, with the title for holders of `enquiries.view` (F1). Laravel shows the log to super admins only |
-| The line matches the contact by email alone, in any community | Changed: it follows the submission's own link, in one community                                       |
-| The line keeps the form's title for good                      | Changed: the title goes when the submission is deleted                                                |
+| Laravel                                                       | Core                                                                                           |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| "Member in <family>" on the contact page                      | Kept, for staff who may see family names                                                       |
+| "Member" when the contact has no family                       | Changed: "Not in a family", which says what it means (F2)                                      |
+| Activity line "Submitted form: <title>"                       | Kept, with the title for holders of `enquiries.view` (F1)                                      |
+| Only super admins see the log                                 | Changed earlier: holders of `people.manage` (Contact Details spec, D2)                         |
+| The same line for a website newsletter sign-up                | Changed: a sign-up isn't a form in core, and the contact page has its own newsletter line (F3) |
+| The line matches the contact by email alone, in any community | Changed: it follows the submission's own link, in one community                                |
+| The line keeps the form's title for good                      | Changed: the title goes when the submission is deleted                                         |
 
 ## Out-of-band
 
@@ -100,3 +102,4 @@ Staging: covered by the next milestone proof. No apply of its own.
 
 - **F1.** Who reads the form's title in the Activity Logs. Recommended: only staff who may open enquiries.
 - **F2.** The words for a contact with no family. Recommended: "Not in a family".
+- **F3.** No activity line for a newsletter sign-up, because the contact page already shows the sign-up. Recommended.
