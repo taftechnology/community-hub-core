@@ -198,6 +198,7 @@ export const CAPABILITIES_PERMISSIONS = [
   "certifications.manage",
   "broadcasts.send",
   "records.manage",
+  "volunteers.manage",
 ] as const;
 
 export const CAPABILITIES_ENTITLEMENTS = [
@@ -208,6 +209,7 @@ export const CAPABILITIES_ENTITLEMENTS = [
   "module.giving",
   "module.forms",
   "module.records",
+  "module.volunteers",
   "communications.email",
   "communications.push",
 ] as const;
@@ -250,6 +252,7 @@ export const capabilitiesResponse = z
         "certifications.manage": z.boolean(),
         "broadcasts.send": z.boolean(),
         "records.manage": z.boolean(),
+        "volunteers.manage": z.boolean(),
       })
       .strict(),
     entitlements: z
@@ -261,6 +264,7 @@ export const capabilitiesResponse = z
         "module.giving": z.boolean(),
         "module.forms": z.boolean(),
         "module.records": z.boolean(),
+        "module.volunteers": z.boolean(),
         "communications.email": z.boolean(),
         "communications.push": z.boolean(),
       })

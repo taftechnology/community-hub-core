@@ -18,6 +18,7 @@ import { groupsTables } from "../../modules/features/groups/db/schema.js";
 import { mobileHomeTables } from "../../modules/features/mobile-home/db/schema.js";
 import { recordsTables } from "../../modules/features/records/db/schema.js";
 import { supportTables } from "../../modules/features/support/db/schema.js";
+import { volunteersTables } from "../../modules/features/volunteers/db/schema.js";
 import { blindIndexColumn, encryptedColumn } from "./src/columns.js";
 import { app as appNamespace, identity, platform } from "./src/namespaces.js";
 
@@ -178,6 +179,12 @@ export const certificateRequests = recordsRows.certificateRequests;
 export const certificateRequestKeys = recordsRows.certificateRequestKeys;
 export const records = recordsRows.records;
 export const recordDocuments = recordsRows.recordDocuments;
+
+const volunteersRows = volunteersTables(appNamespace, { persons, files });
+
+export const volunteers = volunteersRows.volunteers;
+export const volunteerChecks = volunteersRows.volunteerChecks;
+export const volunteerDocuments = volunteersRows.volunteerDocuments;
 
 const communicationsRows = communicationsTables(appNamespace, {
   encryptedColumn,

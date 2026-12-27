@@ -8,7 +8,8 @@ export interface PurposeRule {
    */
   readonly permission: string | readonly [string, ...string[]] | null;
   /** The module a community must have switched on to upload for this purpose. */
-  readonly module: "module.engagement" | "people.households" | "module.records";
+  readonly module:
+    "module.engagement" | "people.households" | "module.records" | "module.volunteers";
   /**
    * False for a purpose whose file is never copied to the public bucket. `publishCopy` refuses it
    * before any store call. Absent means a public copy is allowed.
@@ -90,6 +91,16 @@ export const PURPOSES = {
     maxBytes: 10_485_760,
     permission: "records.manage",
     module: "module.records",
+    publicCopy: false,
+    restricted: true,
+  },
+  // A paper on a volunteer (a certificate, a reference): private bucket only, never a public copy,
+  // opened through a short-lived link (spec 2026-12-27-volunteers).
+  volunteer_document: {
+    contentTypes: ["application/pdf", "image/jpeg", "image/png"],
+    maxBytes: 10_485_760,
+    permission: "volunteers.manage",
+    module: "module.volunteers",
     publicCopy: false,
     restricted: true,
   },

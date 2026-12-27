@@ -469,6 +469,7 @@ describe("access routes", () => {
       "certifications.manage",
       "broadcasts.send",
       "records.manage",
+      "volunteers.manage",
     ]);
     expect(body.grants).toEqual([
       {
@@ -1163,6 +1164,7 @@ describe("access routes", () => {
           "certifications.manage": true,
           "broadcasts.send": true,
           "records.manage": true,
+          "volunteers.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -1172,6 +1174,7 @@ describe("access routes", () => {
           "module.giving": true,
           "module.forms": true,
           "module.records": true,
+          "module.volunteers": true,
           "communications.email": true,
           "communications.push": true,
         },
@@ -1389,6 +1392,7 @@ describe("access routes", () => {
         "certifications.manage": false,
         "broadcasts.send": false,
         "records.manage": false,
+        "volunteers.manage": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
@@ -1398,6 +1402,7 @@ describe("access routes", () => {
         "module.giving": true,
         "module.forms": true,
         "module.records": true,
+        "module.volunteers": true,
         "communications.email": true,
         "communications.push": true,
       });
@@ -1507,6 +1512,7 @@ describe("access routes", () => {
         "certifications.manage": false,
         "broadcasts.send": false,
         "records.manage": false,
+        "volunteers.manage": false,
       });
 
       // only people.manage
@@ -1547,6 +1553,7 @@ describe("access routes", () => {
         "certifications.manage": false,
         "broadcasts.send": false,
         "records.manage": false,
+        "volunteers.manage": false,
       });
 
       // only people.restricted.read
@@ -1587,6 +1594,7 @@ describe("access routes", () => {
         "certifications.manage": false,
         "broadcasts.send": false,
         "records.manage": false,
+        "volunteers.manage": false,
       });
 
       // only service_times.manage
@@ -1627,6 +1635,7 @@ describe("access routes", () => {
         "certifications.manage": false,
         "broadcasts.send": false,
         "records.manage": false,
+        "volunteers.manage": false,
       });
 
       // only people.delete
@@ -1667,6 +1676,7 @@ describe("access routes", () => {
         "certifications.manage": false,
         "broadcasts.send": false,
         "records.manage": false,
+        "volunteers.manage": false,
       });
 
       // only groups.manage
@@ -1707,6 +1717,7 @@ describe("access routes", () => {
         "certifications.manage": false,
         "broadcasts.send": false,
         "records.manage": false,
+        "volunteers.manage": false,
       });
 
       // only groups.export
@@ -1747,6 +1758,7 @@ describe("access routes", () => {
         "certifications.manage": false,
         "broadcasts.send": false,
         "records.manage": false,
+        "volunteers.manage": false,
       });
 
       // only notices.manage (a content editor), then only notices.approve
@@ -1788,6 +1800,7 @@ describe("access routes", () => {
           "certifications.manage": false,
           "broadcasts.send": false,
           "records.manage": false,
+          "volunteers.manage": false,
         });
       }
 
@@ -1829,6 +1842,7 @@ describe("access routes", () => {
         "certifications.manage": false,
         "broadcasts.send": false,
         "records.manage": false,
+        "volunteers.manage": false,
       });
 
       // Entitlements toggles
@@ -1854,6 +1868,7 @@ describe("access routes", () => {
         "module.giving": false,
         "module.forms": false,
         "module.records": false,
+        "module.volunteers": false,
         "communications.email": false,
         "communications.push": false,
       });
@@ -1879,6 +1894,7 @@ describe("access routes", () => {
         "module.giving": false,
         "module.forms": false,
         "module.records": false,
+        "module.volunteers": false,
         "communications.email": false,
         "communications.push": false,
       });
@@ -1904,6 +1920,7 @@ describe("access routes", () => {
         "module.giving": false,
         "module.forms": false,
         "module.records": false,
+        "module.volunteers": false,
         "communications.email": false,
         "communications.push": false,
       });
@@ -1929,6 +1946,7 @@ describe("access routes", () => {
         "module.giving": false,
         "module.forms": false,
         "module.records": false,
+        "module.volunteers": false,
         "communications.email": false,
         "communications.push": false,
       });
@@ -1953,6 +1971,7 @@ describe("access routes", () => {
         "module.giving": true,
         "module.forms": false,
         "module.records": false,
+        "module.volunteers": false,
         "communications.email": false,
         "communications.push": false,
       });

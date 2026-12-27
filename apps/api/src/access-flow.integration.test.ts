@@ -362,6 +362,7 @@ describe("access flow", () => {
           "certifications.manage": true,
           "broadcasts.send": true,
           "records.manage": true,
+          "volunteers.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -371,6 +372,7 @@ describe("access flow", () => {
           "module.giving": false,
           "module.forms": false,
           "module.records": false,
+          "module.volunteers": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -419,6 +421,7 @@ describe("access flow", () => {
           "certifications.manage": true,
           "broadcasts.send": true,
           "records.manage": true,
+          "volunteers.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -428,6 +431,7 @@ describe("access flow", () => {
           "module.giving": false,
           "module.forms": false,
           "module.records": false,
+          "module.volunteers": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -479,6 +483,7 @@ describe("access flow", () => {
           "certifications.manage": false,
           "broadcasts.send": false,
           "records.manage": false,
+          "volunteers.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -488,6 +493,7 @@ describe("access flow", () => {
           "module.giving": false,
           "module.forms": false,
           "module.records": false,
+          "module.volunteers": false,
           "communications.email": false,
           "communications.push": false,
         },

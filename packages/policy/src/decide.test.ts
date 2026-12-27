@@ -64,6 +64,7 @@ describe("catalogue", () => {
       "certifications.manage",
       "broadcasts.send",
       "records.manage",
+      "volunteers.manage",
     ]);
   });
 
@@ -110,7 +111,7 @@ describe("bundle", () => {
       "billing.view",
     ]);
     expect(bundle("safeguarding_officer")).toEqual(["people.restricted.read", "access.users.view"]);
-    expect(bundle("volunteer_coordinator")).toEqual(["access.users.view"]);
+    expect(bundle("volunteer_coordinator")).toEqual(["access.users.view", "volunteers.manage"]);
     expect(bundle("content_editor")).toEqual([
       "service_times.manage",
       "bulletins.manage",
@@ -260,6 +261,25 @@ describe("bundle", () => {
     ]) {
       expect(bundle(role) ?? [], role).not.toContain("certifications.manage");
     }
+  });
+
+  // volunteers.manage (Volunteers): the three admin roles and the volunteer coordinator.
+  it("grants volunteers.manage to the admin roles and volunteer_coordinator only", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin", "volunteer_coordinator"]) {
+      expect(bundle(role) ?? [], role).toContain("volunteers.manage");
+    }
+    for (const role of [
+      "org_billing",
+      "org_auditor",
+      "staff",
+      "finance",
+      "safeguarding_officer",
+      "content_editor",
+      "member",
+    ]) {
+      expect(bundle(role) ?? [], role).not.toContain("volunteers.manage");
+    }
+    expect(bundle("volunteer_coordinator")).toEqual(["access.users.view", "volunteers.manage"]);
   });
 
   // records.manage (Records): the three admin roles, and no other built-in role.

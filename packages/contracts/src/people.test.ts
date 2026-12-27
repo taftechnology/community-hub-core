@@ -1095,6 +1095,21 @@ describe("the activity contracts", () => {
     }
   });
 
+  it("the response accepts the four volunteer lines, with a volunteer id only", () => {
+    for (const kind of [
+      "volunteer_added",
+      "volunteer_approved",
+      "volunteer_rejected",
+      "volunteer_archived",
+    ] as const) {
+      const parse = (detail: unknown) =>
+        personActivityResponse.safeParse({ items: [{ ...entry, kind, detail }] }).success;
+      expect(parse({ volunteerId: VALID_UUID }), kind).toBe(true);
+      expect(parse({ volunteerId: "x" }), kind).toBe(false);
+      expect(parse({ volunteerId: VALID_UUID, roleTitle: "Reader" }), kind).toBe(false);
+    }
+  });
+
   it("the response accepts a form_submission line with the response-only title, and a sign-up line", () => {
     for (const [kind, detail] of [
       ["form_submission", { submissionId: VALID_UUID }],

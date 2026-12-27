@@ -480,6 +480,43 @@ describe("recordPersonActivity", () => {
     });
   });
 
+  it("the four volunteer kinds keep one volunteer id only; a minor gets no line", async () => {
+    const scope = await newScope();
+    await inScope(scope, async (tx) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: null,
+        actorUserId: null,
+      });
+      const adult = await adultIn(tx, household.householdId, null);
+      const child = await minorIn(tx, household.householdId, null);
+      const id = newId();
+      for (const kind of [
+        "volunteer_added",
+        "volunteer_approved",
+        "volunteer_rejected",
+        "volunteer_archived",
+      ] as const) {
+        const line = { kind, actorUserId: null, now: NOW, detail: { volunteerId: id } };
+        expect(await recordPersonActivity(tx, { ...line, personId: adult })).toBe(true);
+        expect(await rowsOf(tx, adult, kind)).toEqual([{ kind, detail: { volunteerId: id } }]);
+        expect(await recordPersonActivity(tx, { ...line, personId: child })).toBe(false);
+        expect(await rowsOf(tx, child, kind)).toEqual([]);
+        for (const detail of [
+          { volunteerId: id, role: "Reader" },
+          { volunteerId: "not-a-uuid" },
+          {},
+          null,
+        ]) {
+          const code = await refusal(() =>
+            recordPersonActivity(tx, { ...line, personId: adult, detail: detail as never }),
+          );
+          expect(code, JSON.stringify(detail)).toBe("invalid_input");
+        }
+      }
+    });
+  });
+
   it("pin 7: no row of a new kind is written for a minor", async () => {
     const scope = await newScope();
     await inScope(scope, async (tx) => {

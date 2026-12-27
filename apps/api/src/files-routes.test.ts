@@ -299,6 +299,11 @@ describe("files routes", () => {
         USER,
         "records.manage",
       );
+      expect(access.holdsPermission).toHaveBeenCalledWith(
+        expect.anything(),
+        USER,
+        "volunteers.manage",
+      );
       expect(access.holdsPermission).toHaveBeenCalledWith(expect.anything(), USER, "events.manage");
       expect(access.holdsPermission).toHaveBeenCalledWith(expect.anything(), USER, "people.manage");
       expect(service.createUpload).toHaveBeenCalledWith(
@@ -313,6 +318,7 @@ describe("files routes", () => {
             "people.restricted.read",
             "certifications.manage",
             "records.manage",
+            "volunteers.manage",
           ],
         },
         { purpose: "bulletin_pdf", contentType: "application/pdf", size: 2048 },
@@ -379,6 +385,7 @@ describe("files routes", () => {
             "people.restricted.read",
             "certifications.manage",
             "records.manage",
+            "volunteers.manage",
           ],
         },
         UPLOAD,
@@ -440,7 +447,9 @@ describe("files routes", () => {
   describe("the module and the permissions of a purpose", () => {
     const photoBody = { ...uploadBody, purpose: "life_event_photo", contentType: "image/jpeg" };
 
-    function only(key: "module.engagement" | "people.households" | "module.records"): void {
+    function only(
+      key: "module.engagement" | "people.households" | "module.records" | "module.volunteers",
+    ): void {
       entitlements.readSnapshot.mockResolvedValue(
         snapshot({ planEntitlements: [{ key, limit: null }], allocations: [key] }),
       );
@@ -491,9 +500,37 @@ describe("files routes", () => {
       });
     });
 
+    it("asks for Volunteers for a volunteer document, and audits a refusal as Volunteers", async () => {
+      only("module.volunteers");
+      expect(await both("volunteer_document")).toEqual([200, 200]);
+      only("module.records");
+      service.createUpload.mockClear();
+      service.completeUpload.mockClear();
+      expect(await both("volunteer_document")).toEqual([403, 403]);
+      expect(service.createUpload).not.toHaveBeenCalled();
+      expect(service.completeUpload).not.toHaveBeenCalled();
+
+      only("module.volunteers");
+      db.appendAuditEvent.mockClear();
+      service.createUpload.mockRejectedValue(new FilesError("forbidden"));
+      expect((await call(UPLOADS, { ...uploadBody, purpose: "volunteer_document" })).status).toBe(
+        403,
+      );
+      expect(db.appendAuditEvent).toHaveBeenCalledWith(expect.anything(), {
+        actorKind: "user",
+        actorId: USER,
+        action: "volunteers.permission.denied",
+        purpose: "volunteers.permission.denied",
+        targetIds: [ORG, COMMUNITY],
+      });
+    });
+
     it.each(
       Object.keys(PURPOSES).filter(
-        (purpose) => purpose !== "life_event_photo" && purpose !== "record_document",
+        (purpose) =>
+          purpose !== "life_event_photo" &&
+          purpose !== "record_document" &&
+          purpose !== "volunteer_document",
       ),
     )("keeps the Engagement check for %s on both routes", async (purpose) => {
       only("people.households");

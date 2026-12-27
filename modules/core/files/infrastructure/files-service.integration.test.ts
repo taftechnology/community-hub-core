@@ -2215,3 +2215,37 @@ describe("record documents", () => {
     ]);
   });
 });
+
+describe("volunteer documents", () => {
+  it.each([
+    ["application/pdf", "pdf"],
+    ["image/jpeg", "jpg"],
+    ["image/png", "png"],
+  ])(
+    "saves %s as document.%s, for five minutes, never under another name",
+    async (contentType, ending) => {
+      const id = randomUUID();
+      await direct`
+      insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, etag, object_key, created_by, created_at, updated_at)
+      values (${scope.orgId}, ${scope.communityId}, ${id}, 'volunteer_document', ${contentType}, 10, 'ready', 'etag', ${`k/${id}`}, ${randomUUID()}, now(), now())
+    `;
+      await expect(service.openUrl(scope, id, "attachment")).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+      await service.openUrl(scope, id, "attachment", { purpose: "volunteer_document" });
+      expect(store.callsOf("presignGet")).toEqual([
+        {
+          op: "presignGet",
+          args: {
+            key: fileKey(scope, id),
+            filename: `document.${ending}`,
+            contentType,
+            expiresSeconds: 300,
+            disposition: "attachment",
+            cacheControl: "no-store",
+          },
+        },
+      ]);
+    },
+  );
+});
