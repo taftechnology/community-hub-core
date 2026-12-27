@@ -68,3 +68,20 @@ export {
   type VolunteerDetail,
   type VolunteerRow,
 } from "../infrastructure/volunteers.js";
+export {
+  DOCUMENTS_PAGE,
+  MAX_DOCUMENTS,
+  MAX_DOCUMENTS_AT_ONCE,
+  MAX_FILE_NAME,
+  cleanFileName,
+} from "../domain/volunteer.js";
+export {
+  addDocumentsIn,
+  listDocumentsIn,
+  listVolunteerDocumentsIn,
+  openDocumentIn,
+  removeDocumentIn,
+  type DocumentCursor,
+  type DocumentRow,
+  type ListedDocument,
+} from "../infrastructure/documents.js";

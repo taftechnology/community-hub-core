@@ -324,3 +324,15 @@ const MOVES: Readonly<Record<VolunteerStatus, readonly VolunteerStatus[]>> = {
 export function canMove(from: VolunteerStatus, to: VolunteerStatus): boolean {
   return MOVES[from].includes(to);
 }
+
+export const MAX_DOCUMENTS_AT_ONCE = 10;
+export const MAX_DOCUMENTS = 20;
+export const DOCUMENTS_PAGE = 50;
+export const MAX_FILE_NAME = 255;
+
+/** The uploader's file name as it is stored, or null when nothing or too much is left of it. */
+export function cleanFileName(value: string): string | null {
+  const name = value.replace(/\p{Cc}/gu, "").trim();
+  const length = [...name].length;
+  return length < 1 || length > MAX_FILE_NAME ? null : name;
+}
