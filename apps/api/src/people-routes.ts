@@ -486,10 +486,6 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
     );
   }
 
-  // A contact's activity log, for people.manage. The person must be an adult in this community: a
-  // minor, a person in another community or organisation and one that does not exist all answer an
-  // empty 404. Entries carry kinds, ids, field names and who, never a value or a family label. A
-  // submitted form is named only to a holder of enquiries.view, in a community with module.forms.
   // The family an adult contact is in, by name (the old site's "Member in <family>"). A family name
   // is restricted, so it needs what Family Records needs: people.households in the plan and
   // people.restricted.read. A child, and a contact that is not here, answer an empty 404.
@@ -538,6 +534,10 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
     }
   }
 
+  // A contact's activity log, for people.manage. The person must be an adult in this community: a
+  // minor, a person in another community or organisation and one that does not exist all answer an
+  // empty 404. Entries carry kinds, ids, field names and who, never a value or a family label. A
+  // submitted form is named only to a holder of enquiries.view, in a community with module.forms.
   async function activity(request: Request, context: RouteContext): Promise<Response> {
     const prep = await prepare(request, context, personActivityBody);
     if (!prep.ok) {

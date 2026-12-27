@@ -170,8 +170,9 @@ export async function resolveContactIn(
 /**
  * Saves a contact for an adult's submission, after the answer, in its own transaction (see
  * `resolveContactIn` for the rules). When the submission is linked, the contact's Activity Logs get
- * one `form_submission` line in that transaction, so both commit or neither does. A submission whose typed name does not split into two parts
- * is dropped here before anything is looked up, as it always was.
+ * one `form_submission` line in that transaction, so both commit or neither does. A submission
+ * whose typed name does not split into two parts is dropped here before anything is looked up, as
+ * it always was.
  */
 export function createFormContactPort(deps: FormContactDeps): FormContactPort {
   return {

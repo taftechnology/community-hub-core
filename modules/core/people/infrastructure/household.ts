@@ -365,8 +365,16 @@ export async function readPersonFamily(
     select household_id::text as household_id
     from app.persons
     where id = ${input.personId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
+      and is_minor = false
   `;
-  const householdId = rows[0]?.household_id ?? null;
+  const row = rows[0];
+  if (row === undefined) {
+    return null;
+  }
+  const householdId = row.household_id;
   if (householdId === null) {
     return { family: null };
   }
