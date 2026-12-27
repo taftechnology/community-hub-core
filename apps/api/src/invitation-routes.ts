@@ -838,104 +838,107 @@ export function invitationRoutes(deps: InvitationRouteDeps): GateRoute[] {
       surface: "tenant",
       billing: "exempt",
       handle: async (request) => {
-        try {
-          const hidden = foreignHost(request);
-          if (hidden !== undefined) {
-            return hidden;
-          }
-
-          const body = await parse(request, acceptInvitationBody);
-          if (body === undefined) {
-            return empty(400);
-          }
-          const { token, code } = body;
-
-          const actor = await sessionUser(request);
-          if (actor instanceof Response) {
-            return actor;
-          }
-
-          const parsed = parseInvitationToken(token);
-          if (parsed === "invalid") {
-            return jsonError(404, "invitation_invalid");
-          }
-
-          const scope = { orgId: parsed.orgId, communityId: parsed.communityId };
-
-          const proved = await deps.checkout("app", (sql) =>
-            withAppTransaction(sql, scope, async (tx) => {
-              return proveInvitation(tx, { token, now: deps.now() });
-            }),
-          );
-
-          if (proved !== "ok") {
-            return jsonError(404, "invitation_invalid");
-          }
-
-          const community = await deps.checkout("platform", (sql) =>
-            findCommunityById(sql, {
-              organisationId: parsed.orgId,
-              communityId: parsed.communityId,
-            }),
-          );
-
-          if (community === null || community.organisationId !== parsed.orgId) {
-            return jsonError(404, "invitation_invalid");
-          }
-
-          // Billing read-only first (402), then suspension (423): nobody joins a suspended
-          // community through an invitation issued before it was suspended.
+        const answer = async (): Promise<Response> => {
           try {
-            await assertCommunityWritable(deps, scope);
-          } catch (blocked) {
-            const refusal = writeRefusal(blocked);
-            if (refusal !== null) {
-              return refusal;
+            const hidden = foreignHost(request);
+            if (hidden !== undefined) {
+              return hidden;
             }
-            throw blocked;
-          }
 
-          const baseAddresses = identityInvitationAddresses({
-            checkout: deps.checkout,
-            kms: deps.kms,
-            keyArn: deps.keyArn,
-          });
-
-          const outcome = await transactInvitation(scope, (tx) =>
-            acceptInvitation(tx, baseAddresses, {
-              token,
-              code,
-              userId: actor.userId,
-              now: deps.now(),
-            }),
-          );
-
-          if (outcome instanceof AccessError) {
-            const mapped = invitationStatus(outcome);
-            if (mapped !== undefined) {
-              return mapped;
+            const body = await parse(request, acceptInvitationBody);
+            if (body === undefined) {
+              return empty(400);
             }
-            logInternalError(request, outcome);
+            const { token, code } = body;
+
+            const actor = await sessionUser(request);
+            if (actor instanceof Response) {
+              return actor;
+            }
+
+            const parsed = parseInvitationToken(token);
+            if (parsed === "invalid") {
+              return jsonError(404, "invitation_invalid");
+            }
+
+            const scope = { orgId: parsed.orgId, communityId: parsed.communityId };
+
+            const proved = await deps.checkout("app", (sql) =>
+              withAppTransaction(sql, scope, async (tx) => {
+                return proveInvitation(tx, { token, now: deps.now() });
+              }),
+            );
+
+            if (proved !== "ok") {
+              return jsonError(404, "invitation_invalid");
+            }
+
+            const community = await deps.checkout("platform", (sql) =>
+              findCommunityById(sql, {
+                organisationId: parsed.orgId,
+                communityId: parsed.communityId,
+              }),
+            );
+
+            if (community === null || community.organisationId !== parsed.orgId) {
+              return jsonError(404, "invitation_invalid");
+            }
+
+            // Billing read-only first (402), then suspension (423): nobody joins a suspended
+            // community through an invitation issued before it was suspended.
+            try {
+              await assertCommunityWritable(deps, scope);
+            } catch (blocked) {
+              const refusal = writeRefusal(blocked);
+              if (refusal !== null) {
+                return refusal;
+              }
+              throw blocked;
+            }
+
+            const baseAddresses = identityInvitationAddresses({
+              checkout: deps.checkout,
+              kms: deps.kms,
+              keyArn: deps.keyArn,
+            });
+
+            const outcome = await transactInvitation(scope, (tx) =>
+              acceptInvitation(tx, baseAddresses, {
+                token,
+                code,
+                userId: actor.userId,
+                now: deps.now(),
+              }),
+            );
+
+            if (outcome instanceof AccessError) {
+              const mapped = invitationStatus(outcome);
+              if (mapped !== undefined) {
+                return mapped;
+              }
+              logInternalError(request, outcome);
+              return empty(500);
+            }
+
+            return Response.json({ communitySlug: community.slug });
+          } catch (error) {
+            if (error instanceof AccessError) {
+              const mapped = invitationStatus(error);
+              if (mapped !== undefined) {
+                return mapped;
+              }
+            }
+            const errorClass = errorClassFor(error);
+            deps.log("request", {
+              path: new URL(request.url).pathname,
+              status: 500,
+              requestId: getRequestContext().requestId,
+              errorClass,
+            });
             return empty(500);
           }
-
-          return Response.json({ communitySlug: community.slug });
-        } catch (error) {
-          if (error instanceof AccessError) {
-            const mapped = invitationStatus(error);
-            if (mapped !== undefined) {
-              return mapped;
-            }
-          }
-          const errorClass = errorClassFor(error);
-          deps.log("request", {
-            path: new URL(request.url).pathname,
-            status: 500,
-            requestId: getRequestContext().requestId,
-            errorClass,
-          });
-          return empty(500);
-        }
+        };
+        return noStore(await answer());
       },
     },
   ];

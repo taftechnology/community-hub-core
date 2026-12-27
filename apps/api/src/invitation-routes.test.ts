@@ -1630,6 +1630,96 @@ describe("invitation routes", () => {
         );
       });
     }
+
+    it("carries no-store on every answer of /v1/invitations/accept", async () => {
+      const ACCEPT = "/v1/invitations/accept";
+      const body = { token: validSampleToken, code: SAMPLE_CODE };
+      const refusedByRepository = (code: string) => () =>
+        access.acceptInvitation.mockRejectedValueOnce(new access.AccessError(code));
+      const items: Case[] = [
+        { name: "success", status: 200 },
+        { name: "bad body", status: 400, body: {} },
+        {
+          name: "no session",
+          status: 401,
+          arrange: () => identity.readSession.mockResolvedValueOnce(null),
+        },
+        {
+          name: "unparsable token",
+          status: 404,
+          body: { token: "v1.forged_token_that_fails_parsing_or_proof", code: SAMPLE_CODE },
+        },
+        {
+          name: "unproven token",
+          status: 404,
+          arrange: () => access.proveInvitation.mockResolvedValueOnce("invalid"),
+        },
+        {
+          name: "unknown community",
+          status: 404,
+          arrange: () => tenancy.findCommunityById.mockResolvedValueOnce(null),
+        },
+        {
+          name: "billing read-only",
+          status: 402,
+          arrange: () =>
+            billing.assertWritable.mockRejectedValueOnce(new BillingReadOnly("read_only")),
+        },
+        {
+          name: "suspended",
+          status: 423,
+          arrange: () => tenancy.isCommunitySuspended.mockResolvedValueOnce(true),
+        },
+        {
+          name: "wrong code",
+          status: 403,
+          arrange: refusedByRepository("invitation_code_invalid"),
+        },
+        { name: "wrong address", status: 403, arrange: refusedByRepository("wrong_address") },
+        { name: "void", status: 409, arrange: refusedByRepository("invitation_void") },
+        { name: "closed", status: 404, arrange: refusedByRepository("invitation_invalid") },
+        {
+          name: "refused outside the transaction",
+          status: 404,
+          arrange: () =>
+            access.proveInvitation.mockRejectedValueOnce(
+              new access.AccessError("invitation_invalid"),
+            ),
+        },
+        {
+          name: "internal error",
+          status: 500,
+          arrange: () => access.acceptInvitation.mockRejectedValueOnce(new Error("failure")),
+        },
+      ];
+
+      const answers: { name: string; status: number; cache: string | null }[] = [];
+      for (const item of items) {
+        item.arrange?.();
+        const res = await postInvitation(ACCEPT, item.body ?? body);
+        answers.push({
+          name: item.name,
+          status: res.status,
+          cache: res.headers.get("cache-control"),
+        });
+      }
+      const foreign = await withRequest({ requestId: REQUEST_ID }, () =>
+        route(ACCEPT).handle(request(ACCEPT, "other.example.test", body)),
+      );
+      answers.push({
+        name: "foreign host",
+        status: foreign.status,
+        cache: foreign.headers.get("cache-control"),
+      });
+
+      expect(answers).toEqual(
+        [...items, { name: "foreign host", status: 404 }].map(({ name, status }) => ({
+          name,
+          status,
+          cache: "no-store",
+        })),
+      );
+    });
   });
 
   describe("resend compensation", () => {
