@@ -294,6 +294,11 @@ describe("files routes", () => {
         USER,
         "certifications.manage",
       );
+      expect(access.holdsPermission).toHaveBeenCalledWith(
+        expect.anything(),
+        USER,
+        "records.manage",
+      );
       expect(access.holdsPermission).toHaveBeenCalledWith(expect.anything(), USER, "events.manage");
       expect(access.holdsPermission).toHaveBeenCalledWith(expect.anything(), USER, "people.manage");
       expect(service.createUpload).toHaveBeenCalledWith(
@@ -307,6 +312,7 @@ describe("files routes", () => {
             "people.manage",
             "people.restricted.read",
             "certifications.manage",
+            "records.manage",
           ],
         },
         { purpose: "bulletin_pdf", contentType: "application/pdf", size: 2048 },
@@ -372,6 +378,7 @@ describe("files routes", () => {
             "people.manage",
             "people.restricted.read",
             "certifications.manage",
+            "records.manage",
           ],
         },
         UPLOAD,
@@ -433,7 +440,7 @@ describe("files routes", () => {
   describe("the module and the permissions of a purpose", () => {
     const photoBody = { ...uploadBody, purpose: "life_event_photo", contentType: "image/jpeg" };
 
-    function only(key: "module.engagement" | "people.households"): void {
+    function only(key: "module.engagement" | "people.households" | "module.records"): void {
       entitlements.readSnapshot.mockResolvedValue(
         snapshot({ planEntitlements: [{ key, limit: null }], allocations: [key] }),
       );
@@ -461,15 +468,39 @@ describe("files routes", () => {
       expect(service.completeUpload).not.toHaveBeenCalled();
     });
 
-    it.each(Object.keys(PURPOSES).filter((purpose) => purpose !== "life_event_photo"))(
-      "keeps the Engagement check for %s on both routes",
-      async (purpose) => {
-        only("people.households");
-        expect(await both(purpose)).toEqual([403, 403]);
-        expect(service.createUpload).not.toHaveBeenCalled();
-        expect(service.completeUpload).not.toHaveBeenCalled();
-      },
-    );
+    it("asks for Records, not Engagement, for a record document, and audits a refusal as Records", async () => {
+      only("module.records");
+      expect(await both("record_document")).toEqual([200, 200]);
+      only("module.engagement");
+      service.createUpload.mockClear();
+      service.completeUpload.mockClear();
+      expect(await both("record_document")).toEqual([403, 403]);
+      expect(service.createUpload).not.toHaveBeenCalled();
+      expect(service.completeUpload).not.toHaveBeenCalled();
+
+      only("module.records");
+      db.appendAuditEvent.mockClear();
+      service.createUpload.mockRejectedValue(new FilesError("forbidden"));
+      expect((await call(UPLOADS, { ...uploadBody, purpose: "record_document" })).status).toBe(403);
+      expect(db.appendAuditEvent).toHaveBeenCalledWith(expect.anything(), {
+        actorKind: "user",
+        actorId: USER,
+        action: "records.permission.denied",
+        purpose: "records.permission.denied",
+        targetIds: [ORG, COMMUNITY],
+      });
+    });
+
+    it.each(
+      Object.keys(PURPOSES).filter(
+        (purpose) => purpose !== "life_event_photo" && purpose !== "record_document",
+      ),
+    )("keeps the Engagement check for %s on both routes", async (purpose) => {
+      only("people.households");
+      expect(await both(purpose)).toEqual([403, 403]);
+      expect(service.createUpload).not.toHaveBeenCalled();
+      expect(service.completeUpload).not.toHaveBeenCalled();
+    });
 
     it("answers an upload id that is not there under the Engagement rules, as before", async () => {
       service.uploadPurpose.mockResolvedValue(null);

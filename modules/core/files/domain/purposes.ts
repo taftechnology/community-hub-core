@@ -8,7 +8,7 @@ export interface PurposeRule {
    */
   readonly permission: string | readonly [string, ...string[]] | null;
   /** The module a community must have switched on to upload for this purpose. */
-  readonly module: "module.engagement" | "people.households";
+  readonly module: "module.engagement" | "people.households" | "module.records";
   /**
    * False for a purpose whose file is never copied to the public bucket. `publishCopy` refuses it
    * before any store call. Absent means a public copy is allowed.
@@ -73,6 +73,25 @@ export const PURPOSES = {
     module: "module.engagement",
     publicCopy: false,
     downloadName: "certificate.pdf",
+  },
+  // A paper on a parish record (a contract, a licence): it can name a person, so private bucket
+  // only, never a public copy, opened through a short-lived link (spec 2026-12-27-records).
+  record_document: {
+    contentTypes: [
+      "application/pdf",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "text/plain",
+      "image/jpeg",
+      "image/png",
+    ],
+    maxBytes: 10_485_760,
+    permission: "records.manage",
+    module: "module.records",
+    publicCopy: false,
+    restricted: true,
   },
   // A file a visitor attaches to a public form (spec, C. Uploads). No staff permission: only the
   // visitor actor creates it, and only the forms port attaches it. Restricted, so no public copy.

@@ -1,7 +1,7 @@
 import { defineModule } from "@community-hub/kernel/module";
 
-// The architecture's `records` module: records, certificates and certificate requests. This chunk
-// (A10d3c) adds only certificate requests; parish records and certificates join it later (B10).
+// The architecture's `records` module: records, certificates and certificate requests. A10d3c added
+// certificate requests; B10 adds the parish's records and their documents.
 export default defineModule({
   key: "records",
   version: 1,
@@ -9,8 +9,8 @@ export default defineModule({
   publishes: [],
   subscribes: [],
   ports: [],
-  features: [],
-  permissions: ["certifications.manage"],
+  features: ["module.records"],
+  permissions: ["certifications.manage", "records.manage"],
   dataClasses: {
     "certificate_requests.org_id": "internal",
     "certificate_requests.community_id": "internal",
@@ -38,5 +38,30 @@ export default defineModule({
     "certificate_request_keys.wrapped": "internal",
     "certificate_request_keys.key_version": "internal",
     "certificate_request_keys.parent_key_id": "internal",
+    "records.org_id": "internal",
+    "records.community_id": "internal",
+    "records.id": "internal",
+    "records.version": "internal",
+    "records.title": "internal",
+    "records.due_date": "internal",
+    "records.notify_before_days": "internal",
+    "records.remind_on": "internal",
+    "records.auto_renewal": "internal",
+    "records.closed_as": "internal",
+    "records.created_by": "internal",
+    "records.created_at": "internal",
+    "records.updated_at": "internal",
+    "records.reminded_at": "internal",
+    "records.reminder_next_at": "internal",
+    "records.reminder_attempts": "internal",
+    // The file name the uploader gave is confidential; the file itself is restricted.
+    "record_documents.org_id": "internal",
+    "record_documents.community_id": "internal",
+    "record_documents.id": "internal",
+    "record_documents.record_id": "internal",
+    "record_documents.file_id": "internal",
+    "record_documents.name": "confidential",
+    "record_documents.created_by": "internal",
+    "record_documents.created_at": "internal",
   },
 });

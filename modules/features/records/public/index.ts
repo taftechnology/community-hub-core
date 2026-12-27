@@ -25,7 +25,7 @@ export {
 } from "../domain/request.js";
 export { isAdultsRequest, normaliseName, type FamilyFacts } from "../domain/decision.js";
 export { RECORDS_ERROR_CODES, RecordsError, type RecordsErrorCode } from "../domain/error.js";
-export { AUDIT as CERTIFICATE_AUDIT } from "../infrastructure/audit.js";
+export { AUDIT as CERTIFICATE_AUDIT, RECORD_AUDIT } from "../infrastructure/audit.js";
 export {
   cancelRequestIn,
   createRequestIn,

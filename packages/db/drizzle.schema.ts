@@ -176,6 +176,8 @@ const recordsRows = recordsTables(appNamespace, { persons, files });
 
 export const certificateRequests = recordsRows.certificateRequests;
 export const certificateRequestKeys = recordsRows.certificateRequestKeys;
+export const records = recordsRows.records;
+export const recordDocuments = recordsRows.recordDocuments;
 
 const communicationsRows = communicationsTables(appNamespace, {
   encryptedColumn,
