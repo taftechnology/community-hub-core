@@ -276,6 +276,32 @@ describe("the records routes", { timeout: 300_000 }, () => {
     expect([again.status, JSON.parse(again.text)]).toEqual([409, { code: "file_in_use" }]);
   });
 
+  it("answers an upload that has gone or changed with an empty 409, and adds nothing", async () => {
+    const id = await newRecord("Expired upload");
+    for (const reason of ["missing", "changed"]) {
+      const fileId = await readyUpload();
+      const key = `uploads/${w.scope.orgId}/${w.scope.communityId}/${fileId}`;
+      if (reason === "missing") {
+        await store.delete(key);
+      } else {
+        store.put(key, pdfBytes());
+      }
+      const logged = t.log.length;
+      const answer = await call("/documents/add", manager, {
+        recordId: id,
+        files: [{ fileId, name: FILE_NAME }],
+        noChildDetails: true,
+      });
+      expect([answer.status, answer.text], reason).toEqual([409, ""]);
+      expect(answer.headers.get("cache-control"), reason).toContain("no-store");
+      const lines = JSON.stringify(t.log.slice(logged));
+      expect(lines).not.toContain(reason);
+      expect(lines).not.toContain("Namesentinel");
+    }
+    const read = JSON.parse((await call("/read", manager, { id })).text);
+    expect(read.documents).toEqual([]);
+  });
+
   it("writes no title or file name into a log line or an audit row", async () => {
     const audited = JSON.stringify(await t.auditRows(w.scope.orgId, "records.%"));
     for (const value of ["Titlesentinel", "Namesentinel"]) {

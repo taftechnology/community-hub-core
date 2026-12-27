@@ -21,7 +21,7 @@ import {
   type RecordsUpdateResponse,
 } from "@community-hub/contracts/records";
 import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
-import { FilesError, type FilesService } from "@community-hub/files";
+import { FileRejected, FilesError, type FilesService } from "@community-hub/files";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import {
@@ -140,6 +140,10 @@ export function recordsRoutes(deps: RecordsRouteDeps): GateRoute[] {
         default:
           return finish(request, empty(500));
       }
+    }
+    // The upload went or changed before it could be saved: the same answer as one that is not ready.
+    if (error instanceof FileRejected) {
+      return finish(request, empty(409));
     }
     if (error instanceof FilesError) {
       switch (error.code) {
