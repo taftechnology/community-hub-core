@@ -708,6 +708,16 @@ export function bindServices(
             logger: { log: filesLog },
           });
         };
+  /** The files half of an events repository, when this environment stores files. */
+  const eventPictures = (sql: unknown) =>
+    filesEnv === undefined || buildFilesService === undefined
+      ? {}
+      : {
+          pictures: {
+            files: buildFilesService(sql as Parameters<typeof buildFilesService>[0]),
+            publicBaseUrl: filesEnv.publicBaseUrl,
+          },
+        };
   const files: FilesRouteDeps["files"] =
     buildFilesService === undefined
       ? undefined
@@ -836,6 +846,32 @@ export function bindServices(
       },
     });
 
+  const eventsRepository = (sql: unknown) =>
+    createEventsRepository({
+      sql: sql as unknown as Parameters<typeof createEventsRepository>[0]["sql"],
+      people: createEventRsvpPeoplePort({
+        get kms() {
+          return shared.kms;
+        },
+        keyArn: shared.keyArn,
+      }),
+      now: shared.now,
+      announcer: announcer(),
+      communityZone: savedZoneIn,
+      ...eventPictures(sql),
+      logger: {
+        log: (event) => {
+          // Outcome and error class only: never log a title, name, email, phone or link.
+          logger.info(event.event, {
+            ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
+            ...(event.outcome === "refused" ? { outcome: "rejected" as const } : {}),
+            ...(event.outcome === "error" ? { outcome: "failed" as const } : {}),
+            ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
+          });
+        },
+      },
+    });
+
   const mobileHomePublic: MobileHomePublicDeps = {
     checkout: shared.checkout as MobileHomePublicDeps["checkout"],
     now: shared.now,
@@ -846,6 +882,15 @@ export function bindServices(
     },
     config: { limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
     publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
+    ...(filesEnv === undefined
+      ? {}
+      : {
+          promoteEventPictures: (
+            scope: { orgId: string; communityId: string },
+            options: { readonly timeZone: string },
+          ) =>
+            shared.checkout("app", (sql) => eventsRepository(sql).promotePictures(scope, options)),
+        }),
     limiter: (sql) =>
       createFormsRateLimiter({
         sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
@@ -1317,31 +1362,7 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
-      ports: (sql) => ({
-        events: createEventsRepository({
-          sql: sql as unknown as Parameters<typeof createEventsRepository>[0]["sql"],
-          people: createEventRsvpPeoplePort({
-            get kms() {
-              return shared.kms;
-            },
-            keyArn: shared.keyArn,
-          }),
-          now: shared.now,
-          announcer: announcer(),
-          communityZone: savedZoneIn,
-          logger: {
-            log: (event) => {
-              // Outcome and error class only: never log a title, name, email, phone or link.
-              logger.info(event.event, {
-                ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
-                ...(event.outcome === "refused" ? { outcome: "rejected" as const } : {}),
-                ...(event.outcome === "error" ? { outcome: "failed" as const } : {}),
-                ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
-              });
-            },
-          },
-        }),
-      }),
+      ports: (sql) => ({ events: eventsRepository(sql) }),
     },
     forms: {
       checkout: shared.checkout,

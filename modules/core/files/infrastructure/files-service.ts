@@ -14,8 +14,9 @@ import {
   uploadKey,
   type KeyScope,
 } from "../domain/keys.js";
+import { jpegLocation } from "../domain/jpeg-location.js";
 import { allowsPublicCopy, purposeRule, type FilePurpose } from "../domain/purposes.js";
-import { checkContent, readPlan } from "../domain/signature.js";
+import { checkContent, readPlan, TEXT_WINDOW_BYTES } from "../domain/signature.js";
 import type {
   FilesLogEvent,
   FilesLogger,
@@ -414,7 +415,8 @@ export function createFilesService(deps: FilesServiceDeps) {
     if (plan === null) {
       return refuse("wrong_type", true);
     }
-    const prefix = await store.readPrefix(key, plan.head, head.etag);
+    const window = rule.noLocation === true ? TEXT_WINDOW_BYTES : plan.head;
+    const prefix = await store.readPrefix(key, window, head.etag);
     if (prefix.status === "changed") {
       return refuse("changed", true);
     }
@@ -430,7 +432,11 @@ export function createFilesService(deps: FilesServiceDeps) {
       }
       tail = range.bytes;
     }
-    if (!checkContent(row.content_type, { size: head.size, head: prefix.bytes, tail })) {
+    const signature = prefix.bytes.subarray(0, plan.head);
+    if (
+      !checkContent(row.content_type, { size: head.size, head: signature, tail }) ||
+      (rule.noLocation === true && jpegLocation(prefix.bytes) !== "none")
+    ) {
       return refuse("wrong_type", true);
     }
 

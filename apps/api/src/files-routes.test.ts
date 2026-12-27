@@ -292,11 +292,17 @@ describe("files routes", () => {
         USER,
         "certifications.manage",
       );
+      expect(access.holdsPermission).toHaveBeenCalledWith(expect.anything(), USER, "events.manage");
       expect(service.createUpload).toHaveBeenCalledWith(
         { orgId: ORG, communityId: COMMUNITY },
         {
           userId: USER,
-          permissions: ["bulletins.manage", "settings.manage", "certifications.manage"],
+          permissions: [
+            "bulletins.manage",
+            "settings.manage",
+            "events.manage",
+            "certifications.manage",
+          ],
         },
         { purpose: "bulletin_pdf", contentType: "application/pdf", size: 2048 },
       );
@@ -354,7 +360,12 @@ describe("files routes", () => {
         { orgId: ORG, communityId: COMMUNITY },
         {
           userId: USER,
-          permissions: ["bulletins.manage", "settings.manage", "certifications.manage"],
+          permissions: [
+            "bulletins.manage",
+            "settings.manage",
+            "events.manage",
+            "certifications.manage",
+          ],
         },
         UPLOAD,
       );

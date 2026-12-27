@@ -53,6 +53,11 @@ export type MobileHomePublicDeps = {
   readonly config: Pick<PublicConfig, "limiterKey">;
   /** The CDN base address of the public bucket, for the pictures' addresses. */
   readonly publicBaseUrl: string;
+  /** Makes a due event's public copies (spec 2026-12-25-event-images). Absent without a files store. */
+  readonly promoteEventPictures?: (
+    scope: FormScope,
+    options: { readonly timeZone: string },
+  ) => Promise<number>;
   readonly limiter: (sql: unknown) => FormsRateLimiter;
   /** A stored tile or bar item that no longer parses: its class only, never a value. */
   readonly note?: (note: ProjectionNote) => void;

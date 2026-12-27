@@ -1,5 +1,5 @@
 {
-  "id": "b846a67a-8598-4dbc-83f5-0bb258464ad1",
+  "id": "4ed58155-f2b0-4c7a-a569-ccd42edeabdc",
   "prevId": "f9ad7e8a-6ce3-4dd6-b93c-7f08d2aa5463",
   "version": "7",
   "dialect": "postgresql",
@@ -3644,6 +3644,226 @@
       },
       "isRLSEnabled": false
     },
+    "app.event_pictures": {
+      "name": "event_pictures",
+      "schema": "app",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "community_id": {
+          "name": "community_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "file_id": {
+          "name": "file_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "alt": {
+          "name": "alt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "public_object_key": {
+          "name": "public_object_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "no_children_confirmed_at": {
+          "name": "no_children_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "no_children_confirmed_by_user_id": {
+          "name": "no_children_confirmed_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "event_pictures_one_banner": {
+          "name": "event_pictures_one_banner",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"app\".\"event_pictures\".\"role\" = 'banner'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "event_pictures_event_idx": {
+          "name": "event_pictures_event_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "community_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "event_pictures_event_fk": {
+          "name": "event_pictures_event_fk",
+          "tableFrom": "event_pictures",
+          "tableTo": "events",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "org_id",
+            "community_id",
+            "event_id"
+          ],
+          "columnsTo": [
+            "org_id",
+            "community_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "event_pictures_file_fk": {
+          "name": "event_pictures_file_fk",
+          "tableFrom": "event_pictures",
+          "tableTo": "files",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "org_id",
+            "community_id",
+            "file_id"
+          ],
+          "columnsTo": [
+            "org_id",
+            "community_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "event_pictures_org_id_id_pk": {
+          "name": "event_pictures_org_id_id_pk",
+          "columns": [
+            "org_id",
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "event_pictures_file_id_unique": {
+          "name": "event_pictures_file_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "file_id"
+          ]
+        }
+      },
+      "policies": {
+        "community_isolation": {
+          "name": "community_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "\"app\".\"event_pictures\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"event_pictures\".\"community_id\" = current_setting('app.community_id')::uuid",
+          "withCheck": "\"app\".\"event_pictures\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"event_pictures\".\"community_id\" = current_setting('app.community_id')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "event_pictures_role": {
+          "name": "event_pictures_role",
+          "value": "\"app\".\"event_pictures\".\"role\" in ('banner', 'gallery')"
+        },
+        "event_pictures_position": {
+          "name": "event_pictures_position",
+          "value": "\"app\".\"event_pictures\".\"position\" between 0 and 11"
+        },
+        "event_pictures_alt_len": {
+          "name": "event_pictures_alt_len",
+          "value": "\"app\".\"event_pictures\".\"alt\" is null or char_length(\"app\".\"event_pictures\".\"alt\") between 1 and 200"
+        },
+        "event_pictures_confirmation_pair": {
+          "name": "event_pictures_confirmation_pair",
+          "value": "(\"app\".\"event_pictures\".\"no_children_confirmed_at\" is null) = (\"app\".\"event_pictures\".\"no_children_confirmed_by_user_id\" is null)"
+        },
+        "event_pictures_public_needs_confirmation": {
+          "name": "event_pictures_public_needs_confirmation",
+          "value": "\"app\".\"event_pictures\".\"public_object_key\" is null or \"app\".\"event_pictures\".\"no_children_confirmed_at\" is not null"
+        }
+      },
+      "isRLSEnabled": true
+    },
     "app.event_rsvps": {
       "name": "event_rsvps",
       "schema": "app",
@@ -4405,7 +4625,7 @@
         },
         "files_purpose": {
           "name": "files_purpose",
-          "value": "\"app\".\"files\".\"purpose\" in ('bulletin_pdf', 'community_logo', 'mobile_home_picture', 'certificate_pdf', 'form_attachment')"
+          "value": "\"app\".\"files\".\"purpose\" in ('bulletin_pdf', 'community_logo', 'mobile_home_picture', 'event_picture', 'certificate_pdf', 'form_attachment')"
         },
         "files_content_type": {
           "name": "files_content_type",
@@ -4413,7 +4633,7 @@
         },
         "files_purpose_content_type": {
           "name": "files_purpose_content_type",
-          "value": "(\"app\".\"files\".\"purpose\" in ('bulletin_pdf', 'certificate_pdf') and \"app\".\"files\".\"content_type\" = 'application/pdf') or (\"app\".\"files\".\"purpose\" in ('community_logo', 'mobile_home_picture') and \"app\".\"files\".\"content_type\" in ('image/png', 'image/jpeg', 'image/webp')) or (\"app\".\"files\".\"purpose\" = 'form_attachment' and \"app\".\"files\".\"content_type\" in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/plain', 'text/csv'))"
+          "value": "(\"app\".\"files\".\"purpose\" in ('bulletin_pdf', 'certificate_pdf') and \"app\".\"files\".\"content_type\" = 'application/pdf') or (\"app\".\"files\".\"purpose\" in ('community_logo', 'mobile_home_picture') and \"app\".\"files\".\"content_type\" in ('image/png', 'image/jpeg', 'image/webp')) or (\"app\".\"files\".\"purpose\" = 'event_picture' and \"app\".\"files\".\"content_type\" = 'image/jpeg') or (\"app\".\"files\".\"purpose\" = 'form_attachment' and \"app\".\"files\".\"content_type\" in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'text/plain', 'text/csv'))"
         },
         "files_size_bytes": {
           "name": "files_size_bytes",
@@ -7599,19 +7819,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
-        },
-        "code_hash": {
-          "name": "code_hash",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "code_failed_attempts": {
-          "name": "code_failed_attempts",
-          "type": "smallint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
         }
       },
       "indexes": {
@@ -7651,18 +7858,6 @@
         "invitation_emails_dedupe_key_len": {
           "name": "invitation_emails_dedupe_key_len",
           "value": "\"identity\".\"invitation_emails\".\"dedupe_key\" is null or octet_length(\"identity\".\"invitation_emails\".\"dedupe_key\") = 32"
-        },
-        "invitation_emails_code_hash_len": {
-          "name": "invitation_emails_code_hash_len",
-          "value": "\"identity\".\"invitation_emails\".\"code_hash\" is null or octet_length(\"identity\".\"invitation_emails\".\"code_hash\") = 32"
-        },
-        "invitation_emails_code_failed_attempts": {
-          "name": "invitation_emails_code_failed_attempts",
-          "value": "\"identity\".\"invitation_emails\".\"code_failed_attempts\" >= 0 and \"identity\".\"invitation_emails\".\"code_failed_attempts\" <= 5"
-        },
-        "invitation_emails_code_live": {
-          "name": "invitation_emails_code_live",
-          "value": "\"identity\".\"invitation_emails\".\"code_hash\" is null or \"identity\".\"invitation_emails\".\"code_failed_attempts\" < 5"
         }
       },
       "isRLSEnabled": false

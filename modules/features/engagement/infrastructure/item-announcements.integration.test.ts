@@ -688,6 +688,8 @@ describe("every repository method is decided", () => {
         "addRsvp",
         "deleteRsvp",
         "readPublic",
+        // Makes the public copies of an event that is already live.
+        "promotePictures",
       ],
     },
   };

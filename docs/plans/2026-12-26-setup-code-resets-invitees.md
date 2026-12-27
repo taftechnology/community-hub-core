@@ -17,7 +17,7 @@ Revert the merge. The two columns stay and old code ignores them. Accepting then
 
 ## Task 1: migration, schema and manifest
 
-Files: `packages/db/drizzle/0067_invitation_codes.sql` (next free number at the time; renumber as `docs/work-split.md` says if taken), its snapshot and journal entry; `ID/db/schema.ts`; `ID/module.manifest.ts`; `ID/domain/manifest.test.ts`; a new migration integration test in `packages/db/test`.
+Files: `packages/db/drizzle/0068_invitation_codes.sql` (next free number at the time; renumber as `docs/work-split.md` says if taken), its snapshot and journal entry; `ID/db/schema.ts`; `ID/module.manifest.ts`; `ID/domain/manifest.test.ts`; a new migration integration test in `packages/db/test`.
 
 - `identity.invitation_emails`: `code_hash bytea` null; `code_failed_attempts smallint not null default 0`.
 - Checks: `code_hash` is null or 32 bytes; attempts 0 to 5; **`code_hash` is null or attempts are under 5**, so the database itself refuses a live code after the fifth try.
@@ -48,7 +48,7 @@ One fix commit before Task 3. Files: `ID/infrastructure/invitation-email.ts` and
 - `app` and `platform` hold no right on any column of `identity.invitation_emails`, checked column by column, because a table-level check does not see a column grant (pin 41).
 - The sweep also erases a code whose address is already gone, which is what an old task leaves behind during a rollout (pin 42).
 
-Recorded from Tasks 1 and 2: migration `0067` also grants the `identity` role `UPDATE` on the two new columns, because that role may update named columns only. `ID/infrastructure/identity.integration.test.ts` and `API/invitation-routes.test.ts` changed with it.
+Recorded from Tasks 1 and 2: migration `0068` also grants the `identity` role `UPDATE` on the two new columns, because that role may update named columns only. `ID/infrastructure/identity.integration.test.ts` and `API/invitation-routes.test.ts` changed with it.
 
 ## Task 3: create and resend show the code
 
@@ -243,7 +243,7 @@ Two commits after amendment A5. Files: `apps/api/src/setup-code-resets-invitees.
 
 Four commits after amendment A6.
 
-- Merge main. It took migration 0066 and ADR 0049 for the staff session length, so this chunk's migration becomes 0067 and its ADR becomes 0050 (`docs/work-split.md`).
+- Merge main. It took migration 0066 and ADR 0049 for the staff session length, so this chunk's migration becomes 0067 and its ADR becomes 0050 (`docs/work-split.md`). Main then took 0067 as well (event pictures), so the migration is 0068.
 - `ADM/users-roles.tsx`: the message for a reset with no code is also true for an API that resets without a mark (pin 45 again).
 - `ADM/invitations.tsx`: a test submits the form while an invitation is pending (pin 52); a successful resend clears the message of an earlier missing code (pin 53).
 - Documents only (project owner, 2026-12-27): the reset runbook says how a passkey on another site is cleared, by the project owner running "Revoke an operator", and `ops-operator.md` links back.

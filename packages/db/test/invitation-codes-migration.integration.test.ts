@@ -49,7 +49,7 @@ async function refusal(work: PromiseLike<unknown>) {
   throw new Error("the statement was expected to be refused");
 }
 
-describe("invitation codes migration 0067", () => {
+describe("invitation codes migration 0068", () => {
   let database: FreshDatabase;
   let sql: ReturnType<typeof createPlaintextDirectSql>;
   let appSql: ReturnType<typeof createPlaintextAppSql>;
@@ -95,10 +95,10 @@ describe("invitation codes migration 0067", () => {
     cpSync(DRIZZLE, folder, { recursive: true });
     const journalPath = path.join(folder, "meta/_journal.json");
     const journal = JSON.parse(readFileSync(journalPath, "utf8")) as Journal;
-    journal.entries = journal.entries.filter((entry) => entry.idx <= 65);
+    journal.entries = journal.entries.filter((entry) => entry.idx <= 66);
     writeFileSync(journalPath, JSON.stringify(journal, null, 2));
 
-    // Migrations up to 0066, then a row that exists before this one.
+    // Migrations up to 0067, then a row that exists before this one.
     await applyMigrations({ sql, folder, table: "__drizzle_migrations" });
     await insertOldShape(oldRowId);
     await applyMigrations({ sql, folder: DRIZZLE, table: "__drizzle_migrations" });

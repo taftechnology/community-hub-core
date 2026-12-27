@@ -11,8 +11,9 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { createEventsRepository } from "@community-hub/engagement";
 import { createFilesService } from "@community-hub/files";
-import { FakeObjectStore, FakePublicFileCdn } from "@community-hub/files/test-support";
+import { FakeObjectStore, FakePublicFileCdn, jpeg } from "@community-hub/files/test-support";
 import {
   claimSupportHandoff,
   findOrCreateUserByEmail,
@@ -25,6 +26,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSession } from "../../../modules/core/identity/infrastructure/session.js";
 import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
+import { eventRoutes } from "./event-routes.js";
+import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { filesRoutes } from "./files-routes.js";
 import type { GateRoute } from "./gate.js";
 import { productionRoutes } from "./index.js";
@@ -826,6 +829,253 @@ describe("the routes an admin session may call", () => {
     expect(
       (await call("/v1/entitlements/list", { communitySlug: "no-such-community" }, token)).status,
     ).toBe(404);
+  });
+
+  // AGENTS section 1 rule 4: an operator never sees a picture nobody at the community has
+  // confirmed, and never gives that confirmation.
+  describe("event pictures for a support session", () => {
+    const store = new FakeObjectStore();
+    const cdn = new FakePublicFileCdn();
+    const linkedFiles: string[] = [];
+    const filesFor = (sql: unknown) => {
+      const files = createFilesService({ sql: sql as never, store, cdn, now: () => now });
+      return {
+        ...files,
+        openUrl: (...args: Parameters<typeof files.openUrl>) => {
+          linkedFiles.push(args[1]);
+          return files.openUrl(...args);
+        },
+      };
+    };
+    const repositoryFor = (sql: unknown) =>
+      createEventsRepository({
+        sql: sql as never,
+        people: createEventRsvpPeoplePort({ kms: localKms, keyArn: KEY_ARN }),
+        now: () => now,
+        pictures: { files: filesFor(sql), publicBaseUrl: "https://files.example.test" },
+      });
+    const events = eventRoutes({
+      checkout: (async (role: Role, run: (sql: unknown) => Promise<unknown>) =>
+        run(role === "app" ? appSql : role === "identity" ? identitySql : platformSql)) as never,
+      kms: localKms,
+      keyArn: KEY_ARN,
+      now: () => now,
+      apiHostname: API_HOSTNAME,
+      sendingEnabled: () => true,
+      pushSendingEnabled: async () => false,
+      log: () => undefined,
+      guardLog: () => undefined,
+      ports: (sql) => ({ events: repositoryFor(sql) }),
+    });
+
+    async function send(name: string, body: Record<string, unknown>) {
+      const route = events.find((r) => r.pattern === `/v1/engagement/events/${name}`)!;
+      const response = await withRequest({ requestId: REQUEST_ID }, () =>
+        Promise.resolve(
+          route.handle(
+            new Request(`http://127.0.0.1${route.pattern}`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-community-hub-hostname": API_HOSTNAME,
+                authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ communitySlug: a.slug, ...body }),
+            }),
+            { billing: route.billing, pattern: route.pattern },
+          ),
+        ),
+      );
+      const text = await response.text();
+      return { status: response.status, json: text === "" ? null : JSON.parse(text) };
+    }
+
+    const whole = {
+      timeZone: ZONE,
+      title: "Harvest supper",
+      description: "Supper in the hall.",
+      categories: ["Community"],
+      startDate: "2099-03-01",
+      startTime: "18:00",
+      endDate: "2099-03-01",
+      endTime: "20:00",
+      locationType: "physical",
+      address: "1 Synthetic Street",
+      city: "Parramatta",
+      state: "NSW",
+      postcode: "2150",
+    };
+
+    async function upload(): Promise<string> {
+      const scope = { orgId: a.orgId, communityId: a.communityId };
+      const files = filesFor(appSql);
+      const editor = { userId: operatorUserId, permissions: ["events.manage"] };
+      const bytes = jpeg();
+      const started = await files.createUpload(scope, editor, {
+        purpose: "event_picture",
+        contentType: "image/jpeg",
+        size: bytes.length,
+      });
+      store.put(`uploads/${a.orgId}/${a.communityId}/${started.uploadId}`, bytes);
+      return withRequest({ requestId: REQUEST_ID }, () =>
+        files.completeUpload(scope, editor, started.uploadId),
+      );
+    }
+
+    const eventCount = async () =>
+      (
+        await directSql<{ count: number }[]>`
+          select count(*)::int as count from app.events where org_id = ${a.orgId}::uuid
+        `
+      )[0]!.count;
+
+    /** An event the community's own staff published, its banner confirmed. */
+    async function confirmed() {
+      const banner = await upload();
+      const saved = await withRequest({ requestId: REQUEST_ID }, () =>
+        repositoryFor(appSql).create(
+          { orgId: a.orgId, communityId: a.communityId },
+          {
+            ...whole,
+            action: "publish",
+            banner: { fileId: banner },
+            noChildrenConfirmed: true,
+          },
+          { actorUserId: operatorUserId },
+        ),
+      );
+      return { banner, id: saved.id, updatedAt: saved.updatedAt.toISOString() };
+    }
+
+    it("makes no link to an unconfirmed picture in any answer, and keeps a confirmed one", async () => {
+      const banner = await upload();
+      const second = await upload();
+      const hidden = [
+        { fileId: banner, confirmed: false, url: null },
+        { fileId: second, confirmed: false, url: null },
+      ];
+      type Picture = { fileId: string; confirmed: boolean; url: string | null };
+      const shown = (answer: { json: unknown }) => {
+        const { banner, gallery } = answer.json as { banner: Picture; gallery: Picture[] };
+        return [banner, ...gallery].map(({ fileId, confirmed, url }) => ({
+          fileId,
+          confirmed,
+          url,
+        }));
+      };
+      linkedFiles.length = 0;
+
+      const created = await send("create", {
+        ...whole,
+        action: "draft",
+        banner: { fileId: banner },
+        gallery: [{ fileId: second }],
+      });
+      expect(created.status).toBe(200);
+      expect(shown(created)).toEqual(hidden);
+      const id = created.json.id as string;
+      for (const name of ["get", "view"]) {
+        const answer = await send(name, { timeZone: ZONE, id });
+        expect(shown(answer), name).toEqual(hidden);
+      }
+      const updated = await send("update", {
+        ...whole,
+        title: "Harvest lunch",
+        action: "draft",
+        id,
+        expectedUpdatedAt: created.json.updatedAt,
+      });
+      expect(shown(updated)).toEqual(hidden);
+      const unpublished = await send("unpublish", {
+        timeZone: ZONE,
+        id,
+        expectedUpdatedAt: updated.json.updatedAt,
+      });
+      expect(shown(unpublished)).toEqual(hidden);
+      const duplicated = await send("duplicate", { timeZone: ZONE, id });
+      expect(shown(duplicated).map((p) => p.url)).toEqual([null, null]);
+      expect(linkedFiles).toEqual([]);
+
+      const staff = await confirmed();
+      linkedFiles.length = 0;
+      const read = await send("get", { timeZone: ZONE, id: staff.id });
+      expect(shown(read)).toEqual([
+        { fileId: staff.banner, confirmed: true, url: "https://download.invalid/signed" },
+      ]);
+      // Moving it to drafts takes the confirmation away, and the link with it.
+      linkedFiles.length = 0;
+      const drafted = await send("unpublish", {
+        timeZone: ZONE,
+        id: staff.id,
+        expectedUpdatedAt: read.json.updatedAt,
+      });
+      expect(shown(drafted)).toEqual([{ fileId: staff.banner, confirmed: false, url: null }]);
+      expect(linkedFiles).toEqual([]);
+    });
+
+    it("refuses the confirmation before anything is written, and audits the refusal", async () => {
+      const banner = await upload();
+      const draft = await send("create", { ...whole, action: "draft", banner: { fileId: banner } });
+      const before = await eventCount();
+      const refusals = async () =>
+        (await auditFor(a, "and action = 'support.session.refused'")).length;
+      const refusedBefore = await refusals();
+
+      const attempts: [string, Record<string, unknown>][] = [
+        ["create", { ...whole, action: "publish", banner: { fileId: await upload() } }],
+        [
+          "update",
+          {
+            ...whole,
+            action: "publish",
+            id: draft.json.id,
+            expectedUpdatedAt: draft.json.updatedAt,
+          },
+        ],
+      ];
+      for (const [name, body] of attempts) {
+        const refused = await send(name, { ...body, noChildrenConfirmed: true });
+        expect(refused, name).toEqual({
+          status: 403,
+          json: { error: "support_session_refused" },
+        });
+        const without = await send(name, body);
+        expect(without, name).toEqual({
+          status: 422,
+          json: { error: "confirm_no_children", field: "noChildrenConfirmed" },
+        });
+      }
+      expect(await eventCount()).toBe(before);
+      expect(await refusals()).toBe(refusedBefore + 2);
+      const [stored] = await directSql<{ status: string; confirmed: number }[]>`
+        select e.status, count(p.no_children_confirmed_at)::int as confirmed
+        from app.events e join app.event_pictures p on p.event_id = e.id
+        where e.id = ${String(draft.json.id)}::uuid group by e.status
+      `;
+      expect(stored).toEqual({ status: "draft", confirmed: 0 });
+      const rows = await auditFor(a, "and action = 'support.session.refused'");
+      expect(rows.every((row) => row.actor_kind === "support")).toBe(true);
+    });
+
+    it("still saves a draft, and a published event whose pictures are left alone", async () => {
+      const staff = await confirmed();
+      const saved = await send("update", {
+        ...whole,
+        title: "Harvest tea",
+        action: "publish",
+        id: staff.id,
+        expectedUpdatedAt: staff.updatedAt,
+      });
+      expect(saved.status).toBe(200);
+      expect(saved.json.banner).toMatchObject({
+        confirmed: true,
+        url: "https://download.invalid/signed",
+      });
+      expect(
+        (await send("create", { ...whole, action: "draft", banner: { fileId: await upload() } }))
+          .status,
+      ).toBe(200);
+    });
   });
 
   it("gives every write route an audit purpose for its support action row", () => {

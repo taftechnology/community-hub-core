@@ -120,7 +120,7 @@ Out:
 
 ## Data
 
-One migration, expand only (`0067` unless another lane takes the number first). Identity schema, so no `org_id` (AGENTS.md §1 rule 2).
+One migration, expand only (`0068` unless another lane takes the number first). Identity schema, so no `org_id` (AGENTS.md §1 rule 2).
 
 | Column                                            | Type                        | Class    | Notes                                                                                   |
 | ------------------------------------------------- | --------------------------- | -------- | --------------------------------------------------------------------------------------- |

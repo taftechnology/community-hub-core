@@ -130,6 +130,8 @@ export function listBody(
 export function detailOf(row: EventRow, extra: Partial<EventDetail> = {}): EventDetail {
   return {
     ...row,
+    banner: null,
+    gallery: [],
     description: "Join our parish gathering in the hall.",
     tags: ["Parish", "Family"],
     postcode: row.locationType === "online" ? null : "2000",

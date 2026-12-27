@@ -90,6 +90,7 @@ function toPublishStep() {
   fillAddress();
   press("Next");
   press("Next");
+  press("Next");
 }
 
 const created = (over: Partial<EventDetail> = {}) =>
@@ -107,8 +108,8 @@ async function edit(detail: EventDetail, extra: Record<string, () => Response> =
   return { api, ...view };
 }
 
-function goToStep5() {
-  for (let step = 0; step < 4; step += 1) {
+function goToPublishStep() {
+  for (let step = 0; step < 5; step += 1) {
     press("Next");
   }
 }
@@ -143,24 +144,24 @@ describe("Event form", () => {
   });
 
   describe("steps", () => {
-    it("pin 128: the Stepper shows five steps with the screen's labels and no Media step", () => {
+    it("pin 128: the Stepper shows six steps with the screen's labels, Media before Publish", () => {
       renderForm();
       const stepper = screen.getByRole("list", { name: "Event form steps" });
       const words = within(stepper)
         .getAllByRole("listitem")
         .map((item) => item.querySelector(".sr-only")?.textContent);
       expect(words).toEqual([
-        "Step 1 of 5: Event info",
-        "Step 2 of 5: Date & time",
-        "Step 3 of 5: Location & links",
-        "Step 4 of 5: Capacity & RSVP",
-        "Step 5 of 5: Publish settings",
+        "Step 1 of 6: Event info",
+        "Step 2 of 6: Date & time",
+        "Step 3 of 6: Location & links",
+        "Step 4 of 6: Capacity & RSVP",
+        "Step 5 of 6: Media",
+        "Step 6 of 6: Publish settings",
       ]);
       expect(stepHeading()).toBe("Event Information");
       expect((screen.getByRole("button", { name: "Previous" }) as HTMLButtonElement).disabled).toBe(
         true,
       );
-      expect(screen.queryByText("Media")).toBeNull();
     });
 
     it("pin 128: Next is blocked on a step with an error, with the error beside the field and focus on the first", () => {
@@ -219,14 +220,14 @@ describe("Event form", () => {
       press("Previous");
       expect(field("Event title").value).toBe("Parish Fete");
       press("Next");
-      fireEvent.click(screen.getByRole("button", { name: /Step 1 of 5: Event info/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Step 1 of 6: Event info/ }));
       expect(stepHeading()).toBe("Event Information");
-      expect(screen.queryByRole("button", { name: /Step 2 of 5/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Step 2 of 6/ })).toBeNull();
     });
   });
 
   describe("fields", () => {
-    it("pin 129: the five steps render only the free-event controls, with no media, paid or notification control", () => {
+    it("pin 129: the five steps render only the free-event controls, with no paid or notification control", () => {
       renderForm();
       const seen: string[] = [...controls()];
       fillInfo();
@@ -241,6 +242,7 @@ describe("Event form", () => {
       type("Meeting link", "https://example.org/meet");
       press("Next");
       seen.push(...controls());
+      press("Next");
       press("Next");
       fireEvent.click(screen.getByRole("switch", { name: "Schedule publishing" }));
       seen.push(...controls());
@@ -339,7 +341,7 @@ describe("Event form", () => {
       }
       type("Event capacity", "100000");
       press("Next");
-      expect(stepHeading()).toBe("Publish Settings");
+      expect(stepHeading()).toBe("Media");
     });
 
     it("pin 130: an end before the start shows its error", () => {
@@ -502,6 +504,7 @@ describe("Event form", () => {
       press("Next");
       type("Event capacity", "50");
       press("Next");
+      press("Next");
       press("Publish event");
       await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
       expect(onSaved.mock.calls[0]![1]).toBe("Event published.");
@@ -577,7 +580,7 @@ describe("Event form", () => {
         [UPDATE]: () => json(200, stored()),
       });
       expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
-      goToStep5();
+      goToPublishStep();
       expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Publish event" })).toBeNull();
       press("Save changes");
@@ -590,7 +593,7 @@ describe("Event form", () => {
     it("pin 131: an edit of a draft shows Save draft and Publish event", async () => {
       await edit(stored({ status: "draft", lifecycle: null, publishAt: null }));
       expect(screen.getByRole("button", { name: "Save draft" })).toBeTruthy();
-      goToStep5();
+      goToPublishStep();
       expect(screen.getByRole("button", { name: "Save draft" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "Publish event" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
@@ -601,7 +604,7 @@ describe("Event form", () => {
       const { api, onSaved } = await edit(stored({ status: "scheduled", publishAt }), {
         [UPDATE]: () => json(200, stored()),
       });
-      goToStep5();
+      goToPublishStep();
       expect(
         screen.getByRole<HTMLInputElement>("switch", { name: "Schedule publishing" }).checked,
       ).toBe(true);
@@ -655,12 +658,12 @@ describe("Event form", () => {
           [UPDATE]: () => json(status, code === null ? undefined : { error: code }),
         });
         type("Event title", "Renamed Fete");
-        goToStep5();
+        goToPublishStep();
         press("Save changes");
         expect((await screen.findByRole("alert")).textContent).toContain(message);
         expect(onSaved).not.toHaveBeenCalled();
         expect(stepHeading()).toBe("Publish Settings");
-        fireEvent.click(screen.getByRole("button", { name: /Step 1 of 5/ }));
+        fireEvent.click(screen.getByRole("button", { name: /Step 1 of 6/ }));
         expect(field("Event title").value).toBe("Renamed Fete");
       },
     );
@@ -673,6 +676,7 @@ describe("Event form", () => {
       press("Next");
       press("Next");
       type("Event capacity", "5");
+      press("Next");
       press("Next");
       press("Save changes");
       expect(
@@ -842,6 +846,8 @@ describe("Event form", () => {
       fillAddress();
       type("Online platform", "Zoom");
       type("Meeting link", "https://example.org/meet");
+      press("Next");
+      await check();
       press("Next");
       await check();
       press("Next");

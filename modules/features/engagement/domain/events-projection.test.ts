@@ -5,6 +5,8 @@ import { todayInZone } from "./events.js";
 import {
   PUBLIC_EVENT_COLUMNS,
   PUBLIC_EVENT_DERIVED,
+  PUBLIC_EVENT_PICTURE_COLUMNS,
+  PUBLIC_EVENT_PICTURE_STRUCTURAL_COLUMNS,
   PUBLIC_EVENT_STRUCTURAL_COLUMNS,
   toPublicEvents,
   type EventSourceRow,
@@ -562,5 +564,68 @@ describe("events projection: the allow-list", () => {
         expect(allowedKeys.has(key), key).toBe(true);
       }
     }
+  });
+});
+
+describe("events projection: pictures", () => {
+  const event = liveFixture[0] as EventSourceRow;
+  const picture = (role: "banner" | "gallery", position: number, key: string | null) => ({
+    // A real row carries more: none of it may come out.
+    ...{ file_id: "file-sentinel", no_children_confirmed_by_user_id: "user-sentinel" },
+    ...{ no_children_confirmed_at: NOW, id: "row-sentinel" },
+    event_id: event.id,
+    role,
+    position,
+    alt: position === 0 ? "A hall" : null,
+    public_object_key: key,
+  });
+  const project = (pictures: ReturnType<typeof picture>[], publicBaseUrl: string) =>
+    toPublicEvents([event], NOW, TODAY, { publicBaseUrl, pictures })[0];
+
+  it("gives the banner and the gallery in order, with no description where none was given", () => {
+    const item = project(
+      [
+        picture("gallery", 1, "public/c"),
+        picture("banner", 0, "public/a"),
+        picture("gallery", 0, "public/b"),
+      ],
+      "https://cdn.example.test/",
+    );
+    expect(item?.banner).toEqual({ url: "https://cdn.example.test/public/a", alt: "A hall" });
+    expect(item?.gallery).toEqual([
+      { url: "https://cdn.example.test/public/b", alt: "A hall" },
+      { url: "https://cdn.example.test/public/c" },
+    ]);
+    expect(JSON.stringify(item)).not.toMatch(/sentinel/);
+  });
+
+  it("has neither key without a public copy or without an https base address", () => {
+    for (const item of [
+      project([], "https://cdn.example.test"),
+      project(
+        [picture("banner", 0, null), picture("gallery", 0, null)],
+        "https://cdn.example.test",
+      ),
+      project([picture("banner", 0, "public/a")], ""),
+      project([picture("banner", 0, "public/a")], "http://cdn.example.test"),
+      toPublicEvents([event], NOW, TODAY)[0],
+    ]) {
+      expect(item).toBeDefined();
+      expect(item).not.toHaveProperty("banner");
+      expect(item).not.toHaveProperty("gallery");
+    }
+  });
+
+  it("selects only the public description and what places and addresses a picture", () => {
+    const publicColumns = Object.entries(manifest.dataClasses ?? {})
+      .filter(([key, cls]) => key.startsWith("event_pictures.") && cls === "public")
+      .map(([key]) => key.replace("event_pictures.", ""));
+    expect([...PUBLIC_EVENT_PICTURE_COLUMNS]).toEqual(publicColumns);
+    expect([...PUBLIC_EVENT_PICTURE_STRUCTURAL_COLUMNS].sort()).toEqual([
+      "event_id",
+      "position",
+      "public_object_key",
+      "role",
+    ]);
   });
 });
