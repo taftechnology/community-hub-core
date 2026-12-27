@@ -100,6 +100,10 @@ export type LifeEvent = {
   notes: string | null;
   // In a family's list: "family", or the id of the adult it is about.
   subject?: string;
+  // How many photos an adult's or family event has, and a short-lived link to the first. The link
+  // is null when there is none or none can be made. A child's event has neither key.
+  photoCount?: number;
+  firstPhotoUrl?: string | null;
   // In the deleted list only.
   deletedAt?: string;
 };
@@ -116,6 +120,19 @@ export type CreateLifeEventResponse = {
 export type UpdateLifeEventResponse = {
   version: number;
 };
+
+// What a save says about an event's photos: left out, `photos` changes nothing.
+export type LifeEventPhotoChanges = { photos?: string[]; noChildrenConfirmed?: true };
+
+export type LifeEventPhoto = { fileId: string; url: string | null };
+
+// The photos of one event, in order, each with a short-lived link.
+export async function listLifeEventPhotos(
+  communitySlug: string,
+  eventId: string,
+): Promise<Response | "unavailable"> {
+  return postNoStore("/v1/people/life-events/photos", { communitySlug, eventId });
+}
 
 // A life event is a person's or a family's.
 export type LifeEventSubject = { personId: string } | { householdId: string };
@@ -140,21 +157,23 @@ export async function createLifeEvent(
     date: string;
     place?: string | null;
     notes?: string | null;
-  },
+  } & LifeEventPhotoChanges,
 ): Promise<Response | "unavailable"> {
   return post("/v1/people/life-events/create", body);
 }
 
-export async function updateLifeEvent(body: {
-  communitySlug: string;
-  eventId: string;
-  version: number;
-  title: string;
-  type: LifeEventType;
-  date: string;
-  place?: string | null;
-  notes?: string | null;
-}): Promise<Response | "unavailable"> {
+export async function updateLifeEvent(
+  body: {
+    communitySlug: string;
+    eventId: string;
+    version: number;
+    title: string;
+    type: LifeEventType;
+    date: string;
+    place?: string | null;
+    notes?: string | null;
+  } & LifeEventPhotoChanges,
+): Promise<Response | "unavailable"> {
   return post("/v1/people/life-events/update", body);
 }
 

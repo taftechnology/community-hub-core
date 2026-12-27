@@ -27,6 +27,7 @@ import {
 import { ChildValue } from "./child-view";
 import { useCommunity } from "./community";
 import { readErrorCode } from "./duplicate-deleted";
+import { LifeEventPhotosField, useLifeEventPhotos } from "./life-event-photos";
 
 export type LifeEventsPanelProps = {
   // Person mode: one person's events, under their name.
@@ -80,6 +81,19 @@ const DELETE_BODY = "It is hidden now and can be restored for 30 days. After tha
 const TITLE_ERROR = "Enter a title of 1 to 200 characters.";
 const DATE_ERROR = "Check the date: it cannot be in the future or before 1900.";
 const SAVE_FAILED = "Failed to save life event";
+const PHOTOS_UPLOADING = "Photos are uploading.";
+const PHOTO_NOT_UPLOADED = "A photo did not upload. Remove it, then add another.";
+const PHOTO_UNUSABLE = "One of the photos can't be used. Remove it and add it again.";
+
+// The photo refusals say what they are in `error`.
+async function photoRefusal(response: Response): Promise<string | null> {
+  try {
+    const data: unknown = await response.json();
+    return isRecord(data) && typeof data.error === "string" ? data.error : null;
+  } catch {
+    return null;
+  }
+}
 
 function formatType(type: string): string {
   const match = LIFE_EVENT_TYPES.find((t) => t.key === type);
@@ -177,6 +191,11 @@ export function LifeEventsPanel({
   const [formDate, setFormDate] = useState("");
   const [formPlace, setFormPlace] = useState("");
   const [formNotes, setFormNotes] = useState("");
+  const photos = useLifeEventPhotos(slug);
+  const formRef = useRef<HTMLFormElement>(null);
+  const photosBoxId = `life-event-photos-box-${subjectId}`;
+  // Where a refused save puts focus among the photos, once its message is on screen.
+  const [photoFocus, setPhotoFocus] = useState<{ box: true } | { failed: string } | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -316,6 +335,23 @@ export function LifeEventsPanel({
     }
   }, [invalidField]);
 
+  useEffect(() => {
+    if (photoFocus === null) {
+      return;
+    }
+    const find = (selector: string) => formRef.current?.querySelector<HTMLElement>(selector);
+    if ("box" in photoFocus) {
+      find(`[id="${photosBoxId}"]`)?.focus();
+    } else {
+      // A photo that can't be opened has no Try again, only its Remove.
+      (
+        find(`[data-focus="${photoFocus.failed}:again"]`) ??
+        find(`[data-focus="${photoFocus.failed}:remove"]`)
+      )?.focus();
+    }
+    setPhotoFocus(null);
+  }, [photoFocus, photosBoxId]);
+
   // After Cancel, focus goes back to the button that opened the form.
   useLayoutEffect(() => {
     if (!returnFocus || formMode !== "none") {
@@ -334,6 +370,7 @@ export function LifeEventsPanel({
   }
 
   function closeForm() {
+    photos.reset();
     setFormMode("none");
     setEditingEvent(null);
     clearMessages();
@@ -345,6 +382,7 @@ export function LifeEventsPanel({
   }
 
   function startAdd() {
+    photos.reset();
     openerRef.current = "add";
     setFormMode("add");
     setEditingEvent(null);
@@ -359,6 +397,10 @@ export function LifeEventsPanel({
   }
 
   function startEdit(event: LifeEvent, opener: HTMLElement) {
+    photos.reset();
+    if (event.photoCount) {
+      photos.open(event.eventId);
+    }
     openerRef.current = opener;
     setFormMode("edit");
     setEditingEvent(event);
@@ -389,6 +431,21 @@ export function LifeEventsPanel({
       return;
     }
 
+    // The Save button is off while photos upload; Enter in a field still sends the form.
+    if (photos.uploading) {
+      return;
+    }
+    if (photos.failed !== null) {
+      setActionError(PHOTO_NOT_UPLOADED);
+      setPhotoFocus({ failed: photos.failed });
+      return;
+    }
+    if (photos.needsConfirm && !photos.ticked) {
+      photos.refuseBox();
+      setPhotoFocus({ box: true });
+      return;
+    }
+
     const fields = {
       title,
       type: formType,
@@ -405,13 +462,19 @@ export function LifeEventsPanel({
           : formAbout === FAMILY
             ? { householdId }
             : { personId: formAbout };
-      response = await createLifeEvent({ communitySlug: slug, ...subject, ...fields });
+      response = await createLifeEvent({
+        communitySlug: slug,
+        ...subject,
+        ...fields,
+        ...photos.changes(),
+      });
     } else if (editingEvent) {
       response = await updateLifeEvent({
         communitySlug: slug,
         eventId: editingEvent.eventId,
         version: editingEvent.version,
         ...fields,
+        ...photos.changes(),
       });
     } else {
       setSubmitting(false);
@@ -425,6 +488,17 @@ export function LifeEventsPanel({
       } else {
         setIsConflict(true);
       }
+      return;
+    }
+    if (response !== "unavailable" && response.status === 422) {
+      const refusal = await photoRefusal(response);
+      if (refusal === "no_children_confirmation") {
+        photos.tick(false);
+        photos.refuseBox();
+        setPhotoFocus({ box: true });
+        return;
+      }
+      setActionError(refusal === "photo_unusable" ? PHOTO_UNUSABLE : SAVE_FAILED);
       return;
     }
     if (response !== "unavailable" && response.status === 400) {
@@ -808,7 +882,7 @@ export function LifeEventsPanel({
           </Alert>
         ) : null}
 
-        {actionError ? (
+        {actionError && !(actionError === PHOTO_NOT_UPLOADED && photos.failed === null) ? (
           <Alert ref={actionErrorRef} tabIndex={-1} variant="destructive" role="alert">
             <span>{actionError}</span>
           </Alert>
@@ -816,6 +890,7 @@ export function LifeEventsPanel({
 
         {formMode !== "none" ? (
           <form
+            ref={formRef}
             noValidate
             onSubmit={handleSubmit}
             className="grid gap-4 rounded-md border border-border p-3"
@@ -904,8 +979,16 @@ export function LifeEventsPanel({
               </p>
             ) : null}
 
+            {child ? null : (
+              <LifeEventPhotosField key={photos.form} photos={photos} boxId={photosBoxId} />
+            )}
+
+            <p aria-live="polite" className="m-0 text-sm text-muted-foreground empty:hidden">
+              {photos.uploading ? PHOTOS_UPLOADING : ""}
+            </p>
+
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting} focusableWhenDisabled>
+              <Button type="submit" disabled={submitting || photos.uploading} focusableWhenDisabled>
                 {formMode === "add" ? "Save life event" : "Save changes"}
               </Button>
               <Button type="button" variant="outline" onClick={cancelForm}>
