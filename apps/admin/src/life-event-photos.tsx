@@ -301,6 +301,10 @@ export function LifeEventPhotosField({
   );
 }
 
+// The file store is down: the route still answers, with no link for any photo.
+const noLinks = (photos: readonly LifeEventPhoto[]) =>
+  photos.length > 0 && photos.every((photo) => photo.url === null);
+
 export function photoCountText(count: number): string {
   return count === 1 ? "1 photo" : `${String(count)} photos`;
 }
@@ -406,7 +410,7 @@ export function useLifeEventViewer(communitySlug: string) {
     setViewed((current) =>
       current === null
         ? null
-        : photos === null
+        : photos === null || noLinks(photos)
           ? { ...current, phase: "failed" }
           : { ...current, phase: "ready", photos, index: 0 },
     );
@@ -433,7 +437,8 @@ export function useLifeEventViewer(communitySlug: string) {
     relink: async () => {
       const mine = turn.current;
       const photos = viewed === null ? null : await readPhotos(communitySlug, viewed.eventId);
-      if (photos === null || turn.current !== mine) {
+      // A renewal that brings no links leaves what is on screen.
+      if (photos === null || noLinks(photos) || turn.current !== mine) {
         return;
       }
       setViewed((current) =>

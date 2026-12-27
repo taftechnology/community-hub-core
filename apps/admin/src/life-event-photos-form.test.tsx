@@ -512,6 +512,16 @@ describe("Photos on the life event form", () => {
     expect(api.count(PHOTOS)).toBe(2);
   });
 
+  it("still offers Remove for saved photos that have no link", async () => {
+    const { api } = await editForm(event({ photoCount: 1 }), {
+      [PHOTOS]: () => json(200, { photos: [{ fileId: fileId(1), url: null }] }),
+    });
+    expect(screen.queryByText(NOT_LOADED)).toBeNull();
+    press("Remove photo 1");
+    await save("Save changes");
+    expect(api.bodies(UPDATE)[0]).toMatchObject({ photos: [] });
+  });
+
   it("lays the photos out in one column on a phone", async () => {
     await addForm();
     await added(2);

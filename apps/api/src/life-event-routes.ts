@@ -401,10 +401,11 @@ export function lifeEventRoutes(deps: LifeEventDeps): GateRoute[] {
     if (body.photos === undefined) {
       return undefined;
     }
+    const isAdmin = await isCommunityAdmin(tx, userId);
     return {
       fileIds: body.photos,
       noChildrenConfirmed: body.noChildrenConfirmed,
-      childView: (await isCommunityAdmin(tx, userId)) ? "admin" : "presence",
+      childView: isAdmin ? "admin" : "presence",
       files: photoFiles(sql) ?? UNSET_PHOTO_FILES,
     };
   }

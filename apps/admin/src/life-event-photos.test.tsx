@@ -315,6 +315,57 @@ describe("Photos on the Life Events tab", () => {
     expect(api.count(PHOTOS)).toBe(0);
   });
 
+  const linkless = (...urls: (string | null)[]) =>
+    json(200, { photos: urls.map((url, n) => ({ fileId: eventId(900 + n), url })) });
+
+  it("treats photos with no link at all as not loaded, and tries again", async () => {
+    let attempts = 0;
+    open([event(1, { photoCount: 2, firstPhotoUrl: null })], {
+      [PHOTOS]: () => {
+        attempts += 1;
+        return attempts === 1 ? linkless(null, null) : saved("full", 2);
+      },
+    });
+    await screen.findByText(BROKEN);
+    await press_(button("2 photos of Silver jubilee for Family"));
+    expect(inDialog().getByRole("alert").textContent).toContain(NOT_LOADED);
+    expect(inDialog().queryByText(BROKEN)).toBeNull();
+    await press_(button("Try again"));
+    expect(shown()).toBe(signed("full-1"));
+    expect(position()).toBe("Photo 1 of 2");
+  });
+
+  it("shows the photos when some have a link", async () => {
+    open([event(1, { photoCount: 2 })], { [PHOTOS]: () => linkless(null, signed("full-2")) });
+    await screen.findByRole("img");
+    await press_(button("2 photos of Silver jubilee for Family"));
+    expect(inDialog().queryByRole("alert")).toBeNull();
+    expect(inDialog().getByText(BROKEN)).toBeTruthy();
+    await press_(button("Next"));
+    expect(shown()).toBe(signed("full-2"));
+  });
+
+  it("keeps what is on screen when renewed links all come back missing", async () => {
+    let attempts = 0;
+    open([event(1, { photoCount: 2 })], {
+      [PHOTOS]: () => {
+        attempts += 1;
+        return attempts === 1 ? saved("full", 2) : linkless(null, null);
+      },
+    });
+    await screen.findByRole("img");
+    await press_(button("2 photos of Silver jubilee for Family"));
+    await press_(button("Next"));
+    fireEvent.error(inDialog().getByRole("img"));
+    await settle();
+    await settle();
+    expect(attempts).toBe(2);
+    expect(inDialog().queryByRole("alert")).toBeNull();
+    expect(position()).toBe("Photo 2 of 2");
+    await press_(button("Previous"));
+    expect(shown()).toBe(signed("full-1"));
+  });
+
   it("renews the dialog's links once through the photos route", async () => {
     let turn = 0;
     const { api } = open([event(1)], { [PHOTOS]: () => saved("full", 1, ++turn) });
