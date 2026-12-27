@@ -276,6 +276,51 @@ describe("Records screen", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
+    it("cannot be closed while a save is running", async () => {
+      const answer = deferred<Response>();
+      const api = installApi({
+        [LIST]: () => json(200, listBody([])),
+        [CREATE]: () => answer.promise,
+      });
+      renderRecords();
+      await screen.findByText("No records yet");
+      click("Add record");
+      const open = await dialog("Add record");
+      type("Title", "Licence");
+      type("Due date", "2027-05-01");
+      click("Save");
+      const lists = api.count(LIST);
+      fireEvent.keyDown(open, { key: "Escape" });
+      click("Cancel");
+      await settle();
+      expect(screen.getByRole("dialog", { name: "Add record" })).toBeTruthy();
+      await act(async () => {
+        answer.resolve(json(200, { id: uuid() }));
+      });
+      expect(await screen.findByText("Record added.")).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(api.count(LIST)).toBe(lists + 1);
+    });
+
+    it("can be closed again after a failed save", async () => {
+      installApi({
+        [LIST]: () => json(200, listBody([])),
+        [CREATE]: () => json(500),
+      });
+      renderRecords();
+      await screen.findByText("No records yet");
+      click("Add record");
+      await dialog("Add record");
+      type("Title", "Licence");
+      type("Due date", "2027-05-01");
+      click("Save");
+      await screen.findByText("The record could not be saved. Try again.");
+      click("Cancel");
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    });
+
     it("says so at the limit of 500", async () => {
       installApi({
         [LIST]: () => json(200, listBody([])),

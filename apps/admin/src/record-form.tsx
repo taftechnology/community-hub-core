@@ -181,14 +181,15 @@ export function RecordFormDialog({ slug, record, onClose, onSaved, onStale }: Re
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) {
+        // A save that lands after the form has gone would not be shown, and could be repeated.
+        if (!open && !saving) {
           onClose();
         }
       }}
       title={record === null ? "Add record" : "Edit record"}
       footer={
         <>
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
             Cancel
           </Button>
           <Button
