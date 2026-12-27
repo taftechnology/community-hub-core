@@ -1,29 +1,31 @@
 # Plan: Family and forms on a contact's page
 
 Spec: docs/specs/2026-12-27-contact-family-and-forms.md
-Status: draft
+Status: approved (2026-12-27, Abdus Salam)
 Slug: contact-family-and-forms
 
 Each task is one commit, test first. Existing code to follow: `event_rsvp` for the activity kind (migration 0048, `modules/core/people/infrastructure/activity.ts`, `readEventTitlesIn`), and `POST /v1/people/life-events/photos` for the new route.
 
 ## Tasks
 
-### 1. The activity kind
+### 1. The activity kinds
 
-- `modules/core/people`: `form_submission` in `PERSON_ACTIVITY_KINDS`, `PersonActivityDetail` (`{ submissionId }`) and `detailFor`, which refuses any other key.
+- `modules/core/people`: `form_submission` and `newsletter_signed_up` in `PERSON_ACTIVITY_KINDS`, `PersonActivityDetail` (`{ submissionId }`, `{ signUpId }`) and `detailFor`, which refuses any other key.
 - `modules/core/people/db/schema.ts`: the kind in the check, so drizzle generates migration 0070 with its snapshot and journal entry. The check is added `NOT VALID` and then validated, by hand edit as in 0064. If another branch takes 0070 first, generate it again after merging main.
-- Tests: the migration test accepts the new kind and still refuses an unknown one; the writer refuses a title, a missing id and an extra key; a minor gets no row; the schema test's list of kinds.
+- Tests: the migration test accepts the new kinds and still refuses an unknown one; the writer refuses a title, a missing id and an extra key; a minor gets no row; the schema test's list of kinds.
 - Must not break: rule 5, ids only.
 
-### 2. Write the line when a submission is linked
+### 2. Write the lines
 
 - `apps/api/src/forms-contact-port.ts`: only when `linkContactIn` answers true (its answer is ignored today), `recordPersonActivity` in the same transaction, `actorUserId` null. Its time is read after the contact is made, so "Contact created" comes first.
 - Tests: a new contact and a matched one each get exactly one line; no line for a deleted match or two matches; at the port, a submission that is already linked gets no second line; through the public submit route, a child's submission makes no contact, no link and no line; an RSVP still writes one `event_rsvp` line and no `form_submission` line; a failed line rolls the link back.
+- `apps/api/src/newsletter-routes.ts`: in `confirm`, when `confirmSignUp` answers `confirmed`, a `newsletter_signed_up` line for the linked person in the same transaction.
+- Tests: a confirmed sign-up writes one line, for a new and for a matched contact; opening the link, confirming twice, an unlinked and an expired sign-up write none.
 
 ### 3. Read the title for those who may
 
 - `modules/features/forms`: `readSubmissionFormTitlesIn(tx, scope, submissionIds)`, exported from `public/index.ts`, joined through `app.form_submissions` to `app.forms`, adults' submissions only, organisation and community in its own `where`.
-- `packages/contracts`: the kind, `submissionId` and the response-only `formTitle`.
+- `packages/contracts`: the kinds, `signUpId`, `submissionId` and the response-only `formTitle`.
 - `apps/api/src/people-routes.ts`: the activity route reads titles only when the caller holds `enquiries.view` and the community has `module.forms`. The entitlement is read before the transaction, as the groups route does. Otherwise there is no query and no `formTitle`.
 - Tests: with and without the permission; without the entitlement; after the submission is deleted; a submission of another community, and a child's submission with a line put in by hand, both on a connection that bypasses RLS.
 
@@ -36,13 +38,13 @@ Each task is one commit, test first. Existing code to follow: `event_rsvp` for t
 
 ### 5. The contact page
 
-- `apps/admin/src/all-contacts.tsx`: the family line, and the activity label "Form Submission", "Submitted", "Submitted form: <title>" or "Submitted a form". The family line goes in its own file, because the page is already long.
+- `apps/admin/src/all-contacts.tsx`: the family line, and the activity label "Form Submission", "Submitted", "Submitted form: <title>" or "Submitted a form", and the newsletter line. The family line goes in its own file, because the page is already long.
 - Tests: every row of the spec's table; no request without the permission or the entitlement; an answer for the contact that was open before is ignored; Retry; axe.
 - Then the browser check at 1440 and 390 pixels, light and dark, on the local stack with made-up data.
 
 ### 6. Documents
 
-- `architecture.md`: the route in the permissions table, the new kind, and what the line keeps.
+- `architecture.md`: the route in the permissions table, the new kinds, and what a line keeps.
 - `docs/roadmap.md`: both rows done, and the snapshot. `docs/work-split.md`: a lane B line.
 
 ## Settings and the tests that pin them
@@ -66,7 +68,7 @@ The implementer makes each change once, sees the test fail, and restores the sou
 
 ## Migration wave
 
-Expand only. The deployed service never writes the new kind, and reads a row of it as a line without detail.
+Expand only. The deployed service never writes the new kinds, and reads a row of one as a line without detail.
 
 ## Rollback
 
