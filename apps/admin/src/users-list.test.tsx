@@ -573,9 +573,9 @@ describe("Users list count cards, search and role filter (b2b task 8)", () => {
 });
 
 describe("Users & Roles on a narrow screen", () => {
-  // jsdom has no layout, so this pins what keeps a 375 px screen from scrolling sideways (WCAG 2.2,
-  // 1.4.10): no list may hold its panel open, and in every row a long name, address or role name
-  // may shrink and break.
+  // jsdom has no layout, so these tests only check that the classes are there: those that let lists,
+  // rows, buttons and messages shrink and break a long word, for a 375 px screen (WCAG 2.2, 1.4.10).
+  // The width itself was measured in a browser.
   it("lets every list and row of the page wrap a long word", async () => {
     await open({
       invitations: [
@@ -639,6 +639,14 @@ describe("Users & Roles on a narrow screen", () => {
     expect([...(results?.parentElement?.classList ?? [])]).toContain("min-w-0");
     expect([...found.classList]).toEqual(
       expect.arrayContaining(["h-auto", "max-w-full", "shrink", "whitespace-normal"]),
+    );
+    // The button may grow, but never gets smaller than the control size, or the touch size.
+    expect([...found.classList]).toEqual(
+      expect.arrayContaining([
+        "min-h-(--ch-size-control)",
+        "touch:h-auto",
+        "touch:min-h-(--ch-size-touch)",
+      ]),
     );
     expect([...(found.querySelector("span")?.classList ?? [])]).toEqual(
       expect.arrayContaining(["min-w-0", "break-words"]),
