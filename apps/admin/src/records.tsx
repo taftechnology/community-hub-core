@@ -220,8 +220,16 @@ function Records({ slug }: { slug: string }) {
         </button>
       ),
     },
-    { key: "due", header: "Due date", render: (row) => formatDueDate(row.dueDate) },
-    { key: "notify", header: "Notify before", render: (row) => daysText(row.notifyBeforeDays) },
+    {
+      key: "due",
+      header: "Due date",
+      render: (row) => <span className="whitespace-nowrap">{formatDueDate(row.dueDate)}</span>,
+    },
+    {
+      key: "notify",
+      header: "Notify before",
+      render: (row) => <span className="whitespace-nowrap">{daysText(row.notifyBeforeDays)}</span>,
+    },
     { key: "renewal", header: "Auto renewal", render: (row) => (row.autoRenewal ? "Yes" : "No") },
     {
       key: "status",

@@ -224,6 +224,9 @@ describe("Records screen", () => {
       for (const words of ["12 Mar 2027", "5 days", "Yes", "Overdue"]) {
         expect(within(table).getByText(words)).toBeTruthy();
       }
+      for (const words of ["12 Mar 2027", "5 days"]) {
+        expect(within(table).getByText(words).className).toContain("whitespace-nowrap");
+      }
     });
   });
 
@@ -650,6 +653,9 @@ describe("Records screen", () => {
       const table = await screen.findByRole("table", { name: "Documents" });
       for (const words of ["Building insurance", "PDF", "2 KB", "10 Dec 2026"]) {
         expect(within(table).getByText(words)).toBeTruthy();
+      }
+      for (const words of ["PDF", "2 KB", "10 Dec 2026"]) {
+        expect(within(table).getByText(words).className).toContain("whitespace-nowrap");
       }
       await menu("cover.pdf", "Remove");
       fireEvent.click(

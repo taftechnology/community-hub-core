@@ -197,9 +197,23 @@ export function DocumentsTable<T extends RecordDocument>(props: {
             render: (row: T) => <span className={wrap}>{recordColumn(row)}</span>,
           },
         ]),
-    { key: "type", header: "Type", render: (row) => typeText(row.contentType) },
-    { key: "size", header: "Size", render: (row) => sizeText(row.sizeBytes) },
-    { key: "added", header: "Date added", render: (row) => formatAdded(row.createdAt, timeZone) },
+    {
+      key: "type",
+      header: "Type",
+      render: (row) => <span className="whitespace-nowrap">{typeText(row.contentType)}</span>,
+    },
+    {
+      key: "size",
+      header: "Size",
+      render: (row) => <span className="whitespace-nowrap">{sizeText(row.sizeBytes)}</span>,
+    },
+    {
+      key: "added",
+      header: "Date added",
+      render: (row) => (
+        <span className="whitespace-nowrap">{formatAdded(row.createdAt, timeZone)}</span>
+      ),
+    },
     {
       key: "actions",
       header: "Actions",
