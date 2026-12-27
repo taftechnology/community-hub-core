@@ -48,7 +48,7 @@ Add and Edit life event, for an adult or the family, gain **Photos** (optional) 
 
 - Taking a photo off an event erases the file right after the save.
 - Deleting an event hides it and its photos. When the event is erased, its files go in the same sweep. The same holds when a contact or a family is erased, and when a parishioner deletes their own account.
-- Erasing runs as it does today (ADR 0021): the first time someone opens or changes the community's families after 720 hours, not on a clock. A read-only community's sweep waits. So a hidden event's photos may stay longer than 720 hours, but nobody can see or restore them.
+- Erasing runs as it does today (ADR 0021): the first time someone opens or changes the community's families (or its contacts, for an erased contact) after 720 hours, not on a clock. A read-only community's sweep waits. So a hidden event's photos may stay longer than 720 hours, but nobody can see or restore them.
 - If the file store fails, the file stays private and marked for removal, and the next upload or erasing in the community tries again. As with every private file, the store keeps an old version for up to 30 days after that.
 
 ### Errors and states
@@ -87,7 +87,8 @@ New table `app.life_event_photos`. RLS and FORCE RLS on `org_id` and `community_
 
 ## Contracts
 
-- `life-events/create` and `/update`: optional `photos`, a list of file ids in order, 12 at most, and optional `noChildrenConfirmed` (true only). Left out, `photos` changes nothing, so an admin page opened before the release can't remove any. An unconfirmed new photo answers 422 `no_children_confirmation`; a file that isn't usable (unknown, not finished, another community's, another purpose's, already on another event, or named twice) answers 422 `photo_unusable`. Photos on a child's event answer 422 `photo_not_allowed` to a Community Admin, and 404 to anyone else, as every write to a child's event does.
+- `life-events/create` and `/update`: optional `photos`, a list of file ids in order, 12 at most, and optional `noChildrenConfirmed` (true only). Left out, `photos` changes nothing, so an admin page opened before the release can't remove any. An unconfirmed new photo answers 422 `no_children_confirmation`; a file that isn't usable (unknown, not finished, another community's, another purpose's, already on another event, or named twice) answers 422 `photo_unusable`. Photos on a child's event answer 422 `photo_not_allowed` to a Community Admin, and 404 to anyone else, as every write to a child's event does. An empty list on a child's event is the same as none.
+- **The order of checks on a save:** the caller's permissions, then the event or person (a child's and an unknown one give the same 404 to anyone but a Community Admin), then photos on a child's event, then the box, then the files. So no answer about a photo tells a caller that a child's event exists.
 - `life-events/list`: an adult's or family event gains `photoCount` and `firstPhotoUrl`, null when there is none or no link can be made. A child's item is unchanged. Deleted events get the count only.
 - New `POST /v1/people/life-events/photos`, `{ communitySlug, eventId }`: the photos in order, each with `fileId` and a link. A child's, hidden or unknown event answers 404.
 - Answers that hold links are sent `no-store`, and so are the photos.
