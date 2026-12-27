@@ -130,7 +130,7 @@ export function SearchableList({
       role="group"
       aria-labelledby={labelId}
       aria-busy={loading ? true : undefined}
-      className={cn("grid gap-2", className)}
+      className={cn("grid min-w-0 gap-2", className)}
     >
       <span id={labelId} className="text-sm font-medium text-foreground">
         {label}
@@ -150,15 +150,15 @@ export function SearchableList({
       ) : visible.length === 0 ? (
         <p className="m-0 px-1 py-2 text-sm text-muted-foreground">{emptyText}</p>
       ) : (
-        <ul className="m-0 grid max-h-64 list-none gap-1 overflow-y-auto p-0">
+        <ul className="m-0 grid max-h-64 min-w-0 list-none gap-1 overflow-y-auto p-0">
           {visible.map((item) => {
             const checked = selected.includes(item.id);
             const disabled = isDisabled(item.id);
             return (
-              <li key={item.id}>
+              <li key={item.id} className="min-w-0">
                 <label
                   className={cn(
-                    "flex items-center gap-2 rounded-md px-2 text-sm text-foreground cursor-pointer min-h-(--ch-size-control) touch:min-h-(--ch-size-touch) hover:bg-secondary-hover",
+                    "flex min-w-0 items-center gap-2 rounded-md px-2 text-sm text-foreground cursor-pointer min-h-(--ch-size-control) touch:min-h-(--ch-size-touch) hover:bg-secondary-hover",
                     disabled && "cursor-not-allowed text-muted-foreground hover:bg-transparent",
                   )}
                 >
@@ -184,9 +184,11 @@ export function SearchableList({
                     }}
                     className="size-[18px] shrink-0 accent-primary cursor-pointer rounded-xs outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed"
                   />
-                  <span className="grid">
-                    <span className="font-medium">{item.label}</span>
-                    {item.hint ? <span className="text-muted-foreground">{item.hint}</span> : null}
+                  <span className="grid min-w-0">
+                    <span className="min-w-0 break-words font-medium">{item.label}</span>
+                    {item.hint ? (
+                      <span className="min-w-0 break-words text-muted-foreground">{item.hint}</span>
+                    ) : null}
                   </span>
                 </label>
               </li>
