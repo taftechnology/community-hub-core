@@ -661,6 +661,8 @@ const sampleRow = {
 
 const sampleDetail = {
   ...sampleRow,
+  banner: null,
+  gallery: [],
   description: "Bring a plate.",
   tags: ["family"],
   postcode: "2000",
@@ -769,6 +771,10 @@ describe("event responses", () => {
     expect(eventRow.safeParse({ ...sampleRow, rsvpCounts: { attending: 1 } }).success).toBe(false);
 
     expect(eventDetail.safeParse(sampleDetail).success).toBe(true);
+    for (const key of ["banner", "gallery"] as const) {
+      const without = { ...sampleDetail, [key]: undefined };
+      expect(eventDetail.safeParse(without).success, key).toBe(false);
+    }
     expect(eventDetail.safeParse(sampleRow).success).toBe(false);
     expect(eventDetail.safeParse({ ...sampleDetail, extra: 1 }).success).toBe(false);
 

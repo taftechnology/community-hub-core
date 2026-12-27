@@ -203,7 +203,22 @@ export interface EventRow extends EventWhen {
   readonly updatedAt: string;
 }
 
+export interface EventPicture {
+  readonly fileId: string;
+  readonly alt: string | null;
+  readonly confirmed: boolean;
+  /** A private link that works for five minutes. */
+  readonly url: string;
+}
+
+export interface EventPictureInput {
+  readonly fileId: string;
+  readonly alt: string | null;
+}
+
 export interface EventDetail extends EventRow {
+  readonly banner: EventPicture | null;
+  readonly gallery: readonly EventPicture[];
   readonly description: string | null;
   readonly tags: readonly string[];
   readonly postcode: string | null;
@@ -215,8 +230,12 @@ export interface EventDetail extends EventRow {
   readonly announcement?: AnnouncementState;
 }
 
-/** What the form sends. There is no status, author, views, price, image or recipient field. */
+/** What the form sends. There is no status, author, views, price or recipient field. */
 export interface EventInput {
+  /** The three picture keys: one left out changes nothing. */
+  readonly banner?: EventPictureInput | null;
+  readonly gallery?: readonly EventPictureInput[];
+  readonly noChildrenConfirmed?: true;
   readonly announcement?: AnnouncementSetting;
   readonly emailConfirmed?: boolean;
   readonly pushConfirmed?: boolean;
@@ -392,6 +411,16 @@ function isRow(value: unknown): value is EventRow {
   );
 }
 
+function isPicture(value: unknown): value is EventPicture {
+  return (
+    isRecord(value) &&
+    typeof value.fileId === "string" &&
+    isText(value.alt) &&
+    typeof value.confirmed === "boolean" &&
+    typeof value.url === "string"
+  );
+}
+
 function isDetail(value: unknown): value is EventDetail {
   if (!isRow(value)) {
     return false;
@@ -405,7 +434,10 @@ function isDetail(value: unknown): value is EventDetail {
     typeof extra.requireRsvp === "boolean" &&
     isText(extra.externalTicketingUrl) &&
     isText(extra.videoUrl) &&
-    isText(extra.publishAt)
+    isText(extra.publishAt) &&
+    (extra.banner === null || isPicture(extra.banner)) &&
+    Array.isArray(extra.gallery) &&
+    extra.gallery.every(isPicture)
   );
 }
 

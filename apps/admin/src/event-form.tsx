@@ -41,8 +41,9 @@ import {
   LOCATION_LABELS,
   updateEvent,
 } from "./events-api";
+import { NoChildrenBox, PicturesStep, useEventPictures, usePrivateLinks } from "./event-pictures";
 
-// Engagement -> Events: the create and edit form, in five steps. Which screen is showing lives in
+// Engagement -> Events: the create and edit form, in six steps. Which screen is showing lives in
 // the page's state, never in the address. The edit form reads the event with `get` (it counts no
 // view) and sends the version it read with the save.
 //
@@ -51,6 +52,10 @@ import {
 // response from an older one, or one that arrives after the form is gone, is dropped whole.
 
 const TEXT = {
+  uploading: "Pictures are uploading.",
+  notUploaded: "A picture did not upload. Try it again or remove it.",
+  picturesFailed: "The pictures could not be published. Try again.",
+  pictureInvalid: "A picture could not be used. Remove it and add it again.",
   draftSaved: "Draft saved. You can come back to it from Events.",
   published: "Event published.",
   scheduled: "Event scheduled.",
@@ -103,9 +108,11 @@ const STEPS = [
   { id: "when", label: "Date & time", heading: "Date & Time" },
   { id: "where", label: "Location & links", heading: "Location & Links" },
   { id: "capacity", label: "Capacity & RSVP", heading: "Capacity & RSVP" },
+  { id: "media", label: "Media", heading: "Media" },
   { id: "publish", label: "Publish settings", heading: "Publish Settings" },
 ] as const;
 const LAST_STEP = STEPS.length - 1;
+const MEDIA_STEP = LAST_STEP - 1;
 
 const PLATFORMS = ["Zoom", "Microsoft Teams", "Google Meet", "Webex", "Other"];
 
@@ -127,7 +134,7 @@ const FIELDS = [
   ["videoUrl", 2],
   ["capacity", 3],
   ["externalTicketingUrl", 3],
-  ["publishAt", 4],
+  ["publishAt", LAST_STEP],
 ] as const;
 
 type FieldName = (typeof FIELDS)[number][0];
@@ -436,6 +443,12 @@ function saveFailure(outcome: Failure): string {
   if (refusal !== null) {
     return refusal;
   }
+  if (outcome.error === "pictures_failed") {
+    return TEXT.picturesFailed;
+  }
+  if (outcome.error === "picture_invalid") {
+    return TEXT.pictureInvalid;
+  }
   switch (outcome.status) {
     case 400:
       return TEXT.checkFields;
@@ -494,7 +507,11 @@ export function EventForm({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [capacityRefused, setCapacityRefused] = useState<string | null>(null);
   // Where focus goes after the next render: a field with an error, or the step's heading.
-  const [focusOn, setFocusOn] = useState<{ readonly target: FieldName | "heading" } | null>(null);
+  const [focusOn, setFocusOn] = useState<
+    | { readonly target: FieldName | "heading" | "box" }
+    | { readonly target: "failed"; readonly key: string }
+    | null
+  >(null);
 
   const announcement = useAnnouncement({
     communitySlug,
@@ -503,6 +520,15 @@ export function EventForm({
     stored: original?.announcement,
   });
   const { sendAsking, dialog } = useSendConfirm();
+  const pictures = useEventPictures(communitySlug);
+  const links = usePrivateLinks(async () => {
+    if (editingId !== null) {
+      const outcome = await getEvent(communitySlug, editingId, zone, () => mounted.current);
+      if (outcome.kind === "ok") {
+        pictures.relink(outcome.data);
+      }
+    }
+  });
 
   const gens = useRef({ load: 0, write: 0 });
   const mounted = useRef(false);
@@ -549,6 +575,7 @@ export function EventForm({
       }
       setOriginal(outcome.data);
       setValues(valuesOf(outcome.data, zone));
+      pictures.load(outcome.data);
       setLoad({ kind: "ready" });
     })();
   }, [communitySlug, editingId, attempt]);
@@ -567,6 +594,10 @@ export function EventForm({
     }
     if (focusOn.target === "heading") {
       headingRef.current?.focus();
+    } else if (focusOn.target === "box") {
+      document.getElementById(`${prefix}box`)?.focus();
+    } else if (focusOn.target === "failed") {
+      document.querySelector<HTMLElement>(`[data-focus="${focusOn.key}:again"]`)?.focus();
     } else {
       document.getElementById(`${prefix}${focusOn.target}`)?.focus();
     }
@@ -599,7 +630,7 @@ export function EventForm({
   }
 
   function next() {
-    if (passes({ kind: "step", step })) {
+    if (!pictures.uploading && passes({ kind: "step", step })) {
       goTo(step + 1);
     }
   }
@@ -607,6 +638,9 @@ export function EventForm({
   async function save(action: "draft" | "publish") {
     setSaveError(null);
     setCapacityRefused(null);
+    if (pictures.uploading) {
+      return;
+    }
     if (!passes({ kind: action })) {
       return;
     }
@@ -614,8 +648,24 @@ export function EventForm({
       setStep(LAST_STEP);
       return;
     }
+    if (pictures.failed !== null) {
+      setStep(MEDIA_STEP);
+      setSaveError(TEXT.notUploaded);
+      setFocusOn({ target: "failed", key: pictures.failed });
+      return;
+    }
+    const confirming = action === "publish" && pictures.needsConfirm;
+    if (confirming && !pictures.ticked) {
+      refuseBox();
+      return;
+    }
     const publishAt = action === "publish" ? publishAtOf(values, original, zone) : null;
-    const input = { ...inputOf(values, action, publishAt), ...announcement.fields() };
+    const input = {
+      ...inputOf(values, action, publishAt),
+      ...pictures.changes(original),
+      ...(confirming ? { noChildrenConfirmed: true as const } : {}),
+      ...announcement.fields(),
+    };
     const effect = {
       // An event that has ended is never emailed.
       goesLive:
@@ -675,7 +725,21 @@ export function EventForm({
       setFocusOn({ target: "capacity" });
       return;
     }
+    if (outcome.kind === "failed" && outcome.error === "confirm_no_children") {
+      pictures.tick(false);
+      refuseBox();
+      return;
+    }
+    if (outcome.kind === "failed" && outcome.error === "picture_invalid") {
+      setStep(MEDIA_STEP);
+    }
     setSaveError(saveFailure(outcome));
+  }
+
+  function refuseBox() {
+    pictures.refuseBox();
+    setStep(LAST_STEP);
+    setFocusOn({ target: "box" });
   }
 
   if (load.kind === "loading") {
@@ -855,7 +919,9 @@ export function EventForm({
           goTo(STEPS.findIndex((entry) => entry.id === id));
         }}
       />
-      {saveError ? <Alert variant="destructive">{saveError}</Alert> : null}
+      {saveError && !(saveError === TEXT.notUploaded && pictures.failed === null) ? (
+        <Alert variant="destructive">{saveError}</Alert>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start">
         <Panel title={current.heading} headingRef={headingRef} headingTabIndex={-1}>
@@ -973,6 +1039,8 @@ export function EventForm({
             </>
           ) : null}
 
+          {step === MEDIA_STEP ? <PicturesStep pictures={pictures} links={links} /> : null}
+
           {step === LAST_STEP ? (
             <>
               <div className="grid justify-items-start gap-1">
@@ -1004,10 +1072,16 @@ export function EventForm({
                   />
                 </Field>
               ) : null}
+              {pictures.needsConfirm ? (
+                <NoChildrenBox pictures={pictures} id={idOf("box")} />
+              ) : null}
               {announcement.section}
             </>
           ) : null}
 
+          <p role="status" className="m-0 text-[13px] text-muted-foreground empty:hidden">
+            {pictures.uploading ? TEXT.uploading : ""}
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -1023,7 +1097,7 @@ export function EventForm({
               <Button
                 type="button"
                 variant="outline"
-                disabled={saving}
+                disabled={saving || pictures.uploading}
                 focusableWhenDisabled
                 className={busyClasses}
                 onClick={() => void save("draft")}
@@ -1032,14 +1106,21 @@ export function EventForm({
               </Button>
             ) : null}
             {step < LAST_STEP ? (
-              <Button key="next" type="button" onClick={next}>
+              <Button
+                key="next"
+                type="button"
+                disabled={pictures.uploading}
+                focusableWhenDisabled
+                className={busyClasses}
+                onClick={next}
+              >
                 Next
               </Button>
             ) : (
               <Button
                 key="publish"
                 type="button"
-                disabled={saving}
+                disabled={saving || pictures.uploading}
                 focusableWhenDisabled
                 className={busyClasses}
                 onClick={() => void save("publish")}

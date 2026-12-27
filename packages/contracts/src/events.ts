@@ -549,8 +549,8 @@ export const eventDetail = eventRow
     videoUrl: z.string().nullable(),
     publishAt: z.string().nullable(),
     /** On every answer that is one event, the RSVP report's included, as the next two are. */
-    banner: eventPicture.nullable().optional(),
-    gallery: z.array(eventPicture).max(EVENT_GALLERY_MAX).optional(),
+    banner: eventPicture.nullable(),
+    gallery: z.array(eventPicture).max(EVENT_GALLERY_MAX),
     announcement: announcementState.optional(),
   })
   .strict();
