@@ -1538,6 +1538,7 @@ describe("the route sweep (pins 79, 80)", () => {
       keyArn: KEY_ARN,
       now: () => now,
       apiHostname: API_HOSTNAME,
+      files: undefined,
       log: logFn,
       guardLog: logFn,
     };

@@ -63,6 +63,7 @@ describe("purposes", () => {
       publicCopy: false,
       restricted: true,
       noLocation: true,
+      downloadName: "photo.jpg",
     });
     expect(isPurpose("life_event_photo")).toBe(true);
     expect(allowsPublicCopy("life_event_photo")).toBe(false);

@@ -11,6 +11,8 @@ import {
   readHouseholdResponse,
 } from "@community-hub/contracts/households";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
+import { createFilesService, uploadKey } from "@community-hub/files";
+import { FakeObjectStore, FakePublicFileCdn, jpeg } from "@community-hub/files/test-support";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
   createPlaintextAppSql,
@@ -27,11 +29,14 @@ import {
   createLifeEvent,
   createPerson,
   EMERGENCY_CONTACT_RELATIONSHIPS as DOMAIN_RELATIONSHIPS,
+  prepareLifeEventPhotos,
   hideHousehold,
 } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Role } from "./checkout.js";
+import { createLifeEventFilesPort } from "./life-event-files-port.js";
+import { lifeEventRoutes } from "./life-event-routes.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { householdRoutes, type HouseholdDeps, type HouseholdLog } from "./household-routes.js";
 import { peopleRoutes } from "./people-routes.js";
@@ -190,6 +195,10 @@ describe("family parity routes against a real database", () => {
   const capturedLogs: Array<{ message: string; fields?: Record<string, unknown> | undefined }> = [];
 
   const now = new Date("2026-11-20T10:00:00.000Z");
+  const store = new FakeObjectStore();
+  const cdn = new FakePublicFileCdn();
+  const filesFor = (sql: unknown) =>
+    createFilesService({ sql: sql as typeof app, store, cdn, now: () => now });
 
   const checkout = async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> => {
     if (role === "identity") {
@@ -231,12 +240,14 @@ describe("family parity routes against a real database", () => {
       apiHostname: API_HOSTNAME,
       log,
       guardLog,
+      files: filesFor,
     };
     server = startServer({
       env: envFor(PORT),
       routes: [
         ...peopleRoutes(deps as unknown as Parameters<typeof peopleRoutes>[0]),
         ...householdRoutes(deps),
+        ...lifeEventRoutes(deps as unknown as Parameters<typeof lifeEventRoutes>[0]),
       ],
     });
 
@@ -2413,5 +2424,162 @@ describe("family parity routes against a real database", () => {
         and grantee = 'PUBLIC'
     `;
     expect(publicRoutinePriv).toHaveLength(0);
+  });
+
+  describe("life event photos are erased with their event", () => {
+    const scopeOf = (org: Org) => ({ orgId: org.orgId, communityId: org.communityId });
+
+    async function eventWithPhoto(
+      org: Org,
+      subject: { householdId: string } | { personId: string },
+    ): Promise<{ eventId: string; fileId: string }> {
+      const scope = scopeOf(org);
+      const actor = { userId: org.owner.userId, permissions: ["people.manage"] };
+      const picture = jpeg();
+      const files = filesFor(app);
+      const created = await files.createUpload(scope, actor, {
+        purpose: "life_event_photo",
+        contentType: "image/jpeg",
+        size: picture.length,
+        sweep: false,
+      });
+      store.put(uploadKey(scope, created.uploadId), picture, "image/jpeg");
+      await files.completeUpload(scope, actor, created.uploadId);
+      const photos = {
+        files: createLifeEventFilesPort(files),
+        fileIds: [created.uploadId],
+        noChildrenConfirmed: true,
+        childView: "admin" as const,
+      };
+      await prepareLifeEventPhotos(app, scope, { ...subject, photos });
+      const { eventId } = await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, scope, (tx) =>
+          createLifeEvent(tx, kms, KEY_ARN, {
+            ...subject,
+            title: "Wedding",
+            type: "marriage",
+            date: "2020-02-02",
+            photos,
+            actorUserId: org.owner.userId,
+            now,
+          }),
+        ),
+      );
+      return { eventId, fileId: created.uploadId };
+    }
+
+    const objectsOf = (fileId: string) =>
+      [...store.objects.keys()].filter((key) => key.endsWith(fileId));
+
+    async function age(org: Org, table: "life_events" | "persons", id: string): Promise<void> {
+      await withAppTransaction(migrator, scopeOf(org), async (tx) => {
+        await tx.unsafe(`ALTER TABLE app.${table} DISABLE TRIGGER USER`);
+        await tx.unsafe(
+          `update app.${table} set deleted_at = now() - interval '721 hours', deleted_by = $1
+           where id = $2`,
+          [org.owner.userId, id],
+        );
+        await tx.unsafe(`ALTER TABLE app.${table} ENABLE TRIGGER USER`);
+      });
+    }
+
+    async function listFamilies(org: Org): Promise<void> {
+      const res = await post(
+        "/v1/households/list",
+        { communitySlug: org.slug },
+        org.owner.accessToken,
+      );
+      expect(res.status).toBe(200);
+    }
+
+    async function fileRows(org: Org): Promise<number> {
+      const rows = await withAppTransaction(
+        app,
+        scopeOf(org),
+        (tx) => tx<{ n: number }[]>`select count(*)::int as n from app.files`,
+      );
+      return rows[0]?.n ?? 0;
+    }
+
+    it("when a deleted event is purged", async () => {
+      const org = await createOrg("photo-event");
+      const family = await createFamily(org);
+      const made = await eventWithPhoto(org, { householdId: family.householdId });
+      const res = await post(
+        "/v1/people/life-events/delete",
+        { communitySlug: org.slug, eventId: made.eventId, version: 1 },
+        org.owner.accessToken,
+      );
+      expect(res.status).toBe(204);
+      expect(objectsOf(made.fileId)).not.toEqual([]);
+      await age(org, "life_events", made.eventId);
+      await listFamilies(org);
+      expect(objectsOf(made.fileId)).toEqual([]);
+      expect(await fileRows(org)).toBe(0);
+    });
+
+    it("when a deleted family is purged", async () => {
+      const org = await createOrg("photo-family");
+      const family = await createFamily(org);
+      const made = await eventWithPhoto(org, { householdId: family.householdId });
+      await hideFamily(org, family.householdId, family.version);
+      await ageFamily(org, family.householdId, 721);
+      await listFamilies(org);
+      expect(await getHousehold(org, family.householdId)).toBeNull();
+      expect(objectsOf(made.fileId)).toEqual([]);
+      expect(await fileRows(org)).toBe(0);
+    });
+
+    it("when a deleted contact is purged, through the contacts list", async () => {
+      const org = await createOrg("photo-contact");
+      const family = await createFamily(org);
+      const personId = await createAdultMember(org, family.householdId);
+      const made = await eventWithPhoto(org, { personId });
+      const res = await post(
+        "/v1/people/delete",
+        { communitySlug: org.slug, personId, version: 1 },
+        org.owner.accessToken,
+      );
+      expect(res.status).toBeLessThan(300);
+      await age(org, "persons", personId);
+      const list = await post(
+        "/v1/people/list",
+        { communitySlug: org.slug },
+        org.owner.accessToken,
+      );
+      expect(list.status).toBe(200);
+      expect(objectsOf(made.fileId)).toEqual([]);
+      expect(await fileRows(org)).toBe(0);
+    });
+
+    it("finishes a failed removal at the next erasing", async () => {
+      const org = await createOrg("photo-retry");
+      const family = await createFamily(org);
+      const first = await eventWithPhoto(org, { householdId: family.householdId });
+      const second = await eventWithPhoto(org, { householdId: family.householdId });
+      await age(org, "life_events", first.eventId);
+      store.failOn.add("delete");
+      try {
+        await listFamilies(org);
+      } finally {
+        store.failOn.delete("delete");
+      }
+      expect(objectsOf(first.fileId)).not.toEqual([]);
+      expect(await fileRows(org)).toBe(2);
+      await age(org, "life_events", second.eventId);
+      await listFamilies(org);
+      expect([...objectsOf(first.fileId), ...objectsOf(second.fileId)]).toEqual([]);
+      expect(await fileRows(org)).toBe(0);
+    });
+
+    it("waits in a read-only community", async () => {
+      const org = await createOrg("photo-ro", { billing: "read_only" });
+      const family = await createFamily(org);
+      const made = await eventWithPhoto(org, { householdId: family.householdId });
+      await age(org, "life_events", made.eventId);
+      await listFamilies(org);
+      expect(objectsOf(made.fileId)).not.toEqual([]);
+      expect(await fileRows(org)).toBe(1);
+    });
   });
 });

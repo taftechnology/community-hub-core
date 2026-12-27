@@ -54,6 +54,7 @@ export const PURPOSES = {
     publicCopy: false,
     restricted: true,
     noLocation: true,
+    downloadName: "photo.jpg",
   },
   // A certificate is a religious record (architecture §12.1): private bucket only, never a public
   // copy, opened through a short-lived presigned link (ADR 0042 point 4).

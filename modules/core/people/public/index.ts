@@ -41,6 +41,10 @@ defineAuditAction("people.life_event.restored");
 defineAuditPurpose("people.life_event.restored");
 defineAuditAction("people.life_event.purged");
 defineAuditPurpose("people.life_event.purged");
+defineAuditAction("people.life_event.photos_confirmed");
+defineAuditPurpose("people.life_event.photos_confirmed");
+defineAuditAction("people.life_event.photos_viewed");
+defineAuditPurpose("people.life_event.photos_viewed");
 defineAuditAction("people.person.purged");
 defineAuditPurpose("people.person.purged");
 defineAuditAction("people.household.purged");
@@ -307,6 +311,19 @@ export {
   type RestoreLifeEventInput,
   type RestoreLifeEventResult,
 } from "../infrastructure/life-event-delete.js";
+export {
+  LIFE_EVENT_PHOTO_LIMIT,
+  addLifeEventPhotos,
+  linkLifeEventPhotos,
+  prepareLifeEventPhotos,
+  purgeRemovedLifeEventPhotos,
+  readLifeEventPhotoFiles,
+  type LifeEventCover,
+  type LifeEventPhotoFiles,
+  type LifeEventPhotoLog,
+  type LifeEventPhotos,
+  type PrepareLifeEventPhotosInput,
+} from "../infrastructure/life-event-photos.js";
 export { purgeDeletedLifeEvents } from "../infrastructure/life-event-purge.js";
 export { purgeDeletedPersons } from "../infrastructure/purge.js";
 export { purgeDeletedHouseholds } from "../infrastructure/household-purge.js";

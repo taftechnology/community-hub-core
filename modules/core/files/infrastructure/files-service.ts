@@ -118,9 +118,9 @@ export type Scope = KeyScope;
 
 /**
  * The options of `openUrl`. `purpose` must equal the row's purpose when given, and is required for
- * a form attachment. `filename` and `cacheControl` apply to a form attachment only: its name is
- * the caller's fixed name, which must end in the verified type's extension, and its cache header
- * is always `no-store`.
+ * a restricted purpose, whose cache header is always `no-store`. `filename` applies to a form
+ * attachment only: its name is the caller's fixed name, which must end in the verified type's
+ * extension.
  */
 export interface OpenOptions {
   readonly purpose?: FilePurpose;
@@ -149,7 +149,7 @@ function fixedFormName(name: string | undefined, contentType: string): string {
   return name;
 }
 
-/** A form attachment is never cached; any other purpose's link takes the caller's header, if any. */
+/** A restricted file is never cached; any other purpose's link takes the caller's header, if any. */
 function cacheHeader(
   restricted: boolean,
   cacheControl: string | undefined,
@@ -815,12 +815,12 @@ export function createFilesService(deps: FilesServiceDeps) {
     if (options.purpose !== undefined && options.purpose !== row.purpose) {
       throw new FilesError("invalid_input");
     }
-    const restricted = row.purpose === FORM_ATTACHMENT;
-    if (restricted && options.purpose !== FORM_ATTACHMENT) {
+    const restricted = purposeRule(row.purpose)?.restricted === true;
+    if (restricted && options.purpose !== row.purpose) {
       throw new FilesError("invalid_input");
     }
     let filename = downloadName(row.purpose, row.content_type);
-    if (restricted) {
+    if (row.purpose === FORM_ATTACHMENT) {
       filename = fixedFormName(options.filename, row.content_type);
     }
     return store.presignGet({

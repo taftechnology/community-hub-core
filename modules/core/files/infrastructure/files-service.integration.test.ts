@@ -1423,6 +1423,40 @@ describe("life event photos", () => {
     await expect(service.publishCopy(scope, id)).rejects.toMatchObject({ code: "invalid_input" });
     expect(store.calls).toEqual([]);
   });
+
+  async function attached(): Promise<string> {
+    const id = await uploaded(jpeg(exifSegment([ORIENTATION_TAG])));
+    await service.completeUpload(scope, staff, id);
+    await service.prepareAttach(scope, id, "life_event_photo");
+    await withAppTransaction(app, scope, (tx) =>
+      service.claimForAttach(tx, scope, id, "life_event_photo"),
+    );
+    store.calls.length = 0;
+    return id;
+  }
+
+  it("links only for its own purpose, under a fixed name, never cached", async () => {
+    const id = await attached();
+    await expect(service.openUrl(scope, id, "inline")).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+    expect(store.calls).toEqual([]);
+    await service.openUrl(scope, id, "inline", { purpose: "life_event_photo" });
+    await service.openUrl(scope, id, "inline", {
+      purpose: "life_event_photo",
+      filename: "Ada-and-Sam.jpg",
+      cacheControl: "public, max-age=3600",
+    });
+    const args = {
+      key: fileKey(scope, id),
+      expiresSeconds: 300,
+      filename: "photo.jpg",
+      contentType: "image/jpeg",
+      disposition: "inline",
+      cacheControl: "no-store",
+    };
+    expect(store.callsOf("presignGet").map((call) => call.args)).toEqual([args, args]);
+  });
 });
 
 describe("form attachments: the visitor actor (Task 7)", () => {

@@ -12,6 +12,8 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { createFilesService, uploadKey } from "@community-hub/files";
+import { FakeObjectStore, FakePublicFileCdn, jpeg } from "@community-hub/files/test-support";
 import { createFormsRateLimiter } from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
 import { acceptInvitation, bootstrapOwner, createInvitation } from "@community-hub/access";
@@ -19,6 +21,8 @@ import { closedAccountAddress, startMemberSignIn } from "@community-hub/identity
 import {
   addFamilyMemberIn,
   createHousehold,
+  createLifeEvent,
+  prepareLifeEventPhotos,
   createPerson,
   hideHousehold,
   hidePerson,
@@ -36,6 +40,8 @@ import {
   splitAtLastSpace,
   type MemberRouteDeps,
 } from "./member-routes.js";
+import { createLifeEventFilesPort } from "./life-event-files-port.js";
+import { createRecordsSealer } from "./records-sealer.js";
 import { API_HOSTNAME, CLOCK, IP_SENTINEL } from "./test-support/forms-public-harness.js";
 
 // Task 4 of the member sign-in plan: start, verify and register through the real routes, over a real
@@ -794,6 +800,73 @@ describe("member start, verify and register routes, real database", { timeout: 1
     for (const secret of [email, token, w.communityId]) {
       expect(text).not.toContain(secret);
     }
+  });
+
+  it("delete removes the objects of the photos on the contact's life events", async () => {
+    const w = await world("del-photo");
+    const email = address();
+    const personId = await contact(w, { email });
+    const store = new FakeObjectStore();
+    const cdn = new FakePublicFileCdn();
+    const filesFor = (sql: unknown) => createFilesService({ sql: sql as typeof app, store, cdn });
+
+    const staff = { userId: randomUUID(), permissions: ["people.manage"] };
+    const picture = jpeg();
+    const files = filesFor(app);
+    const created = await files.createUpload(w, staff, {
+      purpose: "life_event_photo",
+      contentType: "image/jpeg",
+      size: picture.length,
+      sweep: false,
+    });
+    store.put(uploadKey(w, created.uploadId), picture, "image/jpeg");
+    await files.completeUpload(w, staff, created.uploadId);
+    const photos = {
+      files: createLifeEventFilesPort(files),
+      fileIds: [created.uploadId],
+      noChildrenConfirmed: true,
+      childView: "admin" as const,
+    };
+    await prepareLifeEventPhotos(app, w, { personId, photos });
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, (tx) =>
+        createLifeEvent(tx, kms, KEY_ARN, {
+          personId,
+          title: "Wedding",
+          type: "marriage",
+          date: "2020-02-02",
+          photos,
+          actorUserId: staff.userId,
+          now: CLOCK,
+        }),
+      ),
+    );
+    expect(store.objects.size).toBeGreaterThan(0);
+
+    const withFiles = new Map(
+      memberRoutes({
+        ...memberDeps(deferred),
+        records: {
+          sealer: createRecordsSealer({ kms: () => kms, keyArn: KEY_ARN }),
+          files: filesFor,
+        },
+      }).map((route) => [route.pattern, route.handle as never]),
+    );
+    const { token } = await signIn(w, email);
+    const answer = await post(
+      "/v1/member/account/delete",
+      { community: w.communityId },
+      { headers: { authorization: `Bearer ${token}` }, use: withFiles },
+    );
+    await drain();
+    expect(answer.status).toBe(200);
+    expect([...store.objects.keys()]).toEqual([]);
+    const left = await withAppTransaction(
+      app,
+      w,
+      (tx) => tx<{ n: number }[]>`select count(*)::int as n from app.files`,
+    );
+    expect(left[0]?.n).toBe(0);
   });
 
   it("delete leaves an account that another organisation uses open, and ends only this community's sessions", async () => {

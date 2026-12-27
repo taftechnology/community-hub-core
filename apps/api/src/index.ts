@@ -722,6 +722,11 @@ export function bindServices(
     buildFilesService === undefined
       ? undefined
       : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]);
+  // The files service for the sweep after a purge. Absent when no bucket is set up.
+  const sweepFilesFor: SweepDeps["files"] =
+    buildFilesService === undefined
+      ? undefined
+      : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]);
   // The forms release after a contact purge (spec, Deleting): the same files service, under the forms
   // module's port. Absent when no bucket is set up.
   const releaseFilesFor: SweepDeps["releaseFiles"] =
@@ -1138,10 +1143,7 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
-      files:
-        buildFilesService === undefined
-          ? undefined
-          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+      files: sweepFilesFor,
       releaseFiles: releaseFilesFor,
     },
     groups: {
@@ -1169,6 +1171,7 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
+      files: sweepFilesFor,
       releaseFiles: releaseFilesFor,
     },
     lifeEvents: {
