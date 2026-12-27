@@ -118,6 +118,10 @@ type Setup = {
   people?: Person[];
   customRoles?: typeof CUSTOM_ROLES;
   usersStatus?: number;
+  invitations?: unknown[];
+  builtIn?: unknown[];
+  userLinks?: unknown[];
+  contacts?: unknown[];
 };
 
 async function open(setup: Setup = {}, strict = false) {
@@ -166,9 +170,10 @@ async function open(setup: Setup = {}, strict = false) {
             })),
           customRoles,
           catalogue: PERMISSIONS,
-          builtIn: [],
-          userLinks: [],
-          permissions: PERMISSIONS,
+          builtIn: setup.builtIn ?? [],
+          userLinks: setup.userLinks ?? [],
+          // The contact picker needs people.view.
+          permissions: setup.contacts === undefined ? PERMISSIONS : [...PERMISSIONS, "people.view"],
         }),
       );
     }
@@ -179,7 +184,13 @@ async function open(setup: Setup = {}, strict = false) {
       return Promise.resolve(json(200, { phoneVisible: false, users: people.map(userItem) }));
     }
     if (path === "/v1/access/invitations/list") {
-      return Promise.resolve(json(200, { invitations: [] }));
+      return Promise.resolve(json(200, { invitations: setup.invitations ?? [] }));
+    }
+    if (path === "/v1/people/list" && setup.contacts !== undefined) {
+      return Promise.resolve(json(200, { items: setup.contacts, nextCursor: null }));
+    }
+    if (path === "/v1/access/members/deactivate" || path === "/v1/access/custom-roles/update") {
+      return Promise.resolve(json(200, {}));
     }
     return Promise.resolve(new Response(null, { status: 404 }));
   });
@@ -558,5 +569,108 @@ describe("Users list count cards, search and role filter (b2b task 8)", () => {
     typeSearch("sasha");
     expect(rowIds()).toEqual([MEMBER]);
     expect(optionLabels()).toHaveLength(8);
+  });
+});
+
+describe("Users & Roles on a narrow screen", () => {
+  // jsdom has no layout, so this pins what keeps a 375 px screen from scrolling sideways (WCAG 2.2,
+  // 1.4.10): no list may hold its panel open, and in every row a long name, address or role name
+  // may shrink and break.
+  it("lets every list and row of the page wrap a long word", async () => {
+    await open({
+      invitations: [
+        {
+          id: "00000000-0000-4000-8000-0000000000c1",
+          email: "invited@users.example.test",
+          roleKey: null,
+          customRoleId: ROLE_ZETA,
+          linksContact: false,
+          expiresAt: "2026-02-01T00:00:00.000Z",
+          canResend: false,
+        },
+      ],
+      builtIn: [{ roleKey: "member", permissions: [] }],
+      userLinks: [{ userId: MEMBER, personId: "00000000-0000-4000-8000-0000000000c2" }],
+    });
+    await screen.findByText("invited@users.example.test");
+
+    const main = screen.getByRole("main");
+    const lists = [...main.querySelectorAll("ul")];
+    // Pending invitations, users, role grants, custom roles, built-in roles, user links.
+    expect(lists).toHaveLength(6);
+    for (const list of lists) {
+      expect([...list.classList], list.textContent).toContain("min-w-0");
+      for (const row of list.querySelectorAll(":scope > li")) {
+        expect([...row.classList], row.textContent).toEqual(
+          expect.arrayContaining(["break-words", "*:min-w-0"]),
+        );
+      }
+    }
+    // The pending invitations list sits in a box of its own, which must not hold the panel open.
+    const pending = screen.getByText("invited@users.example.test").closest("ul");
+    expect([...(pending?.parentElement?.classList ?? [])]).toContain("min-w-0");
+  });
+
+  it("lets a found contact's long name wrap, in the results and once chosen", async () => {
+    await open({
+      contacts: [
+        {
+          id: "00000000-0000-4000-8000-0000000000c3",
+          givenName: "Longname",
+          familyName: "Contact",
+          isMinor: false,
+          email: null,
+          phone: null,
+          age: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          status: "active",
+          source: "manual",
+          version: 1,
+        },
+      ],
+    });
+    const invite = within(document.getElementById("invite-user") as HTMLElement);
+    fireEvent.change(invite.getByLabelText("Contact"), { target: { value: "Long" } });
+    fireEvent.click(await invite.findByRole("button", { name: "Search" }));
+
+    const found = await invite.findByRole("button", { name: "Longname Contact" });
+    const results = found.closest("ul");
+    expect([...(results?.classList ?? [])]).toContain("min-w-0");
+    expect([...(results?.parentElement?.classList ?? [])]).toContain("min-w-0");
+    expect([...found.classList]).toEqual(
+      expect.arrayContaining(["h-auto", "max-w-full", "shrink", "whitespace-normal"]),
+    );
+    expect([...(found.querySelector("span")?.classList ?? [])]).toEqual(
+      expect.arrayContaining(["min-w-0", "break-words"]),
+    );
+
+    fireEvent.click(found);
+    const chosen = invite.getByText("Selected contact Longname Contact");
+    expect([...chosen.classList]).toEqual(expect.arrayContaining(["min-w-0", "break-words"]));
+  });
+
+  it("lets the message that names a member wrap", async () => {
+    await open();
+    fireEvent.click(await screen.findByRole("button", { name: "Actions for Sasha Staff" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Deactivate" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Deactivate" }));
+
+    const done = await screen.findByText("Sasha Staff deactivated.");
+    expect([...done.classList]).toContain("break-words");
+  });
+
+  it("lets the message that names a role wrap", async () => {
+    await open();
+    const edits = await screen.findAllByRole("button", { name: "Edit" });
+    fireEvent.click(edits[0] as HTMLElement);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Description"), {
+      target: { value: "Made-up description" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save role" }));
+
+    const done = await screen.findByText("Role Zeta rota updated.");
+    expect([...done.classList]).toContain("break-words");
   });
 });

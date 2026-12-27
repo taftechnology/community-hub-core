@@ -44,7 +44,7 @@ import {
 } from "./role-editor";
 import { customRoleName, permissionDescription, roleDescription, roleLabel } from "./role-labels";
 import { ScreenTitle } from "./screen-title";
-import { type RoleRef, type UserRow, UsersList } from "./users-list";
+import { type RoleRef, type UserRow, UsersList, WRAPPING_ROW } from "./users-list";
 
 type UserNameView = {
   given: string;
@@ -1472,7 +1472,10 @@ export function UsersRolesPage() {
         {notice === "conflict" ? <p>That change was rejected</p> : null}
         {notice === "unavailable" ? <p>Directory unavailable</p> : null}
         {roleMessage === undefined ? null : roleMessage.kind === "done" ? (
-          <Alert live="polite">{roleMessage.text}</Alert>
+          // The message names a role, and a name may be one long word.
+          <Alert live="polite" className="break-words">
+            {roleMessage.text}
+          </Alert>
         ) : (
           <Alert variant="destructive" live="polite">
             {roleMessage.text}
@@ -1484,7 +1487,10 @@ export function UsersRolesPage() {
           <Alert variant="destructive">{resetMessage.text}</Alert>
         )}
         {memberMessage === undefined ? null : memberMessage.kind === "done" ? (
-          <Alert live="polite">{memberMessage.text}</Alert>
+          // The message names a person, and a name may be one long word.
+          <Alert live="polite" className="break-words">
+            {memberMessage.text}
+          </Alert>
         ) : (
           <Alert variant="destructive">{memberMessage.text}</Alert>
         )}
@@ -1603,12 +1609,12 @@ export function UsersRolesPage() {
               </Panel>
             ) : (
               <Panel>
-                <ul>
+                <ul className="min-w-0">
                   {directory.grants.map((grant) => {
                     const user = usersById.get(grant.userId);
                     const roleText = grantRoleText(grant, directory.customRoles);
                     return (
-                      <li key={grant.grantId} className="flex flex-wrap items-center gap-2">
+                      <li key={grant.grantId} className={WRAPPING_ROW}>
                         {user ? (
                           <>
                             {renderUserDetails(grant.userId, user, phoneVisible, true)}
@@ -1691,9 +1697,9 @@ export function UsersRolesPage() {
             )}
             {directory.customRoles.length === 0 ? null : (
               <Panel>
-                <ul>
+                <ul className="min-w-0">
                   {directory.customRoles.map((customRole) => (
-                    <li key={customRole.customRoleId} className="flex flex-wrap items-center gap-2">
+                    <li key={customRole.customRoleId} className={WRAPPING_ROW}>
                       <span>{customRoleName(customRole)}</span>
                       {customRole.name === null ? null : (
                         <span className="text-sm text-muted-foreground">{customRole.key}</span>
@@ -1743,9 +1749,9 @@ export function UsersRolesPage() {
             )}
             {directory.builtIn.length === 0 ? null : (
               <Panel>
-                <ul>
+                <ul className="min-w-0">
                   {directory.builtIn.map((builtIn) => (
-                    <li key={builtIn.roleKey} className="flex flex-wrap items-center gap-2">
+                    <li key={builtIn.roleKey} className={WRAPPING_ROW}>
                       {roleLabel(builtIn.roleKey)} {builtIn.permissions.join(" ")}
                       {roleDescription(builtIn.roleKey) === undefined ? null : (
                         <span className="basis-full text-sm text-muted-foreground">
@@ -1759,11 +1765,11 @@ export function UsersRolesPage() {
             )}
             {directory.userLinks.length === 0 ? null : (
               <Panel>
-                <ul>
+                <ul className="min-w-0">
                   {directory.userLinks.map((link) => {
                     const user = usersById.get(link.userId);
                     return (
-                      <li key={link.userId} className="flex flex-wrap items-center gap-2">
+                      <li key={link.userId} className={WRAPPING_ROW}>
                         {user ? (
                           renderUserDetails(link.userId, user, phoneVisible)
                         ) : (
