@@ -36,6 +36,7 @@ import {
   proveInvitation,
   revokeInvitation,
 } from "./invitations.js";
+import { readAppOnlyMembers } from "./member-status.js";
 import { insertMembership } from "./membership.js";
 import { addMember, MemoryInvitationAddresses } from "./testing.js";
 
@@ -3186,6 +3187,30 @@ describe("a role for an app-only member goes through an invitation", () => {
         );
       }
       await expect(grant(app, scope, owner, userId, "staff")).rejects.toThrow(NOT_MEMBER);
+    });
+  });
+
+  it("a member who came by a contact-only invitation is not app-only and can be given a role directly", async () => {
+    await withTwoOrgs(async ({ app, kms, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = await ownerOf(app, scope);
+      const { adultId } = await runInCommunity(app, scope, (tx) => createAdultAndMinor(tx, kms));
+      const stranger = newId();
+
+      const result = await inviteAndAccept(app, scope, owner, stranger, { personId: adultId });
+      expect(result.outcome).toBe("accepted");
+      expect(await memberRows(app, scope, stranger)).toEqual([
+        { source: "invitation", status: "active", invitation_id: result.invitationId },
+      ]);
+      expect(await rolesOf(app, scope, stranger)).toEqual({ community: [], organisation: [] });
+
+      // The users list takes `appOnly` from this reader.
+      const appOnly = await runInCommunity(app, scope, (tx) => readAppOnlyMembers(tx, [stranger]));
+      expect([...appOnly]).toEqual([]);
+
+      await grant(app, scope, owner, stranger, "staff");
+      const held = await rolesOf(app, scope, stranger);
+      expect(held.community.map((row) => row.role_key)).toEqual(["staff"]);
     });
   });
 
