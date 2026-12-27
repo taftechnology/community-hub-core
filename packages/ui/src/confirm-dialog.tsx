@@ -36,10 +36,10 @@ export function ConfirmDialog({
           finalFocus={true}
           className="fixed left-1/2 top-1/2 z-50 w-[85vw] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-card p-4 text-card-foreground shadow-overlay flex flex-col gap-3 focus:outline-none"
         >
-          <Dialog.Title className="m-0 text-base font-semibold leading-[22px] text-foreground">
+          <Dialog.Title className="m-0 text-base font-semibold leading-[22px] text-foreground break-words">
             {title}
           </Dialog.Title>
-          <Dialog.Description className="m-0 text-sm text-muted-foreground">
+          <Dialog.Description className="m-0 text-sm text-muted-foreground break-words">
             {description}
           </Dialog.Description>
           {error ? <Alert variant="destructive">{error}</Alert> : null}

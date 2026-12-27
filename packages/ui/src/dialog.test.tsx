@@ -179,4 +179,14 @@ describe("Dialog", () => {
     expect(document.querySelector(".bg-scrim")).not.toBeNull();
     expect(dialog.className).not.toMatch(/#[0-9a-f]{3,8}|rgb\(/i);
   });
+
+  it("lets a long word in the title and the description break", () => {
+    render(
+      <Dialog open onOpenChange={() => {}} title="Create group" description="Say what it is for.">
+        Body
+      </Dialog>,
+    );
+    expect([...screen.getByText("Create group").classList]).toContain("break-words");
+    expect([...screen.getByText("Say what it is for.").classList]).toContain("break-words");
+  });
 });

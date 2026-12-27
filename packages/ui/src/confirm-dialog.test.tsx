@@ -185,4 +185,10 @@ describe("ConfirmDialog", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
     expect(onConfirm).not.toHaveBeenCalled();
   });
+
+  it("lets a long word in the title and the description break", () => {
+    render(<ConfirmDialog {...staticProps()} />);
+    expect([...screen.getByText("Delete Alex Example?").classList]).toContain("break-words");
+    expect([...screen.getByText("They are hidden now.").classList]).toContain("break-words");
+  });
 });

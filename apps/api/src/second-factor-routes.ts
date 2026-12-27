@@ -70,6 +70,11 @@ function passkeyChallengeResponse(options: PasskeyAuthenticationOptions): Respon
   );
 }
 
+function noStore(response: Response): Response {
+  response.headers.set("cache-control", "no-store");
+  return response;
+}
+
 export function secondFactorRoutes(deps: AuthDeps): GateRoute[] {
   function onAuth(request: Request): Response | undefined {
     if (presentedHostname(request) !== deps.authHostname.toLowerCase()) {
@@ -220,31 +225,34 @@ export function secondFactorRoutes(deps: AuthDeps): GateRoute[] {
       surface: "tenant",
       billing: "exempt",
       handle: async (request) => {
-        const denied = onAuth(request);
-        if (denied !== undefined) {
-          return denied;
-        }
-        const body = await parse(request, secondFactorSetupCodeBody);
-        if (body === undefined) {
-          logRefusal("/v1/auth/second-factor/setup-code", 400);
-          return empty(400);
-        }
-        const token = bearer(request);
-        if (token === undefined) {
-          logRefusal("/v1/auth/second-factor/setup-code", 401);
-          return empty(401);
-        }
-        const result = await identity((sql) =>
-          enterSetupCode(sql, deps.kms, deps.keyArn, {
-            accessToken: token,
-            code: body.code,
-            now: deps.now(),
-          }),
-        );
-        if (result.outcome !== "accepted") {
-          return mapOutcomeStatus("/v1/auth/second-factor/setup-code", result.outcome);
-        }
-        return empty(204);
+        const answer = async (): Promise<Response> => {
+          const denied = onAuth(request);
+          if (denied !== undefined) {
+            return denied;
+          }
+          const body = await parse(request, secondFactorSetupCodeBody);
+          if (body === undefined) {
+            logRefusal("/v1/auth/second-factor/setup-code", 400);
+            return empty(400);
+          }
+          const token = bearer(request);
+          if (token === undefined) {
+            logRefusal("/v1/auth/second-factor/setup-code", 401);
+            return empty(401);
+          }
+          const result = await identity((sql) =>
+            enterSetupCode(sql, deps.kms, deps.keyArn, {
+              accessToken: token,
+              code: body.code,
+              now: deps.now(),
+            }),
+          );
+          if (result.outcome !== "accepted") {
+            return mapOutcomeStatus("/v1/auth/second-factor/setup-code", result.outcome);
+          }
+          return empty(204);
+        };
+        return noStore(await answer());
       },
     },
     {

@@ -13,6 +13,7 @@ import { createInvitation, post, resendInvitation } from "./api";
 import { useCommunity } from "./community";
 import { OneTimeCodeDialog } from "./one-time-code-dialog";
 import { customRoleName, roleLabel } from "./role-labels";
+import { WRAPPING_ROW } from "./users-list";
 
 type InvitationAction = "create" | "resend" | "revoke" | "list";
 
@@ -292,7 +293,7 @@ export function ContactPicker({ onSelect }: { onSelect: (personId: string | null
   }
 
   return (
-    <div className="grid gap-2">
+    <div className="grid min-w-0 gap-2">
       <Field label="Contact">
         <Input
           value={query}
@@ -317,13 +318,15 @@ export function ContactPicker({ onSelect }: { onSelect: (personId: string | null
         Search
       </Button>
       {searchError ? <p role="alert">{searchError}</p> : null}
-      {selectedName ? <p>Selected contact {selectedName}</p> : null}
+      {selectedName ? <p className="min-w-0 break-words">Selected contact {selectedName}</p> : null}
       {results.length === 0 ? null : (
-        <ul aria-label="Contact results">
+        <ul aria-label="Contact results" className="min-w-0">
           {results.map((person) => (
             <li key={person.id}>
+              {/* A contact's name may be one long word: the button grows downwards, not sideways. */}
               <Button
                 type="button"
+                className="h-auto min-h-(--ch-size-control) max-w-full shrink py-1 whitespace-normal touch:h-auto touch:min-h-(--ch-size-touch)"
                 aria-pressed={person.id === selectedId}
                 onClick={() => {
                   setSelectedId(person.id);
@@ -331,7 +334,7 @@ export function ContactPicker({ onSelect }: { onSelect: (personId: string | null
                   onSelect(person.id);
                 }}
               >
-                {person.name}
+                <span className="min-w-0 break-words">{person.name}</span>
               </Button>
             </li>
           ))}
@@ -763,16 +766,16 @@ export function InvitationsSection({
       </div>
       {showPending ? (
         <Panel title="Pending invitations">
-          <div ref={pendingList} tabIndex={-1} className="grid gap-2">
+          <div ref={pendingList} tabIndex={-1} className="grid min-w-0 gap-2">
             {listError ? <p role="alert">{listError}</p> : null}
             {actionError ? <p role="alert">{actionError}</p> : null}
             {invitations.length === 0 ? <p>No pending invitations</p> : null}
             {invitations.length === 0 ? null : (
-              <ul>
+              <ul className="min-w-0">
                 {invitations.map((row) => {
                   const label = invitationRoleLabel(row);
                   return (
-                    <li key={row.id} className="flex flex-wrap items-center gap-2">
+                    <li key={row.id} className={WRAPPING_ROW}>
                       <span>{row.email === null ? "Address removed" : row.email}</span>
                       {label ? <span>{label}</span> : null}
                       {row.linksContact ? <span>Links a contact</span> : null}

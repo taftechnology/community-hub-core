@@ -40,11 +40,11 @@ export function Dialog({
             className,
           )}
         >
-          <BaseDialog.Title className="m-0 text-base font-semibold leading-[22px] text-foreground">
+          <BaseDialog.Title className="m-0 text-base font-semibold leading-[22px] text-foreground break-words">
             {title}
           </BaseDialog.Title>
           {description ? (
-            <BaseDialog.Description className="m-0 text-sm text-muted-foreground">
+            <BaseDialog.Description className="m-0 text-sm text-muted-foreground break-words">
               {description}
             </BaseDialog.Description>
           ) : null}

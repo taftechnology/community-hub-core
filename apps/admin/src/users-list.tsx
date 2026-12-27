@@ -58,6 +58,11 @@ export const USERS_TEXT = {
 // The built-in roles that make a user an admin here (D5).
 const ADMIN_ROLE_KEYS: ReadonlySet<string> = new Set(["org_owner", "org_admin", "community_admin"]);
 
+// A row of a list on this page. A name, an address or a role name may be one long word, so the text
+// may break and every part of the row may shrink: the row then stays inside a phone screen. The
+// list that holds the rows needs `min-w-0` too, or its panel is stretched to the longest word.
+export const WRAPPING_ROW = "flex flex-wrap items-center gap-2 break-words *:min-w-0";
+
 function byLabel(a: { label: string }, b: { label: string }): number {
   return a.label.localeCompare(b.label, "en");
 }
@@ -204,13 +209,9 @@ export function UsersList({
                   </Button>
                 </div>
               ) : (
-                <ul aria-label={USERS_TEXT.heading}>
+                <ul aria-label={USERS_TEXT.heading} className="min-w-0">
                   {shown.map((row) => (
-                    <li
-                      key={row.userId}
-                      data-user-id={row.userId}
-                      className="flex flex-wrap items-center gap-2"
-                    >
+                    <li key={row.userId} data-user-id={row.userId} className={WRAPPING_ROW}>
                       {row.hidden ? (
                         <>
                           <span>{USERS_TEXT.hidden}</span>
