@@ -1,5 +1,5 @@
 import { Alert, Button, Dialog } from "@community-hub/ui";
-import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { type LifeEventPhoto, type LifeEventPhotoChanges, listLifeEventPhotos } from "./api";
 import {
@@ -234,7 +234,12 @@ export function LifeEventPhotosField({
 
   return (
     <div ref={root} role="group" aria-labelledby={`${prefix}heading`} className="grid gap-2">
-      <span ref={heading} id={`${prefix}heading`} tabIndex={-1} className="font-medium text-sm">
+      <span
+        ref={heading}
+        id={`${prefix}heading`}
+        tabIndex={-1}
+        className="text-[15px] leading-[22px] font-semibold text-foreground"
+      >
         {TEXT.heading}
       </span>
       <p className="m-0 text-[13px] text-muted-foreground">{TEXT.hint}</p>
@@ -353,7 +358,7 @@ export function LifeEventCardPhoto(props: {
       <Button
         type="button"
         variant="ghost"
-        className="h-auto whitespace-normal p-0"
+        className="h-auto touch:h-auto whitespace-normal p-0"
         onClick={(click) => {
           onOpen(click.currentTarget);
         }}
@@ -460,6 +465,30 @@ export function useLifeEventViewer(communitySlug: string) {
 
 export type LifeEventViewer = ReturnType<typeof useLifeEventViewer>;
 
+// `focusableWhenDisabled` marks a button `aria-disabled`, which the Button does not style.
+const OFF =
+  "aria-disabled:cursor-not-allowed aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:border-border aria-disabled:hover:text-muted-foreground aria-disabled:hover:border-border";
+
+/** Previous and Next. A renewal can take them away: focus on one of them then goes to `fallback`. */
+function Steps(props: { fallback: RefObject<HTMLElement | null>; children: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null);
+  const { fallback } = props;
+  useLayoutEffect(() => {
+    const node = row.current;
+    // Runs before the row leaves the page, while the focused button is still in it.
+    return () => {
+      if (node?.contains(document.activeElement)) {
+        fallback.current?.focus();
+      }
+    };
+  }, [fallback]);
+  return (
+    <div ref={row} className="flex flex-wrap justify-center gap-2">
+      {props.children}
+    </div>
+  );
+}
+
 function ViewerBody({ viewer, viewed }: { viewer: LifeEventViewer; viewed: Viewed }) {
   const links = usePrivateLinks(viewer.relink);
   const status = useRef<HTMLParagraphElement>(null);
@@ -511,13 +540,14 @@ function ViewerBody({ viewer, viewed }: { viewer: LifeEventViewer; viewed: Viewe
       >
         {photo ? `Photo ${position}` : ""}
       </p>
-      {photo ? (
-        <div className="flex flex-wrap justify-center gap-2">
+      {photo && photos.length > 1 ? (
+        <Steps fallback={status}>
           <Button
             type="button"
             variant="outline"
             disabled={index === 0}
             focusableWhenDisabled
+            className={OFF}
             onClick={() => {
               viewer.step(-1);
             }}
@@ -529,13 +559,14 @@ function ViewerBody({ viewer, viewed }: { viewer: LifeEventViewer; viewed: Viewe
             variant="outline"
             disabled={index === photos.length - 1}
             focusableWhenDisabled
+            className={OFF}
             onClick={() => {
               viewer.step(1);
             }}
           >
             Next
           </Button>
-        </div>
+        </Steps>
       ) : null}
     </>
   );

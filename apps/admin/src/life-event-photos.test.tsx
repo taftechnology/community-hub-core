@@ -160,6 +160,10 @@ describe("Photos on the Life Events tab", () => {
     }
     expect(picture.closest("button")).toBe(single());
     expect(screen.queryByRole("button", { name: /photos/ })).toBeNull();
+    // The button is as tall as the picture, on a touch screen too.
+    expect(single().classList.contains("h-auto")).toBe(true);
+    expect(single().classList.contains("touch:h-auto")).toBe(true);
+    expect(single().classList.contains("touch:h-(--ch-size-touch)")).toBe(false);
     expect(await violations()).toEqual([]);
     expect(api.count(PHOTOS)).toBe(0);
 
@@ -169,8 +173,9 @@ describe("Photos on the Life Events tab", () => {
     expect(position()).toBe("Photo 1 of 1");
     expect(shown()).toBe(signed("full-1"));
     expect(inDialog().getByRole("img").getAttribute("alt")).toBe("Photo 1 of 1, Silver jubilee");
-    expect(button("Previous").getAttribute("aria-disabled")).toBe("true");
-    expect(button("Next").getAttribute("aria-disabled")).toBe("true");
+    // One photo has nowhere to go.
+    expect(inDialog().queryByRole("button", { name: "Previous" })).toBeNull();
+    expect(inDialog().queryByRole("button", { name: "Next" })).toBeNull();
   });
 
   it("shows several with a button, and moves through them without losing focus", async () => {
@@ -187,6 +192,12 @@ describe("Photos on the Life Events tab", () => {
     expect(inDialog().getByRole("status").getAttribute("aria-live")).toBe("polite");
     expect(await violations()).toEqual([]);
     expect(button("Previous").getAttribute("aria-disabled")).toBe("true");
+    // Off looks off: the button is kept focusable, so `disabled:` never applies to it.
+    for (const step of [button("Previous"), button("Next")]) {
+      for (const muted of ["cursor-not-allowed", "bg-muted", "text-muted-foreground"]) {
+        expect(step.classList.contains(`aria-disabled:${muted}`)).toBe(true);
+      }
+    }
 
     await press_(button("Next"));
     expect(position()).toBe("Photo 2 of 3");
@@ -380,6 +391,26 @@ describe("Photos on the Life Events tab", () => {
     expect(inDialog().getByText(BROKEN)).toBeTruthy();
     expect(api.count(PHOTOS)).toBe(2);
     expect(api.count(LIST)).toBe(1);
+  });
+
+  it.each([1, 0])("keeps focus in the dialog when a renewal leaves %i photo", async (left) => {
+    let attempts = 0;
+    open([event(1, { photoCount: 3 })], {
+      [PHOTOS]: () => {
+        attempts += 1;
+        return saved("full", attempts === 1 ? 3 : left);
+      },
+    });
+    await screen.findByRole("img");
+    await press_(button(SEVERAL));
+    await press_(button("Next"));
+    expect(document.activeElement).toBe(button("Next"));
+    fireEvent.error(inDialog().getByRole("img"));
+    await settle();
+    await settle();
+    expect(inDialog().queryByRole("button", { name: "Next" })).toBeNull();
+    expect(document.activeElement).toBe(inDialog().getByRole("status"));
+    expect(position()).toBe(left === 1 ? "Photo 1 of 1" : "");
   });
 
   it("never shows one event's late photos under another's title", async () => {
