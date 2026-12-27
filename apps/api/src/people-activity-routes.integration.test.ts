@@ -34,6 +34,7 @@ import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { peopleRoutes } from "./people-routes.js";
 import { startServer } from "./server.js";
+import { SUPPORT_SESSION_ROUTES } from "./support-actor.js";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
 
 const KEY_ARN = [
@@ -246,7 +247,7 @@ describe("POST /v1/people/activity", () => {
     await app.end({ timeout: 1 });
   });
 
-  async function world() {
+  async function world(extra: readonly string[] = []) {
     const orgA = newId();
     const communityA = newId();
     const communityA2 = newId();
@@ -270,7 +271,10 @@ describe("POST /v1/people/activity", () => {
     const planKey = `synth_activity_plan_${orgA.slice(-12)}`;
     await upsertPlan(platform, {
       key: planKey,
-      entitlements: [{ key: "people.directory", limit: null }],
+      entitlements: [
+        { key: "people.directory", limit: null },
+        ...extra.map((key) => ({ key: key as "module.forms", limit: null })),
+      ],
     });
     await assignPlan(platform, { organisationId: orgA, planKey, now: NOW });
     await assignPlan(platform, { organisationId: orgB, planKey, now: NOW });
@@ -325,6 +329,7 @@ describe("POST /v1/people/activity", () => {
     const stranger = await signIn(`act-stranger-${orgA.slice(-12)}@example.test`);
 
     return {
+      roleHolder,
       slugA,
       scopeA,
       scopeA2,
@@ -749,6 +754,322 @@ describe("POST /v1/people/activity", () => {
       };
       expect(Object.keys(detail).sort()).toEqual(["action", "eventId", "source"]);
     }
+  });
+
+  // An adult's or a child's submission of a new form, inserted past row level security: the route
+  // reads only the form's title, so the answers are stand-in bytes.
+  async function plantSubmission(
+    scope: { orgId: string; communityId: string },
+    title: string,
+    options: { child?: boolean } = {},
+  ): Promise<string> {
+    const direct = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+    try {
+      const formId = newId();
+      const versionId = newId();
+      const id = newId();
+      const blob = Buffer.from("0123456789abcdef0123456789abcdef");
+      await direct`
+        insert into app.forms (org_id, community_id, id, slug, title, status, created_by, created_at, updated_at)
+        values (${scope.orgId}, ${scope.communityId}, ${formId}, ${`form-${formId.slice(-12)}`},
+          ${title}, 'active', ${newId()}, now(), now())
+      `;
+      await direct`
+        insert into app.form_versions (org_id, community_id, id, form_id, number, state, definition, settings, created_at)
+        values (${scope.orgId}, ${scope.communityId}, ${versionId}, ${formId}, 1, 'published',
+          '{}'::jsonb, '{}'::jsonb, now())
+      `;
+      await direct`
+        insert into app.form_submissions
+          (org_id, community_id, id, form_id, version_id, reference, token, is_minor, submitted_at, answers, child_answers)
+        values (${scope.orgId}, ${scope.communityId}, ${id}, ${formId}, ${versionId}, ${id.slice(-12)},
+          ${newId()}, ${options.child ?? false}, now(), ${options.child ? null : blob},
+          ${options.child ? blob : null})
+      `;
+      return id;
+    } finally {
+      await direct.end({ timeout: 1 });
+    }
+  }
+
+  async function formLine(
+    scope: { orgId: string; communityId: string },
+    personId: string,
+    submissionId: string,
+  ): Promise<void> {
+    await inScope(scope, (tx) =>
+      recordPersonActivity(tx, {
+        personId,
+        kind: "form_submission",
+        actorUserId: null,
+        now: new Date(NOW.getTime() + 1000),
+        detail: { submissionId },
+      }),
+    );
+  }
+
+  const formDetails = (items: Entry[] | null) =>
+    (items ?? []).filter((item) => item.kind === "form_submission").map((item) => item.detail);
+
+  it("names a submitted form to holders of enquiries.view only, and only while the submission exists", async () => {
+    const w = await world(["module.forms"]);
+    const person = await adult(w.scopeA, w.owner.userId);
+    const submissionId = await plantSubmission(w.scopeA, "Help with rent");
+    await formLine(w.scopeA, person, submissionId);
+    const reader = await w.roleHolder("activity_reader", ["people.manage", "enquiries.view"]);
+
+    for (const session of [w.owner, reader]) {
+      const answer = await feed(w, session.accessToken, person);
+      expect(formDetails(answer.items)).toEqual([{ submissionId, formTitle: "Help with rent" }]);
+      const line = answer.items?.find((item) => item.kind === "form_submission");
+      expect(line).toMatchObject({ actorKind: "system", actorName: null });
+    }
+
+    const without = await feed(w, w.restricted.accessToken, person);
+    expect(without.response.status).toBe(200);
+    expect(formDetails(without.items)).toEqual([{ submissionId }]);
+    expect(without.text).not.toContain("Help with rent");
+
+    const direct = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+    try {
+      await direct`delete from app.form_submissions where id = ${submissionId}::uuid`;
+    } finally {
+      await direct.end({ timeout: 1 });
+    }
+    const after = await feed(w, w.owner.accessToken, person);
+    expect(formDetails(after.items)).toEqual([{ submissionId }]);
+    expect(after.text).not.toContain("Help with rent");
+
+    // The title is never stored.
+    const stored = await inScope(
+      w.scopeA,
+      (tx) =>
+        tx<{ text: string }[]>`
+        select detail::text as text from app.person_activity
+        where person_id = ${person}::uuid and kind = 'form_submission'
+      `,
+    );
+    expect(stored.map((row) => row.text).join()).not.toContain("Help with rent");
+  });
+
+  it("names no form in a community without module.forms", async () => {
+    const w = await world();
+    const person = await adult(w.scopeA, w.owner.userId);
+    const submissionId = await plantSubmission(w.scopeA, "Help with rent");
+    await formLine(w.scopeA, person, submissionId);
+    const answer = await feed(w, w.owner.accessToken, person);
+    expect(answer.response.status).toBe(200);
+    expect(formDetails(answer.items)).toEqual([{ submissionId }]);
+    expect(answer.text).not.toContain("Help with rent");
+  });
+
+  it("names no form of another community and none for a child's submission, whatever a line says", async () => {
+    const w = await world(["module.forms"]);
+    const person = await adult(w.scopeA, w.owner.userId);
+    const lines = [
+      await plantSubmission(w.scopeA2, "Sibling Community Form"),
+      await plantSubmission(w.scopeB, "Other Organisation Form"),
+      await plantSubmission(w.scopeA, "Child Form", { child: true }),
+    ];
+    for (const submissionId of lines) {
+      await formLine(w.scopeA, person, submissionId);
+    }
+    const answer = await feed(w, w.owner.accessToken, person);
+    expect(formDetails(answer.items)).toHaveLength(3);
+    expect(answer.text).not.toContain("formTitle");
+    for (const title of ["Sibling Community Form", "Other Organisation Form", "Child Form"]) {
+      expect(answer.text).not.toContain(title);
+    }
+  });
+
+  it("answers a newsletter line with the sign-up's id only", async () => {
+    const w = await world();
+    const person = await adult(w.scopeA, w.owner.userId);
+    const signUpId = newId();
+    await inScope(w.scopeA, (tx) =>
+      recordPersonActivity(tx, {
+        personId: person,
+        kind: "newsletter_signed_up",
+        actorUserId: null,
+        now: new Date(NOW.getTime() + 1000),
+        detail: { signUpId },
+      }),
+    );
+    const answer = await feed(w, w.restricted.accessToken, person);
+    expect(answer.items?.[0]).toMatchObject({
+      kind: "newsletter_signed_up",
+      detail: { signUpId },
+      actorKind: "system",
+    });
+  });
+
+  async function family(
+    w: World,
+    token: string,
+    personId: string,
+  ): Promise<{ response: Response; text: string }> {
+    const response = await post("/v1/people/family", { communitySlug: w.slugA, personId }, token);
+    return { response, text: await response.text() };
+  }
+
+  async function household(
+    scope: { orgId: string; communityId: string },
+    actorUserId: string,
+    label: string | null,
+  ): Promise<string> {
+    return inScope(scope, async (tx) => {
+      const created = await createHousehold(tx, kms, KEY_ARN, { now: NOW, label, actorUserId });
+      return created.householdId;
+    });
+  }
+
+  function familyReads(scope: { orgId: string; communityId: string }, actorId: string) {
+    return inScope(
+      scope,
+      (tx) =>
+        tx<{ target_ids: string[] }[]>`
+          select target_ids from app.audit_events
+          where actor_id = ${actorId}::uuid and action = 'people.household.read'
+          order by occurred_at, id
+        `,
+    );
+  }
+
+  function familyRefusals(scope: { orgId: string; communityId: string }, actorId: string) {
+    return inScope(
+      scope,
+      (tx) =>
+        tx<{ actor_kind: string; purpose: string; target_ids: string[] }[]>`
+          select actor_kind, purpose, target_ids from app.audit_events
+          where actor_id = ${actorId}::uuid and action = 'people.permission.denied'
+          order by occurred_at, id
+        `,
+    );
+  }
+
+  const FAMILY = ["people.households"];
+
+  it("family: answers the label, or no label, or no family, and audits a family it opened", async () => {
+    const w = await world(FAMILY);
+    const named = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
+    const unnamed = await household(w.scopeA, w.owner.userId, null);
+    const gone = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
+    const inNamed = await adult(w.scopeA, w.owner.userId, named);
+    const inUnnamed = await adult(w.scopeA, w.owner.userId, unnamed, "Benedetta");
+    const inGone = await adult(w.scopeA, w.owner.userId, gone, "Cosima");
+    const alone = await adult(w.scopeA, w.owner.userId, null, "Delphine");
+    await inScope(
+      w.scopeA,
+      (tx) =>
+        tx`update app.households set deleted_at = now(), deleted_by = ${w.owner.userId}::uuid where id = ${gone}::uuid`,
+    );
+
+    for (const session of [w.owner, w.restricted]) {
+      for (const [personId, expected] of [
+        [inNamed, { family: { label: FAMILY_LABEL } }],
+        [inUnnamed, { family: { label: null } }],
+        [alone, { family: null }],
+        [inGone, { family: null }],
+      ] as const) {
+        const answer = await family(w, session.accessToken, personId);
+        expect(answer.response.status).toBe(200);
+        expect(answer.response.headers.get("cache-control")).toBe("no-store");
+        expect(JSON.parse(answer.text)).toEqual(expected);
+      }
+      expect((await familyReads(w.scopeA, session.userId)).map((row) => row.target_ids)).toEqual([
+        [named, inNamed],
+        [unnamed, inUnnamed],
+      ]);
+    }
+  });
+
+  it("family: a child, a deleted, another community's and an unknown contact answer the same empty 404 and the same refusal row", async () => {
+    const w = await world(FAMILY);
+    const home = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
+    const child = await inScope(w.scopeA, async (tx) => {
+      const created = await createPerson(tx, kms, KEY_ARN, {
+        now: NOW,
+        declaredAdult: false,
+        householdId: home,
+        dateOfBirth: MINOR_DOB,
+        givenName: "Zephyrine",
+        familyName: "Marchetti",
+        email: null,
+        phone: null,
+        actorUserId: w.owner.userId,
+      });
+      return created.personId;
+    });
+    const deleted = await adult(w.scopeA, w.owner.userId, home, "Benedetta");
+    await inScope(
+      w.scopeA,
+      (tx) => tx`
+        update app.persons set deleted_at = now(), deleted_by = ${w.owner.userId}::uuid
+        where id = ${deleted}::uuid
+      `,
+    );
+    const sibling = await adult(w.scopeA2, w.owner.userId);
+    const foreign = await adult(w.scopeB, w.ownerB.userId);
+    const present = await adult(w.scopeA, w.owner.userId, home, "Cosima");
+
+    for (const session of [w.owner, w.restricted]) {
+      // A read that answers writes no refusal.
+      expect((await family(w, session.accessToken, present)).response.status).toBe(200);
+      expect(await familyRefusals(w.scopeA, session.userId)).toEqual([]);
+
+      const refused = [child, deleted, sibling, foreign, newId()];
+      for (const personId of refused) {
+        const answer = await family(w, session.accessToken, personId);
+        expect(answer.response.status).toBe(404);
+        expect(answer.text).toBe("");
+        expect(answer.response.headers.get("cache-control")).toBe("no-store");
+      }
+      expect(await familyRefusals(w.scopeA, session.userId)).toEqual(
+        refused.map((personId) => ({
+          actor_kind: "user",
+          purpose: "people.restricted.read",
+          target_ids: [personId],
+        })),
+      );
+      expect((await familyReads(w.scopeA, session.userId)).map((row) => row.target_ids)).toEqual([
+        [home, present],
+      ]);
+    }
+  });
+
+  it("family: needs people.restricted.read, and a refusal is audited", async () => {
+    const w = await world(FAMILY);
+    const home = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
+    const person = await adult(w.scopeA, w.owner.userId, home);
+    const manager = await w.roleHolder("family_manager", ["people.view", "people.manage"]);
+
+    for (const session of [w.viewer, manager, w.stranger]) {
+      const answer = await family(w, session.accessToken, person);
+      expect(answer.response.status).toBe(403);
+      expect(answer.text).toBe("");
+      expect(await familyReads(w.scopeA, session.userId)).toEqual([]);
+    }
+    const refused = await inScope(
+      w.scopeA,
+      (tx) =>
+        tx<{ purpose: string }[]>`
+          select purpose from app.audit_events
+          where actor_id = ${manager.userId}::uuid and action = 'people.permission.denied'
+        `,
+    );
+    expect(refused.map((row) => row.purpose)).toEqual(["people.restricted.read"]);
+    expect((await family(w, "not-a-token", person)).response.status).toBe(401);
+  });
+
+  it("family: needs people.households, and no support session may call it", async () => {
+    const w = await world();
+    const home = await household(w.scopeA, w.owner.userId, FAMILY_LABEL);
+    const person = await adult(w.scopeA, w.owner.userId, home);
+    const answer = await family(w, w.owner.accessToken, person);
+    expect(answer.response.status).toBe(403);
+    expect(answer.text).not.toContain(FAMILY_LABEL);
+    expect(await familyReads(w.scopeA, w.owner.userId)).toEqual([]);
+    expect(SUPPORT_SESSION_ROUTES.has("POST /v1/people/family")).toBe(false);
   });
 
   it("answers at most 100 entries, newest first", async () => {

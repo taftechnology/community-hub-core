@@ -9,7 +9,7 @@ import { phoneIndexDigits } from "../domain/field-types.js";
 import { MAX_SUBMISSIONS_PER_FORM } from "../domain/limits.js";
 import { newReference } from "../domain/reference.js";
 import type { FormClock, FormSealSession } from "./ports.js";
-import { requireScope, requireUuid, type FormScope } from "./scope.js";
+import { isUuid, requireScope, requireUuid, type FormScope } from "./scope.js";
 import { recordSubmissionUsage } from "./usage.js";
 
 /** Authenticated-data labels of the sealed answer blobs. */
@@ -155,6 +155,38 @@ export async function linkContactIn(
     returning s.id::text as id
   `;
   return rows.length === 1;
+}
+
+/**
+ * The titles of the forms these submissions were made with, by submission id. An adult's submissions
+ * of this organisation and community only, named in the statement's own `where`: a child's, another
+ * community's, a deleted one and a malformed id have no entry.
+ */
+export async function readSubmissionFormTitlesIn(
+  tx: AppTransaction,
+  scope: FormScope,
+  submissionIds: readonly string[],
+): Promise<Map<string, string>> {
+  requireScope(scope);
+  const titles = new Map<string, string>();
+  const ids = [...new Set(submissionIds.filter(isUuid).map((id) => id.toLowerCase()))];
+  if (ids.length === 0) {
+    return titles;
+  }
+  const rows = await tx<{ id: string; title: string }[]>`
+    select s.id::text as id, f.title
+    from app.form_submissions s
+    join app.forms f
+      on f.org_id = s.org_id and f.community_id = s.community_id and f.id = s.form_id
+    where s.org_id = ${scope.orgId}::uuid
+      and s.community_id = ${scope.communityId}::uuid
+      and s.is_minor = false
+      and s.id = any(${ids}::uuid[])
+  `;
+  for (const row of rows) {
+    titles.set(row.id, row.title);
+  }
+  return titles;
 }
 
 /** A child's wrapped key, for the one View route. Read in the caller's transaction. */

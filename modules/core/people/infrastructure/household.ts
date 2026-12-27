@@ -16,6 +16,7 @@ import { recordSuccess } from "@community-hub/usage";
 import { type ChildView, isChildView } from "../domain/child-view.js";
 import { PeopleError } from "../domain/error.js";
 import { normaliseName } from "../domain/person.js";
+import { personIsMinor } from "./access-facts.js";
 import { childLabels } from "./child-labels.js";
 import type { HouseholdStatus } from "./household-status.js";
 import { ensureCommunityKey } from "./keys.js";
@@ -344,6 +345,52 @@ export async function readHousehold(
     targetIds: [opened.householdId],
   });
   return { householdId: opened.householdId, label: opened.label, minors };
+}
+
+/**
+ * The family an adult contact is in, by name only. null for a contact that is not here (missing,
+ * deleted, another community's) or is a child; `{ family: null }` for no family or a deleted one.
+ * A family that was opened is audited with the household's and the contact's ids.
+ */
+export async function readPersonFamily(
+  tx: AppTransaction,
+  kms: KmsPort,
+  keyArn: string,
+  input: { personId: string; actorUserId: string | null },
+): Promise<{ family: { label: string | null } | null } | null> {
+  if ((await personIsMinor(tx, input.personId)) !== false) {
+    return null;
+  }
+  const rows = await tx<{ household_id: string | null }[]>`
+    select household_id::text as household_id
+    from app.persons
+    where id = ${input.personId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
+      and is_minor = false
+  `;
+  const row = rows[0];
+  if (row === undefined) {
+    return null;
+  }
+  const householdId = row.household_id;
+  if (householdId === null) {
+    return { family: null };
+  }
+  const opened = await openHouseholdLabel(tx, kms, keyArn, householdId);
+  if (opened === null) {
+    return { family: null };
+  }
+  const recorded = actor(input.actorUserId);
+  await appendAuditEvent(tx, {
+    actorKind: recorded.actorKind,
+    actorId: recorded.actorId,
+    action: HOUSEHOLD_READ,
+    purpose: HOUSEHOLD_READ,
+    targetIds: [opened.householdId, input.personId],
+  });
+  return { family: { label: opened.label } };
 }
 
 export type RenameHouseholdInput = {

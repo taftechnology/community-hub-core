@@ -14,6 +14,8 @@ import {
   peopleSummaryResponse,
   personActivityBody,
   personActivityResponse,
+  personFamilyBody,
+  personFamilyResponse,
   personDeleteBody,
   personDeleteResponse,
   personRestoreBody,
@@ -1090,6 +1092,49 @@ describe("the activity contracts", () => {
           .success,
         JSON.stringify(detail),
       ).toBe(true);
+    }
+  });
+
+  it("the response accepts a form_submission line with the response-only title, and a sign-up line", () => {
+    for (const [kind, detail] of [
+      ["form_submission", { submissionId: VALID_UUID }],
+      ["form_submission", { submissionId: VALID_UUID, formTitle: "Volunteer" }],
+      ["newsletter_signed_up", { signUpId: VALID_UUID }],
+    ] as const) {
+      expect(
+        personActivityResponse.safeParse({ items: [{ ...entry, kind, detail }] }).success,
+        JSON.stringify(detail),
+      ).toBe(true);
+    }
+    for (const detail of [
+      { submissionId: "x" },
+      { submissionId: VALID_UUID, formTitle: "" },
+      { submissionId: VALID_UUID, title: "Volunteer" },
+      { signUpId: VALID_UUID, email: "a@example.test" },
+    ]) {
+      expect(
+        personActivityResponse.safeParse({
+          items: [{ ...entry, kind: "form_submission", detail }],
+        }).success,
+        JSON.stringify(detail),
+      ).toBe(false);
+    }
+  });
+
+  it("the family body and answer are strict", () => {
+    const body = { communitySlug: "a", personId: VALID_UUID };
+    expect(personFamilyBody.safeParse(body).success).toBe(true);
+    expect(personFamilyBody.safeParse({ ...body, householdId: VALID_UUID }).success).toBe(false);
+    expect(personFamilyBody.safeParse({ ...body, personId: "x" }).success).toBe(false);
+    for (const answer of [
+      { family: null },
+      { family: { label: null } },
+      { family: { label: "Example Family" } },
+    ]) {
+      expect(personFamilyResponse.safeParse(answer).success).toBe(true);
+    }
+    for (const answer of [{}, { family: { label: "x", householdId: VALID_UUID } }]) {
+      expect(personFamilyResponse.safeParse(answer).success).toBe(false);
     }
   });
 

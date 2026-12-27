@@ -316,9 +316,10 @@ async function signUpRows(scope: Scope) {
       email: Uint8Array | null;
       wording_version: number;
       token_hash: Uint8Array;
+      id: string;
     }[]
   >`
-    select confirmed_at, person_id::text as person_id,
+    select id::text as id, confirmed_at, person_id::text as person_id,
       email is not null or given_name is not null or family_name is not null as sealed,
       email, wording_version, token_hash
     from app.newsletter_sign_ups
@@ -344,6 +345,17 @@ async function blocks(scope: Scope) {
     from app.email_unsubscribes
     where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
     order by created_at, person_id
+  `;
+}
+
+// The newsletter lines of a community's contacts.
+async function signUpLines(scope: Scope) {
+  return direct<{ person_id: string; actor_user_id: string | null; detail: unknown }[]>`
+    select person_id::text as person_id, actor_user_id::text as actor_user_id, detail
+    from app.person_activity
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+      and kind = 'newsletter_signed_up'
+    order by occurred_at, id
   `;
 }
 
@@ -662,6 +674,37 @@ describe("confirming", { timeout: 180_000 }, () => {
     expect(await audits(scope)).toHaveLength(1);
   });
 
+  it("writes one activity line when confirmed, for a new and for a matched contact, and none for opening or a second time", async () => {
+    const scope = await community();
+    const { token } = await invited(scope);
+    await page("GET", token);
+    expect(await signUpLines(scope)).toEqual([]);
+    await page("POST", token);
+    await page("POST", token);
+    const [made] = await persons(scope);
+    const [first] = await signUpRows(scope);
+    expect(await signUpLines(scope)).toEqual([
+      { person_id: made!.id, actor_user_id: null, detail: { signUpId: first!.id } },
+    ]);
+    // The new contact's "created" line comes first.
+    const lines = await direct<{ kind: string }[]>`
+      select kind from app.person_activity
+      where person_id = ${made!.id}::uuid order by occurred_at, id
+    `;
+    expect(lines.map((line) => line.kind)).toEqual(["created", "newsletter_signed_up"]);
+
+    const email = address();
+    const known = await contact(scope, email);
+    await confirm(scope, email);
+    const second = (await signUpRows(scope)).find((row) => row.person_id === known);
+    expect((await signUpLines(scope))[1]).toEqual({
+      person_id: known,
+      actor_user_id: null,
+      detail: { signUpId: second!.id },
+    });
+    expect(await signUpLines(scope)).toHaveLength(2);
+  });
+
   it("lifts an unsubscribe only once confirmed, and the address is emailed again", async () => {
     const scope = await community();
     const email = address();
@@ -800,6 +843,7 @@ describe("confirming", { timeout: 180_000 }, () => {
     const answer = await page("POST", token);
 
     expect(answer.text).toContain("Please contact Synthetic Parish.");
+    expect(await signUpLines(scope)).toEqual([]);
     expect(await persons(scope)).toHaveLength(1);
     expect((await signUpRows(scope))[0]).toMatchObject({ confirmed_at: null, sealed: true });
     expect((await blocks(scope)).map((block) => block.lifted)).toEqual([false]);
@@ -828,6 +872,7 @@ describe("confirming", { timeout: 180_000 }, () => {
     const answer = await page("POST", token);
 
     expect(answer.text).toContain("We couldn&#39;t add you");
+    expect(await signUpLines(scope)).toEqual([]);
     expect(await persons(scope)).toEqual([]);
     expect((await signUpRows(scope))[0]!.confirmed_at).toBeNull();
   });
@@ -869,6 +914,7 @@ describe("confirming", { timeout: 180_000 }, () => {
       expect(answer.status).toBe(404);
       expect(plain(answer.text)).toBe(plain(forged.text));
     }
+    expect(await signUpLines(scope)).toEqual([]);
     expect(forged.text).not.toContain("Synthetic Parish");
     expect((await signUpRows(scope))[0]!.confirmed_at).toBeNull();
     expect(await persons(scope)).toEqual([]);

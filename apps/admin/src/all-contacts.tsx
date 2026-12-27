@@ -36,6 +36,7 @@ import {
   initialFormData,
 } from "./contact-fields";
 import { duplicateDeletedMessage, readErrorCode } from "./duplicate-deleted";
+import { FamilyLine } from "./family-line";
 import { TONE_CHIP, TONE_DOT } from "./groups";
 import { NewsletterStatus } from "./newsletter-status";
 import { isSupportSession } from "./support-session";
@@ -776,6 +777,19 @@ function activityLabels(
       return { type: "Family", action: "Added", title: "Added to a family" };
     case "household_left":
       return { type: "Family", action: "Removed", title: "Removed from a family" };
+    case "form_submission": {
+      // The service sends the title only to those who may read enquiries, and only while the
+      // submission exists.
+      const formTitle =
+        detail !== null && typeof detail.formTitle === "string" ? detail.formTitle : "";
+      return {
+        type: "Form Submission",
+        action: "Submitted",
+        title: formTitle === "" ? "Submitted a form" : `Submitted form: ${formTitle}`,
+      };
+    }
+    case "newsletter_signed_up":
+      return { type: "Newsletter", action: "Signed up", title: "Signed up for the newsletter" };
     case "life_event_added":
       return { type: "Life Event", action: "Added", title: "Life event added" };
     case "life_event_updated":
@@ -2020,6 +2034,18 @@ export function AllContactsPage() {
                 Retry
               </Button>
             </Alert>
+          ) : null}
+
+          {detailLoaded &&
+          detailPerson.isAdultConfirmed &&
+          slug &&
+          access.permissions["people.restricted.read"] &&
+          access.entitlements["people.households"] ? (
+            <FamilyLine
+              key={`family-${detailPerson.personId}`}
+              communitySlug={slug}
+              personId={detailPerson.personId}
+            />
           ) : null}
 
           {detailLoaded ? (

@@ -53,6 +53,7 @@ POST /v1/invitations/accept tenant exempt
 POST /v1/people/list tenant read
 POST /v1/people/read tenant read
 POST /v1/people/activity tenant read
+POST /v1/people/family tenant read
 POST /v1/people/groups tenant read
 POST /v1/people/summary tenant read
 POST /v1/people/create tenant write

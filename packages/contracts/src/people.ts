@@ -150,6 +150,21 @@ export const personActivityBody = z
   })
   .strict();
 
+// The family an adult contact is in, for staff who may see family names. `label` is null for a
+// family without a name, `family` is null for no family or a deleted one.
+export const personFamilyBody = z
+  .object({
+    communitySlug: slug,
+    personId: uuid,
+  })
+  .strict();
+
+export const personFamilyResponse = z
+  .object({
+    family: z.object({ label: z.string().nullable() }).strict().nullable(),
+  })
+  .strict();
+
 export const PERSON_ACTIVITY_FIELDS = [
   "givenName",
   "familyName",
@@ -177,6 +192,8 @@ export const PERSON_ACTIVITY_KINDS = [
   "event_rsvp",
   "life_event_deleted",
   "life_event_restored",
+  "form_submission",
+  "newsletter_signed_up",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -189,12 +206,16 @@ const personActivityDetail = z
     role: z.enum(["leader", "member"]).optional(),
     householdId: uuid.optional(),
     lifeEventId: uuid.optional(),
+    submissionId: uuid.optional(),
+    signUpId: uuid.optional(),
     status: personStatus.optional(),
     eventId: uuid.optional(),
     action: z.enum(["added", "removed", "changed"]).optional(),
     source: z.enum(["staff", "public", "member", "app_guest"]).optional(),
     // Response-only: joined live from the event, never stored in `detail`.
     eventTitle: z.string().min(1).optional(),
+    // Response-only: read live from the form, for holders of `enquiries.view` only.
+    formTitle: z.string().min(1).optional(),
   })
   .strict();
 
@@ -376,6 +397,8 @@ export type CreatePersonBody = z.infer<typeof createPersonBody>;
 export type UpdatePersonBody = z.infer<typeof updatePersonBody>;
 export type PersonStatusBody = z.infer<typeof personStatusBody>;
 export type PersonStatusResponse = z.infer<typeof personStatusResponse>;
+export type PersonFamilyBody = z.infer<typeof personFamilyBody>;
+export type PersonFamilyResponse = z.infer<typeof personFamilyResponse>;
 export type PersonActivityBody = z.infer<typeof personActivityBody>;
 export type PersonActivityEntry = z.infer<typeof personActivityEntry>;
 export type PersonActivityResponse = z.infer<typeof personActivityResponse>;

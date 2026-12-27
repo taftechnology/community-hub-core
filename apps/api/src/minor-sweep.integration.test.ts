@@ -67,6 +67,7 @@ import {
   minorViewBody,
   peopleSummaryBody,
   personActivityBody,
+  personFamilyBody,
   personDeleteBody,
   personRestoreBody,
   personStatusBody,
@@ -666,6 +667,21 @@ const ROUTES: Record<string, RouteSpec> = {
     ],
     admin: ({ target }) => [
       call("a child", { personId: target.childIds[0] }),
+      call("an adult", { personId: target.adultId }),
+    ],
+  },
+  "POST /v1/people/family": {
+    file: PEOPLE_FILE,
+    schema: personFamilyBody,
+    nonAdmin: ({ target }) => [
+      call("a child", { personId: target.childIds[0] }),
+      call("the other child", { personId: target.childIds[1] }),
+      call("a contact that does not exist", { personId: NO_SUCH_ID }),
+      call("an adult", { personId: target.adultId }),
+    ],
+    admin: ({ target }) => [
+      call("a child", { personId: target.childIds[0] }),
+      call("a contact that does not exist", { personId: NO_SUCH_ID }),
       call("an adult", { personId: target.adultId }),
     ],
   },

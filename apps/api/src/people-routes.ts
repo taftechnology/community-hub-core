@@ -13,6 +13,7 @@ import {
   peopleSummaryBody,
   type PeopleSummaryResponse,
   personActivityBody,
+  personFamilyBody,
   type PersonActivityEntry,
   type PersonActivityResponse,
   personDeleteBody,
@@ -30,6 +31,7 @@ import {
 } from "@community-hub/contracts/groups";
 import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
 import { readEventTitlesIn } from "@community-hub/engagement";
+import { readSubmissionFormTitlesIn } from "@community-hub/forms";
 import { activeGroupsForPersons, listGroups, personIdsInGroup } from "@community-hub/groups";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
@@ -39,6 +41,7 @@ import {
   hidePerson,
   listDeletedPersons,
   listPersonActivity,
+  readPersonFamily,
   listPersons,
   lockPersonForDelete,
   PeopleError,
@@ -56,6 +59,7 @@ import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
 import { sweepDeletedContacts, type SweepDeps } from "./contact-sweep.js";
 import { checkEntitlement, guardEntitlement } from "./entitlement-guard.js";
+import { FORMS_ENTITLEMENT } from "./forms-public-routes.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 
@@ -67,6 +71,7 @@ const MANAGE = "people.manage";
 const DELETE = "people.delete";
 const RESTRICTED = "people.restricted.read";
 const ADULT_VIEW_PURPOSE = "people.person.view";
+const ENQUIRIES_VIEW = "enquiries.view";
 const DIRECTORY_ENTITLEMENT: EntitlementKey = "people.directory";
 const GROUPS_BASIC_ENTITLEMENT: EntitlementKey = "groups.basic";
 const HOUSEHOLDS_ENTITLEMENT: EntitlementKey = "people.households";
@@ -481,15 +486,80 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
     );
   }
 
+  // The family an adult contact is in, by name (the old site's "Member in <family>"). A family name
+  // is restricted, so it needs what Family Records needs: people.households in the plan and
+  // people.restricted.read. A child, and a contact that is not here, answer an empty 404 and are
+  // recorded as a refusal.
+  async function family(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, personFamilyBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    const blockedEntitlement = await guardEntitlement(
+      { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog },
+      scope,
+      HOUSEHOLDS_ENTITLEMENT,
+    );
+    if (blockedEntitlement !== null) {
+      return finish(request, noStore(blockedEntitlement));
+    }
+
+    try {
+      return await deps.checkout("app", (sql) =>
+        withAppTransaction(sql, scope, async (tx) => {
+          const allowed = await holdsPermission(tx, actor.userId, RESTRICTED);
+          if (!allowed) {
+            await appendAuditEvent(tx, {
+              actorKind: "user",
+              actorId: actor.userId,
+              action: DENIED,
+              purpose: RESTRICTED,
+              targetIds: [scope.orgId, scope.communityId],
+            });
+            return finish(request, noStore(empty(403)));
+          }
+          const result = await readPersonFamily(tx, deps.kms, deps.keyArn, {
+            personId: body.personId,
+            actorUserId: actor.userId,
+          });
+          if (result === null) {
+            // One row for a child, a deleted, an unknown and another community's contact alike.
+            await appendAuditEvent(tx, {
+              actorKind: "user",
+              actorId: actor.userId,
+              action: DENIED,
+              purpose: RESTRICTED,
+              targetIds: [body.personId],
+            });
+            return finish(request, noStore(empty(404)));
+          }
+          return finish(request, noStore(Response.json(result)));
+        }),
+      );
+    } catch {
+      return finish(request, noStore(empty(500)));
+    }
+  }
+
   // A contact's activity log, for people.manage. The person must be an adult in this community: a
   // minor, a person in another community or organisation and one that does not exist all answer an
-  // empty 404. Entries carry kinds, ids, field names and who, never a value or a family label.
+  // empty 404. Entries carry kinds, ids, field names and who, never a value or a family label. A
+  // submitted form is named only to a holder of enquiries.view, in a community with module.forms.
   async function activity(request: Request, context: RouteContext): Promise<Response> {
     const prep = await prepare(request, context, personActivityBody);
     if (!prep.ok) {
       return prep.response;
     }
     const { body, actor, scope } = prep;
+
+    // Read on its own: the app role can't read the plan inside the community's transaction.
+    const hasForms = await checkEntitlement(
+      { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog },
+      scope,
+      FORMS_ENTITLEMENT,
+    );
 
     return deps.checkout("app", (sql) =>
       withAppTransaction(sql, scope, async (tx) => {
@@ -557,6 +627,20 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
               ? await readEventTitlesIn(tx, scope, eventIds)
               : new Map<string, string>();
 
+          // Form titles the same way, and only for a caller who may read enquiries (a title can say
+          // something private about a person). Otherwise there is no query and no title.
+          const submissionIds = shown.flatMap((row) =>
+            row.kind === "form_submission" && row.detail !== null && "submissionId" in row.detail
+              ? [row.detail.submissionId]
+              : [],
+          );
+          const formTitles =
+            hasForms &&
+            submissionIds.length > 0 &&
+            (await holdsPermission(tx, actor.userId, ENQUIRIES_VIEW))
+              ? await readSubmissionFormTitlesIn(tx, scope, submissionIds)
+              : new Map<string, string>();
+
           const items: PersonActivityEntry[] = shown.map((row) => {
             let detail: PersonActivityEntry["detail"] = row.detail;
             if (row.detail !== null && "groupId" in row.detail) {
@@ -570,6 +654,11 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
                 ...row.detail,
                 eventTitle: eventTitles.get(row.detail.eventId) ?? "an event",
               };
+            } else if (row.detail !== null && "submissionId" in row.detail) {
+              const formTitle = formTitles.get(row.detail.submissionId);
+              if (formTitle !== undefined) {
+                detail = { ...row.detail, formTitle };
+              }
             }
             return {
               id: row.id,
@@ -1053,6 +1142,13 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
       surface: "tenant",
       billing: "read",
       handle: activity,
+    },
+    {
+      method: "POST",
+      pattern: "/v1/people/family",
+      surface: "tenant",
+      billing: "read",
+      handle: family,
     },
     {
       method: "POST",

@@ -136,6 +136,7 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   linkGuardian: ["writer", "returns a link id only"],
   unlinkGuardian: ["writer", "returns nothing"],
   listPersonActivity: ["minor-refused", "a minor answers as a person that does not exist"],
+  readPersonFamily: ["minor-refused", "a minor answers as a person that does not exist"],
   recordPersonActivity: [
     "minor-refused",
     "writes no row of a new kind for a minor; answers a boolean",
@@ -735,6 +736,12 @@ addForEachChild("lifeEventPersonIsMinor", false, (x, child) =>
 );
 addForEachChild("listPersonActivity", false, (x, child) =>
   people.listPersonActivity(x.tx, child.id),
+);
+addForEachChild("readPersonFamily", false, (x, child) =>
+  people.readPersonFamily(x.tx, x.kms, KEY_ARN, { personId: child.id, actorUserId: x.actor! }),
+);
+add("readPersonFamily", false, "adult", (x) =>
+  people.readPersonFamily(x.tx, x.kms, KEY_ARN, { personId: x.t.adultId, actorUserId: x.actor! }),
 );
 addForEachChild("recordPersonActivity", false, (x, child) =>
   people.recordPersonActivity(x.tx, {

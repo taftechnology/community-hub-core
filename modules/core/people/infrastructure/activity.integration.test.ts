@@ -411,6 +411,75 @@ describe("recordPersonActivity", () => {
     });
   });
 
+  it("form_submission and newsletter_signed_up keep one id only, never a title; a minor gets no line", async () => {
+    const scope = await newScope();
+    await inScope(scope, async (tx) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: null,
+        actorUserId: null,
+      });
+      const adult = await adultIn(tx, household.householdId, null);
+      const child = await minorIn(tx, household.householdId, null);
+      const id = newId();
+      const lines = [
+        { kind: "form_submission", detail: { submissionId: id } },
+        { kind: "newsletter_signed_up", detail: { signUpId: id } },
+      ] as const;
+      for (const { kind, detail } of lines) {
+        expect(
+          await recordPersonActivity(tx, {
+            personId: adult,
+            kind,
+            actorUserId: null,
+            now: NOW,
+            detail,
+          }),
+        ).toBe(true);
+        expect(await rowsOf(tx, adult, kind)).toEqual([{ kind, detail }]);
+        expect(
+          await recordPersonActivity(tx, {
+            personId: child,
+            kind,
+            actorUserId: null,
+            now: NOW,
+            detail,
+          }),
+        ).toBe(false);
+        expect(await rowsOf(tx, child, kind)).toEqual([]);
+      }
+
+      const before = (await rowsOf(tx, adult)).length;
+      const refused: { kind: string; detail: unknown }[] = [
+        { kind: "form_submission", detail: { submissionId: id, formTitle: "Prayer request" } },
+        { kind: "form_submission", detail: { submissionId: id, title: "Prayer request" } },
+        { kind: "form_submission", detail: { submissionId: id, signUpId: id } },
+        { kind: "form_submission", detail: { submissionId: "not-a-uuid" } },
+        { kind: "form_submission", detail: { signUpId: id } },
+        { kind: "form_submission", detail: {} },
+        { kind: "form_submission", detail: null },
+        { kind: "newsletter_signed_up", detail: { signUpId: id, email: "a@example.test" } },
+        { kind: "newsletter_signed_up", detail: { signUpId: 42 } },
+        { kind: "newsletter_signed_up", detail: { submissionId: id } },
+        { kind: "newsletter_signed_up", detail: {} },
+        { kind: "newsletter_signed_up", detail: null },
+      ];
+      for (const entry of refused) {
+        const code = await refusal(() =>
+          recordPersonActivity(tx, {
+            personId: adult,
+            kind: entry.kind as never,
+            actorUserId: null,
+            now: NOW,
+            detail: entry.detail as never,
+          }),
+        );
+        expect(code, JSON.stringify(entry)).toBe("invalid_input");
+      }
+      expect((await rowsOf(tx, adult)).length).toBe(before);
+    });
+  });
+
   it("pin 7: no row of a new kind is written for a minor", async () => {
     const scope = await newScope();
     await inScope(scope, async (tx) => {

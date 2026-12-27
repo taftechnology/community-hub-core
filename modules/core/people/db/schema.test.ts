@@ -347,6 +347,8 @@ describe("people app tables", () => {
       "event_rsvp",
       "life_event_deleted",
       "life_event_restored",
+      "form_submission",
+      "newsletter_signed_up",
     ]);
   });
 });

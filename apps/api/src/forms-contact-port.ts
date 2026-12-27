@@ -11,6 +11,7 @@ import {
   PeopleError,
   createPerson,
   findAdultByContact,
+  recordPersonActivity,
   type FoundAdult,
 } from "@community-hub/people";
 
@@ -168,8 +169,10 @@ export async function resolveContactIn(
 
 /**
  * Saves a contact for an adult's submission, after the answer, in its own transaction (see
- * `resolveContactIn` for the rules). A submission whose typed name does not split into two parts
- * is dropped here before anything is looked up, as it always was.
+ * `resolveContactIn` for the rules). When the submission is linked, the contact's Activity Logs get
+ * one `form_submission` line in that transaction, so both commit or neither does. A submission
+ * whose typed name does not split into two parts is dropped here before anything is looked up, as
+ * it always was.
  */
 export function createFormContactPort(deps: FormContactDeps): FormContactPort {
   return {
@@ -223,8 +226,19 @@ export function createFormContactPort(deps: FormContactDeps): FormContactPort {
               }
               throw error;
             }
-            if (resolved.kind === "person") {
-              await linkContactIn(tx, request.submissionId, resolved.personId);
+            if (
+              resolved.kind === "person" &&
+              (await linkContactIn(tx, request.submissionId, resolved.personId))
+            ) {
+              // The submission's id only. Timed after the contact is made, so that a new
+              // contact's "Contact created" line comes first.
+              await recordPersonActivity(tx, {
+                personId: resolved.personId,
+                kind: "form_submission",
+                actorUserId: null,
+                now: deps.now(),
+                detail: { submissionId: request.submissionId },
+              });
             }
           }),
         ),

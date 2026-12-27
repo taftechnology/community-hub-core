@@ -12,7 +12,14 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 
-import { createHousehold, PeopleError, readHousehold, renameHousehold } from "../public/index.js";
+import {
+  createHousehold,
+  createPerson,
+  PeopleError,
+  readHousehold,
+  readPersonFamily,
+  renameHousehold,
+} from "../public/index.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -747,6 +754,68 @@ describe("household create, rename and read", () => {
         await app.end({ timeout: 1 });
         await directSql.end({ timeout: 1 });
       }
+    }
+  });
+});
+
+describe("readPersonFamily", () => {
+  it("answers only for a contact of this community, on a connection that bypasses RLS", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const directSql = createPlaintextDirectSql(runtime.productOnlyUrl);
+    const orgId = newId();
+    const communityId = newId();
+    const siblingId = newId();
+    const kms = createLocalKmsPort();
+    try {
+      await platform`
+        insert into platform.organisations (id, slug, region, kind)
+        values (${orgId}::uuid, ${`family-${orgId.slice(-12)}`}, 'au', 'implicit')
+      `;
+      for (const id of [communityId, siblingId]) {
+        await platform`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values (${id}::uuid, ${orgId}::uuid, ${`family-${id.slice(-12)}`}, 'au')
+        `;
+      }
+      const own = { orgId, communityId };
+      const sibling = { orgId, communityId: siblingId };
+      const personId = await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, sibling, async (tx) => {
+          const household = await createHousehold(tx, kms, KEY_ARN, {
+            now: new Date(),
+            label: "Example Family",
+            actorUserId: null,
+          });
+          const person = await createPerson(tx, kms, KEY_ARN, {
+            now: new Date(),
+            declaredAdult: true,
+            householdId: household.householdId,
+            dateOfBirth: "1980-05-12",
+            givenName: "Sam",
+            familyName: "Example",
+            email: null,
+            phone: null,
+            actorUserId: null,
+          });
+          return person.personId;
+        }),
+      );
+
+      const read = (scope: typeof own) =>
+        withRequest({ requestId: REQUEST_ID }, () =>
+          withAppTransaction(directSql, scope, (tx) =>
+            readPersonFamily(tx, kms, KEY_ARN, { personId, actorUserId: null }),
+          ),
+        );
+      expect(await read(own)).toBeNull();
+      expect(await read(sibling)).toEqual({ family: { label: "Example Family" } });
+    } finally {
+      await cleanScope(directSql, { orgId });
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+      await directSql.end({ timeout: 1 });
     }
   });
 });

@@ -28,7 +28,7 @@ import type { KmsPort } from "@community-hub/crypto";
 import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
 import { isAllowedOriginIn, type FormsRateLimiter, type RateLimitRule } from "@community-hub/forms";
 import { getRequestContext } from "@community-hub/kernel";
-import { PeopleError } from "@community-hub/people";
+import { PeopleError, recordPersonActivity } from "@community-hub/people";
 import { readSession } from "@community-hub/identity";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 
@@ -266,8 +266,9 @@ export function newsletterRoutes(deps: NewsletterRouteDeps): GateRoute[] {
     // Read on its own: the app role can't read the plan inside the community's transaction.
     const directory = await checkEntitlement(guardDeps, scope, DIRECTORY_ENTITLEMENT);
     const now = deps.now();
-    const result = await inScope(scope, (tx) =>
-      confirmSignUp(tx, scope, {
+    const result = await inScope(scope, async (tx) => {
+      let linked: string | null = null;
+      const outcome = await confirmSignUp(tx, scope, {
         signUpId,
         kms: deps.kms(),
         keyArn: deps.keyArn,
@@ -300,7 +301,8 @@ export function newsletterRoutes(deps: NewsletterRouteDeps): GateRoute[] {
                 submissionId: contact.signUpId,
               },
             );
-            return resolved.kind === "person" ? resolved.personId : null;
+            linked = resolved.kind === "person" ? resolved.personId : null;
+            return linked;
           } catch (error) {
             // Made and hidden since the lookup, or a name the people rules refuse.
             if (
@@ -312,8 +314,20 @@ export function newsletterRoutes(deps: NewsletterRouteDeps): GateRoute[] {
             throw error;
           }
         },
-      }),
-    );
+      });
+      // One line for the confirmed contact, committed with the confirmation. Timed after the
+      // contact is made, so that a new contact's "Contact created" line comes first.
+      if (outcome === "confirmed" && linked !== null) {
+        await recordPersonActivity(tx, {
+          personId: linked,
+          kind: "newsletter_signed_up",
+          actorUserId: null,
+          now: deps.now(),
+          detail: { signUpId },
+        });
+      }
+      return outcome;
+    });
     switch (result) {
       case "confirmed":
         return { kind: "done", community };

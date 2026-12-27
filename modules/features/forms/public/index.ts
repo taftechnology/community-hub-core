@@ -89,6 +89,7 @@ export {
   createSubmissionsRepository,
   linkContactIn,
   readSubmissionKeyIn,
+  readSubmissionFormTitlesIn,
   claimTokenIn,
   CLAIM_SQL,
   STEP11_STATEMENT_TIMEOUT_MS,
