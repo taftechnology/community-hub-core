@@ -57,6 +57,16 @@ const ABSENT_BY_DEFAULT = new Set([
 export const INVITATION_CODE = ["ABCD", "EFGH", "JKMN", "PQRS"].join("-");
 const CODE_GROUP = 'role(group,"Invitation code",exact)';
 
+/** The answer to the admin's accept request, or with `OPTIONS` to the browser's preflight of it. */
+export function acceptAnswer(status = 200, method = "POST") {
+  return {
+    url: () => "https://api.example.test/v1/invitations/accept",
+    ok: () => status >= 200 && status < 300,
+    status: () => status,
+    request: () => ({ method: () => method }),
+  };
+}
+
 export interface FakePage {
   page: Page;
   /** Every action in order: `click <target>`, `fill <target>`, `goto`, and so on. */
@@ -125,7 +135,12 @@ export function fakePage(options: FakeOptions = {}): FakePage {
     reload: async () => void log.push("reload"),
     route: async (pattern: string) => void log.push(`route ${pattern}`),
     evaluate: async () => void log.push("evaluate"),
-    waitForResponse: async () => {
+    // A wait for the accept request is answered with success, and is neither logged nor held.
+    waitForResponse: async (matches?: (response: unknown) => boolean) => {
+      const accepted = acceptAnswer();
+      if (matches?.(accepted) === true) {
+        return accepted;
+      }
       log.push("waitForResponse");
       if (options.holdResponses === true) {
         await new Promise<void>((resolve) => waiting.push(resolve));

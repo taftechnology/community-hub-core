@@ -24,7 +24,7 @@ vi.mock("../src/capture.js", () => ({
 
 import { stagingTarget, type SendRequest, type SendResponse } from "../src/target.js";
 import { fakeContext } from "./lib/fake-context.js";
-import { fakePage, type FakeOptions } from "./lib/fake-page.js";
+import { acceptAnswer, fakePage, type FakeOptions } from "./lib/fake-page.js";
 import { readerAddress } from "./lib/forms-data.js";
 import { childrenData } from "./lib/children.js";
 import { minorBirthDate, minorNames } from "./lib/synthetic.js";
@@ -67,6 +67,10 @@ function answer(path: string, view: View, headers: Record<string, string> = {}) 
 function respondWith(page: object, responses: () => ReturnType<typeof answer>[]): void {
   Object.assign(page, {
     waitForResponse: async (matches: (response: unknown) => boolean) => {
+      const accepted = acceptAnswer();
+      if (matches(accepted)) {
+        return accepted;
+      }
       const found = responses().find((response) => matches(response));
       if (found === undefined) {
         throw new Error("no such response");

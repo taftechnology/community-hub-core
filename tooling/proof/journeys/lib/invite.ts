@@ -5,6 +5,8 @@ import type { JourneyContext } from "../../src/journey.js";
 import { openAdmin } from "../../src/screens.js";
 import { openSettingsScreen } from "./sign-in.js";
 
+const ACCEPT_TIMEOUT_MS = 30_000;
+
 const ROLE_LABELS = { staff: "Staff", community_admin: "Community Admin" } as const;
 
 /** The code as the admin shows it: four groups of four base32 characters. */
@@ -88,16 +90,35 @@ export function invitationCode(ctx: JourneyContext): string {
   return code;
 }
 
-/** Accepts. Once the accept request has succeeded, the link and the code are spent and dropped. */
-export async function acceptInvitation(page: Page, ctx: JourneyContext): Promise<void> {
+/**
+ * Accepts, and waits for the answer. On success the link and the code are spent and dropped.
+ *
+ * `resumed` says this identity's set-up comes from the run being resumed. That run may have stopped
+ * after the invitation was accepted and before the link was dropped, and the answer is then 404.
+ * Answers true in that case: the invitation had been accepted before.
+ */
+export async function acceptInvitation(
+  page: Page,
+  ctx: JourneyContext,
+  resumed = false,
+): Promise<boolean> {
   const code = invitationCode(ctx);
-  // Listening, not waiting: the caller waits for the screen the admin moves to.
-  page.on("response", (response) => {
-    if (new URL(response.url()).pathname === "/v1/invitations/accept" && response.ok()) {
-      ctx.store.forgetSecret(ctx.email, "inviteLink");
-      ctx.store.forgetSecret(ctx.email, "inviteCode");
-    }
-  });
   await page.getByLabel("Invitation code", { exact: true }).fill(code);
+  const answered = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/v1/invitations/accept" &&
+      response.request().method() === "POST",
+    { timeout: ACCEPT_TIMEOUT_MS },
+  );
+  // Awaited below: a click that fails must not leave an unhandled rejection.
+  answered.catch(() => undefined);
   await page.getByRole("button", { name: "Accept invitation", exact: true }).click();
+  const response = await answered;
+  const acceptedBefore = resumed && response.status() === 404;
+  if (!response.ok() && !acceptedBefore) {
+    throw new Error(`the accept request answered ${String(response.status())}`);
+  }
+  ctx.store.forgetSecret(ctx.email, "inviteLink");
+  ctx.store.forgetSecret(ctx.email, "inviteCode");
+  return acceptedBefore;
 }

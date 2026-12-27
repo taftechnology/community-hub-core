@@ -43,8 +43,9 @@ function watchUsersScreen(page: Page): () => Promise<void> {
  * email code, set up two-step sign-in, and only then accept with the invitation code (the "Accept
  * invitation" button is on the screen the admin shows once sign-in has finished).
  *
- * A resumed identity has an authenticator secret. With a saved link it has not accepted yet, so it
- * does the same with the authenticator in place of the set-up. With none it only signs in.
+ * A resumed identity has an authenticator secret. With a saved link it does the same with the
+ * authenticator in place of the set-up, and may find it had already accepted. With none it only
+ * signs in.
  *
  * `usersLoaded` is for a journey that signs out next: it ends on Users & Roles with that screen's
  * lists answered, so signing out does not refuse or abort one.
@@ -76,7 +77,10 @@ export async function startAsInvitee(
     await setUpAuthenticator(page, ctx);
   }
   const loaded = options.usersLoaded === true ? watchUsersScreen(page) : undefined;
-  await acceptInvitation(page, ctx);
+  if (await acceptInvitation(page, ctx, setUp)) {
+    // The admin stays on the accept screen, saying the invitation is no longer valid.
+    await openSettingsScreen(page, "Users & Roles");
+  }
   // The admin moves to Users & Roles once the accept request has been answered. Picking the
   // community earlier makes its providers ask for access before this person is a member.
   await page.waitForURL((url) => url.pathname === "/settings/users", { timeout: STEP_TIMEOUT_MS });

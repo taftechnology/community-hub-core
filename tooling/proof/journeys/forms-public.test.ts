@@ -26,7 +26,7 @@ vi.mock("../src/capture.js", () => ({
 import { stagingTarget, type SendRequest, type SendResponse } from "../src/target.js";
 import { formsPublic } from "./forms-public.js";
 import { fakeContext } from "./lib/fake-context.js";
-import { fakePage, type FakeOptions } from "./lib/fake-page.js";
+import { acceptAnswer, fakePage, type FakeOptions } from "./lib/fake-page.js";
 import { formData, readerAddress } from "./lib/forms-data.js";
 
 const ZONE = "staging.example.test";
@@ -202,6 +202,10 @@ function setup(options: Setup = {}) {
 
   Object.assign(reader.page, {
     waitForResponse: async (matches: (response: unknown) => boolean) => {
+      const accepted = acceptAnswer();
+      if (matches(accepted)) {
+        return accepted;
+      }
       const response = {
         url: () => `${API}/v1/enquiries/get`,
         status: () => 200,
