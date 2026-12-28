@@ -232,48 +232,49 @@ resource "aws_cloudwatch_metric_alarm" "missing_hostname_header" {
 module "ingress" {
   source = "../../modules/aws-ingress"
 
-  aws_region               = var.aws_region
-  aws_account_id           = var.aws_account_id
-  name                     = local.name
-  environment              = var.environment
-  project                  = "community-hub"
-  vpc_id                   = module.network.vpc_id
-  private_subnet_ids       = module.network.private_subnet_ids
-  task_security_group_id   = module.network.task_security_group_id
-  zone_name                = local.zone_name
-  create_public_zone       = var.create_public_zone
-  attach_public_dns        = var.attach_public_dns
-  public_zone_id           = var.create_public_zone ? null : var.staging_zone_id
-  desired_count            = var.desired_count
-  service_image            = var.service_image
-  turnstile_secret_arn     = var.enable_turnstile ? module.db_secrets.turnstile_secret_arn : null
-  push_secret_arn          = var.enable_push ? module.db_secrets.push_secret_arn : null
-  rate_limit_secret_arn    = module.db_secrets.rate_limit_secret_arn
-  turnstile_site_key       = var.turnstile_site_key
-  app_passkey              = var.app_passkey
-  capacity_provider        = var.environment == "prod" ? "FARGATE" : "FARGATE_SPOT"
-  task_subnet_ids          = var.environment == "prod" ? module.network.public_subnet_ids : [module.network.public_subnet_id]
-  execution_role_arn       = module.envelope.execution_role_arn
-  execution_role_name      = module.envelope.execution_role_name
-  task_role_arn            = module.envelope.task_role_arn
-  log_group_name           = module.envelope.log_group_name
-  db_host                  = var.enable_database ? module.rds[0].address : ""
-  db_port                  = var.enable_database ? module.rds[0].port : 5432
-  envelope_key_arn         = module.envelope.key_arn
-  app_secret_arn           = module.db_secrets.app_secret_arn
-  identity_secret_arn      = module.db_secrets.identity_secret_arn
-  platform_secret_arn      = module.db_secrets.platform_secret_arn
-  billing_secret_arn       = module.db_secrets.billing_secret_arn
-  giving_secret_arn        = module.db_secrets.giving_secret_arn
-  mail_from_address        = local.ses_enabled ? local.mail_from : null
-  proof_inbox_domain       = var.environment == "staging" ? local.proof_inbox_domain : null
-  support_requests_enabled = var.support_requests_enabled
-  form_mail_enabled        = var.form_mail_enabled
-  record_reminders_enabled = var.record_reminders_enabled
-  form_uploads_enabled     = var.form_uploads_enabled
-  ses_configuration_set    = local.ses_enabled ? aws_sesv2_configuration_set.mail[0].configuration_set_name : null
-  broadcast_mail_enabled   = var.broadcast_mail_enabled
-  bulk_mail_per_second     = var.bulk_mail_per_second
+  aws_region                  = var.aws_region
+  aws_account_id              = var.aws_account_id
+  name                        = local.name
+  environment                 = var.environment
+  project                     = "community-hub"
+  vpc_id                      = module.network.vpc_id
+  private_subnet_ids          = module.network.private_subnet_ids
+  task_security_group_id      = module.network.task_security_group_id
+  zone_name                   = local.zone_name
+  create_public_zone          = var.create_public_zone
+  attach_public_dns           = var.attach_public_dns
+  public_zone_id              = var.create_public_zone ? null : var.staging_zone_id
+  desired_count               = var.desired_count
+  service_image               = var.service_image
+  turnstile_secret_arn        = var.enable_turnstile ? module.db_secrets.turnstile_secret_arn : null
+  push_secret_arn             = var.enable_push ? module.db_secrets.push_secret_arn : null
+  rate_limit_secret_arn       = module.db_secrets.rate_limit_secret_arn
+  turnstile_site_key          = var.turnstile_site_key
+  app_passkey                 = var.app_passkey
+  capacity_provider           = var.environment == "prod" ? "FARGATE" : "FARGATE_SPOT"
+  task_subnet_ids             = var.environment == "prod" ? module.network.public_subnet_ids : [module.network.public_subnet_id]
+  execution_role_arn          = module.envelope.execution_role_arn
+  execution_role_name         = module.envelope.execution_role_name
+  task_role_arn               = module.envelope.task_role_arn
+  log_group_name              = module.envelope.log_group_name
+  db_host                     = var.enable_database ? module.rds[0].address : ""
+  db_port                     = var.enable_database ? module.rds[0].port : 5432
+  envelope_key_arn            = module.envelope.key_arn
+  app_secret_arn              = module.db_secrets.app_secret_arn
+  identity_secret_arn         = module.db_secrets.identity_secret_arn
+  platform_secret_arn         = module.db_secrets.platform_secret_arn
+  billing_secret_arn          = module.db_secrets.billing_secret_arn
+  giving_secret_arn           = module.db_secrets.giving_secret_arn
+  mail_from_address           = local.ses_enabled ? local.mail_from : null
+  proof_inbox_domain          = var.environment == "staging" ? local.proof_inbox_domain : null
+  support_requests_enabled    = var.support_requests_enabled
+  form_mail_enabled           = var.form_mail_enabled
+  record_reminders_enabled    = var.record_reminders_enabled
+  volunteer_reminders_enabled = var.volunteer_reminders_enabled
+  form_uploads_enabled        = var.form_uploads_enabled
+  ses_configuration_set       = local.ses_enabled ? aws_sesv2_configuration_set.mail[0].configuration_set_name : null
+  broadcast_mail_enabled      = var.broadcast_mail_enabled
+  bulk_mail_per_second        = var.bulk_mail_per_second
   files = {
     bucket          = module.files.bucket_name
     public_bucket   = module.files.public_bucket_name

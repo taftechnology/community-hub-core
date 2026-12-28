@@ -338,6 +338,15 @@ run "staging_happy" {
 
   assert {
     condition = (
+      var.volunteer_reminders_enabled == false &&
+      length(regexall("(?m)^\\s*volunteer_reminders_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "volunteer_reminders_enabled")
+    )
+    error_message = "volunteer_reminders_enabled defaults to false, staging.tfvars turns it on, and prod.tfvars does not mention it"
+  }
+
+  assert {
+    condition = (
       var.form_uploads_enabled == false &&
       length(regexall("(?m)^\\s*form_uploads_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
       !strcontains(file("${path.module}/env/prod.tfvars"), "form_uploads_enabled")
@@ -1017,25 +1026,26 @@ run "staging_image_set" {
   command = plan
 
   variables {
-    aws_region                 = "ap-southeast-2"
-    aws_account_id             = "123456789012"
-    environment                = "staging"
-    enable_ses                 = true
-    broadcast_mail_enabled     = true
-    deletion_protection        = false
-    backup_retention_days      = 0
-    alert_email                = "alerts@example.com"
-    staging_zone_id            = "ZSTAGING"
-    create_public_zone         = false
-    attach_public_dns          = true
-    desired_count              = 0
-    service_image              = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    github_repository_id       = "100000000001"
-    support_requests_enabled   = true
-    form_uploads_enabled       = true
-    form_mail_enabled          = true
-    record_reminders_enabled   = true
-    github_repository_owner_id = "100000000002"
+    aws_region                  = "ap-southeast-2"
+    aws_account_id              = "123456789012"
+    environment                 = "staging"
+    enable_ses                  = true
+    broadcast_mail_enabled      = true
+    deletion_protection         = false
+    backup_retention_days       = 0
+    alert_email                 = "alerts@example.com"
+    staging_zone_id             = "ZSTAGING"
+    create_public_zone          = false
+    attach_public_dns           = true
+    desired_count               = 0
+    service_image               = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    github_repository_id        = "100000000001"
+    support_requests_enabled    = true
+    form_uploads_enabled        = true
+    form_mail_enabled           = true
+    record_reminders_enabled    = true
+    volunteer_reminders_enabled = true
+    github_repository_owner_id  = "100000000002"
   }
 
   override_resource {
@@ -1309,6 +1319,11 @@ run "staging_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["VOLUNTEER_REMINDERS_ENABLED"] == "true"
+    error_message = "the staging region passes volunteer_reminders_enabled through to VOLUNTEER_REMINDERS_ENABLED"
+  }
+
+  assert {
     condition     = module.ingress.service_environment["FORM_UPLOADS_ENABLED"] == "true"
     error_message = "the staging region passes form_uploads_enabled through to FORM_UPLOADS_ENABLED"
   }
@@ -1525,6 +1540,11 @@ run "prod_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["VOLUNTEER_REMINDERS_ENABLED"] == "false"
+    error_message = "a prod task carries VOLUNTEER_REMINDERS_ENABLED = false"
+  }
+
+  assert {
     condition     = module.ingress.service_environment["FORM_UPLOADS_ENABLED"] == "false"
     error_message = "a prod task carries FORM_UPLOADS_ENABLED = false"
   }
@@ -1546,12 +1566,12 @@ run "prod_image_set" {
 
   assert {
     condition = (
-      length(module.ingress.service_environment) == 32 &&
+      length(module.ingress.service_environment) == 33 &&
       contains(keys(module.ingress.service_environment), "COMMUNITY_HOST_ZONE") &&
       !contains(keys(module.ingress.service_environment), "MAIL_FROM_ADDRESS") &&
       !contains(keys(module.ingress.service_environment), "SES_CONFIGURATION_SET")
     )
-    error_message = "prod service environment has 32 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
+    error_message = "prod service environment has 33 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
   }
 
   assert {

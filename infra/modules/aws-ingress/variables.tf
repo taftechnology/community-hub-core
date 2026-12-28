@@ -377,6 +377,12 @@ variable "record_reminders_enabled" {
   description = "Sets RECORD_REMINDERS_ENABLED on the task: true turns the email before a record is due on. Staging only until the proof; production stays false."
 }
 
+variable "volunteer_reminders_enabled" {
+  type        = bool
+  default     = false
+  description = "Sets VOLUNTEER_REMINDERS_ENABLED on the task: true turns the email to staff about volunteer checks on. Staging only until the proof; production stays false."
+}
+
 variable "form_uploads_enabled" {
   type        = bool
   default     = false

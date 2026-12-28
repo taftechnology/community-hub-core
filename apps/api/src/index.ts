@@ -83,6 +83,11 @@ import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { startBulletinTimer, type BulletinTimer } from "./bulletin-timer.js";
 import { startRecordReminderTimer, type RecordReminderTimer } from "./record-reminder-timer.js";
 import { createSesRecordReminder } from "./mail/ses-record-reminder.js";
+import {
+  startVolunteerReminderTimer,
+  type VolunteerReminderTimer,
+} from "./volunteer-reminder-timer.js";
+import { createSesVolunteerReminder } from "./mail/ses-volunteer-reminder.js";
 import { createAnnouncementItems, createItemAnnouncer, savedZoneIn } from "./item-announcer.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
@@ -282,6 +287,7 @@ function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) |
     bound.bulletinTimer,
     bound.pushTimer,
     bound.recordReminderTimer,
+    bound.volunteerReminderTimer,
   ].filter((start): start is () => BroadcastTimer => start !== undefined);
   if (starts.length === 0) {
     return undefined;
@@ -396,6 +402,7 @@ export type BoundServices = {
   pushTimer: (() => SenderTimer) | undefined;
   /** Emails staff before a record is due. Absent with its switch off or without mail. */
   recordReminderTimer: (() => RecordReminderTimer) | undefined;
+  volunteerReminderTimer: (() => VolunteerReminderTimer) | undefined;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -1107,11 +1114,50 @@ export function bindServices(
             },
           });
 
+  const volunteerMail =
+    env.VOLUNTEER_REMINDERS_ENABLED &&
+    MAIL_FROM_ADDRESS !== undefined &&
+    SES_CONFIGURATION_SET !== undefined
+      ? { from: MAIL_FROM_ADDRESS, configurationSet: SES_CONFIGURATION_SET }
+      : undefined;
+  const volunteerReminderTimer =
+    volunteerMail === undefined
+      ? undefined
+      : () =>
+          startVolunteerReminderTimer({
+            checkout: shared.checkout,
+            now: shared.now,
+            readEmails: (userIds) =>
+              shared.checkout("identity", (sql) =>
+                readUserEmails(
+                  sql as Parameters<typeof readUserEmails>[0],
+                  shared.kms,
+                  shared.keyArn,
+                  userIds,
+                ),
+              ),
+            mail: createSesVolunteerReminder({
+              ...volunteerMail,
+              client: () => {
+                sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+                return sesClient;
+              },
+              adminOrigin: env.ADMIN_ORIGIN,
+              info: (fields) => {
+                logger.info("mail", fields);
+              },
+            }),
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          });
+
   return {
     broadcasts,
     bulletinTimer,
     pushTimer,
     recordReminderTimer,
+    volunteerReminderTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,

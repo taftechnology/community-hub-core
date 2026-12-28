@@ -360,6 +360,15 @@ describe("bindServices record reminders", () => {
   });
 });
 
+describe("bindServices volunteer reminders", () => {
+  it("has a timer only with the switch on and mail configured", () => {
+    const on = (env: ServiceEnv): ServiceEnv => ({ ...env, VOLUNTEER_REMINDERS_ENABLED: true });
+    expect(bindServices(on(fullEnv()), pem).volunteerReminderTimer).toBeTypeOf("function");
+    expect(bindServices(fullEnv(), pem).volunteerReminderTimer).toBeUndefined();
+    expect(bindServices(on(baseEnv()), pem).volunteerReminderTimer).toBeUndefined();
+  });
+});
+
 // The three list email ports. With none given, the service is built exactly as production builds it.
 describe("bindServices list email", () => {
   const listEnv = (env: ServiceEnv): ServiceEnv => ({ ...env, BROADCAST_MAIL_ENABLED: true });
