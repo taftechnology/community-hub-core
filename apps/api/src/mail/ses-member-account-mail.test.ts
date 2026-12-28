@@ -41,7 +41,9 @@ describe("createSesMemberAccountMail", () => {
     expect(simple).not.toHaveProperty("Html");
     expect(commands[0]?.input.Destination).toEqual({ ToAddresses: [to] });
     expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
-    expect(memberDeletedBody("X")).toContain("Donation records are kept for 7 years");
+    expect(memberDeletedBody("X")).toBe(
+      "Your Parish Hub account for X has been deleted. Your contact record and the details held with it have been removed.\n\nDonation records are kept for 7 years for tax and audit purposes. If you volunteered, your parish may keep the record of your volunteer checks.\n\nIf you didn't ask for this, contact your parish office.",
+    );
   });
 
   it.each([

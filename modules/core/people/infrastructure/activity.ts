@@ -30,6 +30,10 @@ export const PERSON_ACTIVITY_KINDS = [
   "life_event_restored",
   "form_submission",
   "newsletter_signed_up",
+  "volunteer_added",
+  "volunteer_approved",
+  "volunteer_rejected",
+  "volunteer_archived",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -67,6 +71,7 @@ export type PersonActivityDetail =
   | { status: "active" | "inactive" }
   | { submissionId: string }
   | { signUpId: string }
+  | { volunteerId: string }
   | {
       eventId: string;
       action: "added" | "removed" | "changed";
@@ -144,6 +149,13 @@ function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDeta
     case "newsletter_signed_up":
       return onlyKeys(input, ["signUpId"]) && isUuid(input.signUpId)
         ? { signUpId: input.signUpId }
+        : "bad";
+    case "volunteer_added":
+    case "volunteer_approved":
+    case "volunteer_rejected":
+    case "volunteer_archived":
+      return onlyKeys(input, ["volunteerId"]) && isUuid(input.volunteerId)
+        ? { volunteerId: input.volunteerId }
         : "bad";
     case "status_changed":
       return onlyKeys(input, ["status"]) &&

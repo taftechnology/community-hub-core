@@ -194,6 +194,10 @@ export const PERSON_ACTIVITY_KINDS = [
   "life_event_restored",
   "form_submission",
   "newsletter_signed_up",
+  "volunteer_added",
+  "volunteer_approved",
+  "volunteer_rejected",
+  "volunteer_archived",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -208,6 +212,7 @@ const personActivityDetail = z
     lifeEventId: uuid.optional(),
     submissionId: uuid.optional(),
     signUpId: uuid.optional(),
+    volunteerId: uuid.optional(),
     status: personStatus.optional(),
     eventId: uuid.optional(),
     action: z.enum(["added", "removed", "changed"]).optional(),

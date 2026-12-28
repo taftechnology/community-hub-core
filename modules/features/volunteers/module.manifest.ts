@@ -1,0 +1,63 @@
+import { defineModule } from "@community-hub/kernel/module";
+
+// Volunteers and their checks (spec docs/specs/2026-12-27-volunteers.md, ADR 0051). A volunteer is
+// an adult contact of core.people.
+export default defineModule({
+  key: "volunteers",
+  version: 1,
+  requires: ["core.access", "core.files", "core.people"],
+  publishes: [],
+  subscribes: [],
+  ports: [],
+  features: ["module.volunteers"],
+  permissions: ["volunteers.manage"],
+  dataClasses: {
+    "volunteers.org_id": "internal",
+    "volunteers.community_id": "internal",
+    "volunteers.id": "internal",
+    "volunteers.version": "internal",
+    "volunteers.created_by": "internal",
+    "volunteers.created_at": "internal",
+    "volunteers.updated_at": "internal",
+    "volunteers.person_id": "internal",
+    // Sealed: the birth date as typed, and previous names, emergency contact and notes.
+    "volunteers.birth_date": "restricted",
+    "volunteers.details": "restricted",
+    "volunteers.role_title": "confidential",
+    "volunteers.ministry_areas": "confidential-queryable",
+    "volunteers.works_with_children": "confidential-queryable",
+    "volunteers.status": "internal",
+    "volunteers.status_changed_at": "internal",
+    "volunteers.status_changed_by": "internal",
+    "volunteers.identity_checked_at": "internal",
+    "volunteers.identity_checked_by": "internal",
+    "volunteer_checks.org_id": "internal",
+    "volunteer_checks.community_id": "internal",
+    "volunteer_checks.id": "internal",
+    "volunteer_checks.volunteer_id": "internal",
+    "volunteer_checks.kind": "internal",
+    "volunteer_checks.state": "internal",
+    "volunteer_checks.recorded_by": "internal",
+    "volunteer_checks.created_at": "internal",
+    // A government identifier (architecture §12.1).
+    "volunteer_checks.number": "restricted",
+    // The name and birth date the check was made with. It outlives the contact (ADR 0051).
+    "volunteer_checks.checked_person": "restricted",
+    "volunteer_checks.result": "confidential-queryable",
+    "volunteer_checks.checked_on": "confidential-queryable",
+    "volunteer_checks.expires_on": "confidential-queryable",
+    "volunteer_checks.soon_reminded_at": "internal",
+    "volunteer_checks.expired_reminded_at": "internal",
+    "volunteer_checks.reminder_next_at": "internal",
+    "volunteer_checks.reminder_attempts": "internal",
+    // The file name the uploader gave is confidential; the file itself is restricted.
+    "volunteer_documents.org_id": "internal",
+    "volunteer_documents.community_id": "internal",
+    "volunteer_documents.id": "internal",
+    "volunteer_documents.volunteer_id": "internal",
+    "volunteer_documents.file_id": "internal",
+    "volunteer_documents.name": "confidential",
+    "volunteer_documents.created_by": "internal",
+    "volunteer_documents.created_at": "internal",
+  },
+});

@@ -70,6 +70,12 @@ describe("permissionDescription", () => {
     expect(permissionDescription("notices.manage")).toBe("Write and edit notices");
   });
 
+  it("describes the volunteers.manage permission in the role editor's words", () => {
+    expect(permissionDescription("volunteers.manage")).toBe(
+      "Keep volunteers, their checks and documents",
+    );
+  });
+
   it("describes the events.manage permission in the role editor's words", () => {
     expect(permissionDescription("events.manage")).toBe("Create, edit and delete events");
   });

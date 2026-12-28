@@ -13,6 +13,7 @@ const entitlementMap: Readonly<Record<string, string>> = {
   "Family Records": "people.households",
   Records: "module.records",
   Certifications: "people.households",
+  Volunteers: "module.volunteers",
   Donations: "module.giving",
   Enquiries: "module.forms",
   Forms: "module.forms",
@@ -119,6 +120,12 @@ export function useSidebarItems(): {
   const showRecords = access.permissions["records.manage"] === true;
   if (showRecords) {
     entitledKeys.push("module.records");
+  }
+
+  // Volunteers, like Records, needs only its permission to be listed.
+  const showVolunteers = access.permissions["volunteers.manage"] === true;
+  if (showVolunteers) {
+    entitledKeys.push("module.volunteers");
   }
 
   const shown = visibleLabels(labels, entitledKeys, entitlementMap);
@@ -233,6 +240,10 @@ export function useSidebarItems(): {
     } else if (label === "Records") {
       if (showRecords) {
         items.push({ id: "records", label: "Records", href: "/records" });
+      }
+    } else if (label === "Volunteers") {
+      if (showVolunteers) {
+        items.push({ id: "volunteers", label: "Volunteers", href: "/volunteers" });
       }
     } else if (label === "Certifications") {
       if (showCertifications) {

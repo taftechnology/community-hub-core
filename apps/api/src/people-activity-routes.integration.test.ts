@@ -852,6 +852,45 @@ describe("POST /v1/people/activity", () => {
     expect(stored.map((row) => row.text).join()).not.toContain("Help with rent");
   });
 
+  it("shows the volunteer lines to holders of volunteers.manage only", async () => {
+    const w = await world();
+    const person = await adult(w.scopeA, w.owner.userId);
+    const kinds = [
+      "volunteer_added",
+      "volunteer_approved",
+      "volunteer_rejected",
+      "volunteer_archived",
+    ] as const;
+    const volunteerId = newId();
+    await inScope(w.scopeA, async (tx) => {
+      for (const kind of kinds) {
+        await recordPersonActivity(tx, {
+          personId: person,
+          kind,
+          actorUserId: null,
+          now: NOW,
+          detail: { volunteerId },
+        });
+      }
+    });
+    const coordinator = await w.roleHolder("activity_coordinator", [
+      "people.manage",
+      "volunteers.manage",
+    ]);
+
+    for (const session of [w.owner, coordinator]) {
+      const answer = await feed(w, session.accessToken, person);
+      const seen = answer.items?.map((item) => item.kind) ?? [];
+      expect(seen.filter((kind) => kind.startsWith("volunteer_")).sort()).toEqual(
+        [...kinds].sort(),
+      );
+    }
+    const without = await feed(w, w.restricted.accessToken, person);
+    expect(without.response.status).toBe(200);
+    expect(without.items?.map((item) => item.kind)).toEqual(["created"]);
+    expect(without.text).not.toContain(volunteerId);
+  });
+
   it("names no form in a community without module.forms", async () => {
     const w = await world();
     const person = await adult(w.scopeA, w.owner.userId);

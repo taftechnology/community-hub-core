@@ -349,6 +349,10 @@ describe("people app tables", () => {
       "life_event_restored",
       "form_submission",
       "newsletter_signed_up",
+      "volunteer_added",
+      "volunteer_approved",
+      "volunteer_rejected",
+      "volunteer_archived",
     ]);
   });
 });

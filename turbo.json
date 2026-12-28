@@ -80,8 +80,11 @@
     "@community-hub/records#test": {
       "dependsOn": ["^build", "@community-hub/mobile-home#test"]
     },
-    "@community-hub/communications#test": {
+    "@community-hub/volunteers#test": {
       "dependsOn": ["^build", "@community-hub/records#test"]
+    },
+    "@community-hub/communications#test": {
+      "dependsOn": ["^build", "@community-hub/volunteers#test"]
     },
     "build": {
       "dependsOn": ["^build"],

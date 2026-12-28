@@ -265,3 +265,16 @@ describe("people-access: records", () => {
     expect(defaultAccess.entitlements["module.records"]).toBe(false);
   });
 });
+
+describe("people-access: volunteers", () => {
+  it("reads volunteers.manage and module.volunteers only when they are true", () => {
+    const parsed = parseAccess({
+      permissions: { "volunteers.manage": true },
+      entitlements: { "module.volunteers": true },
+    });
+    expect(parsed.permissions["volunteers.manage"]).toBe(true);
+    expect(parsed.entitlements["module.volunteers"]).toBe(true);
+    expect(parseAccess({ permissions: {} }).permissions["volunteers.manage"]).toBe(false);
+    expect(defaultAccess.entitlements["module.volunteers"]).toBe(false);
+  });
+});

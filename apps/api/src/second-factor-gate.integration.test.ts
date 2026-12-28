@@ -1467,6 +1467,96 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/records/documents/remove",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
+  ["POST /v1/volunteers/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/volunteers/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/volunteers/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        birthDate: "1990-05-01",
+        ministryAreas: ["hospitality"],
+        roleTitle: "Morning tea",
+        worksWithChildren: false,
+        fullName: "Alex Sample",
+        email: "alex@example.com",
+      },
+    },
+  ],
+  [
+    "POST /v1/volunteers/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        birthDate: "1990-05-01",
+        ministryAreas: ["hospitality"],
+        roleTitle: "Morning tea",
+        worksWithChildren: false,
+        id: ZERO_UUID,
+        version: 1,
+      },
+    },
+  ],
+  [
+    "POST /v1/volunteers/status",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID, status: "rejected" } },
+  ],
+  [
+    "POST /v1/volunteers/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/volunteers/identity-checked",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID, checked: true } },
+  ],
+  [
+    "POST /v1/volunteers/checks/add",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        volunteerId: ZERO_UUID,
+        kind: "police",
+        result: "cleared",
+        checkedOn: "2026-01-01",
+        confirmed: true,
+      },
+    },
+  ],
+  [
+    "POST /v1/volunteers/checks/remove",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/volunteers/checks/number",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/volunteers/documents/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/volunteers/documents/add",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        volunteerId: ZERO_UUID,
+        files: [{ fileId: ZERO_UUID, name: "a.pdf" }],
+        noChildDetails: true,
+      },
+    },
+  ],
+  [
+    "POST /v1/volunteers/documents/open",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/volunteers/documents/remove",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
   [
     "POST /v1/engagement/events/rsvps/list",
     {

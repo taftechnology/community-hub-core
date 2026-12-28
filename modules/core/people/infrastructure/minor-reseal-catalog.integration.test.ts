@@ -31,6 +31,7 @@ const PURGE_HANDLED_FOREIGN_KEY_TABLES = [
   "person_activity",
   "person_tag_links",
   "user_links",
+  "volunteers",
 ] as const;
 
 function loadRuntime(): Runtime {

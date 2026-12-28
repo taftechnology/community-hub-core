@@ -7872,6 +7872,10 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
         entry("life_event_updated", { lifeEventId: EVENT_ID }),
         entry("life_event_deleted", { lifeEventId: EVENT_ID }),
         entry("life_event_restored", { lifeEventId: EVENT_ID }),
+        entry("volunteer_added", null),
+        entry("volunteer_approved", null),
+        entry("volunteer_rejected", null),
+        entry("volunteer_archived", null),
       ];
       await openContact({ activity: () => json(200, { items }) });
       const feed = await screen.findByRole("region", { name: "Activity Logs" });
@@ -7897,6 +7901,10 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
         "Life event updated",
         "Life event deleted",
         "Life event restored",
+        "Added as a volunteer",
+        "Volunteer approved",
+        "Volunteer rejected",
+        "Volunteer archived",
       ]);
       const typeAndAction = (row: HTMLElement) =>
         Array.from(row.querySelectorAll("div > span"))
@@ -7907,6 +7915,7 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       expect(typeAndAction(rows[9] as HTMLElement)).toBe("Group/Removed");
       expect(typeAndAction(rows[10] as HTMLElement)).toBe("Group/Updated");
       expect(typeAndAction(rows[12] as HTMLElement)).toBe("Group/Added");
+      expect(typeAndAction(rows[19] as HTMLElement)).toBe("Volunteer/Added");
       expect(typeAndAction(rows[14] as HTMLElement)).toBe("Family/Added");
       expect(typeAndAction(rows[15] as HTMLElement)).toBe("Family/Removed");
       expect(typeAndAction(rows[16] as HTMLElement)).toBe("Life Event/Updated");

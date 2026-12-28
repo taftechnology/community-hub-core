@@ -114,6 +114,7 @@ export type ServiceEnv = {
    * nothing is claimed or sent.
    */
   RECORD_REMINDERS_ENABLED: boolean;
+  VOLUNTEER_REMINDERS_ENABLED: boolean;
   /**
    * Sending broadcasts. Only the exact text `true` turns it on, and then the mail settings must be
    * set too. Off, nothing is claimed or sent.
@@ -456,6 +457,7 @@ export function readServiceEnv(
     SUPPORT_REQUESTS_ENABLED: text(source, "SUPPORT_REQUESTS_ENABLED") === "true",
     FORM_MAIL_ENABLED: text(source, "FORM_MAIL_ENABLED") === "true",
     RECORD_REMINDERS_ENABLED: text(source, "RECORD_REMINDERS_ENABLED") === "true",
+    VOLUNTEER_REMINDERS_ENABLED: text(source, "VOLUNTEER_REMINDERS_ENABLED") === "true",
     FORM_UPLOADS_ENABLED: text(source, "FORM_UPLOADS_ENABLED") === "true",
     BROADCAST_MAIL_ENABLED: broadcastMail,
     BULK_MAIL_PER_SECOND: bulkRate,

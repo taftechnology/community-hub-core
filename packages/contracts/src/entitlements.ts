@@ -43,7 +43,7 @@ export const ENTITLEMENT_CATALOGUE = [
   entry("module.forms", "Forms", "boolean", "Online forms and their submissions."),
   entry("module.content", "Content", "boolean", "Pages and media for the community."),
   entry("module.membership", "Membership", "boolean", "Membership records and renewals."),
-  entry("module.volunteers", "Volunteers", "boolean", "Volunteer rosters and sign-ups."),
+  entry("module.volunteers", "Volunteers", "boolean", "Volunteers and their checks."),
   entry("module.records", "Records", "boolean", "Sacramental and parish records."),
   entry("module.commerce", "Commerce", "boolean", "Shop and paid products."),
   entry("people.directory", "Contacts and members", "boolean", "The contact and member directory."),

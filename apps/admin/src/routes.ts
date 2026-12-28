@@ -16,6 +16,7 @@ export const SHELL_PATHS = [
   "/groups/:id",
   "/family-records",
   "/records",
+  "/volunteers",
   "/certifications",
   "/enquiries",
   "/forms",

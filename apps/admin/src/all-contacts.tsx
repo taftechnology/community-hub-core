@@ -790,6 +790,14 @@ function activityLabels(
     }
     case "newsletter_signed_up":
       return { type: "Newsletter", action: "Signed up", title: "Signed up for the newsletter" };
+    case "volunteer_added":
+      return { type: "Volunteer", action: "Added", title: "Added as a volunteer" };
+    case "volunteer_approved":
+      return { type: "Volunteer", action: "Approved", title: "Volunteer approved" };
+    case "volunteer_rejected":
+      return { type: "Volunteer", action: "Rejected", title: "Volunteer rejected" };
+    case "volunteer_archived":
+      return { type: "Volunteer", action: "Archived", title: "Volunteer archived" };
     case "life_event_added":
       return { type: "Life Event", action: "Added", title: "Life event added" };
     case "life_event_updated":

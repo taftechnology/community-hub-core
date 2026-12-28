@@ -75,6 +75,14 @@ describe("the support actor", () => {
     }
   });
 
+  it("holds none of the permissions a volunteer document needs", () => {
+    const needed = requiredPermissions(PURPOSES.volunteer_document) ?? [];
+    expect(needed).toEqual(["volunteers.manage"]);
+    for (const permission of needed) {
+      expect(SUPPORT_PERMISSIONS.has(permission), permission).toBe(false);
+    }
+  });
+
   it("holds none of the permissions a record document needs", () => {
     const needed = requiredPermissions(PURPOSES.record_document) ?? [];
     expect(needed).toEqual(["records.manage"]);

@@ -8,7 +8,7 @@ import { useCommunitySuspendedHere } from "./suspended-communities";
  * Whether the write buttons are off (a suspended or read-only community), and the words for a write
  * that was refused. A 402 reads billing again, which turns the buttons off.
  */
-export function useRecordWrites() {
+export function useRecordWrites(describe: typeof failureText = failureText) {
   const { slug } = useCommunity();
   const { access } = usePeopleAccess();
   const refused = useCommunitySuspendedHere(slug);
@@ -21,7 +21,7 @@ export function useRecordWrites() {
       if (outcome.kind === "failed" && outcome.status === 402) {
         void refresh();
       }
-      return failureText(outcome, fallback, words);
+      return describe(outcome, fallback, words);
     },
   };
 }

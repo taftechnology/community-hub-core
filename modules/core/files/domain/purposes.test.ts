@@ -76,6 +76,19 @@ describe("purposes", () => {
     expect(allowsPublicCopy("life_event_photo")).toBe(false);
   });
 
+  it("pins the volunteer document rule: PDF, JPEG and PNG, 10 MB, private, no public copy", () => {
+    expect(PURPOSES.volunteer_document).toEqual({
+      contentTypes: ["application/pdf", "image/jpeg", "image/png"],
+      maxBytes: 10_485_760,
+      permission: "volunteers.manage",
+      module: "module.volunteers",
+      publicCopy: false,
+      restricted: true,
+    });
+    expect(isPurpose("volunteer_document")).toBe(true);
+    expect(allowsPublicCopy("volunteer_document")).toBe(false);
+  });
+
   it("pins the record document rule: eight types, 10 MB, records.manage, private, no public copy", () => {
     expect(PURPOSES.record_document).toEqual({
       contentTypes: [
@@ -116,10 +129,11 @@ describe("purposes", () => {
     expect(requiredPermissions(PURPOSES.form_attachment)).toBeNull();
   });
 
-  it("belongs to Engagement, except the life event photo and the record document", () => {
+  it("belongs to Engagement, except the life event photo and the record and volunteer documents", () => {
     const other: Record<string, string> = {
       life_event_photo: "people.households",
       record_document: "module.records",
+      volunteer_document: "module.volunteers",
     };
     for (const [purpose, rule] of Object.entries(PURPOSES)) {
       expect(rule.module, purpose).toBe(other[purpose] ?? "module.engagement");

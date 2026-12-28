@@ -22,6 +22,7 @@ import {
   addDocuments,
   DOCUMENT_PURPOSE,
   type DocumentFilters,
+  failureText,
   FILE_REASONS,
   formatAdded,
   type ListedDocument,
@@ -32,6 +33,7 @@ import {
   openDocument,
   refusalOf,
   removeDocument,
+  type Outcome,
   type RecordDocument,
   sizeText,
   typeText,
@@ -46,7 +48,6 @@ const TEXT = {
   box: "These documents hold no child's details",
   boxError: "Tick the box to confirm before adding documents.",
   help: "PDF, Word, Excel, plain text, JPEG or PNG, up to 10 MB each, 10 at a time.",
-  full: "This record has 20 documents, which is the most it can hold.",
   none: "Choose a file first.",
   tooMany: "Choose up to 10 documents at once.",
   uploadFailed: "The file could not be uploaded. Try again.",
@@ -67,13 +68,34 @@ export function focusSoon(target: RefObject<HTMLElement | null>): void {
 
 export const wrap = "min-w-0 [overflow-wrap:anywhere]";
 
+/** What a document is to the table and its actions, whichever screen it is on. */
+export type ShownDocument = Omit<RecordDocument, "recordId">;
+
+/** Another screen's calls and words; Records' own when not given. */
+export interface DocumentSource {
+  readonly open: typeof openDocument;
+  readonly remove: (
+    slug: string,
+    id: string,
+    isCurrent: () => boolean,
+  ) => ReturnType<typeof removeDocument> | Promise<Outcome<unknown>>;
+  readonly describe: typeof failureText;
+}
+
+const RECORD_SOURCE: DocumentSource = {
+  open: openDocument,
+  remove: removeDocument,
+  describe: failureText,
+};
+
 /** Open and Remove, with what they ask and say. */
 export function useDocumentActions(
   slug: string,
-  options: { onRemoved: () => void; onGone: () => void },
+  options: { onRemoved: () => void; onGone: () => void; source?: DocumentSource },
 ) {
-  const writes = useRecordWrites();
-  const [asked, setAsked] = useState<RecordDocument | null>(null);
+  const source = options.source ?? RECORD_SOURCE;
+  const writes = useRecordWrites(source.describe);
+  const [asked, setAsked] = useState<ShownDocument | null>(null);
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
   const [problem, setProblem] = useState<string | null>(null);
@@ -88,9 +110,9 @@ export function useDocumentActions(
     };
   }, []);
 
-  async function open(row: RecordDocument) {
+  async function open(row: ShownDocument) {
     setProblem(null);
-    const outcome = await openDocument(slug, row.id, isCurrent);
+    const outcome = await source.open(slug, row.id, isCurrent);
     if (outcome.kind === "stale") {
       return;
     }
@@ -104,14 +126,14 @@ export function useDocumentActions(
     window.open(outcome.data.url, "_blank", "noopener,noreferrer");
   }
 
-  async function remove(row: RecordDocument) {
+  async function remove(row: ShownDocument) {
     if (inFlight.current) {
       return;
     }
     inFlight.current = true;
     setBusy(true);
     setDialogError(undefined);
-    const outcome = await removeDocument(slug, row.id, isCurrent);
+    const outcome = await source.remove(slug, row.id, isCurrent);
     if (outcome.kind === "stale") {
       return;
     }
@@ -131,8 +153,8 @@ export function useDocumentActions(
 
   return {
     problem,
-    open: (row: RecordDocument) => void open(row),
-    askRemove: (row: RecordDocument) => {
+    open: (row: ShownDocument) => void open(row),
+    askRemove: (row: ShownDocument) => {
       setDialogError(undefined);
       setAsked(row);
     },
@@ -140,7 +162,7 @@ export function useDocumentActions(
       <ConfirmDialog
         open={asked !== null}
         onOpenChange={(next) => {
-          if (!next) {
+          if (!next && !busy) {
             setAsked(null);
           }
         }}
@@ -161,16 +183,26 @@ export function useDocumentActions(
   };
 }
 
-export function DocumentsTable<T extends RecordDocument>(props: {
+export function DocumentsTable<T extends ShownDocument>(props: {
   rows: readonly T[];
   timeZone: string;
   writesOff: boolean;
   /** The Documents tab says which record each file is on. */
   recordColumn?: (row: T) => ReactNode;
+  /** That column's heading when it is not a record. */
+  ownerHeader?: string;
   onOpen: (row: T) => void;
   onRemove: (row: T) => void;
 }) {
-  const { rows, timeZone, writesOff, recordColumn, onOpen, onRemove } = props;
+  const {
+    rows,
+    timeZone,
+    writesOff,
+    recordColumn,
+    ownerHeader = "Record",
+    onOpen,
+    onRemove,
+  } = props;
   const columns: DataTableColumn<T>[] = [
     {
       key: "name",
@@ -193,7 +225,7 @@ export function DocumentsTable<T extends RecordDocument>(props: {
       : [
           {
             key: "record",
-            header: "Record",
+            header: ownerHeader,
             render: (row: T) => <span className={wrap}>{recordColumn(row)}</span>,
           },
         ]),
@@ -253,29 +285,54 @@ interface Refused {
 }
 
 /** Upload errors speak of PDFs; a record takes more kinds and less size. */
-function reasonOf(message: string): string {
-  return message === NOT_A_PDF
-    ? FILE_REASONS.type
-    : message === TOO_LARGE
-      ? FILE_REASONS.size
-      : message;
+function reasonOf(message: string, reasons: UploadKind["reasons"]): string {
+  return message === NOT_A_PDF ? reasons.type : message === TOO_LARGE ? reasons.size : message;
 }
 
 /** The fileId of one uploaded file, or why it was refused. */
-async function upload(slug: string, file: File): Promise<{ fileId: string } | { reason: string }> {
-  const asked = await requestUpload(slug, file, DOCUMENT_PURPOSE);
+async function upload(
+  slug: string,
+  file: File,
+  kind: UploadKind,
+): Promise<{ fileId: string } | { reason: string }> {
+  const why = (message: string) => reasonOf(message, kind.reasons);
+  const asked = await requestUpload(slug, file, kind.purpose);
   if (asked.kind !== "ok") {
-    return { reason: asked.kind === "rejected" ? reasonOf(asked.message) : TEXT.uploadFailed };
+    return { reason: asked.kind === "rejected" ? why(asked.message) : TEXT.uploadFailed };
   }
   if ((await sendToStore(asked.data, file, () => undefined).result) !== "sent") {
     return { reason: TEXT.uploadFailed };
   }
   const done = await completeUpload(slug, asked.data.uploadId);
   if (done.kind !== "ok") {
-    return { reason: done.kind === "rejected" ? reasonOf(done.message) : TEXT.uploadFailed };
+    return { reason: done.kind === "rejected" ? why(done.message) : TEXT.uploadFailed };
   }
   return done.data;
 }
+
+/** What differs between the screens that add documents. */
+export interface UploadKind {
+  readonly purpose: string;
+  readonly accept: string;
+  readonly help: string;
+  readonly reasons: { readonly type: string; readonly size: string };
+  readonly refusalOf: (file: File) => string | null;
+  /** "record" or "volunteer", as in "This record has 20 documents". */
+  readonly noun: string;
+  readonly describe: typeof failureText;
+  readonly limitWords: string;
+}
+
+const RECORD_KIND: UploadKind = {
+  purpose: DOCUMENT_PURPOSE,
+  accept: ACCEPT,
+  help: TEXT.help,
+  reasons: FILE_REASONS,
+  refusalOf,
+  noun: "record",
+  describe: failureText,
+  limitWords: MESSAGES.documentLimit,
+};
 
 export function AddDocuments(props: {
   slug: string;
@@ -286,8 +343,32 @@ export function AddDocuments(props: {
   /** The record changed or went: read it again. */
   onStale: () => void;
 }) {
-  const { slug, recordId, count, onAdded, onStale } = props;
-  const writes = useRecordWrites();
+  const { slug, recordId, ...rest } = props;
+  return (
+    <DocumentUploader
+      slug={slug}
+      kind={RECORD_KIND}
+      save={(files, isCurrent) =>
+        addDocuments({ communitySlug: slug, recordId, files, noChildDetails: true }, isCurrent)
+      }
+      {...rest}
+    />
+  );
+}
+
+export function DocumentUploader(props: {
+  slug: string;
+  kind: UploadKind;
+  save: (
+    files: { fileId: string; name: string }[],
+    isCurrent: () => boolean,
+  ) => Promise<Outcome<{ ids: string[] }>>;
+  count: number;
+  onAdded: (added: number) => void;
+  onStale: () => void;
+}) {
+  const { slug, kind, save, count, onAdded, onStale } = props;
+  const writes = useRecordWrites(kind.describe);
   const [files, setFiles] = useState<readonly File[]>([]);
   const [chooser, setChooser] = useState(0);
   const [ticked, setTicked] = useState(false);
@@ -309,7 +390,9 @@ export function AddDocuments(props: {
     return (
       <>
         <RefusedList refused={refused} />
-        <p className="m-0 text-sm text-muted-foreground">{TEXT.full}</p>
+        <p className="m-0 text-sm text-muted-foreground">
+          {`This ${kind.noun} has 20 documents, which is the most it can hold.`}
+        </p>
       </>
     );
   }
@@ -337,7 +420,7 @@ export function AddDocuments(props: {
       return;
     }
     if (files.length > room) {
-      setProblem(`A record holds up to 20 documents. You can add ${String(room)} more.`);
+      setProblem(`A ${kind.noun} holds up to 20 documents. You can add ${String(room)} more.`);
       return;
     }
     inFlight.current = true;
@@ -345,8 +428,8 @@ export function AddDocuments(props: {
     const good: { fileId: string; name: string }[] = [];
     const bad: Refused[] = [];
     for (const file of files) {
-      const early = refusalOf(file);
-      const result = early === null ? await upload(slug, file) : { reason: early };
+      const early = kind.refusalOf(file);
+      const result = early === null ? await upload(slug, file, kind) : { reason: early };
       if (!alive.current) {
         return;
       }
@@ -358,17 +441,14 @@ export function AddDocuments(props: {
     }
     let added = 0;
     if (good.length > 0) {
-      const outcome = await addDocuments(
-        { communitySlug: slug, recordId, files: good, noChildDetails: true },
-        () => alive.current,
-      );
+      const outcome = await save(good, () => alive.current);
       if (outcome.kind === "stale") {
         return;
       }
       if (outcome.kind === "ok") {
         added = outcome.data.ids.length;
       } else {
-        setProblem(writes.explain(outcome, TEXT.addFailed, { limit: MESSAGES.documentLimit }));
+        setProblem(writes.explain(outcome, TEXT.addFailed, { limit: kind.limitWords }));
         if (outcome.kind === "failed" && (outcome.status === 404 || outcome.status === 409)) {
           onStale();
         }
@@ -389,12 +469,12 @@ export function AddDocuments(props: {
     <form noValidate onSubmit={(event) => void add(event)} className="grid gap-3">
       <RefusedList refused={refused} />
       {problem !== null ? <Alert variant="destructive">{problem}</Alert> : null}
-      <Field label="Choose documents" help={TEXT.help}>
+      <Field label="Choose documents" help={kind.help}>
         <Input
           key={chooser}
           type="file"
           multiple
-          accept={ACCEPT}
+          accept={kind.accept}
           disabled={writes.writesOff || busy}
           onChange={(event) => {
             setFiles(Array.from(event.target.files ?? []));

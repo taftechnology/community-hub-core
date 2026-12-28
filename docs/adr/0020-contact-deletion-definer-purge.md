@@ -33,6 +33,10 @@ Approved by the project owner (O2) for `Family Records: children` (spec `docs/sp
 - After 720 hours, `app.purge_deleted_persons` erases the child with the same dependants as an adult (group memberships, guardian links, tags, activity, life events and event RSVPs). Migration `0055` redefines the function to take children as well.
 - Until the child is purged, a hidden child still blocks Delete family (`household_has_children`), keeps the child's last guardian from being deleted or self-deleting (`sole_guardian`), and still counts for the family-label check (`label_contains_child_name`), so a restore is always safe.
 
+## Status note (2026-12-27): a volunteer's check record stays
+
+Migration `0073` redefines `app.purge_deleted_persons` for `Volunteers` ([ADR 0051](0051-volunteer-check-record-outlives-the-contact.md)). The purge erases the contact's volunteer with its documents, but when the volunteer has a check, the check record stays without a link to the contact.
+
 ## Alternatives considered
 
 - **`DELETE` grants to the `app` role.** Simpler, but any code path could hard-delete any contact of the tenant, visible or not. Rejected.
