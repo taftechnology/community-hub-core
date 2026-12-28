@@ -27,6 +27,8 @@ const MIGRATION_TESTS = new Set([
   "packages/db/test/push-migration.integration.test.ts",
   "packages/db/test/volunteers-erasure-migration.integration.test.ts",
   "packages/db/test/membership-erasure-migration.integration.test.ts",
+  "packages/db/test/membership-payments-migration.integration.test.ts",
+  "apps/api/src/memberships-payments-routes.integration.test.ts",
   "modules/core/people/db/life-event-photos.integration.test.ts",
 ]);
 const CALLER = "modules/core/access/infrastructure/self-delete.ts";
