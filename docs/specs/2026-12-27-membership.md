@@ -1,7 +1,7 @@
 # Spec: Membership
 
 Slug: membership
-Status: draft
+Status: approved (2026-12-27, Abdus Salam)
 Architecture refs: §6.3, §9, §11.3, §12.1, §12.4, §14.3, D16; ADR 0017, 0020, 0034, 0040, 0046, 0047; AGENTS.md §1 rules 1 to 5
 Row: `Membership` (A12, first part)
 
@@ -12,7 +12,7 @@ A community that has paid members keeps plans, members, numbers and renewals. Co
 - **It never took a payment.** The public form says "Purchase" and "Amount to Pay", then saves a Pending member. Staff collect the money themselves and press Activate.
 - **No renewal reminder was ever sent.** The daily job looks for the billing words `annual` and `monthly`, and the site stores `full` and `prorated`.
 - **There is no way to renew.** Changing the start date moves the renewal date and leaves the end date.
-- **Someone who pays for part of a year gets more than a year.** Joining in October on a plan that starts in July charges 9 months and runs for 21.
+- A part-year member pays for the months left and stays for those months and 12 more: joining in October on a plan that starts in July charges 9 months and runs for 21. The project owner keeps this (M2).
 - The reminder and welcome emails ignore the text that staff edited. "Test" emails every active member. The public link on each plan opens nothing. Subscribers always shows 0.
 
 ## Scope
@@ -26,7 +26,7 @@ In:
 - Lines on the contact's activity.
 - A new permission, `membership.manage`, and the existing plan key `module.membership`.
 
-Out, in a second chunk, `Join and pay online` (M1): the public join form, payment through GivingJar, monthly payments that repeat by themselves, the receipt, a public list of plans, and the link on each plan. It ships with the website's form (C5). Until then staff add members and collect the money, as today.
+- Joining and paying online (M1). The project owner brought it into this chunk on 2026-12-27. Its section, data and tasks are written next and need their own approval; no code for it starts before that. The form on the website itself comes with C5.
 
 Also out: tickets, the shop, membership in the app, and bringing over the old site's members (the migration chunk).
 
@@ -54,7 +54,8 @@ The server works out both. The form shows them before saving, and staff can't ty
 
 - **Monthly:** the full price. It ends the day before the same day next month. From 31 January it ends on 27 February (28 in a leap year).
 - **Annual:** the full price. It ends the day before the same day next year.
-- **Annual, part-year price:** it ends the day before the year next starts, and costs one twelfth of the price for each month, the first month counted whole. Joining on 15 October on a plan of A$120 that starts in July costs A$90 and ends on 30 June (M2). Joining in July costs A$120. Half a cent rounds up.
+- **Annual, part-year price:** for a new member, as on the old site (M2). The months left run from the start month to the month the year next starts, 1 to 12. The price is one twelfth for each month left, and the term is those months and 12 more. Joining on 15 October on a plan of A$120 that starts in July costs A$90 and ends 21 months later, on 14 July. Joining in July costs A$120 and lasts 24 months. Joining in June costs A$10 and lasts 13. Half a cent rounds up.
+- **A renewal** is always the full price for 12 months, or one month on a Monthly plan.
 
 The renewal date is the day after the end.
 
@@ -140,7 +141,7 @@ As in Records: no permission, no plan key, read-only community, offline, and two
 | Column                                                                                                      | Classification | Notes                                                |
 | ----------------------------------------------------------------------------------------------------------- | -------------- | ---------------------------------------------------- |
 | `org_id`, `community_id`, `id`, `version`, `status`, `created_by`, `created_at`, `updated_at`, `deleted_at` | `internal`     | A deleted plan's row stays while a term points at it |
-| `name`, `type`, `price_cents`, `term_start_month`, `part_year_price`, `description`, `features`             | `public`       | Shown nowhere public until the second chunk          |
+| `name`, `type`, `price_cents`, `term_start_month`, `part_year_price`, `description`, `features`             | `public`       | Public once the plan is published                    |
 
 `app.memberships`
 
@@ -203,7 +204,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 | Status filter, list columns, "Pending Activation"                       | Kept                                                                                   |
 | Add a member: contact, plan, start date                                 | Kept. Added: notes, Pending, and the welcome tick                                      |
 | Start month chosen next to the start date                               | Changed: taken from the start date, so the two can't disagree                          |
-| Part-year price                                                         | Kept. Changed: the term ends when the paid months end (M2)                             |
+| Part-year price                                                         | Kept, with its length (M2). A renewal is 12 months at the full price                   |
 | A month added to 31 January ended on 2 March                            | Changed: 27 February, so a monthly term never runs over a month                        |
 | Membership and invoice numbers                                          | Kept. Changed: counted for each community                                              |
 | Edit name, email and phone on the membership                            | Changed: they are the contact's                                                        |
@@ -213,7 +214,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 | No way to renew                                                         | Added (M3)                                                                             |
 | Plans: fields, draft, publish, edit, delete                             | Kept. Changed: "Subscribers" is a real count                                           |
 | Four example features on a new plan                                     | Dropped: a parish could publish a promise it didn't mean                               |
-| Public link on a plan, public purchase page, its enquiry                | Second chunk (M1). The link opened nothing                                             |
+| Public link on a plan, public purchase page, its enquiry                | In this chunk, in its own section (M1). The link opened nothing                        |
 | Welcome email on Active                                                 | Kept, with a tick, once for a term. Changed: uses the edited text                      |
 | Daily renewal reminder                                                  | Kept, and now it works: once a term, not every day                                     |
 | Daily expired reminder                                                  | Kept, once                                                                             |
@@ -233,14 +234,14 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 - No new vendor, AWS service or billed resource.
 - Sensitive: it adds personal data and tables, changes the two contact-deletion functions and sends email. It gets the second review.
 - **Legal question, before parishes use it in production, not blocking the build:** whether these three emails need more under the Spam Act 2003 than the closing line and the per-member switch, for a parish and for a club that is not a charity. Architecture's Spam Act row gains these emails.
-- The second chunk must ask about GST and the wording of a membership receipt.
+- GST and the wording of a membership receipt are open questions of the online payment section.
 - Staging: the next milestone proof, which applies the variable.
 
 ## Decisions for the project owner
 
-- **M1.** Two chunks: plans, members and emails now; joining and paying online together with the website's form. Recommended: nothing can call the public form before the website exists, and the old site never took these payments, so nobody loses anything.
-- **M2.** A part-year member pays for the months left and is a member until the plan's year starts again. The old site charged for those months and gave 12 more free. Recommended.
-- **M3.** A Renew button. Staff renew each member, monthly ones too, until payments repeat by themselves in the second chunk. Recommended.
-- **M4.** Welcome, renewal and expired emails also go to people who unsubscribed from parish news, since they are about their own membership. Each says how to stop them, and staff can switch them off for one member. Recommended, with the legal question above.
-- **M5.** "Test" goes only to the staff member who presses it, and emailing all members moves to Broadcast Messages, which has unsubscribe. Recommended.
-- **M6.** When a contact is erased, so are their memberships. Recommended: core holds no payment for them. The second chunk decides what stays for payments made online.
+- **M1.** Decided 2026-12-27: joining and paying online is built now, in this chunk, not later with the website's form.
+- **M2.** Decided 2026-12-27: keep the old site's length. A part-year member pays for the months left and is a member for those months and 12 more.
+- **M3.** Approved: a Renew button.
+- **M4.** Welcome, renewal and expired emails also go to people who unsubscribed from parish news, since they are about their own membership. Each says how to stop them, and staff can switch them off for one member. Approved, with the legal question above.
+- **M5.** "Test" goes only to the staff member who presses it, and emailing all members moves to Broadcast Messages, which has unsubscribe. Approved.
+- **M6.** Approved: when a contact is erased, so are their memberships. What stays of a payment made online is decided with that section.

@@ -1,7 +1,7 @@
 # Plan: Membership
 
 Spec: docs/specs/2026-12-27-membership.md
-Status: draft
+Status: approved (2026-12-27, Abdus Salam)
 Slug: membership
 
 Each task is one commit, test first. Existing code to follow: Volunteers for the module, routes, timer and screen (`modules/features/volunteers`, `apps/api/src/volunteers-routes.ts`, `volunteer-reminder-timer.ts`, `apps/admin/src/volunteer*.tsx`); All Contacts for paging and search (`modules/core/people/infrastructure/list-persons.ts`); Groups for choosing a contact; Broadcast Messages for the pace, the daily limit and the RSVP audience; 0072 and 0073 for the migrations.
@@ -23,9 +23,9 @@ Each task is one commit, test first. Existing code to follow: Volunteers for the
 
 ### 3. Plans, prices and memberships in the module
 
-- `domain/`: plan and membership field rules, `termFor(plan, startsOn)` (dates and cents), `statusOf(membership, lastTerm, today)`, allowed status changes, the fill-ins. No framework code.
+- `domain/`: plan and membership field rules, `joinTerm(plan, startsOn)` and `renewalTerm(plan, startsOn)` (dates and cents), `statusOf(membership, lastTerm, today)`, allowed status changes, the fill-ins. No framework code.
 - `infrastructure/`: plans (list with active counts, create, update, delete, the limit of 50 under a lock); memberships (list, cards, read, create, update, renew, status, delete); the community's `membership_settings` row is locked first by create, renew, activate and edit, so numbers and the "one membership of a plan" rule hold under two requests at once; notes sealed under the community key. Create, renew, activate and make inactive write the activity line in the same transaction.
-- Tests: `termFor` for 29, 30 and 31 January, 29 February, 31 December, each month against each year start, half a cent, A$0; the last day is Active and the next is Expired, in two time zones; a changed plan leaves old terms alone; each refused status change; a second membership of one plan by create, renew, activate and edit; two creates at once get two numbers, and two of one plan make one membership; an edit whose start is inside an earlier term; activating after the term has ended; a past and a future start, and one more than a year ahead; a renewal onto another plan; a term already ended when added writes no Expired line; which activity line each action writes; a renewal inside a term, a second future renewal, a draft or deleted plan; an edit of the notes only leaves the amount alone; search by name, number and email; a hidden contact is not listed, counted or found; notes unreadable in the table; audit rows with ids only.
+- Tests: both term functions for 29, 30 and 31 January, 29 February, 31 December, each month against each year start, half a cent, A$0; the last day is Active and the next is Expired, in two time zones; a changed plan leaves old terms alone; each refused status change; a second membership of one plan by create, renew, activate and edit; two creates at once get two numbers, and two of one plan make one membership; an edit whose start is inside an earlier term; activating after the term has ended; a past and a future start, and one more than a year ahead; a renewal onto another plan; a term already ended when added writes no Expired line; which activity line each action writes; a renewal inside a term, a second future renewal, a draft or deleted plan; an edit of the notes only leaves the amount alone; search by name, number and email; a hidden contact is not listed, counted or found; notes unreadable in the table; audit rows with ids only.
 
 ### 4. Routes
 
@@ -58,7 +58,7 @@ Each task is one commit, test first. Existing code to follow: Volunteers for the
 
 ### 9. Documents
 
-- `architecture.md` (§9: online payment in the second chunk; the Spam Act row; §11.3; §12.1; §12.4: the two lists of what is erased), the staging runbook's rollback note, `docs/roadmap.md` (this row done, a new row `Join and pay online`) and `docs/work-split.md` (A12, and C5's wait for the new row).
+- `architecture.md` (§9; the Spam Act row; §11.3; §12.1; §12.4: the two lists of what is erased), the staging runbook's rollback note, `docs/roadmap.md` (this row done) and `docs/work-split.md` (A12, and C5's wait for it).
 
 ## Settings and the tests that pin them
 
