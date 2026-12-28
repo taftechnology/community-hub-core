@@ -150,6 +150,12 @@ variable "volunteer_reminders_enabled" {
   description = "Turns the email to staff about volunteer checks on for the service task (VOLUNTEER_REMINDERS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
 }
 
+variable "membership_emails_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns the welcome, renewal and expired emails to members on for the service task (MEMBERSHIP_EMAILS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
+}
+
 variable "form_uploads_enabled" {
   type        = bool
   default     = false

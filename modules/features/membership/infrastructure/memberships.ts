@@ -16,6 +16,7 @@ import {
 import type { MembershipStatus, PlanType } from "../domain/values.js";
 import { MEMBERSHIP_AUDIT } from "./audit.js";
 import { lockSettings, takeInvoiceNumber, takeNumber } from "./counters.js";
+import { queueEmail } from "./email-queue.js";
 import { shownMemberships } from "./held.js";
 import { isUuid } from "./ids.js";
 import type { MembershipSealer } from "./ports.js";
@@ -127,7 +128,7 @@ function shownColumns(tx: AppTransaction) {
 }
 
 /** Opens the contact's and the membership's sealed values, with the key opened once if at all. */
-function opener(tx: AppTransaction, sealer: MembershipSealer) {
+export function opener(tx: AppTransaction, sealer: MembershipSealer) {
   let session: ReturnType<MembershipSealer["openExisting"]> | null = null;
   return async (label: string, rowId: string, bytes: Uint8Array | null) => {
     if (bytes === null) {
@@ -170,7 +171,7 @@ async function toRow(
 const TIMESTAMPTZ_TEXT_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?[+-]\d{2}(:\d{2})?$/;
 
 /** The cursor keeps the time as the text Postgres prints, microseconds and all. */
-function parseCursor(cursor: string): { c: string; i: string } {
+export function parseCursor(cursor: string): { c: string; i: string } {
   try {
     const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
       c?: unknown;
@@ -460,6 +461,8 @@ export async function createMembershipIn(
     readonly startsOn: string;
     readonly status: "active" | "pending";
     readonly notes: string | null;
+    /** Queue the welcome email: only for Active, and not for a term that has ended. */
+    readonly sendWelcome?: boolean | undefined;
   },
 ): Promise<{ id: string; termId: string }> {
   if (input.status !== "active" && input.status !== "pending") {
@@ -492,6 +495,9 @@ export async function createMembershipIn(
       ${input.now})
   `;
   const termId = await insertTerm(tx, { ...input, membershipId: id, term });
+  if (input.sendWelcome === true && input.status === "active" && term.endsOn >= input.today) {
+    await queueEmail(tx, { membershipId: id, termId, kind: "welcome", now: input.now });
+  }
   await audit(tx, input.actorUserId, MEMBERSHIP_AUDIT.created, [id, termId]);
   await recordPersonActivity(tx, {
     personId: input.personId,
@@ -667,6 +673,8 @@ export async function setMembershipStatusIn(
     readonly today: string;
     readonly id: string;
     readonly status: "active" | "inactive";
+    /** Queue the welcome email when activating. */
+    readonly sendWelcome?: boolean | undefined;
   },
 ): Promise<void> {
   if (input.status !== "active" && input.status !== "inactive") {
@@ -697,6 +705,14 @@ export async function setMembershipStatusIn(
       and community_id = current_setting('app.community_id')::uuid
       and id = ${row.id}::uuid
   `;
+  if (input.status === "active" && input.sendWelcome === true) {
+    await queueEmail(tx, {
+      membershipId: row.id,
+      termId: last.id,
+      kind: "welcome",
+      now: input.now,
+    });
+  }
   await audit(tx, input.actorUserId, MEMBERSHIP_AUDIT.statusChanged, [row.id]);
   await recordPersonActivity(tx, {
     personId: row.personId,

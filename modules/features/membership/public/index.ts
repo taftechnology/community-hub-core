@@ -69,3 +69,26 @@ export {
   type Quote,
   type QuoteInput,
 } from "../infrastructure/memberships.js";
+export { hourIn } from "../domain/dates.js";
+export { UnknownFillInsError } from "../domain/error.js";
+export { EMAILS_FROM_HOUR, composeEmail, sampleValues, type EmailWords } from "../domain/emails.js";
+export {
+  auditTestEmailIn,
+  claimEmailIn,
+  failEmailIn,
+  findDueEmailsIn,
+  finishEmailIn,
+  listEmailsIn,
+  prepareEmailIn,
+  removeEmailsIn,
+  skipEmailIn,
+  type EmailClaim,
+  type EmailLine,
+  type PreparedEmail,
+} from "../infrastructure/emails.js";
+export {
+  listTemplatesIn,
+  readTemplateIn,
+  saveTemplateIn,
+  type EmailTemplate,
+} from "../infrastructure/templates.js";

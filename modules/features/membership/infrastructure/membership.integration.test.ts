@@ -23,6 +23,8 @@ import {
   type Scope,
 } from "../test/fixtures/support.js";
 import { MEMBERSHIP_AUDIT } from "./audit.js";
+import { claimEmailIn, findDueEmailsIn, listEmailsIn, removeEmailsIn } from "./emails.js";
+import { listTemplatesIn, saveTemplateIn } from "./templates.js";
 import {
   createMembershipIn,
   deleteMembershipIn,
@@ -971,5 +973,75 @@ describe("another community", () => {
       expect.objectContaining({ number: 1, invoiceNumber: 1 }),
     );
     expect((await found(theirs, id)).status).toBe("active");
+  });
+
+  it("leaves another community's emails and texts alone, also without row-level security", async () => {
+    const mine = await setup({ type: "monthly" });
+    const theirs = await makeScope(direct, mine.scope.orgId);
+    const planId = await addPlan(theirs, { name: "Theirs", type: "monthly" });
+    const personId = await adult(direct, theirs, sealer, {
+      given: "Their",
+      email: "their@example.org",
+    });
+    const { id, termId } = await add(theirs, { personId, planId });
+    await run(theirs, (tx) =>
+      setMembershipStatusIn(tx, {
+        actorUserId: ACTOR,
+        now: NOW,
+        today: TODAY,
+        id,
+        status: "inactive",
+      }),
+    );
+    await run(theirs, (tx) =>
+      setMembershipStatusIn(tx, {
+        actorUserId: ACTOR,
+        now: NOW,
+        today: TODAY,
+        id,
+        status: "active",
+        sendWelcome: true,
+      }),
+    );
+    await run(theirs, (tx) =>
+      saveTemplateIn(tx, {
+        actorUserId: ACTOR,
+        communityId: theirs.communityId,
+        kind: "welcome",
+        enabled: false,
+        subject: "Theirs",
+        body: "Theirs",
+      }),
+    );
+    const [line] = (await run(theirs, (tx) => listEmailsIn(tx, deps, {}))).items;
+    const here = <T>(work: (tx: AppTransaction) => Promise<T>) =>
+      inScopeWithoutRls(owner, mine.scope, work);
+
+    expect(await here((tx) => listEmailsIn(tx, deps, {}))).toEqual({
+      items: [],
+      nextCursor: null,
+      sent: 0,
+    });
+    expect(await here((tx) => claimEmailIn(tx, { now: NOW, welcomeOnly: false }))).toBeNull();
+    expect(
+      await here((tx) => removeEmailsIn(tx, { actorUserId: ACTOR, now: NOW, ids: [line!.id] })),
+    ).toBe(0);
+    expect((await here((tx) => listTemplatesIn(tx)))[0]).toMatchObject({
+      enabled: true,
+      subject: "Welcome to Our Community!",
+    });
+    // Their term has ended by this later day; from here it is neither noted nor queued.
+    await direct`
+      update app.membership_terms
+      set starts_on = ${TODAY}::date - 366, ends_on = ${TODAY}::date - 1, expired_noted_at = null
+      where id = ${termId}
+    `;
+    await here((tx) => findDueEmailsIn(tx, { now: NOW, today: TODAY, queue: true }));
+    const after = await run(theirs, (tx) => listEmailsIn(tx, deps, {}));
+    expect(after.items.map((item) => [item.kind, item.status])).toEqual([["welcome", "waiting"]]);
+    const [term] = await direct<{ expired_noted_at: Date | null }[]>`
+      select expired_noted_at from app.membership_terms where id = ${termId}
+    `;
+    expect(term!.expired_noted_at).toBeNull();
   });
 });

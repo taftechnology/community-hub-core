@@ -1,8 +1,13 @@
+import { createHash } from "node:crypto";
+
 import { holdsPermission } from "@community-hub/access";
+import type { SendBrake } from "@community-hub/communications";
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import {
   membershipsCreateBody,
   membershipsDeleteBody,
+  membershipsEmailsListBody,
+  membershipsEmailsRemoveBody,
   membershipsListBody,
   membershipsPlansCreateBody,
   membershipsPlansDeleteBody,
@@ -12,9 +17,17 @@ import {
   membershipsReadBody,
   membershipsRenewBody,
   membershipsStatusBody,
+  membershipsTemplatesListBody,
+  membershipsTemplatesSaveBody,
+  membershipsTemplatesTestBody,
   membershipsUpdateBody,
   type MembershipsCreateResponse,
   type MembershipsDeleteResponse,
+  type MembershipsEmailsListResponse,
+  type MembershipsEmailsRemoveResponse,
+  type MembershipsTemplatesListResponse,
+  type MembershipsTemplatesSaveResponse,
+  type MembershipsTemplatesTestResponse,
   type MembershipsListResponse,
   type MembershipsPlansCreateResponse,
   type MembershipsPlansDeleteResponse,
@@ -26,25 +39,35 @@ import {
   type MembershipsUpdateResponse,
 } from "@community-hub/contracts/memberships";
 import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
+import type { FormsRateLimiter, RateLimitRule } from "@community-hub/forms";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import {
   DEFAULT_MEMBERSHIP_ZONE,
   MEMBERSHIP_AUDIT,
   MembershipError,
+  UnknownFillInsError,
+  auditTestEmailIn,
+  composeEmail,
   createMembershipIn,
   createPlanIn,
   deleteMembershipIn,
   deletePlanIn,
   formatInvoiceNumber,
   formatMembershipNumber,
+  listEmailsIn,
   listMembershipsIn,
   listPlansIn,
+  listTemplatesIn,
   membershipCardsIn,
   parsePlan,
   quoteMembershipIn,
   readMembershipIn,
+  readTemplateIn,
+  removeEmailsIn,
   renewMembershipIn,
+  sampleValues,
+  saveTemplateIn,
   setMembershipStatusIn,
   todayIn,
   updateMembershipIn,
@@ -61,6 +84,8 @@ import { storedZone } from "./community-zone.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
+import { canReplyTo, type MembershipMail } from "./mail/ses-membership.js";
+import { readMembershipFrom } from "./membership-email-timer.js";
 
 type MembershipsSql = Parameters<typeof readSession>[0];
 type Scope = { orgId: string; communityId: string };
@@ -70,6 +95,13 @@ const MANAGE = "membership.manage";
 const CHOOSE_CONTACT = "people.view";
 const MEMBERSHIP_ENTITLEMENT: EntitlementKey = "module.membership";
 const BASE = "/v1/memberships";
+
+/** How often one staff member can send themselves a test email. */
+export const MEMBERSHIP_TEST_EMAIL_LIMIT: RateLimitRule = {
+  name: "membership.test_email",
+  windowSeconds: 3600,
+  limit: 10,
+};
 
 type Schema<T> = { safeParse(data: unknown): { success: true; data: T } | { success: false } };
 
@@ -82,6 +114,14 @@ export type MembershipsRouteDeps = {
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
   sealer: MembershipSealer;
+  /** For "Send me a test". `mail` is absent while emails to members are off. */
+  testEmail: {
+    mail: MembershipMail | undefined;
+    brake: SendBrake;
+    /** The sign-in addresses of these user ids, identity-side. */
+    readEmails: (userIds: readonly string[]) => Promise<ReadonlyMap<string, string>>;
+    limiter: (sql: unknown) => FormsRateLimiter;
+  };
 };
 
 function jsonMediaType(request: Request): boolean {
@@ -103,7 +143,7 @@ function rowBody(row: MembershipRow) {
   };
 }
 
-// The staff routes of members and plans (spec 2026-12-27-membership). The order is the volunteers
+// The staff routes of members, plans and emails (spec 2026-12-27-membership). The order is the volunteers
 // routes': hostname, JSON, session, strict body, community, the `module.membership` entitlement,
 // the `membership.manage` permission (a refusal writes the module's denial row), the billing guard
 // on writes, then the work. Which day it is comes from the community's zone, never from the
@@ -121,6 +161,9 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
   }
 
   function mapError(request: Request, error: unknown): Response {
+    if (error instanceof UnknownFillInsError) {
+      return finish(request, answer({ code: error.code, fillIns: error.fillIns }, 422));
+    }
     if (error instanceof MembershipError) {
       switch (error.code) {
         case "invalid_input":
@@ -335,6 +378,7 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
               startsOn: body.startsOn,
               status: body.status,
               notes: body.notes ?? null,
+              sendWelcome: body.sendWelcome,
             },
           ),
         );
@@ -393,6 +437,7 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
           today,
           id: body.id,
           status: body.status,
+          sendWelcome: body.sendWelcome,
         }),
       );
       const response: MembershipsUpdateResponse = { updated: true };
@@ -447,6 +492,91 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
         deletePlanIn(tx, { actorUserId: userId, now: deps.now(), id: body.id }),
       );
       const response: MembershipsPlansDeleteResponse = { deleted: true };
+      return answer(response);
+    }),
+
+    route("/emails/list", "read", membershipsEmailsListBody, async ({ body, scope, sql }) => {
+      const listed = await withAppTransaction(sql, scope, (tx) =>
+        listEmailsIn(tx, { sealer: deps.sealer }, { cursor: body.cursor }),
+      );
+      const response: MembershipsEmailsListResponse = {
+        emails: listed.items.map((line) => ({ ...line, date: line.date.toISOString() })),
+        nextCursor: listed.nextCursor,
+        sent: listed.sent,
+      };
+      return answer(response);
+    }),
+
+    route("/emails/remove", "write", membershipsEmailsRemoveBody, async (input) => {
+      const { body, userId, scope, sql } = input;
+      const removed = await withAppTransaction(sql, scope, (tx) =>
+        removeEmailsIn(tx, { actorUserId: userId, now: deps.now(), ids: body.ids }),
+      );
+      const response: MembershipsEmailsRemoveResponse = { removed };
+      return answer(response);
+    }),
+
+    route("/templates/list", "read", membershipsTemplatesListBody, async ({ scope, sql }) => {
+      const templates = await withAppTransaction(sql, scope, (tx) => listTemplatesIn(tx));
+      const response: MembershipsTemplatesListResponse = { templates };
+      return answer(response);
+    }),
+
+    route("/templates/save", "write", membershipsTemplatesSaveBody, async (input) => {
+      const { body, userId, scope, sql } = input;
+      await withAppTransaction(sql, scope, (tx) =>
+        saveTemplateIn(tx, {
+          actorUserId: userId,
+          communityId: scope.communityId,
+          kind: body.kind,
+          enabled: body.enabled,
+          subject: body.subject,
+          body: body.body,
+        }),
+      );
+      const response: MembershipsTemplatesSaveResponse = { updated: true };
+      return answer(response);
+    }),
+
+    // To the caller's own sign-in address only, with made-up details. A write: it sends email.
+    route("/templates/test", "write", membershipsTemplatesTestBody, async (input) => {
+      const { body, userId, scope, sql } = input;
+      const { mail, brake, readEmails, limiter } = deps.testEmail;
+      if (mail === undefined || (await brake.holds())) {
+        return empty(503);
+      }
+      const within = await limiter(sql).hit(
+        scope,
+        MEMBERSHIP_TEST_EMAIL_LIMIT,
+        createHash("sha256").update(userId).digest(),
+      );
+      if (!within) {
+        return empty(429);
+      }
+      const to = (await readEmails([userId])).get(userId);
+      if (to === undefined) {
+        return empty(500);
+      }
+      const today = await todayOf(sql, scope);
+      const template = await withAppTransaction(sql, scope, (tx) => readTemplateIn(tx, body.kind));
+      const from = await readMembershipFrom(deps.checkout as Checkout<unknown>, scope);
+      const words = composeEmail({
+        words: template,
+        values: sampleValues(today),
+        communityName: from.communityName,
+        postalAddress: from.postalAddress,
+        canReply: canReplyTo(from.replyTo),
+      });
+      brake.sent();
+      try {
+        await mail.send({ to, fromName: from.communityName, replyTo: from.replyTo, ...words });
+      } catch {
+        return empty(503);
+      }
+      await withAppTransaction(sql, scope, (tx) =>
+        auditTestEmailIn(tx, { actorUserId: userId, communityId: scope.communityId }),
+      );
+      const response: MembershipsTemplatesTestResponse = { sent: true };
       return answer(response);
     }),
   ];

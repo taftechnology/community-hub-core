@@ -12,6 +12,7 @@ export const MEMBERSHIP_ERROR_CODES = [
   "term_not_started",
   "overlaps_term",
   "unavailable",
+  "unknown_fill_ins",
 ] as const;
 
 export type MembershipErrorCode = (typeof MEMBERSHIP_ERROR_CODES)[number];
@@ -23,5 +24,14 @@ export class MembershipError extends Error {
     super(code);
     this.name = "MembershipError";
     this.code = code;
+  }
+}
+
+/** A template with `{{…}}` that is no fill-in. It carries what staff typed, to name it back. */
+export class UnknownFillInsError extends MembershipError {
+  readonly fillIns: readonly string[];
+  constructor(fillIns: readonly string[]) {
+    super("unknown_fill_ins");
+    this.fillIns = fillIns;
   }
 }

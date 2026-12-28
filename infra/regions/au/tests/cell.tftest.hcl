@@ -338,6 +338,15 @@ run "staging_happy" {
 
   assert {
     condition = (
+      var.membership_emails_enabled == false &&
+      length(regexall("(?m)^\\s*membership_emails_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "membership_emails_enabled")
+    )
+    error_message = "membership_emails_enabled defaults to false, staging.tfvars turns it on, and prod.tfvars does not mention it"
+  }
+
+  assert {
+    condition = (
       var.volunteer_reminders_enabled == false &&
       length(regexall("(?m)^\\s*volunteer_reminders_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
       !strcontains(file("${path.module}/env/prod.tfvars"), "volunteer_reminders_enabled")
@@ -1045,6 +1054,7 @@ run "staging_image_set" {
     form_mail_enabled           = true
     record_reminders_enabled    = true
     volunteer_reminders_enabled = true
+    membership_emails_enabled   = true
     github_repository_owner_id  = "100000000002"
   }
 
@@ -1324,6 +1334,11 @@ run "staging_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["MEMBERSHIP_EMAILS_ENABLED"] == "true"
+    error_message = "the staging region passes membership_emails_enabled through to MEMBERSHIP_EMAILS_ENABLED"
+  }
+
+  assert {
     condition     = module.ingress.service_environment["FORM_UPLOADS_ENABLED"] == "true"
     error_message = "the staging region passes form_uploads_enabled through to FORM_UPLOADS_ENABLED"
   }
@@ -1545,6 +1560,11 @@ run "prod_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["MEMBERSHIP_EMAILS_ENABLED"] == "false"
+    error_message = "a prod task carries MEMBERSHIP_EMAILS_ENABLED = false"
+  }
+
+  assert {
     condition     = module.ingress.service_environment["FORM_UPLOADS_ENABLED"] == "false"
     error_message = "a prod task carries FORM_UPLOADS_ENABLED = false"
   }
@@ -1566,12 +1586,12 @@ run "prod_image_set" {
 
   assert {
     condition = (
-      length(module.ingress.service_environment) == 33 &&
+      length(module.ingress.service_environment) == 34 &&
       contains(keys(module.ingress.service_environment), "COMMUNITY_HOST_ZONE") &&
       !contains(keys(module.ingress.service_environment), "MAIL_FROM_ADDRESS") &&
       !contains(keys(module.ingress.service_environment), "SES_CONFIGURATION_SET")
     )
-    error_message = "prod service environment has 33 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
+    error_message = "prod service environment has 34 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
   }
 
   assert {

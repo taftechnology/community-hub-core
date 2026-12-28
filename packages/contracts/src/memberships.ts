@@ -10,6 +10,14 @@ const version = z.number().int().min(1);
 
 export const MEMBERSHIP_PLAN_TYPES = ["monthly", "annual"] as const;
 export const MEMBERSHIP_PLAN_STATUSES = ["draft", "published"] as const;
+export const MEMBERSHIP_EMAIL_KINDS = ["welcome", "renewal", "expired"] as const;
+export const MEMBERSHIP_EMAIL_STATUSES = ["waiting", "sent", "failed", "not_sent"] as const;
+export const MEMBERSHIP_EMAIL_REASONS = [
+  "no_address",
+  "contact_unavailable",
+  "switched_off",
+  "too_late",
+] as const;
 /** What staff see. Expired follows the date of the last term. */
 export const MEMBERSHIP_STATE_VALUES = ["pending", "active", "expired", "inactive"] as const;
 
@@ -79,6 +87,8 @@ export const membershipsCreateBody = z
     startsOn: dateOnly,
     status: z.enum(["active", "pending"]),
     notes: notes.optional(),
+    /** Send the welcome email. Only an Active membership gets one. */
+    sendWelcome: z.boolean().optional(),
   })
   .strict();
 export const membershipsUpdateBody = z
@@ -97,7 +107,13 @@ export const membershipsRenewBody = z
   .object({ communitySlug, id: uuid, version, planId: uuid, startsOn: dateOnly.optional() })
   .strict();
 export const membershipsStatusBody = z
-  .object({ communitySlug, id: uuid, status: z.enum(["active", "inactive"]) })
+  .object({
+    communitySlug,
+    id: uuid,
+    status: z.enum(["active", "inactive"]),
+    /** Send the welcome email when activating. */
+    sendWelcome: z.boolean().optional(),
+  })
   .strict();
 export const membershipsDeleteBody = byId;
 
@@ -118,6 +134,28 @@ export const membershipsPlansUpdateBody = z
   .object({ communitySlug, id: uuid, version, ...planFields })
   .strict();
 export const membershipsPlansDeleteBody = byId;
+
+export const membershipsEmailsListBody = z
+  .object({ communitySlug, cursor: z.string().max(500).optional() })
+  .strict();
+export const membershipsEmailsRemoveBody = z
+  .object({ communitySlug, ids: z.array(uuid).min(1).max(50) })
+  .strict();
+export const membershipsTemplatesListBody = z.object({ communitySlug }).strict();
+/** The server trims and measures the words; these bounds only limit the request. */
+export const membershipsTemplatesSaveBody = z
+  .object({
+    communitySlug,
+    kind: z.enum(MEMBERSHIP_EMAIL_KINDS),
+    enabled: z.boolean(),
+    subject: z.string().max(1000),
+    body: z.string().max(20_000),
+  })
+  .strict();
+/** No address: a test goes to the caller's own. */
+export const membershipsTemplatesTestBody = z
+  .object({ communitySlug, kind: z.enum(MEMBERSHIP_EMAIL_KINDS) })
+  .strict();
 
 export type MembershipsListBody = z.infer<typeof membershipsListBody>;
 export type MembershipsQuoteBody = z.infer<typeof membershipsQuoteBody>;
@@ -228,6 +266,52 @@ export const membershipsPlansCreateResponse = z.object({ id: uuid }).strict();
 export const membershipsPlansUpdateResponse = z.object({ updated: z.literal(true) }).strict();
 export const membershipsPlansDeleteResponse = z.object({ deleted: z.literal(true) }).strict();
 
+export const membershipsEmailsListResponse = z
+  .object({
+    emails: z.array(
+      z
+        .object({
+          id: uuid,
+          membershipId: uuid,
+          kind: z.enum(MEMBERSHIP_EMAIL_KINDS),
+          status: z.enum(MEMBERSHIP_EMAIL_STATUSES),
+          reason: z.enum(MEMBERSHIP_EMAIL_REASONS).nullable(),
+          /** The contact's, as they are now. */
+          name: z.string(),
+          email: z.string().nullable(),
+          /** When it was last tried, or else when it was queued. */
+          date: z.string(),
+        })
+        .strict(),
+    ),
+    nextCursor: z.string().nullable(),
+    /** How many of the lines in the log were sent. */
+    sent: z.number().int(),
+  })
+  .strict();
+export const membershipsEmailsRemoveResponse = z.object({ removed: z.number().int() }).strict();
+export const membershipsTemplatesListResponse = z
+  .object({
+    templates: z.array(
+      z
+        .object({
+          kind: z.enum(MEMBERSHIP_EMAIL_KINDS),
+          enabled: z.boolean(),
+          subject: z.string(),
+          body: z.string(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export const membershipsTemplatesSaveResponse = z.object({ updated: z.literal(true) }).strict();
+export const membershipsTemplatesTestResponse = z.object({ sent: z.literal(true) }).strict();
+
+export type MembershipsEmailsListResponse = z.infer<typeof membershipsEmailsListResponse>;
+export type MembershipsEmailsRemoveResponse = z.infer<typeof membershipsEmailsRemoveResponse>;
+export type MembershipsTemplatesListResponse = z.infer<typeof membershipsTemplatesListResponse>;
+export type MembershipsTemplatesSaveResponse = z.infer<typeof membershipsTemplatesSaveResponse>;
+export type MembershipsTemplatesTestResponse = z.infer<typeof membershipsTemplatesTestResponse>;
 export type MembershipsListResponse = z.infer<typeof membershipsListResponse>;
 export type MembershipsReadResponse = z.infer<typeof membershipsReadResponse>;
 export type MembershipsQuoteResponse = z.infer<typeof membershipsQuoteResponse>;

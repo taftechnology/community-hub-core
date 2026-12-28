@@ -7,16 +7,21 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import {
+  membershipsEmailsListResponse,
   membershipsListResponse,
   membershipsPlansListResponse,
   membershipsQuoteResponse,
   membershipsReadResponse,
+  membershipsTemplatesListResponse,
 } from "@community-hub/contracts/memberships";
 import { newId } from "@community-hub/db";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { createFormsRateLimiter } from "@community-hub/forms";
+import { readUserEmails } from "@community-hub/identity";
 import { createHousehold, createPerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { MembershipMessage } from "./mail/ses-membership.js";
 import { membershipsRoutes } from "./memberships-routes.js";
 import { createMembershipsSealer } from "./memberships-sealer.js";
 import { SUPPORT_SESSION_ROUTES } from "./support-actor.js";
@@ -28,7 +33,7 @@ import {
 } from "./test-support/enquiries-harness.js";
 import { CLOCK, arn, type World } from "./test-support/forms-public-harness.js";
 
-// Task 4 of the membership plan: the twelve staff routes of members and plans over a real server
+// Task 4 of the membership plan: the staff routes of members, plans and emails over a real server
 // and real Postgres. Everything here is synthetic.
 
 const PORT = 18798;
@@ -55,8 +60,19 @@ const WRITES = [
   "/plans/create",
   "/plans/update",
   "/plans/delete",
+  "/emails/remove",
+  "/templates/save",
+  "/templates/test",
 ];
-const ROUTES = [...WRITES, "/list", "/read", "/quote", "/plans/list"];
+const ROUTES = [
+  ...WRITES,
+  "/list",
+  "/read",
+  "/quote",
+  "/plans/list",
+  "/emails/list",
+  "/templates/list",
+];
 
 // The harness clock is in December 2026.
 const TODAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney" }).format(CLOCK);
@@ -86,6 +102,11 @@ function bodies(): [string, Record<string, unknown>][] {
     ["/plans/create", plan],
     ["/plans/update", { ...plan, id, version: 1 }],
     ["/plans/delete", { id }],
+    ["/emails/list", {}],
+    ["/emails/remove", { ids: [id] }],
+    ["/templates/list", {}],
+    ["/templates/save", { kind: "welcome", enabled: true, subject: "S", body: "B" }],
+    ["/templates/test", { kind: "welcome" }],
   ];
 }
 
@@ -103,6 +124,11 @@ describe("the memberships routes", { timeout: 300_000 }, () => {
   let outsider: Session;
   let stranger: Session;
   let seq = 0;
+  let mailOn = true;
+  let mailFails = false;
+  let held = false;
+  const sent: MembershipMessage[] = [];
+  const counted: string[] = [];
 
   const call = (route: string, session: Session | undefined, body: Record<string, unknown>) =>
     t.post(`${BASE}${route}`, { communitySlug: slug, ...body }, session?.accessToken);
@@ -182,6 +208,33 @@ describe("the memberships routes", { timeout: 300_000 }, () => {
         ...staffDeps,
         checkout: staffDeps.checkout as never,
         sealer: createMembershipsSealer({ kms: () => t.kms, keyArn: arn() }),
+        testEmail: {
+          get mail() {
+            return mailOn
+              ? {
+                  send: async (message: MembershipMessage) => {
+                    if (mailFails) {
+                      throw new Error("refused");
+                    }
+                    sent.push(message);
+                  },
+                }
+              : undefined;
+          },
+          brake: { holds: async () => held, sent: () => void counted.push("sent") },
+          readEmails: (userIds) =>
+            (
+              staffDeps.checkout as never as (
+                role: string,
+                run: (sql: never) => Promise<Map<string, string>>,
+              ) => Promise<Map<string, string>>
+            )("identity", (sql) => readUserEmails(sql, t.kms, arn(), userIds)),
+          limiter: (sql) =>
+            createFormsRateLimiter({
+              sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+              now: () => CLOCK,
+            }),
+        },
       }),
     );
     await t.start();
@@ -284,7 +337,7 @@ describe("the memberships routes", { timeout: 300_000 }, () => {
   });
 
   it("is on no support session route list", () => {
-    expect(ROUTES).toHaveLength(12);
+    expect(ROUTES).toHaveLength(17);
     for (const route of ROUTES) {
       expect(SUPPORT_SESSION_ROUTES.has(`POST ${BASE}${route}`), route).toBe(false);
     }
@@ -458,6 +511,94 @@ describe("the memberships routes", { timeout: 300_000 }, () => {
       await newPlan();
     }
     await refused("/plans/create", { ...plan, name: "One more" }, 409, "limit_reached");
+  });
+
+  it("lists the three templates, saves one and names an unknown fill-in", async () => {
+    const before = membershipsTemplatesListResponse.parse(await ok("/templates/list", {}));
+    expect(before.templates.map((row) => [row.kind, row.enabled])).toEqual([
+      ["welcome", true],
+      ["renewal", true],
+      ["expired", true],
+    ]);
+    expect(before.templates[0]!.subject).toBe("Welcome to Our Community!");
+    const words = { kind: "renewal", enabled: false, subject: "Due", body: "{{renewal_date}}" };
+    await ok("/templates/save", words);
+    const after = membershipsTemplatesListResponse.parse(await ok("/templates/list", {}));
+    expect(after.templates[1]).toEqual(words);
+    const unknown = await call("/templates/save", manager, {
+      ...words,
+      body: "{{address}} {{renewal_date}}",
+    });
+    expect(unknown.status).toBe(422);
+    expect(json(unknown)).toEqual({ code: "unknown_fill_ins", fillIns: ["{{address}}"] });
+    await refused("/templates/save", { ...words, subject: "x".repeat(151) }, 400);
+    await refused("/templates/save", { ...words, body: " " }, 400);
+    expect((await rows("membership.template.saved")).length).toBe(1);
+  });
+
+  it("queues a welcome when asked, on create and on activate, and shows it in the log", async () => {
+    // The community already holds as many plans as it may.
+    const planId = membershipsPlansListResponse
+      .parse(await ok("/plans/list", {}))
+      .plans.find((row) => row.status === "published")!.id;
+    const added = await newMembership({ planId, sendWelcome: true });
+    const pending = await newMembership({ planId, status: "pending" });
+    await ok("/status", { id: pending.id, status: "active", sendWelcome: true });
+    const silent = await newMembership({ planId });
+    const log = membershipsEmailsListResponse.parse(await ok("/emails/list", {}));
+    expect(log.emails.map((line) => line.membershipId).sort()).toEqual(
+      [added.id, pending.id].sort(),
+    );
+    expect(log.emails.map((line) => line.membershipId)).not.toContain(silent.id);
+    expect(log.emails[0]).toMatchObject({ kind: "welcome", status: "waiting", reason: null });
+    expect(log.emails[0]!.email).toContain("@example.com");
+    expect(log).toMatchObject({ sent: 0, nextCursor: null });
+    const ids = log.emails.map((line) => line.id);
+    expect(await ok("/emails/remove", { ids })).toEqual({ removed: 2 });
+    expect(await ok("/emails/remove", { ids })).toEqual({ removed: 0 });
+    expect((await ok("/emails/list", {})).emails).toEqual([]);
+    await refused("/emails/remove", { ids: [] }, 400);
+    await refused("/emails/list", { cursor: "nonsense" }, 400);
+    expect((await rows("membership.email.removed")).length).toBe(1);
+  });
+
+  it("sends a test to the caller's own address only, with made-up details", async () => {
+    const before = (await rows("membership.email.test_sent")).length;
+    for (const extra of [{ to: "x@example.com" }, { email: "x@example.com" }]) {
+      await refused("/templates/test", { kind: "welcome", ...extra }, 400);
+    }
+    expect(sent).toEqual([]);
+    expect(await ok("/templates/test", { kind: "welcome" })).toEqual({ sent: true });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toMatch(/^enq-manager-.*@example\.test$/);
+    expect(sent[0]!.text).toContain("Alex Sample");
+    expect(sent[0]!.text).toContain("To stop emails about your membership, ");
+    expect(counted).toHaveLength(1);
+    expect((await rows("membership.email.test_sent")).length).toBe(before + 1);
+    expect(JSON.stringify(await rows("membership.email.test_sent"))).not.toContain("example");
+  });
+
+  it("answers 503 to a test while emails are off, the brake holds or the send fails", async () => {
+    const before = sent.length;
+    mailOn = false;
+    await refused("/templates/test", { kind: "welcome" }, 503);
+    mailOn = true;
+    held = true;
+    await refused("/templates/test", { kind: "welcome" }, 503);
+    held = false;
+    expect(sent).toHaveLength(before);
+    mailFails = true;
+    await refused("/templates/test", { kind: "welcome" }, 503);
+    mailFails = false;
+  });
+
+  it("limits how often one person can send themselves a test", async () => {
+    const test = () => call("/templates/test", managerOnly, { kind: "expired" });
+    for (let i = 0; i < 10; i += 1) {
+      expect((await test()).status).toBe(200);
+    }
+    expect((await test()).status).toBe(429);
+    await ok("/templates/test", { kind: "expired" });
   });
 
   it("writes no name, email, phone, number or note into a log line or an audit row", async () => {

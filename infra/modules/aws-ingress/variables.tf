@@ -383,6 +383,12 @@ variable "volunteer_reminders_enabled" {
   description = "Sets VOLUNTEER_REMINDERS_ENABLED on the task: true turns the email to staff about volunteer checks on. Staging only until the proof; production stays false."
 }
 
+variable "membership_emails_enabled" {
+  type        = bool
+  default     = false
+  description = "Sets MEMBERSHIP_EMAILS_ENABLED on the task: true turns the emails to members on. Staging only until the proof; production stays false."
+}
+
 variable "form_uploads_enabled" {
   type        = bool
   default     = false

@@ -1004,3 +1004,16 @@ describe("BULK_MAIL_PER_SECOND", () => {
     }
   });
 });
+
+describe("MEMBERSHIP_EMAILS_ENABLED", () => {
+  it("is off when it is not set, and on only for the exact text true", () => {
+    const unset = readServiceEnv(complete(), pem);
+    expect(unset.ok && unset.env.MEMBERSHIP_EMAILS_ENABLED).toBe(false);
+    for (const value of ["", "false", "TRUE", "1", "yes", " true", "true "]) {
+      const read = readServiceEnv({ ...complete(), MEMBERSHIP_EMAILS_ENABLED: value }, pem);
+      expect(read.ok && read.env.MEMBERSHIP_EMAILS_ENABLED, JSON.stringify(value)).toBe(false);
+    }
+    const on = readServiceEnv({ ...complete(), MEMBERSHIP_EMAILS_ENABLED: "true" }, pem);
+    expect(on.ok && on.env.MEMBERSHIP_EMAILS_ENABLED).toBe(true);
+  });
+});

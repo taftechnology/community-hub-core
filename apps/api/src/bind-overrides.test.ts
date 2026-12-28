@@ -14,6 +14,7 @@ const spies = vi.hoisted(() => ({
   sesSupport: vi.fn(),
   sesBillingNotice: vi.fn(),
   sesGiving: vi.fn(),
+  sesMembership: vi.fn(),
   stripe: vi.fn(),
   s3Store: vi.fn(),
   cdn: vi.fn(),
@@ -52,6 +53,10 @@ vi.mock("./mail/ses-billing-notice-mail.js", () => ({
   createSesBillingNoticeMail: spies.sesBillingNotice,
 }));
 vi.mock("./mail/ses-giving-receipt.js", () => ({ createSesGivingReceipt: spies.sesGiving }));
+vi.mock("./mail/ses-membership.js", async () => ({
+  ...(await vi.importActual<typeof import("./mail/ses-membership.js")>("./mail/ses-membership.js")),
+  createSesMembershipMail: spies.sesMembership,
+}));
 vi.mock("./mail/ses-bulk-mail.js", async () => ({
   ...(await vi.importActual<typeof import("./mail/ses-bulk-mail.js")>("./mail/ses-bulk-mail.js")),
   createSesBulkMail: spies.sesBulk,
@@ -366,6 +371,30 @@ describe("bindServices volunteer reminders", () => {
     expect(bindServices(on(fullEnv()), pem).volunteerReminderTimer).toBeTypeOf("function");
     expect(bindServices(fullEnv(), pem).volunteerReminderTimer).toBeUndefined();
     expect(bindServices(on(baseEnv()), pem).volunteerReminderTimer).toBeUndefined();
+  });
+});
+
+describe("bindServices membership emails", () => {
+  const on = (env: ServiceEnv): ServiceEnv => ({ ...env, MEMBERSHIP_EMAILS_ENABLED: true });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("builds the mail only with the switch on and mail configured", () => {
+    expect(bindServices(on(fullEnv()), pem).membershipEmailTimer).toBeTypeOf("function");
+    expect(spies.sesMembership).toHaveBeenCalledTimes(1);
+    spies.sesMembership.mockClear();
+    bindServices(fullEnv(), pem);
+    bindServices(on(baseEnv()), pem);
+    expect(spies.sesMembership).not.toHaveBeenCalled();
+  });
+
+  it("has a timer with the switch off only where another timer runs, to note expiries", () => {
+    expect(bindServices(baseEnv(), pem).membershipEmailTimer).toBeUndefined();
+    expect(bindServices(on(baseEnv()), pem).membershipEmailTimer).toBeUndefined();
+    const listEmail = { ...fullEnv(), BROADCAST_MAIL_ENABLED: true };
+    expect(bindServices(listEmail, pem).membershipEmailTimer).toBeTypeOf("function");
   });
 });
 

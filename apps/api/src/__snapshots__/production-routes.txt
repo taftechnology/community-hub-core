@@ -340,6 +340,11 @@ POST /v1/memberships/plans/list tenant read
 POST /v1/memberships/plans/create tenant write
 POST /v1/memberships/plans/update tenant write
 POST /v1/memberships/plans/delete tenant write
+POST /v1/memberships/emails/list tenant read
+POST /v1/memberships/emails/remove tenant write
+POST /v1/memberships/templates/list tenant read
+POST /v1/memberships/templates/save tenant write
+POST /v1/memberships/templates/test tenant write
 POST /v1/support/requests/create tenant write
 POST /v1/support/requests/list tenant read
 POST /v1/support/requests/get tenant read

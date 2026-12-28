@@ -116,6 +116,11 @@ export type ServiceEnv = {
   RECORD_REMINDERS_ENABLED: boolean;
   VOLUNTEER_REMINDERS_ENABLED: boolean;
   /**
+   * The welcome, renewal and expired emails to members. Only the exact text `true` turns it on;
+   * off, nothing is queued for a renewal or an expiry and nothing is sent.
+   */
+  MEMBERSHIP_EMAILS_ENABLED: boolean;
+  /**
    * Sending broadcasts. Only the exact text `true` turns it on, and then the mail settings must be
    * set too. Off, nothing is claimed or sent.
    */
@@ -458,6 +463,7 @@ export function readServiceEnv(
     FORM_MAIL_ENABLED: text(source, "FORM_MAIL_ENABLED") === "true",
     RECORD_REMINDERS_ENABLED: text(source, "RECORD_REMINDERS_ENABLED") === "true",
     VOLUNTEER_REMINDERS_ENABLED: text(source, "VOLUNTEER_REMINDERS_ENABLED") === "true",
+    MEMBERSHIP_EMAILS_ENABLED: text(source, "MEMBERSHIP_EMAILS_ENABLED") === "true",
     FORM_UPLOADS_ENABLED: text(source, "FORM_UPLOADS_ENABLED") === "true",
     BROADCAST_MAIL_ENABLED: broadcastMail,
     BULK_MAIL_PER_SECOND: bulkRate,

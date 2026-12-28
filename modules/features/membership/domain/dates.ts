@@ -48,3 +48,15 @@ export function longDate(date: string): string {
     year: "numeric",
   }).format(new Date(`${date}T00:00:00Z`));
 }
+
+/** Whole days from `from` to `to`; negative when `to` is earlier. */
+export function daysBetween(from: string, to: string): number {
+  return (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+}
+
+/** The hour of the day, 0 to 23, in a time zone. */
+export function hourIn(now: Date, timeZone: string): number {
+  return Number(
+    new Intl.DateTimeFormat("en-AU", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(now),
+  );
+}

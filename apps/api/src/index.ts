@@ -139,6 +139,8 @@ import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
 import { volunteersRoutes, type VolunteersRouteDeps } from "./volunteers-routes.js";
 import { membershipsRoutes, type MembershipsRouteDeps } from "./memberships-routes.js";
 import { createMembershipsSealer } from "./memberships-sealer.js";
+import { startMembershipEmailTimer, type MembershipEmailTimer } from "./membership-email-timer.js";
+import { createSesMembershipMail, type MembershipMail } from "./mail/ses-membership.js";
 import {
   certificationsChildViewRoutes,
   type CertificationsChildViewRouteDeps,
@@ -290,6 +292,7 @@ function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) |
     bound.pushTimer,
     bound.recordReminderTimer,
     bound.volunteerReminderTimer,
+    bound.membershipEmailTimer,
   ].filter((start): start is () => BroadcastTimer => start !== undefined);
   if (starts.length === 0) {
     return undefined;
@@ -405,6 +408,8 @@ export type BoundServices = {
   /** Emails staff before a record is due. Absent with its switch off or without mail. */
   recordReminderTimer: (() => RecordReminderTimer) | undefined;
   volunteerReminderTimer: (() => VolunteerReminderTimer) | undefined;
+  /** The emails to members, and the note of each expiry, which goes with them or without. */
+  membershipEmailTimer: (() => MembershipEmailTimer) | undefined;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -1155,12 +1160,45 @@ export function bindServices(
             },
           });
 
+  const membershipMail: MembershipMail | undefined =
+    env.MEMBERSHIP_EMAILS_ENABLED &&
+    MAIL_FROM_ADDRESS !== undefined &&
+    SES_CONFIGURATION_SET !== undefined
+      ? createSesMembershipMail({
+          from: MAIL_FROM_ADDRESS,
+          configurationSet: SES_CONFIGURATION_SET,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : undefined;
+  // Without mail it still runs wherever another timer does, so that an expiry is noted.
+  const membershipEmailTimer =
+    membershipMail === undefined && pushTimer === undefined
+      ? undefined
+      : () =>
+          startMembershipEmailTimer({
+            checkout: shared.checkout,
+            get kms() {
+              return shared.kms;
+            },
+            keyArn: shared.keyArn,
+            now: shared.now,
+            mail: membershipMail,
+            brake: sendBrake,
+            mailPerSecond: env.BULK_MAIL_PER_SECOND,
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          });
+
   return {
     broadcasts,
     bulletinTimer,
     pushTimer,
     recordReminderTimer,
     volunteerReminderTimer,
+    membershipEmailTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,
@@ -1607,6 +1645,24 @@ export function bindServices(
         logger.info(message, fields);
       },
       sealer: createMembershipsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      testEmail: {
+        mail: membershipMail,
+        brake: sendBrake,
+        readEmails: (userIds) =>
+          shared.checkout("identity", (sql) =>
+            readUserEmails(
+              sql as Parameters<typeof readUserEmails>[0],
+              shared.kms,
+              shared.keyArn,
+              userIds,
+            ),
+          ),
+        limiter: (sql) =>
+          createFormsRateLimiter({
+            sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+            now: shared.now,
+          }),
+      },
     },
     certificationsChildView: {
       checkout: shared.checkout,

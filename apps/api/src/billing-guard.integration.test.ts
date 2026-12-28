@@ -196,6 +196,9 @@ const MEMBERSHIP_WRITE_ROUTE_KEYS = [
   "POST /v1/memberships/plans/create",
   "POST /v1/memberships/plans/update",
   "POST /v1/memberships/plans/delete",
+  "POST /v1/memberships/emails/remove",
+  "POST /v1/memberships/templates/save",
+  "POST /v1/memberships/templates/test",
 ];
 
 // The two settings routes below call GivingJar after the guard, and no test here may reach it.
@@ -3296,6 +3299,12 @@ describe("billing guard against a real database", () => {
         log: () => undefined,
         guardLog: () => undefined,
         sealer: createMembershipsSealer({ kms: () => kms, keyArn: KEY_ARN }),
+        testEmail: {
+          mail: undefined,
+          brake: { holds: async () => false, sent: () => {} },
+          readEmails: async () => new Map(),
+          limiter: () => ({ hit: async () => true }),
+        },
       }),
       ...communityInfoRoutes({
         checkout,
@@ -3874,7 +3883,7 @@ describe("billing guard against a real database", () => {
     }
   }, 30_000);
 
-  it("refuses the eight membership write routes with 402 and an empty body in the read_only state", async () => {
+  it("refuses the eleven membership write routes with 402 and an empty body in the read_only state", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
       .filter((r) => (r as { billing?: string }).billing === "write")
@@ -3909,6 +3918,15 @@ describe("billing guard against a real database", () => {
       "/v1/memberships/plans/create": { communitySlug, ...plan },
       "/v1/memberships/plans/update": { communitySlug, ...plan, id, version: 1 },
       "/v1/memberships/plans/delete": { communitySlug, id },
+      "/v1/memberships/emails/remove": { communitySlug, ids: [id] },
+      "/v1/memberships/templates/save": {
+        communitySlug,
+        kind: "welcome",
+        enabled: true,
+        subject: "Subject",
+        body: "Text",
+      },
+      "/v1/memberships/templates/test": { communitySlug, kind: "welcome" },
     };
     expect(Object.keys(bodies)).toHaveLength(MEMBERSHIP_WRITE_ROUTE_KEYS.length);
     for (const [route, body] of Object.entries(bodies)) {
