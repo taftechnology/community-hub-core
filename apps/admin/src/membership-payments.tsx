@@ -34,6 +34,7 @@ const TEXT = {
   closesMonthly:
     "A full refund closes this request and stops its monthly payments if no member has them.",
   stays: "This doesn't end the membership.",
+  goesOn: "Their monthly payments go on. To stop them, use Cancel monthly payments.",
   amount: "Enter an amount, such as 25 or 25.50.",
   refundFailed: "The refund did not go through. Try again.",
   refundUnsure:
@@ -159,6 +160,8 @@ export interface RefundTarget {
   readonly refundableCents: number;
   /** A held request, not yet a term: whether it pays every month. Absent for a term. */
   readonly request?: { readonly repeats: boolean };
+  /** A term's member has a monthly payment that isn't cancelled or being cancelled. */
+  readonly paysMonthly?: boolean;
 }
 
 export function RefundDialog({
@@ -240,7 +243,9 @@ export function RefundDialog({
 
   const effect =
     target.request === undefined
-      ? TEXT.stays
+      ? target.paysMonthly === true
+        ? `${TEXT.stays} ${TEXT.goesOn}`
+        : TEXT.stays
       : target.request.repeats
         ? TEXT.closesMonthly
         : TEXT.closes;

@@ -804,6 +804,7 @@ describe("Membership paid online", () => {
       click("Refund INV000001");
       const form = await dialog("Refund payment");
       expect(form.textContent).toContain("This doesn't end the membership.");
+      expect(form.textContent).not.toContain("monthly payments");
       expect(form.textContent).not.toContain("closes this request");
       for (const words of ["Invoice", "INV000001", "1 Jul 2026", "Amount taken", "A$120.00"]) {
         expect(within(form).getByText(words)).toBeTruthy();
@@ -812,6 +813,24 @@ describe("Membership paid online", () => {
       expect(await screen.findByText("Refunded. A$120.00 has gone back.")).toBeTruthy();
       expect(bodiesOf(api, REFUND)).toEqual([{ communitySlug: SLUG, id: payment.requestId }]);
       expect(api.count(READ)).toBe(2);
+    });
+
+    it.each([
+      ["is running", monthly(), true],
+      ["is being cancelled", monthly({ cancelPending: true }), false],
+      ["was cancelled", monthly({ status: "cancelled" }), false],
+    ])("says after a term's refund whether a monthly payment that %s goes on", async (...row) => {
+      const [, repeat, goesOn] = row;
+      const { label } = oneMember({ terms: [makeTerm({ payment: paid() })], repeat });
+      renderMembership();
+      await openPage(label);
+      click("Refund INV000001");
+      const form = await dialog("Refund payment");
+      const more = "Their monthly payments go on. To stop them, use Cancel monthly payments.";
+      expect(form.textContent).toContain(
+        `This doesn't end the membership.${goesOn ? ` ${more}` : ""}`,
+      );
+      expect(form.textContent!.includes(more)).toBe(goesOn);
     });
 
     it("speaks of the membership when a term's refund finds it gone", async () => {

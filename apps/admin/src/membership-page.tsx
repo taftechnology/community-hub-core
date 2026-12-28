@@ -198,6 +198,11 @@ export function MemberPage({ slug, id, onBack, onDeleted }: MemberPageProps) {
           target={{
             requestId: refunding.payment.requestId,
             refundableCents: refunding.payment.refundableCents,
+            paysMonthly:
+              load.kind === "ready" &&
+              load.member.repeat !== null &&
+              load.member.repeat.status !== "cancelled" &&
+              !load.member.repeat.cancelPending,
             about: [
               { term: "Invoice", value: refunding.invoiceNumber },
               ...paymentItems(
