@@ -132,8 +132,8 @@ export type JoinResult =
  * Payment is offered when the service switch is on, the package has Giving, the parish can take a
  * payment and the price is at least A$1; otherwise the person is saved as Pending, and the answer
  * does not say which of those it was. The same happens when the account stops being ready, or
- * GivingJar refuses to open the payment page for this account or its fee. Throws `MembershipError` for a start date or a plan the
- * rules refuse.
+ * GivingJar refuses to open the payment page for this account or its fee. Throws
+ * `MembershipError` for a start date or a plan the rules refuse.
  */
 export async function joinParish(
   deps: JoinDeps,
