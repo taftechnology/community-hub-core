@@ -122,7 +122,7 @@ describe("membership migration 0074", () => {
           (org_id, community_id, id, version, status, name, type, price_cents, term_start_month,
            part_year_price, created_by, created_at, updated_at, deleted_at)
         values (${scope.orgId}, ${scope.communityId}, ${id}, ${over.version ?? 1},
-          ${over.status ?? "published"}, ${over.name ?? `Plan ${id}`}, ${over.type ?? "annual"},
+          ${over.status ?? "published"}, ${over.name ?? `Plan ${(numbers += 1)}`}, ${over.type ?? "annual"},
           ${over.price ?? 12000}, ${over.startMonth ?? null}, ${over.partYear ?? false}, ${newId()},
           now(), now(), case when ${over.deleted === true} then now() end)
       `;
@@ -453,6 +453,35 @@ describe("membership migration 0074", () => {
     ])("refuses %s on a plan", async (_name, over, constraint) => {
       const scope = await community();
       expect((await failureOf(() => plan(scope, over))).constraint_name).toBe(constraint);
+    });
+
+    it.each([
+      ["an empty name", "", "membership_plans_name_len"],
+      ["a name over 120 characters", "x".repeat(121), "membership_plans_name_len"],
+      ["a name with an email address", "Ask a@b.test", "membership_plans_name_no_personal_data"],
+      ["a name with a web address", "See https://x", "membership_plans_name_no_personal_data"],
+      ["a name with seven digits", "Call 0000000", "membership_plans_name_no_personal_data"],
+    ])("refuses %s, since the name is sent to Stripe", async (_name, name, constraint) => {
+      const scope = await community();
+      expect((await failureOf(() => plan(scope, { name }))).constraint_name).toBe(constraint);
+    });
+
+    it("allows a name of 120 characters, and six digits", async () => {
+      const scope = await community();
+      await plan(scope, { name: "x".repeat(120) });
+      await plan(scope, { name: "Class of 202627" });
+    });
+
+    it("lets a membership and a term have no staff author, and no plan", async () => {
+      const scope = await community();
+      const { membershipId, termId } = await joined(scope);
+      await sql`update app.memberships set created_by = null where id = ${membershipId}`;
+      await sql`update app.membership_terms set created_by = null where id = ${termId}`;
+      const planId = await plan(scope);
+      const refused = await failureOf(
+        () => sql`update app.membership_plans set created_by = null where id = ${planId}`,
+      );
+      expect(refused.code).toBe("23502");
     });
 
     it("allows a free plan, the highest price and a part-year price", async () => {

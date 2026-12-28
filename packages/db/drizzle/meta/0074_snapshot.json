@@ -8837,6 +8837,14 @@
           "name": "membership_plans_version",
           "value": "\"app\".\"membership_plans\".\"version\" >= 1"
         },
+        "membership_plans_name_len": {
+          "name": "membership_plans_name_len",
+          "value": "char_length(\"app\".\"membership_plans\".\"name\") between 1 and 120"
+        },
+        "membership_plans_name_no_personal_data": {
+          "name": "membership_plans_name_no_personal_data",
+          "value": "\"app\".\"membership_plans\".\"name\" !~ '@' and \"app\".\"membership_plans\".\"name\" !~ '://' and \"app\".\"membership_plans\".\"name\" !~ '[0-9]{7}'"
+        },
         "membership_plans_status": {
           "name": "membership_plans_status",
           "value": "\"app\".\"membership_plans\".\"status\" in ('draft', 'published')"
@@ -9064,7 +9072,7 @@
           "name": "created_by",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -9274,7 +9282,7 @@
           "name": "created_by",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",

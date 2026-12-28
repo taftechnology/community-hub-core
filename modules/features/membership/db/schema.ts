@@ -86,6 +86,12 @@ export function membershipTables(app: PgSchema, refs: MembershipSchemaRefs) {
           .on(t.orgId, t.communityId, sql`lower(${t.name})`)
           .where(sql`${t.deletedAt} is null`),
         check("membership_plans_version", sql`${t.version} >= 1`),
+        check("membership_plans_name_len", sql`char_length(${t.name}) between 1 and 120`),
+        // The name is sent to Stripe as a line description and must carry no personal data.
+        check(
+          "membership_plans_name_no_personal_data",
+          sql`${t.name} !~ '@' and ${t.name} !~ '://' and ${t.name} !~ '[0-9]{7}'`,
+        ),
         check("membership_plans_status", sql`${t.status} in ('draft', 'published')`),
         check("membership_plans_type", sql`${t.type} in ('monthly', 'annual')`),
         check("membership_plans_price", sql`${t.priceCents} between 0 and 10000000`),
@@ -113,7 +119,8 @@ export function membershipTables(app: PgSchema, refs: MembershipSchemaRefs) {
         status: text("status").notNull(),
         emailsEnabled: boolean("emails_enabled").notNull().default(true),
         notes: bytea("notes"),
-        createdBy: uuid("created_by").notNull(),
+        // Null when the person joined online: no staff author.
+        createdBy: uuid("created_by"),
         createdAt: tz("created_at").notNull(),
         updatedAt: tz("updated_at").notNull(),
       },
@@ -156,7 +163,8 @@ export function membershipTables(app: PgSchema, refs: MembershipSchemaRefs) {
         invoiceNumber: integer("invoice_number").notNull(),
         // When the "Membership expired" activity line was written.
         expiredNotedAt: tz("expired_noted_at"),
-        createdBy: uuid("created_by").notNull(),
+        // Null when the person joined online: no staff author.
+        createdBy: uuid("created_by"),
         createdAt: tz("created_at").notNull(),
       },
       (t) => [
