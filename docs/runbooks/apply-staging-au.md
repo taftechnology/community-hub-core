@@ -47,6 +47,10 @@ The gateway's CORS lets any `https://` site call the tenant API, and the service
 
 The service from before `Records` still reads a custom role that holds `records.manage`, but can't edit it. So before rolling back, take that permission off every custom role in Users & Roles. Then roll the image back. The tables and files stay, unused, and no reminder goes out. The database needs no change.
 
+### Rolling back past `Volunteers`
+
+Do the same with `volunteers.manage`: take it off every custom role in Users & Roles, then roll the image back. The tables and files stay, unused, and no volunteer email goes out. The database needs no change: the two contact-deletion functions of migration `0073` work with the older service.
+
 ## Bootstrap
 
 This is a one-time step and it is already complete.

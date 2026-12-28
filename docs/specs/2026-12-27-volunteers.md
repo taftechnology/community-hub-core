@@ -57,15 +57,15 @@ A new volunteer is **Pending review**.
 
 A volunteer can have several checks. Staff look the person up on the state's own service and record what it said.
 
-| Field             | Rule                                                                                                                         |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Kind              | Working With Children Check, Blue Card, Ochre Card, Working with Vulnerable People, National Police Check, or Other          |
-| State             | Required, except for a police check                                                                                          |
-| Number            | Required, except for a police check and Other                                                                                |
-| Result            | Cleared, Application in progress, Not cleared, or Not found                                                                  |
-| Date checked      | Required, today or earlier                                                                                                   |
-| Expiry date       | Required when Cleared, except for a police check (none) and Other (optional). Never filled in for them                       |
-| Confirmation tick | "I looked this up on the state's official service today or on the date above." Required, and kept with the staff member's id |
+| Field             | Rule                                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kind              | Working With Children Check, Blue Card, Ochre Card, Working with Vulnerable People, National Police Check, or Other                               |
+| State             | Required, except for a police check                                                                                                               |
+| Number            | Required, except for a police check and Other                                                                                                     |
+| Result            | Cleared, Application in progress, Not cleared, or Not found                                                                                       |
+| Date checked      | Required, today or earlier                                                                                                                        |
+| Expiry date       | Required when Cleared, except for a police check (none) and Other (optional). When Cleared, not before the date checked. Never filled in for them |
+| Confirmation tick | "I looked this up on the state's official service today or on the date above." Required, and kept with the staff member's id                      |
 
 For a police check the tick reads "I have seen the certificate." Each kind links to the state's own page.
 
