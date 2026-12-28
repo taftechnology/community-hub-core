@@ -2734,7 +2734,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       const ownerB = newId();
       const inviter = newId();
 
-      expect(catalogue()).toHaveLength(30);
+      expect(catalogue()).toHaveLength(31);
 
       await runInCommunity(app, here, (tx) =>
         bootstrapOwner(tx, { now: NOW, userId: ownerA, actorUserId: ownerA }),

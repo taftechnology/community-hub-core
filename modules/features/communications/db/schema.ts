@@ -66,8 +66,8 @@ const audienceIdList = () =>
 
 // The ids an audience names: the chosen contacts or groups, or the one event. The limits are
 // MAX_AUDIENCE_CONTACTS and MAX_AUDIENCE_GROUPS, written out because a check takes no parameter.
-function audienceIdsShape(audience: PgColumn, ids: PgColumn): SQL {
-  return sql`array_position(${ids}, null) is null and case ${audience} when 'contacts' then cardinality(${ids}) between 1 and 500 when 'groups' then cardinality(${ids}) between 1 and 100 when 'event_rsvps' then cardinality(${ids}) = 1 else cardinality(${ids}) = 0 end`;
+function audienceIdsShape(audience: PgColumn, ids: PgColumn, more: SQL = sql``): SQL {
+  return sql`array_position(${ids}, null) is null and case ${audience} when 'contacts' then cardinality(${ids}) between 1 and 500 when 'groups' then cardinality(${ids}) between 1 and 100 when 'event_rsvps' then cardinality(${ids}) = 1${more} else cardinality(${ids}) = 0 end`;
 }
 
 export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRefs) {
@@ -127,9 +127,18 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
         ),
         check(
           "broadcasts_audience",
-          sql`${t.audience} in ('everyone', 'contacts', 'all_groups', 'groups', 'event_rsvps') and (${t.kind} = 'message' or ${t.audience} <> 'event_rsvps')`,
+          // "members" is wider than BROADCAST_AUDIENCES: the code that writes it comes with plan
+          // task 6 of docs/plans/2026-12-27-membership.md.
+          sql`${t.audience} in ('everyone', 'contacts', 'all_groups', 'groups', 'event_rsvps', 'members') and (${t.kind} = 'message' or ${t.audience} not in ('event_rsvps', 'members'))`,
         ),
-        check("broadcasts_audience_ids", audienceIdsShape(t.audience, t.audienceIds)),
+        check(
+          "broadcasts_audience_ids",
+          audienceIdsShape(
+            t.audience,
+            t.audienceIds,
+            sql` when 'members' then cardinality(${t.audienceIds}) = 0`,
+          ),
+        ),
         check(
           "broadcasts_channel",
           sql`${t.channel} in ('email', 'push') and (${t.channel} = 'email' or ${t.kind} = 'announcement')`,

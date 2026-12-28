@@ -9,7 +9,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // The most entries the reader returns.
 export const ACTIVITY_LIMIT = 100;
 
-// The kinds `app.person_activity.kind` accepts (migration 0070).
+// The kinds `app.person_activity.kind` accepts (migration 0074).
 export const PERSON_ACTIVITY_KINDS = [
   "created",
   "tagged",
@@ -34,6 +34,10 @@ export const PERSON_ACTIVITY_KINDS = [
   "volunteer_approved",
   "volunteer_rejected",
   "volunteer_archived",
+  "membership_added",
+  "membership_renewed",
+  "membership_expired",
+  "membership_status_changed",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -72,6 +76,9 @@ export type PersonActivityDetail =
   | { submissionId: string }
   | { signUpId: string }
   | { volunteerId: string }
+  // The plan's name as the term was made with. Never an amount.
+  | { membershipId: string; planName: string }
+  | { membershipId: string; planName: string; status: "active" | "inactive" }
   | {
       eventId: string;
       action: "added" | "removed" | "changed";
@@ -91,13 +98,18 @@ function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): bool
   return own.length === keys.length && keys.every((key) => own.includes(key));
 }
 
+// A membership plan's name: the only words a detail may carry.
+function isPlanName(value: unknown): value is string {
+  return typeof value === "string" && value !== "" && [...value].length <= 120;
+}
+
 function isField(value: unknown): value is PersonActivityField {
   return typeof value === "string" && (PERSON_ACTIVITY_FIELDS as readonly string[]).includes(value);
 }
 
 // The detail a kind may carry, or null when the input is not exactly that shape: only the keys
-// the spec allows for the kind, each from a fixed list or an id. A value, a name or free text is
-// never accepted.
+// the spec allows for the kind, each from a fixed list or an id. A value, a person's name or free
+// text is never accepted; a membership line keeps its plan's name.
 function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDetail | null | "bad" {
   if (LEGACY_KINDS.includes(kind)) {
     return input === undefined || input === null ? null : "bad";
@@ -156,6 +168,21 @@ function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDeta
     case "volunteer_archived":
       return onlyKeys(input, ["volunteerId"]) && isUuid(input.volunteerId)
         ? { volunteerId: input.volunteerId }
+        : "bad";
+    case "membership_added":
+    case "membership_renewed":
+    case "membership_expired":
+      return onlyKeys(input, ["membershipId", "planName"]) &&
+        isUuid(input.membershipId) &&
+        isPlanName(input.planName)
+        ? { membershipId: input.membershipId, planName: input.planName }
+        : "bad";
+    case "membership_status_changed":
+      return onlyKeys(input, ["membershipId", "planName", "status"]) &&
+        isUuid(input.membershipId) &&
+        isPlanName(input.planName) &&
+        (input.status === "active" || input.status === "inactive")
+        ? { membershipId: input.membershipId, planName: input.planName, status: input.status }
         : "bad";
     case "status_changed":
       return onlyKeys(input, ["status"]) &&

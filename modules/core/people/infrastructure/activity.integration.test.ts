@@ -29,6 +29,7 @@ import {
   PeopleError,
   recordPersonActivity,
   setPersonStatus,
+  type PersonActivityKind,
   unlinkGuardian,
   updateLifeEvent,
   updatePerson,
@@ -513,6 +514,65 @@ describe("recordPersonActivity", () => {
           );
           expect(code, JSON.stringify(detail)).toBe("invalid_input");
         }
+      }
+    });
+  });
+
+  it("the membership kinds keep the membership, the plan's name and, for a status change, the status; a minor gets no line", async () => {
+    const scope = await newScope();
+    await inScope(scope, async (tx) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: null,
+        actorUserId: null,
+      });
+      const adult = await adultIn(tx, household.householdId, null);
+      const child = await minorIn(tx, household.householdId, null);
+      const named = { membershipId: newId(), planName: "Family plan" };
+      for (const [kind, detail] of [
+        ["membership_added", named],
+        ["membership_renewed", named],
+        ["membership_expired", named],
+        ["membership_status_changed", { ...named, status: "active" }],
+        ["membership_status_changed", { ...named, status: "inactive" }],
+      ] as const) {
+        const line = { kind, actorUserId: null, now: NOW, detail };
+        expect(await recordPersonActivity(tx, { ...line, personId: adult })).toBe(true);
+        expect(await rowsOf(tx, adult, kind)).toContainEqual({ kind, detail });
+        expect(await recordPersonActivity(tx, { ...line, personId: child })).toBe(false);
+        expect(await rowsOf(tx, child, kind)).toEqual([]);
+      }
+      const refused = async (kind: PersonActivityKind, detail: unknown) => {
+        const code = await refusal(() =>
+          recordPersonActivity(tx, {
+            kind,
+            actorUserId: null,
+            now: NOW,
+            personId: adult,
+            detail: detail as never,
+          }),
+        );
+        expect(code, `${kind} ${JSON.stringify(detail)}`).toBe("invalid_input");
+      };
+      for (const kind of [
+        "membership_added",
+        "membership_renewed",
+        "membership_expired",
+      ] as const) {
+        for (const detail of [
+          { ...named, status: "active" },
+          { ...named, amountCents: 100 },
+          { membershipId: named.membershipId },
+          { ...named, planName: "" },
+          { ...named, planName: "x".repeat(121) },
+          { ...named, membershipId: "not-a-uuid" },
+          null,
+        ]) {
+          await refused(kind, detail);
+        }
+      }
+      for (const detail of [named, { ...named, status: "pending" }]) {
+        await refused("membership_status_changed", detail);
       }
     });
   });

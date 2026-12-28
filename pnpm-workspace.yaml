@@ -21,5 +21,6 @@ packages:
   - "modules/features/mobile-home"
   - "modules/features/records"
   - "modules/features/volunteers"
+  - "modules/features/membership"
   - "modules/features/communications"
   - "modules/verticals/faith-church"

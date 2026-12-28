@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { blindIndexColumn, encryptedColumn, labelOf } from "@community-hub/db";
-import { getTableColumns } from "drizzle-orm";
-import { pgSchema } from "drizzle-orm/pg-core";
+import { getTableColumns, type SQL } from "drizzle-orm";
+import { getTableConfig, PgDialect, pgSchema } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
 import communicationsModule from "../module.manifest.js";
@@ -192,6 +192,31 @@ describe("communications schema", () => {
     expect(BROADCAST_AUDIENCES).toEqual([...ANNOUNCEMENT_AUDIENCES, "event_rsvps"]);
     expect(ANNOUNCEMENT_OUTCOMES).toEqual(["queued", "skipped"]);
     expect([MAX_AUDIENCE_CONTACTS, MAX_AUDIENCE_GROUPS]).toEqual([500, 100]);
+  });
+
+  // "members" is in the database first: the code that writes it comes with plan task 6 of Membership.
+  it("lets the database hold a message to members, with no ids, and never an announcement", () => {
+    const app = pgSchema("app");
+    const { broadcasts, announcements } = communicationsTables(app, {
+      encryptedColumn,
+      blindIndexColumn,
+    });
+    const dialect = new PgDialect();
+    const text = (checks: { name: string; value: SQL }[], name: string) =>
+      dialect.sqlToQuery(checks.find((c) => c.name === name)!.value).sql;
+    const audience = text(getTableConfig(broadcasts).checks, "broadcasts_audience");
+    const list = audience.slice(audience.indexOf(" in ("), audience.indexOf(")"));
+    expect([...list.matchAll(/'([a-z_]+)'/g)].map((m) => m[1])).toEqual([
+      ...BROADCAST_AUDIENCES,
+      "members",
+    ]);
+    expect(audience).toContain("not in ('event_rsvps', 'members')");
+    expect(text(getTableConfig(broadcasts).checks, "broadcasts_audience_ids")).toContain(
+      "when 'members' then cardinality",
+    );
+    expect(text(getTableConfig(announcements).checks, "announcements_audience")).not.toContain(
+      "members",
+    );
   });
 
   it("has no db value import in the schema source", () => {
