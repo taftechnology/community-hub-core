@@ -69,9 +69,6 @@ function answerTo(result: JoinResult, origin: string): Response {
       return jsonAnswer(201, { url: result.url }, cors);
     case "saved":
       return jsonAnswer(201, { saved: true }, cors);
-    case "recurring_not_available":
-    case "payments_not_ready":
-      return jsonAnswer(409, { error: result.kind }, cors);
     case "provider_unavailable":
       return jsonAnswer(502, { error: result.kind }, cors);
   }

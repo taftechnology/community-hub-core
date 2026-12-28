@@ -339,6 +339,64 @@ export async function joinWithoutPaymentIn(
 }
 
 /**
+ * Deletes a waiting request and writes it again as a stub with no name, email, phone or notes: the
+ * app role can't update a name or an email. A payment confirmed later is still listed from the stub.
+ * False when no waiting request has this id.
+ */
+async function stubRequest(tx: AppTransaction, id: string): Promise<boolean> {
+  const [row] = await tx<
+    {
+      payment_id: string | null;
+      subscription_id: string | null;
+      plan_id: string;
+      plan_name: string;
+      plan_type: PlanType;
+      starts_on: string;
+      ends_on: string;
+      amount_cents: number;
+      gst_included: boolean;
+      created_at: string;
+    }[]
+  >`
+    delete from app.membership_payments
+    where org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and id = ${id}::uuid and state = 'waiting'
+    returning payment_id::text as payment_id, subscription_id::text as subscription_id,
+      plan_id::text as plan_id, plan_name, plan_type, starts_on::text as starts_on,
+      ends_on::text as ends_on, amount_cents, gst_included, created_at::text as created_at
+  `;
+  if (row === undefined) {
+    return false;
+  }
+  await tx`
+    insert into app.membership_payments
+      (org_id, community_id, id, state, payment_id, subscription_id, plan_id, plan_name,
+       plan_type, starts_on, ends_on, amount_cents, gst_included, created_at)
+    values (current_setting('app.org_id')::uuid, current_setting('app.community_id')::uuid,
+      ${id}::uuid, 'waiting', ${row.payment_id}::uuid, ${row.subscription_id}::uuid,
+      ${row.plan_id}::uuid, ${row.plan_name}, ${row.plan_type}, ${row.starts_on}::date,
+      ${row.ends_on}::date, ${row.amount_cents}, ${row.gst_included},
+      ${row.created_at}::text::timestamptz)
+  `;
+  return true;
+}
+
+/**
+ * For a request whose payment page the provider refused to open: erases the payer from it, so the
+ * same transaction can save the person without payment and keep no second copy. The payment is
+ * locked first. False, with nothing changed, when the payment isn't an unpaid one.
+ */
+export async function forgetRefusedRequestIn(
+  tx: AppTransaction,
+  scope: { readonly orgId: string; readonly communityId: string },
+  request: { readonly requestId: string; readonly paymentId: string },
+): Promise<boolean> {
+  const unpaid = await lockUnpaidPaymentsIn(tx, scope, [request.paymentId]);
+  return unpaid.length > 0 && stubRequest(tx, request.requestId);
+}
+
+/**
  * Erases the payer from this community's requests that were never paid, 7 days after they were
  * made. Each is deleted and written again as a stub with no name, email, phone or notes, so that a
  * payment confirmed later is still listed and its repeat can be stopped. A request that is
@@ -369,43 +427,9 @@ export async function eraseUnpaidRequestsIn(
     if (paymentId !== null && !unpaid.includes(paymentId)) {
       continue;
     }
-    // The app role can't update a name or an email, so the row goes and its stub takes its place.
-    const [row] = await tx<
-      {
-        payment_id: string | null;
-        subscription_id: string | null;
-        plan_id: string;
-        plan_name: string;
-        plan_type: PlanType;
-        starts_on: string;
-        ends_on: string;
-        amount_cents: number;
-        gst_included: boolean;
-        created_at: string;
-      }[]
-    >`
-      delete from app.membership_payments
-      where org_id = current_setting('app.org_id')::uuid
-        and community_id = current_setting('app.community_id')::uuid
-        and id = ${id}::uuid and state = 'waiting'
-      returning payment_id::text as payment_id, subscription_id::text as subscription_id,
-        plan_id::text as plan_id, plan_name, plan_type, starts_on::text as starts_on,
-        ends_on::text as ends_on, amount_cents, gst_included, created_at::text as created_at
-    `;
-    if (row === undefined) {
-      continue;
+    if (await stubRequest(tx, id)) {
+      erased += 1;
     }
-    await tx`
-      insert into app.membership_payments
-        (org_id, community_id, id, state, payment_id, subscription_id, plan_id, plan_name,
-         plan_type, starts_on, ends_on, amount_cents, gst_included, created_at)
-      values (current_setting('app.org_id')::uuid, current_setting('app.community_id')::uuid,
-        ${id}::uuid, 'waiting', ${row.payment_id}::uuid, ${row.subscription_id}::uuid,
-        ${row.plan_id}::uuid, ${row.plan_name}, ${row.plan_type}, ${row.starts_on}::date,
-        ${row.ends_on}::date, ${row.amount_cents}, ${row.gst_included},
-        ${row.created_at}::text::timestamptz)
-    `;
-    erased += 1;
   }
   return erased;
 }

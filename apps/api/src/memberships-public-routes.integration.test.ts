@@ -49,6 +49,37 @@ import type { TurnstileResult } from "./turnstile.js";
 // Joining a parish online (spec "Joining and paying online"): the public routes, the real contact
 // lookup and the signed webhook, over real Postgres. Everything here is synthetic.
 
+/** Failures no real input can time: each is thrown once by the named module function. */
+const faults = vi.hoisted(() => ({ accountNotReady: false, savingFails: false }));
+
+vi.mock("@community-hub/giving", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@community-hub/giving")>();
+  return {
+    ...real,
+    openMembershipPaymentIn: (...args: Parameters<typeof real.openMembershipPaymentIn>) => {
+      if (faults.accountNotReady) {
+        faults.accountNotReady = false;
+        throw new real.CheckoutRefusal("payments_not_ready");
+      }
+      return real.openMembershipPaymentIn(...args);
+    },
+  };
+});
+
+vi.mock("@community-hub/membership", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@community-hub/membership")>();
+  return {
+    ...real,
+    joinWithoutPaymentIn: (...args: Parameters<typeof real.joinWithoutPaymentIn>) => {
+      if (faults.savingFails) {
+        faults.savingFails = false;
+        throw new Error("synthetic failure");
+      }
+      return real.joinWithoutPaymentIn(...args);
+    },
+  };
+});
+
 const KEY_ARN = [
   "arn",
   "aws",
@@ -149,6 +180,7 @@ describe("joining a parish online", { timeout: 180_000 }, () => {
     turnstile: "passed" as TurnstileResult,
     paymentsEnabled: true,
     providerFails: false,
+    refusal: null as "account_not_ready" | "fee_not_supported" | null,
     now: CLOCK,
   };
   const now = () => state.now;
@@ -196,6 +228,9 @@ describe("joining a parish online", { timeout: 180_000 }, () => {
             createCheckout: async (account, input) => {
               if (state.providerFails) {
                 throw new PaymentError("provider_unavailable");
+              }
+              if (state.refusal !== null) {
+                throw new PaymentError(state.refusal);
               }
               const session = `cs_test_${newId().replaceAll("-", "")}`;
               checkouts.push({ account, input, session });
@@ -266,6 +301,9 @@ describe("joining a parish online", { timeout: 180_000 }, () => {
     state.turnstile = "passed";
     state.paymentsEnabled = true;
     state.providerFails = false;
+    state.refusal = null;
+    faults.accountNotReady = false;
+    faults.savingFails = false;
     state.now = CLOCK;
     logs.length = 0;
   });
@@ -988,6 +1026,78 @@ describe("joining a parish online", { timeout: 180_000 }, () => {
         502,
         { error: "provider_unavailable" },
       ]);
+      expect(await paymentStatuses(world.scope)).toEqual(["failed"]);
+      expect(await counts(world.scope)).toMatchObject({ persons: 0, memberships: 0 });
+    });
+
+    /** Request rows that still hold anything about the payer. */
+    const named = async (scope: Scope) =>
+      (
+        await direct`
+          select 1 from app.membership_payments
+          where org_id = ${scope.orgId}
+            and (name is not null or email is not null or phone is not null or notes is not null)
+        `
+      ).length;
+
+    it("saves a Pending member when the account stops being ready before the write", async () => {
+      const world = await newWorld();
+      faults.accountNotReady = true;
+      const answer = await post(joinBody(world));
+      expect([answer.status, JSON.parse(answer.text)]).toEqual([201, { saved: true }]);
+      expect(await counts(world.scope)).toEqual({
+        persons: 1,
+        memberships: 1,
+        requests: 0,
+        payments: 0,
+      });
+      expect((await members(world.scope))[0]!.status).toBe("pending");
+    });
+
+    it.each([
+      ["account_not_ready", "annual"],
+      ["fee_not_supported", "monthly"],
+    ] as const)(
+      "saves a Pending member once when GivingJar answers %s, naming nobody in the attempt",
+      async (refusal, plan) => {
+        const world = await newWorld();
+        state.refusal = refusal;
+        const answer = await post(joinBody(world, { plan_id: world[plan] }));
+        expect([answer.status, JSON.parse(answer.text)]).toEqual([201, { saved: true }]);
+        expect(await counts(world.scope)).toMatchObject({
+          persons: 1,
+          memberships: 1,
+          payments: 1,
+        });
+        expect((await members(world.scope))[0]!.status).toBe("pending");
+        expect(await paymentStatuses(world.scope)).toEqual(["failed"]);
+        expect(await named(world.scope)).toBe(0);
+        // What is left is the unpaid stub, so a late payment would still be listed.
+        expect(await requests(world.scope)).toMatchObject([
+          { state: "waiting", attention_reason: null },
+        ]);
+      },
+    );
+
+    it("lists a second try by the same person under Needs attention", async () => {
+      const world = await newWorld();
+      state.refusal = "fee_not_supported";
+      const again = { plan_id: world.monthly, email: `twice.${unique()}@example.org` };
+      const first = await post(joinBody(world, again));
+      const second = await post(joinBody(world, again));
+      expect([second.status, second.text]).toEqual([first.status, first.text]);
+      expect(await counts(world.scope)).toMatchObject({ persons: 1, memberships: 1 });
+      expect(
+        (await requests(world.scope)).filter((row) => row.state === "attention"),
+      ).toMatchObject([{ attention_reason: "already_has_plan" }]);
+      expect(await named(world.scope)).toBe(1);
+    });
+
+    it("leaves the payment failed when saving the Pending member fails too", async () => {
+      const world = await newWorld();
+      state.refusal = "account_not_ready";
+      faults.savingFails = true;
+      expect((await post(joinBody(world))).status).toBe(500);
       expect(await paymentStatuses(world.scope)).toEqual(["failed"]);
       expect(await counts(world.scope)).toMatchObject({ persons: 0, memberships: 0 });
     });

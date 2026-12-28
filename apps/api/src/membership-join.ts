@@ -9,6 +9,7 @@ import {
 } from "@community-hub/giving";
 import {
   DEFAULT_MEMBERSHIP_ZONE,
+  forgetRefusedRequestIn,
   joinWithoutPaymentIn,
   openJoinRequestIn,
   parseJoinDetails,
@@ -124,15 +125,14 @@ export type JoinInput = {
 export type JoinResult =
   | { readonly kind: "pay"; readonly url: string }
   | { readonly kind: "saved" }
-  | { readonly kind: "recurring_not_available" }
-  | { readonly kind: "payments_not_ready" }
   | { readonly kind: "provider_unavailable" };
 
 /**
  * One joining, after the route has found a published plan in a community that may be written to.
  * Payment is offered when the service switch is on, the package has Giving, the parish can take a
  * payment and the price is at least A$1; otherwise the person is saved as Pending, and the answer
- * does not say which of those it was. Throws `MembershipError` for a start date or a plan the
+ * does not say which of those it was. The same happens when the account stops being ready, or
+ * GivingJar refuses to open the payment page for this account or its fee. Throws `MembershipError` for a start date or a plan the
  * rules refuse.
  */
 export async function joinParish(
@@ -154,6 +154,23 @@ export async function joinParish(
     today: todayIn(now, zone ?? DEFAULT_MEMBERSHIP_ZONE),
     details: input.details,
   };
+
+  // A Pending member, for every way payment can't be offered. After a refused payment page, the
+  // attempt's request first loses the payer's details, so the person is kept once.
+  const saveWithoutPayment = (refused?: { requestId: string; paymentId: string }) =>
+    deps.checkout("app", (sql) =>
+      withAppTransaction(sql as never, scope, async (tx: AppTransaction) => {
+        if (refused !== undefined && !(await forgetRefusedRequestIn(tx, scope, refused))) {
+          return;
+        }
+        await joinWithoutPaymentIn(
+          tx,
+          { sealer: deps.sealer, now: () => now, resolveContact: deps.resolveContact },
+          scope,
+          asked,
+        );
+      }),
+    );
 
   const made = await deps.checkout("app", (sql) =>
     withAppTransaction(sql as never, scope, async (tx: AppTransaction) => {
@@ -187,14 +204,14 @@ export async function joinParish(
       throw error;
     }),
   );
-  if (made === null) {
+  if (made === "not_ready") {
+    await saveWithoutPayment();
+  }
+  if (made === null || made === "not_ready") {
     return { kind: "saved" };
   }
-  if (made === "not_ready") {
-    return { kind: "payments_not_ready" };
-  }
 
-  const { payment, quote } = made;
+  const { requestId, payment, quote } = made;
   const base = `${origin}${input.returnPath}`;
   try {
     const session = await deps.provider.createCheckout(payment.providerAccountId, {
@@ -217,11 +234,10 @@ export async function joinParish(
     if (!(error instanceof PaymentError)) {
       throw error;
     }
-    if (error.code === "fee_not_supported") {
-      return { kind: "recurring_not_available" };
+    if (error.code === "fee_not_supported" || error.code === "account_not_ready") {
+      await saveWithoutPayment({ requestId, paymentId: payment.paymentId });
+      return { kind: "saved" };
     }
-    return {
-      kind: error.code === "account_not_ready" ? "payments_not_ready" : "provider_unavailable",
-    };
+    return { kind: "provider_unavailable" };
   }
 }

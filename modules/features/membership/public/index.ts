@@ -113,6 +113,7 @@ export {
 } from "../domain/join.js";
 export {
   eraseUnpaidRequestsIn,
+  forgetRefusedRequestIn,
   joinWithoutPaymentIn,
   openJoinRequestIn,
   publishedPlansIn,
