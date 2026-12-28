@@ -16,6 +16,7 @@ import { newId } from "@community-hub/db";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFilesService, type FileActor } from "@community-hub/files";
 import { FakeObjectStore, FakePublicFileCdn } from "@community-hub/files/test-support";
+import { createHousehold, createPerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { volunteersRoutes } from "./volunteers-routes.js";
@@ -362,6 +363,64 @@ describe("the volunteers routes", { timeout: 300_000 }, () => {
       expect((await rows("volunteers.volunteer.add_refused")).length, cause).toBe(audited + 1);
     }
     expect(await contacts()).toBe(before);
+  });
+
+  /** A child's contact holding the email, with the community-wide index an adult's would have. */
+  async function childWith(email: string, givenName: string, familyName: string) {
+    return t.inScope(w.scope, async (tx) => {
+      const session = await t.h.sealer.openOrCreate(tx);
+      const { emailBidx } = await session.contactIndexes({ email, phone: null });
+      const household = await createHousehold(tx, t.kms, arn(), {
+        now: CLOCK,
+        label: null,
+        actorUserId: null,
+      });
+      const child = await createPerson(tx, t.kms, arn(), {
+        now: CLOCK,
+        declaredAdult: false,
+        householdId: household.householdId,
+        dateOfBirth: "2014-03-02",
+        givenName,
+        familyName,
+        email,
+        phone: null,
+        actorUserId: null,
+      });
+      await tx`
+        update app.persons set email_bidx = ${emailBidx as Uint8Array}
+        where id = ${child.personId}::uuid
+      `;
+      return child.personId;
+    });
+  }
+
+  const contactText = async (id: string) =>
+    (
+      await t.direct<{ text: string }[]>`
+        select to_jsonb(p)::text as text from app.persons p where p.id = ${id}::uuid
+      `
+    )[0]!.text;
+
+  it("never matches a child's contact that holds the email: a separate adult is made", async () => {
+    const who = somebody();
+    const [givenName, familyName] = who.fullName.split(" ") as [string, string];
+    const childId = await childWith(who.email, givenName, familyName);
+    const row = await contactText(childId);
+    const before = await contacts();
+
+    // The child's own name and email: the answer is that of any add, and names nobody.
+    const answer = await add({}, who);
+    expect(answer.status, answer.text).toBe(200);
+    expect(Object.keys(json(answer))).toEqual(["id"]);
+    const person = await personOf(json(answer).id as string);
+    expect(person.id).not.toBe(childId);
+    expect(person.source).toBe("volunteer_application");
+    expect(await contacts()).toBe(before + 1);
+    expect(await contactText(childId)).toBe(row);
+    const linked = await t.direct`
+      select 1 from app.volunteers where person_id = ${childId}::uuid
+    `;
+    expect(linked).toHaveLength(0);
   });
 
   it("refuses someone under 18 before looking them up, and fields that can't be a contact's", async () => {
