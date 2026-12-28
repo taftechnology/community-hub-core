@@ -137,6 +137,8 @@ import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js"
 import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
 import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
 import { volunteersRoutes, type VolunteersRouteDeps } from "./volunteers-routes.js";
+import { membershipsRoutes, type MembershipsRouteDeps } from "./memberships-routes.js";
+import { createMembershipsSealer } from "./memberships-sealer.js";
 import {
   certificationsChildViewRoutes,
   type CertificationsChildViewRouteDeps,
@@ -454,6 +456,7 @@ export type BoundServices = {
   certificationsChildView: CertificationsChildViewRouteDeps;
   records: RecordsRouteDeps;
   volunteers: VolunteersRouteDeps;
+  memberships: MembershipsRouteDeps;
 };
 
 export function bindServices(
@@ -1591,6 +1594,20 @@ export function bindServices(
           ? undefined
           : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
     },
+    memberships: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      sealer: createMembershipsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+    },
     certificationsChildView: {
       checkout: shared.checkout,
       get kms() {
@@ -2046,6 +2063,7 @@ export function buildRoutes(
     ...certificationsChildViewRoutes(bound.certificationsChildView),
     ...recordsRoutes(bound.records),
     ...volunteersRoutes(bound.volunteers),
+    ...membershipsRoutes(bound.memberships),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

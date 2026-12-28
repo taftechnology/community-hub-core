@@ -25,6 +25,9 @@ export function addMonths(date: string, months: number): string {
   return new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10);
 }
 
+/** The zone of a community that has not saved one. */
+export const DEFAULT_MEMBERSHIP_ZONE = "Australia/Sydney";
+
 export function todayIn(now: Date, timeZone: string): string {
   const format = new Intl.DateTimeFormat("en-AU", {
     timeZone,

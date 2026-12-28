@@ -197,6 +197,9 @@ importers:
       '@community-hub/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
+      '@community-hub/membership':
+        specifier: workspace:*
+        version: link:../../modules/features/membership
       '@community-hub/mobile-home':
         specifier: workspace:*
         version: link:../../modules/features/mobile-home

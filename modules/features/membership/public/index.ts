@@ -18,7 +18,7 @@ export {
   MEMBERSHIP_ERROR_CODES,
   type MembershipErrorCode,
 } from "../domain/error.js";
-export { todayIn } from "../domain/dates.js";
+export { DEFAULT_MEMBERSHIP_ZONE, todayIn } from "../domain/dates.js";
 export {
   MAX_PLAN_DESCRIPTION,
   MAX_PLAN_FEATURE,

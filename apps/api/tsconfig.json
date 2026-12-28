@@ -29,6 +29,7 @@
     { "path": "../../modules/features/mobile-home" },
     { "path": "../../modules/features/records" },
     { "path": "../../modules/features/volunteers" },
+    { "path": "../../modules/features/membership" },
     { "path": "../../modules/features/communications" },
     { "path": "../../packages/payments" }
   ]
