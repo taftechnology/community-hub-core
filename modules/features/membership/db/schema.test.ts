@@ -1,22 +1,32 @@
+import { encryptedColumn, labelOf } from "@community-hub/db";
 import { getTableColumns, getTableName } from "drizzle-orm";
 import { getTableConfig, pgSchema, uuid, PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
 import membershipModule from "../module.manifest.js";
 import {
+  ATTENTION_REASONS,
   EMAIL_KINDS,
   EMAIL_REASONS,
   EMAIL_STATUSES,
   MEMBERSHIP_STATUSES,
+  PAYMENT_STATES,
   PLAN_STATUSES,
   PLAN_TYPES,
+  RECEIPT_STATUSES,
+  SUBSCRIPTION_STATUSES,
 } from "../domain/values.js";
 import { membershipTables } from "./schema.js";
 
 function tables() {
   const app = pgSchema("app");
   const persons = app.table("persons", { orgId: uuid("org_id"), id: uuid("id") });
-  return membershipTables(app, { persons });
+  const payments = app.table("payments", {
+    orgId: uuid("org_id"),
+    communityId: uuid("community_id"),
+    id: uuid("id"),
+  });
+  return membershipTables(app, { persons, payments, encryptedColumn });
 }
 
 // The classification of every column, restated here from the spec's Data section so a change to
@@ -42,6 +52,19 @@ const CLASSES: Record<string, string> = Object.fromEntries([
   ...by("membership_settings", "internal", "welcome_enabled welcome_subject welcome_body"),
   ...by("membership_settings", "internal", "renewal_enabled renewal_subject renewal_body"),
   ...by("membership_settings", "internal", "expired_enabled expired_subject expired_body"),
+  ...by("membership_settings", "internal", "prices_include_gst"),
+  ...by("membership_payments", "internal", "org_id community_id id state attention_reason"),
+  ...by("membership_payments", "internal", "created_at receipt_status receipt_attempts"),
+  ...by("membership_payments", "internal", "receipt_next_at receipt_sent_at payment_id"),
+  ...by("membership_payments", "internal", "membership_id term_id subscription_id plan_id"),
+  ...by("membership_payments", "internal", "plan_name plan_type starts_on ends_on amount_cents"),
+  ...by("membership_payments", "internal", "gst_included invoice_number"),
+  ...by("membership_payments", "confidential", "name phone notes"),
+  ...by("membership_payments", "confidential-blind", "email"),
+  ...by("membership_subscriptions", "internal", "org_id community_id id membership_id plan_id"),
+  ...by("membership_subscriptions", "internal", "provider_account_id provider_subscription_id"),
+  ...by("membership_subscriptions", "internal", "amount_cents status next_payment_at"),
+  ...by("membership_subscriptions", "internal", "cancel_requested_at cancelled_at"),
 ]);
 
 describe("membership schema", () => {
@@ -65,15 +88,40 @@ describe("membership schema", () => {
     expect(tables().memberships.notes.getSQLType()).toBe("bytea");
   });
 
+  it("keeps a payer's details encrypted under their own labels, with no blind index", () => {
+    const { membershipPayments } = tables();
+    for (const [column, name] of [
+      [membershipPayments.name, "name"],
+      [membershipPayments.email, "email"],
+      [membershipPayments.phone, "phone"],
+      [membershipPayments.notes, "notes"],
+    ] as const) {
+      expect(column.getSQLType(), name).toBe("bytea");
+      expect(labelOf(column)).toBe(`membership.membership_payments.${name}`);
+    }
+    expect(
+      Object.values(getTableColumns(membershipPayments)).filter((c) => c.name.endsWith("bidx")),
+    ).toEqual([]);
+  });
+
   it("writes the same fixed lists into its database checks as the domain holds", () => {
     const dialect = new PgDialect();
-    const { membershipPlans, memberships, membershipTerms, membershipEmails } = tables();
+    const {
+      membershipPlans,
+      memberships,
+      membershipTerms,
+      membershipEmails,
+      membershipPayments,
+      membershipSubscriptions,
+    } = tables();
     const listed = (
       table:
         | typeof membershipPlans
         | typeof memberships
         | typeof membershipTerms
-        | typeof membershipEmails,
+        | typeof membershipEmails
+        | typeof membershipPayments
+        | typeof membershipSubscriptions,
       name: string,
     ) => {
       const found = getTableConfig(table).checks.find((c) => c.name === name);
@@ -88,6 +136,16 @@ describe("membership schema", () => {
     expect(listed(membershipEmails, "membership_emails_kind")).toEqual([...EMAIL_KINDS]);
     expect(listed(membershipEmails, "membership_emails_status")).toEqual([...EMAIL_STATUSES]);
     expect(listed(membershipEmails, "membership_emails_reason")).toEqual([...EMAIL_REASONS]);
+    expect(listed(membershipPayments, "membership_payments_state")).toEqual([...PAYMENT_STATES]);
+    expect(listed(membershipPayments, "membership_payments_attention_reason")).toEqual([
+      ...ATTENTION_REASONS,
+    ]);
+    expect(listed(membershipPayments, "membership_payments_receipt_status")).toEqual([
+      ...RECEIPT_STATUSES,
+    ]);
+    expect(listed(membershipSubscriptions, "membership_subscriptions_status")).toEqual([
+      ...SUBSCRIPTION_STATUSES,
+    ]);
   });
 
   it("declares the module's feature and permission", () => {

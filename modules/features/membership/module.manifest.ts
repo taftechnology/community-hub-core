@@ -1,6 +1,6 @@
 import { defineModule } from "@community-hub/kernel/module";
 
-// Membership plans, members, their terms and the emails to them (spec
+// Membership plans, members, their terms, the emails to them and what they pay online (spec
 // docs/specs/2026-12-27-membership.md). A member is an adult contact of core.people.
 export default defineModule({
   key: "membership",
@@ -83,5 +83,45 @@ export default defineModule({
     "membership_settings.expired_enabled": "internal",
     "membership_settings.expired_subject": "internal",
     "membership_settings.expired_body": "internal",
+    "membership_settings.prices_include_gst": "internal",
+    "membership_payments.org_id": "internal",
+    "membership_payments.community_id": "internal",
+    "membership_payments.id": "internal",
+    "membership_payments.state": "internal",
+    "membership_payments.attention_reason": "internal",
+    "membership_payments.created_at": "internal",
+    "membership_payments.receipt_status": "internal",
+    "membership_payments.receipt_attempts": "internal",
+    "membership_payments.receipt_next_at": "internal",
+    "membership_payments.receipt_sent_at": "internal",
+    "membership_payments.payment_id": "internal",
+    "membership_payments.membership_id": "internal",
+    "membership_payments.term_id": "internal",
+    "membership_payments.subscription_id": "internal",
+    "membership_payments.plan_id": "internal",
+    "membership_payments.plan_name": "internal",
+    "membership_payments.plan_type": "internal",
+    "membership_payments.starts_on": "internal",
+    "membership_payments.ends_on": "internal",
+    "membership_payments.amount_cents": "internal",
+    "membership_payments.gst_included": "internal",
+    "membership_payments.invoice_number": "internal",
+    // A payer's details, sealed under the community key. Phone and notes are cleared once used.
+    "membership_payments.name": "confidential",
+    "membership_payments.phone": "confidential",
+    "membership_payments.notes": "confidential",
+    "membership_payments.email": "confidential-blind",
+    "membership_subscriptions.org_id": "internal",
+    "membership_subscriptions.community_id": "internal",
+    "membership_subscriptions.id": "internal",
+    "membership_subscriptions.membership_id": "internal",
+    "membership_subscriptions.plan_id": "internal",
+    "membership_subscriptions.provider_account_id": "internal",
+    "membership_subscriptions.provider_subscription_id": "internal",
+    "membership_subscriptions.amount_cents": "internal",
+    "membership_subscriptions.status": "internal",
+    "membership_subscriptions.next_payment_at": "internal",
+    "membership_subscriptions.cancel_requested_at": "internal",
+    "membership_subscriptions.cancelled_at": "internal",
   },
 });

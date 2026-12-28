@@ -187,13 +187,15 @@ export const volunteers = volunteersRows.volunteers;
 export const volunteerChecks = volunteersRows.volunteerChecks;
 export const volunteerDocuments = volunteersRows.volunteerDocuments;
 
-const membershipRows = membershipTables(appNamespace, { persons });
+const membershipRows = membershipTables(appNamespace, { persons, payments, encryptedColumn });
 
 export const membershipPlans = membershipRows.membershipPlans;
 export const memberships = membershipRows.memberships;
 export const membershipTerms = membershipRows.membershipTerms;
 export const membershipEmails = membershipRows.membershipEmails;
 export const membershipSettings = membershipRows.membershipSettings;
+export const membershipSubscriptions = membershipRows.membershipSubscriptions;
+export const membershipPayments = membershipRows.membershipPayments;
 
 const communicationsRows = communicationsTables(appNamespace, {
   encryptedColumn,

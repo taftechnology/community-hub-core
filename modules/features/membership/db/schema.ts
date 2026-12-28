@@ -1,8 +1,10 @@
 // Type-only: drizzle-kit loads this file with require(), which cannot resolve the ESM-only
-// @community-hub/db package. This module has no encrypted column type: the sealed notes are plain
-// bytea written by the regional service under the community key.
+// @community-hub/db package, so the column constructor comes in as an argument. A membership's
+// sealed notes are plain bytea written by the regional service under the community key; a payer's
+// details use the encrypted column type.
 // The fixed lists are written out in the checks here and in domain/values.ts; db/schema.test.ts
 // keeps them equal.
+import type { encryptedColumn } from "@community-hub/db";
 import { sql, type SQL } from "drizzle-orm";
 import {
   boolean,
@@ -40,6 +42,12 @@ export interface MembershipSchemaRefs {
     readonly orgId: PgColumn;
     readonly id: PgColumn;
   };
+  readonly payments: {
+    readonly orgId: PgColumn;
+    readonly communityId: PgColumn;
+    readonly id: PgColumn;
+  };
+  readonly encryptedColumn: typeof encryptedColumn;
 }
 
 const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
@@ -281,6 +289,7 @@ export function membershipTables(app: PgSchema, refs: MembershipSchemaRefs) {
         expiredEnabled: boolean("expired_enabled").notNull().default(true),
         expiredSubject: text("expired_subject"),
         expiredBody: text("expired_body"),
+        pricesIncludeGst: boolean("prices_include_gst").notNull().default(false),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.communityId] }),
@@ -291,7 +300,202 @@ export function membershipTables(app: PgSchema, refs: MembershipSchemaRefs) {
     )
     .enableRLS();
 
+  // A monthly plan's repeating payment. Never deleted: a row with no membership is either a payer
+  // staff still have to match or, when the trigger membership_subscriptions_lost_membership has
+  // marked it, one to cancel. The trigger persons_hidden_cancel_repeats on app.persons marks it too
+  // when the member's contact is hidden.
+  const membershipSubscriptions = app
+    .table(
+      "membership_subscriptions",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        membershipId: uuid("membership_id"),
+        planId: uuid("plan_id").notNull(),
+        providerAccountId: text("provider_account_id").notNull(),
+        providerSubscriptionId: text("provider_subscription_id").notNull(),
+        amountCents: integer("amount_cents").notNull(),
+        status: text("status").notNull(),
+        nextPaymentAt: tz("next_payment_at"),
+        cancelRequestedAt: tz("cancel_requested_at"),
+        cancelledAt: tz("cancelled_at"),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        // The target of a request's composite foreign key.
+        unique("membership_subscriptions_org_community_id_unique").on(t.orgId, t.communityId, t.id),
+        unique("membership_subscriptions_provider_unique").on(
+          t.orgId,
+          t.communityId,
+          t.providerAccountId,
+          t.providerSubscriptionId,
+        ),
+        // At most one live repeat for a membership.
+        uniqueIndex("membership_subscriptions_live_unique")
+          .on(t.orgId, t.communityId, t.membershipId)
+          .where(sql`${t.cancelRequestedAt} is null and ${t.cancelledAt} is null`),
+        // The migration says ON DELETE SET NULL (membership_id), which Drizzle cannot express:
+        // only that column is cleared, never the scope.
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.membershipId],
+          foreignColumns: [memberships.orgId, memberships.communityId, memberships.id],
+          name: "membership_subscriptions_membership_fk",
+        }).onDelete("set null"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.planId],
+          foreignColumns: [membershipPlans.orgId, membershipPlans.communityId, membershipPlans.id],
+          name: "membership_subscriptions_plan_fk",
+        }).onDelete("restrict"),
+        index("membership_subscriptions_membership_idx").on(t.orgId, t.communityId, t.membershipId),
+        check("membership_subscriptions_amount", sql`${t.amountCents} between 100 and 10000000`),
+        check(
+          "membership_subscriptions_status",
+          sql`${t.status} in ('pending', 'active', 'past_due', 'cancelled')`,
+        ),
+        check(
+          "membership_subscriptions_cancelled_at",
+          sql`(${t.status} = 'cancelled') = (${t.cancelledAt} is not null)`,
+        ),
+        communityIsolation(t),
+      ],
+    )
+    .enableRLS();
+
+  // Wrapper avoids @community-hub/no-encrypted-column-query false positive on .notNull() in table definitions.
+  const requiredEncrypted = {
+    encryptedColumn: <TName extends string, TLabel extends string>(
+      name: TName,
+      config: { label: TLabel },
+    ) => refs.encryptedColumn(name, config).notNull(),
+  };
+
+  // One row for each online request and each repeating payment. It outlives the membership and the
+  // contact, linked to nobody (spec "What is kept").
+  const membershipPayments = app
+    .table(
+      "membership_payments",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        state: text("state").notNull(),
+        attentionReason: text("attention_reason"),
+        paymentId: uuid("payment_id"),
+        membershipId: uuid("membership_id"),
+        termId: uuid("term_id"),
+        subscriptionId: uuid("subscription_id"),
+        planId: uuid("plan_id").notNull(),
+        // As the payer saw them.
+        planName: text("plan_name").notNull(),
+        planType: text("plan_type").notNull(),
+        startsOn: day("starts_on").notNull(),
+        endsOn: day("ends_on").notNull(),
+        amountCents: integer("amount_cents").notNull(),
+        gstIncluded: boolean("gst_included").notNull(),
+        invoiceNumber: integer("invoice_number"),
+        // Sealed under the community key. Never filtered, sorted or aggregated (rule 3); the
+        // email's blind index is worked out when the request is matched and is not stored.
+        name: requiredEncrypted.encryptedColumn("name", {
+          label: "membership.membership_payments.name",
+        }),
+        email: requiredEncrypted.encryptedColumn("email", {
+          label: "membership.membership_payments.email",
+        }),
+        phone: refs.encryptedColumn("phone", { label: "membership.membership_payments.phone" }),
+        notes: refs.encryptedColumn("notes", { label: "membership.membership_payments.notes" }),
+        // Null until there is a receipt to send.
+        receiptStatus: text("receipt_status"),
+        receiptAttempts: integer("receipt_attempts").notNull().default(0),
+        receiptNextAt: tz("receipt_next_at"),
+        receiptSentAt: tz("receipt_sent_at"),
+        createdAt: tz("created_at").notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.paymentId],
+          foreignColumns: [refs.payments.orgId, refs.payments.communityId, refs.payments.id],
+          name: "membership_payments_payment_fk",
+        }).onDelete("restrict"),
+        // The migration says ON DELETE SET NULL (membership_id) and SET NULL (term_id), which
+        // Drizzle cannot express: only that column is cleared.
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.membershipId],
+          foreignColumns: [memberships.orgId, memberships.communityId, memberships.id],
+          name: "membership_payments_membership_fk",
+        }).onDelete("set null"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.membershipId, t.termId],
+          foreignColumns: [
+            membershipTerms.orgId,
+            membershipTerms.communityId,
+            membershipTerms.membershipId,
+            membershipTerms.id,
+          ],
+          name: "membership_payments_term_fk",
+        }).onDelete("set null"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.subscriptionId],
+          foreignColumns: [
+            membershipSubscriptions.orgId,
+            membershipSubscriptions.communityId,
+            membershipSubscriptions.id,
+          ],
+          name: "membership_payments_subscription_fk",
+        }).onDelete("restrict"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.planId],
+          foreignColumns: [membershipPlans.orgId, membershipPlans.communityId, membershipPlans.id],
+          name: "membership_payments_plan_fk",
+        }).onDelete("restrict"),
+        uniqueIndex("membership_payments_payment_unique")
+          .on(t.orgId, t.communityId, t.paymentId)
+          .where(sql`${t.paymentId} is not null`),
+        uniqueIndex("membership_payments_invoice_unique")
+          .on(t.orgId, t.communityId, t.invoiceNumber)
+          .where(sql`${t.invoiceNumber} is not null`),
+        index("membership_payments_membership_idx").on(
+          t.orgId,
+          t.communityId,
+          t.membershipId,
+          t.termId,
+        ),
+        check("membership_payments_state", sql`${t.state} in ('waiting', 'done', 'attention')`),
+        check(
+          "membership_payments_attention_reason",
+          sql`${t.attentionReason} in ('no_single_contact', 'already_has_plan', 'amount_differs', 'second_repeat', 'membership_gone')`,
+        ),
+        check(
+          "membership_payments_reason_given",
+          sql`(${t.state} = 'attention') = (${t.attentionReason} is not null)`,
+        ),
+        // The term's key is not checked without a membership, so a term needs one.
+        check(
+          "membership_payments_term_membership",
+          sql`${t.termId} is null or ${t.membershipId} is not null`,
+        ),
+        check("membership_payments_plan_type", sql`${t.planType} in ('monthly', 'annual')`),
+        check("membership_payments_dates", sql`${t.endsOn} >= ${t.startsOn}`),
+        check("membership_payments_amount", sql`${t.amountCents} between 0 and 10000000`),
+        check("membership_payments_invoice_number", sql`${t.invoiceNumber} >= 1`),
+        check(
+          "membership_payments_receipt_status",
+          sql`${t.receiptStatus} in ('pending', 'sent', 'failed')`,
+        ),
+        check(
+          "membership_payments_receipt_sent_at",
+          sql`(${t.receiptStatus} is not distinct from 'sent') = (${t.receiptSentAt} is not null)`,
+        ),
+        check("membership_payments_receipt_attempts", sql`${t.receiptAttempts} >= 0`),
+        communityIsolation(t),
+      ],
+    )
+    .enableRLS();
+
   return {
+    membershipSubscriptions,
+    membershipPayments,
     membershipPlans,
     memberships,
     membershipTerms,
