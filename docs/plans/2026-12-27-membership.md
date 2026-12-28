@@ -66,13 +66,13 @@ Tasks 9 to 13 wait for the approval of the spec's section "Joining and paying on
 
 ### 10. The ledger takes a second purpose
 
-- `modules/features/giving`: a pending payment can be opened for `membership`; the ledger reads `purpose` and hands session, paid, later-payment and subscription events of a membership to a port, in the same transaction. A gift's path doesn't change. `packages/payments`: `kind` on a checkout.
-- Tests: every existing giving, webhook and receipt test passes unchanged; a membership payment is in no donation list, campaign total, export or finance figure; a wrong amount, a replay, another community's reference; events in either order; a refund and a dispute.
+- `modules/features/giving`: a pending payment can be opened for `membership`; the ledger reads `purpose` with the payment and branches before every donation lookup and before the paid hook: session, paid, later-payment, failed-invoice and subscription events of a membership go to a port, in the same transaction. The port also answers for a subscription id the ledger doesn't know. An amount that differs goes to the port as well as to `review`. A gift's path doesn't change. `packages/payments`: `kind` on a checkout, in the request only for a membership.
+- Tests: every existing giving, webhook and receipt test passes unchanged; a membership payment is in no donation list, campaign total, export or finance figure; a wrong amount, a replay, another community's reference; events in either order; a refund and a dispute; a paid membership adds no `giving_receipts` row and leaves the gift receipt number alone; a gift's request to GivingJar has no `kind`.
 
 ### 11. Joining
 
 - `modules/features/membership`: opening a request, finishing a paid one, renewing by payment, "Needs attention", repeats, erasing what was never paid. `apps/api/src/memberships-public-routes.ts` and `membership-join.ts`, sharing `resolveContactIn`, Turnstile, the origin rule and the limiter with giving and forms. `resolveContactIn` gains the source `membership`.
-- Tests: each step in order, and what each refusal writes (nothing); an amount in the body; the public list by an allow-list, with a draft plan and a member as must-fail fixtures; the matching cases (new, known, deleted, a child's, two people, already a member in each status, part-year); a finish that fails leaves the payment unrecorded, and the retry completes it; two deliveries at once make one membership; without payments, a Pending member; answers that don't tell a member from a stranger; no name, email or phone in a log or in a call to GivingJar.
+- Tests: each step in order, and what each refusal writes (nothing); an amount in the body; the public list by an allow-list, with a draft plan and a member as must-fail fixtures; the matching cases (new, known, deleted, a child's, two people, already a member in each status, part-year); a finish that fails leaves the payment unrecorded, and the retry completes it; two deliveries at once make one membership; two sessions for one person both paid, once and repeating; a plan changed, unpublished and deleted, a read-only community and each switch off between opening and paying; an amount that differs; repeat terms from 29, 30 and 31 January over a year; the 3 days after a term, with the payment and without; a payment for a membership that is gone; a missing and a foreign website; without payments, a Pending member; answers that don't tell a member from a stranger; no name, email or phone in a log or in a call to GivingJar.
 
 ### 12. Refund, cancel, receipts and cleaning up
 
@@ -92,39 +92,43 @@ Tasks 9 to 13 wait for the approval of the spec's section "Joining and paying on
 
 The implementer makes each change once, sees the test fail, and restores the source.
 
-| Setting                                             | Change that must make a test fail         |
-| --------------------------------------------------- | ----------------------------------------- |
-| Routes need `membership.manage`                     | Drop the permission check                 |
-| Routes need `module.membership`                     | Drop the entitlement check                |
-| Adding a member needs `people.view`                 | Drop that check                           |
-| No route is open to a support session               | Add one to the list                       |
-| Nothing is written in a read-only community         | Mark one write route as a read            |
-| Every answer is `no-store`                          | Drop the header                           |
-| The server works out the amount                     | Accept an amount from the body            |
-| A start date is at most a year ahead                | Drop the upper limit                      |
-| Each email says how to stop them                    | Leave out the closing line                |
-| Only a visible adult of the community is a member   | Drop the trigger                          |
-| Notes are encrypted                                 | Store them clear                          |
-| One email for each term and kind                    | Drop the unique key                       |
-| An email goes only to the contact's present address | Read the address when queueing            |
-| The daily limit keeps room for sign-in codes        | Skip the brake                            |
-| The member's own switch stops all three emails      | Skip it when finding due emails           |
-| No answer of the mail service is stored             | Write the error's text to `reason`        |
-| Emails are off unless switched on                   | Default the variable to true              |
-| A test goes to the caller only                      | Take the address from the body            |
-| A message to members respects unsubscribe           | Skip the block list for `members`         |
-| Erasing a contact erases their memberships          | Drop the block from each function         |
-| Only Stripe's confirmed payment makes a member      | Finish the request on the return page     |
-| A membership payment never counts as a gift         | Drop the purpose from one query or branch |
-| Refund needs `giving.refund` and a fresh factor     | Drop each check                           |
-| Cancelling needs a fresh factor                     | Drop it                                   |
-| Every way out stops the repeating payment           | Skip the cancel for one of them           |
-| GivingJar gets nothing about the person             | Send the name in the description          |
-| The public list shows published plans only          | Drop the status from the query            |
-| The form doesn't say who is a member                | Answer 409 for an existing member         |
-| Joining needs the 18 tick and Turnstile             | Drop each check                           |
-| Online payment is off unless switched on            | Default the variable to true              |
-| Organisation and community are in every query       | Drop the community from one `where`       |
+| Setting                                                              | Change that must make a test fail         |
+| -------------------------------------------------------------------- | ----------------------------------------- |
+| Routes need `membership.manage`                                      | Drop the permission check                 |
+| Routes need `module.membership`                                      | Drop the entitlement check                |
+| Adding a member needs `people.view`                                  | Drop that check                           |
+| No route is open to a support session                                | Add one to the list                       |
+| Nothing is written in a read-only community                          | Mark one write route as a read            |
+| Every answer is `no-store`                                           | Drop the header                           |
+| The server works out the amount                                      | Accept an amount from the body            |
+| A start date is at most a year ahead                                 | Drop the upper limit                      |
+| Each email says how to stop them                                     | Leave out the closing line                |
+| Only a visible adult of the community is a member                    | Drop the trigger                          |
+| Notes are encrypted                                                  | Store them clear                          |
+| One email for each term and kind                                     | Drop the unique key                       |
+| An email goes only to the contact's present address                  | Read the address when queueing            |
+| The daily limit keeps room for sign-in codes                         | Skip the brake                            |
+| The member's own switch stops all three emails                       | Skip it when finding due emails           |
+| No answer of the mail service is stored                              | Write the error's text to `reason`        |
+| Emails are off unless switched on                                    | Default the variable to true              |
+| A test goes to the caller only                                       | Take the address from the body            |
+| A message to members respects unsubscribe                            | Skip the block list for `members`         |
+| Erasing a contact erases their memberships                           | Drop the block from each function         |
+| Only Stripe's confirmed payment makes a member                       | Finish the request on the return page     |
+| A membership payment never counts as a gift                          | Drop the purpose from one query or branch |
+| Refund needs `giving.refund` and a fresh factor                      | Drop each check                           |
+| Cancelling needs a fresh factor                                      | Drop it                                   |
+| Every way out stops the repeating payment                            | Skip the cancel for one of them           |
+| GivingJar gets nothing about the person                              | Send the name in the description          |
+| The public list shows published plans only                           | Drop the status from the query            |
+| The form's answer is the same for a member                           | Answer 409 for an existing member         |
+| Joining needs the 18 tick, Turnstile, a listed website and the limit | Drop each check                           |
+| Public routes need `module.membership`, paying also `module.giving`  | Drop each check                           |
+| One repeating payment for a membership                               | Drop the unique key                       |
+| "Needs attention" never says why a contact can't be matched          | Add the reason to the answer              |
+| A payer's details are encrypted                                      | Store one clear                           |
+| Online payment is off unless switched on                             | Default the variable to true              |
+| Organisation and community are in every query                        | Drop the community from one `where`       |
 
 ## Migration wave
 
@@ -132,7 +136,7 @@ Expand only. 0074 adds tables and widens checks. 0075 replaces two functions; th
 
 ## Rollback
 
-Deploy the version before. The tables stay unused and no email goes out. The two functions keep working. Turn `membership_payments_enabled` off first and cancel repeating payments, because the older service ignores what Stripe sends for them. Take `membership.manage` off custom roles, and delete or stop any scheduled message to members, which the older sender doesn't know.
+First, with this version still running: turn `membership_payments_enabled` off, cancel every repeating payment, and wait 3 days for payments already started, because the older service ignores what Stripe sends for them. Then deploy the version before. The tables stay unused and no email goes out. The two functions keep working. Before that, take `membership.manage` off custom roles, and delete or stop any scheduled message to members, which the older sender doesn't know.
 
 ## Checks
 
