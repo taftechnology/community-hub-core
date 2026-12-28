@@ -34,9 +34,9 @@ export const ANNOUNCEMENT_ITEM_TYPES = ["bulletin", "notice", "event"] as const;
 export const ANNOUNCEMENT_CHANNELS = ["email", "push"] as const;
 export const PUSH_PLATFORMS = ["ios", "android"] as const;
 export const ANNOUNCEMENT_AUDIENCES = ["everyone", "contacts", "all_groups", "groups"] as const;
-// A message goes to everyone or to the people who RSVP'd to one event, whose id is then the only
-// entry of audience_ids.
-export const BROADCAST_AUDIENCES = [...ANNOUNCEMENT_AUDIENCES, "event_rsvps"] as const;
+// A message goes to everyone, to the community's active members, or to the people who RSVP'd to
+// one event, whose id is then the only entry of audience_ids. The last two are for messages only.
+export const BROADCAST_AUDIENCES = [...ANNOUNCEMENT_AUDIENCES, "event_rsvps", "members"] as const;
 export const ANNOUNCEMENT_OUTCOMES = ["queued", "skipped"] as const;
 export const MAX_AUDIENCE_CONTACTS = 500;
 export const MAX_AUDIENCE_GROUPS = 100;
@@ -127,8 +127,6 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
         ),
         check(
           "broadcasts_audience",
-          // "members" is wider than BROADCAST_AUDIENCES: the code that writes it comes with plan
-          // task 6 of docs/plans/2026-12-27-membership.md.
           sql`${t.audience} in ('everyone', 'contacts', 'all_groups', 'groups', 'event_rsvps', 'members') and (${t.kind} = 'message' or ${t.audience} not in ('event_rsvps', 'members'))`,
         ),
         check(

@@ -22,6 +22,7 @@ import {
   type Direct,
   type Scope,
 } from "../test/fixtures/support.js";
+import { activeMemberIds } from "./active-members.js";
 import { MEMBERSHIP_AUDIT } from "./audit.js";
 import { claimEmailIn, findDueEmailsIn, listEmailsIn, removeEmailsIn } from "./emails.js";
 import { listTemplatesIn, saveTemplateIn } from "./templates.js";
@@ -1043,5 +1044,55 @@ describe("another community", () => {
       select expired_noted_at from app.membership_terms where id = ${termId}
     `;
     expect(term!.expired_noted_at).toBeNull();
+  });
+});
+
+describe("the active members, for Broadcast Messages", () => {
+  const active = (scope: Scope, today = TODAY, personId?: string) =>
+    run(scope, (tx) =>
+      activeMemberIds(tx, { today, ...(personId === undefined ? {} : { personId }) }),
+    ).then((ids) => ids.sort());
+
+  it("are the Active ones by the day given, each contact once", async () => {
+    const { scope, planId, personId } = await setup();
+    const second = await addPlan(scope);
+    const contact = () => adult(direct, scope, sealer);
+    await add(scope, { personId, planId });
+    await add(scope, { personId, planId: second });
+    const lastDay = await contact();
+    const ending = await add(scope, { personId: lastDay, planId });
+    await direct`
+      update app.membership_terms set starts_on = ${TODAY}::date - 364, ends_on = ${TODAY}
+      where id = ${ending.termId}
+    `;
+    const later = await contact();
+    await add(scope, { personId: later, planId, startsOn: "2027-04-01" });
+    await add(scope, { personId: await contact(), planId, status: "pending" });
+    const ended = await add(scope, { personId: await contact(), planId });
+    await setStatus(scope, ended.id, "inactive");
+    await add(scope, { personId: await contact(), planId, startsOn: "2020-01-05" });
+    const hidden = await contact();
+    await add(scope, { personId: hidden, planId });
+    await setHidden(direct, hidden, true);
+
+    expect(await active(scope)).toEqual([personId, lastDay, later].sort());
+    // The day after its last day.
+    expect(await active(scope, "2027-03-11")).toEqual([personId, later].sort());
+    // Asked about one contact.
+    expect(await active(scope, TODAY, personId)).toEqual([personId]);
+    expect(await active(scope, TODAY, hidden)).toEqual([]);
+  });
+
+  it("never include another community's, even with row security off", async () => {
+    const mine = await setup();
+    const theirs = await setup();
+    await add(mine.scope, { personId: mine.personId, planId: mine.planId });
+    await add(theirs.scope, { personId: theirs.personId, planId: theirs.planId });
+    const sibling = await makeScope(direct, mine.scope.orgId);
+    const siblingPlan = await addPlan(sibling);
+    await add(sibling, { personId: await adult(direct, sibling, sealer), planId: siblingPlan });
+    expect(
+      await inScopeWithoutRls(owner, mine.scope, (tx) => activeMemberIds(tx, { today: TODAY })),
+    ).toEqual([mine.personId]);
   });
 });

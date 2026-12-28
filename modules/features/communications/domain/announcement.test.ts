@@ -33,6 +33,7 @@ describe("an announcement's audience", () => {
       { audience: "everyone", ids: ids(1) },
       { audience: "all_groups", ids: ids(1) },
       { audience: "event_rsvps", ids: ids(1) },
+      { audience: "members", ids: [] },
       { audience: "nobody", ids: [] },
       { audience: "contacts", ids: ["not-an-id"] },
       { audience: "contacts", ids: undefined },
@@ -43,15 +44,20 @@ describe("an announcement's audience", () => {
 });
 
 describe("a message's audience", () => {
-  it("is everyone, or the RSVPs of one event", () => {
+  it("is everyone, the RSVPs of one event, or the active members", () => {
     const [eventId] = ids(1) as [string];
     expect(parseMessageAudience(undefined)).toEqual({ audience: "everyone", ids: [] });
     expect(parseMessageAudience({ audience: "event_rsvps", ids: [eventId] })).toEqual({
       audience: "event_rsvps",
       ids: [eventId],
     });
+    expect(parseMessageAudience({ audience: "members", ids: [] })).toEqual({
+      audience: "members",
+      ids: [],
+    });
     for (const value of [
       null,
+      { audience: "members", ids: ids(1) },
       { audience: "event_rsvps", ids: [] },
       { audience: "event_rsvps", ids: ids(2) },
       { audience: "contacts", ids: ids(1) },

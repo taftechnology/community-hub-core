@@ -226,7 +226,7 @@ export function createPushSender(deps: PushSenderDeps): PushSender {
       }
       const { orgId, communityId } = claim.scope;
       const choice: AudienceChoice = {
-        audience: held.audience as Exclude<BroadcastAudience, "event_rsvps">,
+        audience: held.audience as Exclude<BroadcastAudience, "event_rsvps" | "members">,
         ids: held.audience_ids,
       };
       const resolved = await resolveAudience(tx, claim.scope, choice, deps.members);

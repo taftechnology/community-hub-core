@@ -92,3 +92,4 @@ export {
   saveTemplateIn,
   type EmailTemplate,
 } from "../infrastructure/templates.js";
+export { activeMemberIds } from "../infrastructure/active-members.js";

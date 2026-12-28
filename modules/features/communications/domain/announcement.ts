@@ -16,7 +16,7 @@ export type AnnouncementAudience = (typeof ANNOUNCEMENT_AUDIENCES)[number];
 export type BroadcastAudience = (typeof BROADCAST_AUDIENCES)[number];
 export type AnnouncementOutcome = (typeof ANNOUNCEMENT_OUTCOMES)[number];
 
-// Who is chosen. ids: the contacts, the groups or the one event; empty for the other two.
+// Who is chosen. ids: the contacts, the groups or the one event; empty for the other three.
 export interface AudienceChoice {
   audience: BroadcastAudience;
   ids: readonly string[];
@@ -31,6 +31,7 @@ const ID_LIMITS: Record<BroadcastAudience, { min: number; max: number }> = {
   all_groups: { min: 0, max: 0 },
   groups: { min: 1, max: MAX_AUDIENCE_GROUPS },
   event_rsvps: { min: 1, max: 1 },
+  members: { min: 0, max: 0 },
 };
 
 // The ids come back lower case, once each and sorted, so two choices compare by value.
@@ -63,7 +64,8 @@ export function parseAnnouncementAudience(input: {
   return parseChoice(input.audience, input.ids, ANNOUNCEMENT_AUDIENCES);
 }
 
-// The audience of a message staff write: everyone, or the people who RSVP'd to one event.
+// The audience of a message staff write: everyone, the people who RSVP'd to one event, or the
+// community's active members.
 export function parseMessageAudience(value: unknown): AudienceChoice {
   if (value === undefined) {
     return EVERYONE;
@@ -72,7 +74,7 @@ export function parseMessageAudience(value: unknown): AudienceChoice {
     throw new BroadcastsError("invalid_input");
   }
   const { audience, ids } = value as { audience?: unknown; ids?: unknown };
-  return parseChoice(audience, ids, ["everyone", "event_rsvps"]);
+  return parseChoice(audience, ids, ["everyone", "event_rsvps", "members"]);
 }
 
 export function sameAudience(a: AudienceChoice, b: AudienceChoice): boolean {

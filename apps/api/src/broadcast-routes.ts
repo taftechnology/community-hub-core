@@ -48,8 +48,10 @@ type BroadcastSql = Parameters<typeof readSession>[0];
 const BASE = "/v1/broadcasts";
 const PERMISSION = "broadcasts.send";
 const EMAIL_ENTITLEMENT: EntitlementKey = "communications.email";
-// A message about an event needs the module that holds events.
+// A message about an event needs the module that holds events, and one to the active members
+// needs Membership. Neither needs that module's permission.
 const EVENT_ENTITLEMENT: EntitlementKey = "module.engagement";
+const MEMBERSHIP_ENTITLEMENT: EntitlementKey = "module.membership";
 const DENIED = "communications.permission.denied";
 // The zone of a community that has not saved Community Info, as the event routes use.
 const DEFAULT_ZONE = "Australia/Sydney";
@@ -127,9 +129,9 @@ function toRow(
     finishedAt: iso(record.finishedAt),
     counts: record.counts,
     audience:
-      record.eventId === null
-        ? { audience: "everyone" }
-        : { audience: "event_rsvps", eventTitle: titles.get(record.eventId) ?? null },
+      record.eventId !== null
+        ? { audience: "event_rsvps", eventTitle: titles.get(record.eventId) ?? null }
+        : { audience: record.audience === "members" ? "members" : "everyone" },
   };
 }
 
@@ -273,13 +275,15 @@ export function broadcastRoutes(deps: BroadcastRouteDeps): GateRoute[] {
     ids: [eventId],
   });
 
-  function blockedForEvents(scope: Scope): Promise<Response | null> {
+  function blockedWithout(scope: Scope, key: EntitlementKey): Promise<Response | null> {
     return guardEntitlement(
       { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog },
       scope,
-      EVENT_ENTITLEMENT,
+      key,
     );
   }
+
+  const members = { audience: "members" as const, ids: [] };
 
   return [
     post("list", "read", (request, context) =>
@@ -335,17 +339,27 @@ export function broadcastRoutes(deps: BroadcastRouteDeps): GateRoute[] {
     post("audience-count", "read", (request, context) =>
       handle(request, context, broadcastsAudienceCountBody, async ({ body, scope, sql }) => {
         const { eventId } = body;
+        if (body.audience === "members") {
+          const blocked = await blockedWithout(scope, MEMBERSHIP_ENTITLEMENT);
+          if (blocked !== null) {
+            return blocked;
+          }
+          const count = await withAppTransaction(sql, scope, (tx) =>
+            countAudience(tx, scope, members, audienceMembers(deps.now)),
+          );
+          return answer<BroadcastsAudienceCountResponse>(count);
+        }
         if (eventId === undefined) {
           const count = await withAppTransaction(sql, scope, (tx) => countAudience(tx, scope));
           return answer<BroadcastsAudienceCountResponse>(count);
         }
-        const blocked = await blockedForEvents(scope);
+        const blocked = await blockedWithout(scope, EVENT_ENTITLEMENT);
         if (blocked !== null) {
           return blocked;
         }
         const count = await withAppTransaction(sql, scope, async (tx) =>
           (await eventExists(tx, scope, { eventId }))
-            ? countAudience(tx, scope, eventRsvps(eventId), audienceMembers)
+            ? countAudience(tx, scope, eventRsvps(eventId), audienceMembers(deps.now))
             : null,
         );
         return count === null
@@ -375,8 +389,12 @@ export function broadcastRoutes(deps: BroadcastRouteDeps): GateRoute[] {
               ? null
               : scheduleInZone(body.schedule.date, body.schedule.time, await zoneOf(sql, scope));
           const { eventId } = body;
-          if (eventId !== undefined) {
-            const blocked = await blockedForEvents(scope);
+          const forMembers = body.audience === "members";
+          if (eventId !== undefined || forMembers) {
+            const blocked = await blockedWithout(
+              scope,
+              forMembers ? MEMBERSHIP_ENTITLEMENT : EVENT_ENTITLEMENT,
+            );
             if (blocked !== null) {
               return blocked;
             }
@@ -391,6 +409,7 @@ export function broadcastRoutes(deps: BroadcastRouteDeps): GateRoute[] {
               body: body.body,
               scheduledAt,
               ...(eventId === undefined ? {} : { audience: eventRsvps(eventId) }),
+              ...(forMembers ? { audience: members } : {}),
             });
           });
           return made === null

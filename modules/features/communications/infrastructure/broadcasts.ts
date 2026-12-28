@@ -42,7 +42,8 @@ export interface CreateBroadcastInput {
   body: unknown;
   // A Date, or null to send now.
   scheduledAt: unknown;
-  // { audience: "event_rsvps", ids: [eventId] }, or left out for everyone.
+  // { audience: "event_rsvps", ids: [eventId] }, { audience: "members", ids: [] }, or left out
+  // for everyone.
   audience?: unknown;
 }
 
@@ -58,7 +59,8 @@ export interface BroadcastSummary {
   stopReason: string | null;
   // Null once the message is deleted.
   subject: string | null;
-  // The event whose RSVPs the message is for; null when it is for everyone.
+  audience: BroadcastAudience;
+  // The event whose RSVPs the message is for; null for any other audience.
   eventId: string | null;
   // The staff member's user id. The route shows their name.
   createdBy: string;
@@ -253,6 +255,7 @@ function summary(row: StoredBroadcast, subject: string | null): BroadcastSummary
     status: row.status,
     stopReason: row.stop_reason,
     subject,
+    audience: row.audience,
     eventId: row.audience === "event_rsvps" ? (row.audience_ids[0] ?? null) : null,
     createdBy: row.created_by,
     scheduledAt: row.scheduled_at,

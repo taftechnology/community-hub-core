@@ -197,6 +197,9 @@ export const countAudience = (communitySlug: string, eventId?: string) =>
 
 /** Who a message was for. A row without it went to everyone. */
 export function audienceText(audience: BroadcastRow["audience"]): string {
+  if (audience?.audience === "members") {
+    return "Active members";
+  }
   if (audience?.audience !== "event_rsvps") {
     return "Everyone";
   }

@@ -17,12 +17,14 @@ import {
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { addMember, archiveGroup, createGroup, removeMember } from "@community-hub/groups";
 import { withRequest } from "@community-hub/kernel";
+import { createMembershipIn, createPlanIn, parsePlan } from "@community-hub/membership";
 import { createPerson } from "@community-hub/people";
 import { createImplicitOrganisation } from "@community-hub/tenancy";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createApiBroadcastSender } from "./broadcast-sender.js";
 import type { Checkout } from "./checkout.js";
+import { createMembershipsSealer } from "./memberships-sealer.js";
 
 // The sender as the service builds it: suspension, billing, the plan and Community Info are real.
 // Fixture people are synthetic.
@@ -54,6 +56,7 @@ let platform: ReturnType<typeof createPlaintextPlatformSql>;
 let appSql: ReturnType<typeof createPlaintextAppSql>;
 let platformDown = false;
 const planKey = `broadcast_${newId().replaceAll("-", "").slice(-10)}`;
+const membershipPlanKey = `members_${newId().replaceAll("-", "").slice(-10)}`;
 const engagementPlanKey = `announce_${newId().replaceAll("-", "").slice(-10)}`;
 
 const checkout: Checkout<unknown> = async (role, run) => {
@@ -74,6 +77,13 @@ beforeAll(async () => {
   await upsertPlan(platform, {
     key: planKey,
     entitlements: [{ key: "communications.email", limit: null }],
+  });
+  await upsertPlan(platform, {
+    key: membershipPlanKey,
+    entitlements: [
+      { key: "communications.email", limit: null },
+      { key: "module.membership", limit: null },
+    ],
   });
   await upsertPlan(platform, {
     key: engagementPlanKey,
@@ -141,7 +151,9 @@ async function world(options: { plan?: boolean | string; profile?: boolean } = {
   return { scope, broadcastId };
 }
 
-async function run(overrides: { mail?: (message: BulkMailMessage) => Promise<void> } = {}) {
+async function run(
+  overrides: { mail?: (message: BulkMailMessage) => Promise<void>; now?: Date } = {},
+) {
   const sent: BulkMailMessage[] = [];
   const sender = createApiBroadcastSender({
     checkout,
@@ -154,7 +166,7 @@ async function run(overrides: { mail?: (message: BulkMailMessage) => Promise<voi
         return "sent";
       },
     },
-    now: () => new Date(),
+    now: () => overrides.now ?? new Date(),
     unsubscribeBaseUrl: "https://api.example.test",
     mailPerSecond: 50,
     brake: { holds: async () => false, sent: () => undefined },
@@ -353,5 +365,133 @@ describe("an announcement from the service's sender", () => {
       },
     });
     expect(addresses(sent)).toEqual(["first@mail.example.test"]);
+  });
+});
+
+describe("a message to the active members, from the service", () => {
+  const DAY_MS = 86_400_000;
+  const day = (offset: number) => new Date(Date.now() + offset * DAY_MS).toISOString().slice(0, 10);
+  // Tomorrow 02:00 UTC, when it is still today in Los Angeles.
+  const sendAt = () => new Date(`${day(1)}T02:00:00Z`);
+
+  async function members(plan = membershipPlanKey) {
+    const { scope, broadcastId } = await world({ plan });
+    await direct`
+      update app.broadcasts set status = 'stopped' where id = ${broadcastId}::uuid
+    `;
+    await direct`
+      update app.community_profiles set time_zone = 'America/Los_Angeles'
+      where community_id = ${scope.communityId}::uuid
+    `;
+    const at = new Date(Date.now() - 3_600_000);
+    const sealer = createMembershipsSealer({ kms: () => kms, keyArn: KEY_ARN });
+    const inScope = <T>(work: Parameters<typeof withAppTransaction<T>>[2]) =>
+      withRequest({ requestId: newId() }, () => withAppTransaction(appSql, scope, work));
+    const planId = async (name: string) =>
+      (
+        await inScope((tx) =>
+          createPlanIn(tx, {
+            actorUserId,
+            now: at,
+            fields: parsePlan({
+              name,
+              type: "annual",
+              priceCents: 1000,
+              partYearPrice: false,
+              status: "published",
+            }),
+          }),
+        )
+      ).id;
+    const plans = [await planId("Synthetic first"), await planId("Synthetic second")];
+
+    /** An adult with an Active membership whose last term ends on `endsOn`. */
+    async function member(email: string, endsOn: string, held = 1): Promise<string> {
+      const { personId } = await inScope((tx) =>
+        createPerson(tx, kms, KEY_ARN, {
+          now: at,
+          declaredAdult: true,
+          householdId: null,
+          dateOfBirth: null,
+          givenName: "Synthetic",
+          familyName: "Member",
+          email,
+          phone: null,
+          actorUserId,
+        }),
+      );
+      for (const id of plans.slice(0, held)) {
+        const made = await inScope((tx) =>
+          createMembershipIn(
+            tx,
+            { sealer },
+            {
+              actorUserId,
+              now: at,
+              today: day(0),
+              personId,
+              planId: id,
+              startsOn: day(-30),
+              status: "active",
+              notes: null,
+            },
+          ),
+        );
+        await direct`
+          update app.membership_terms set ends_on = ${endsOn}::date where id = ${made.termId}::uuid
+        `;
+      }
+      return personId;
+    }
+
+    async function queue(scheduledAt: Date | null = null): Promise<string> {
+      const made = await inScope((tx) =>
+        createBroadcast(
+          tx,
+          { ...scope, userId: actorUserId, kms, keyArn: KEY_ARN, now: at },
+          {
+            clientKey: newId(),
+            subject: "Synthetic",
+            body: "Synthetic body",
+            scheduledAt,
+            audience: { audience: "members", ids: [] },
+          },
+        ),
+      );
+      return made.id;
+    }
+    return { member, queue };
+  }
+
+  const to = (sent: BulkMailMessage[]) => sent.map((mail) => mail.to).sort();
+
+  it("goes to the Active ones by the community's own day when it is sent, once each", async () => {
+    const { member, queue } = await members();
+    await member("twice@mail.example.test", day(30), 2);
+    // Ends on the day it is still in the community, though UTC is a day on.
+    await member("lastday@mail.example.test", day(0));
+    // Active when the message is scheduled, and ended by the time it goes.
+    await member("ended@mail.example.test", day(-1));
+    const out = await member("unsubscribed@mail.example.test", day(30));
+    await direct`
+      insert into app.email_unsubscribes
+        (org_id, community_id, email_bidx, person_id, created_at, source)
+      select org_id, community_id, email_bidx, id, now(), 'link'
+      from app.persons where id = ${out}::uuid
+    `;
+    const id = await queue();
+    expect(to(await run({ now: sendAt() }))).toEqual([
+      "lastday@mail.example.test",
+      "twice@mail.example.test",
+    ]);
+    expect(await message(id)).toEqual({ status: "sent", stop_reason: null });
+  });
+
+  it("is stopped when the plan has no Membership at the time it is sent", async () => {
+    const { member, queue } = await members(planKey);
+    await member("member@mail.example.test", day(30));
+    const id = await queue();
+    expect(await run()).toEqual([]);
+    expect(await message(id)).toEqual({ status: "stopped", stop_reason: "no_plan" });
   });
 });

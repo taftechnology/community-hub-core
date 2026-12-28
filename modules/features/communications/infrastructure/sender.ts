@@ -66,6 +66,11 @@ export interface AnnouncementItems {
   ): Promise<AnnouncementItemNow>;
 }
 
+interface Needs {
+  engagement: boolean;
+  membership: boolean;
+}
+
 export interface SenderCommunity {
   // The Site Title, or null before one is saved.
   name: string | null;
@@ -86,7 +91,8 @@ export interface BroadcastSenderDeps {
   brake: SendBrake;
   // Suspension, billing and the plan live outside the app schema. It throws when it can't tell.
   // "engagement": the message is about an item or an event, so the plan needs that module too.
-  blocked: (scope: AudienceScope, needs: { engagement: boolean }) => Promise<CommunityBlock | null>;
+  // "membership": it is for the active members, so the plan needs Membership.
+  blocked: (scope: AudienceScope, needs: Needs) => Promise<CommunityBlock | null>;
   community: (tx: AppTransaction, scope: AudienceScope) => Promise<SenderCommunity>;
   // The community's own name, for one with no Site Title. It lives outside the app schema, so it
   // is read with no app transaction open.
@@ -303,7 +309,7 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
   async function reasonToStop(
     claim: Claim,
     scheduledAt: Date,
-    needs: { engagement: boolean },
+    needs: Needs,
   ): Promise<StopReason | null> {
     const blocked = await deps.blocked(claim.scope, needs);
     if (blocked !== null) {
@@ -433,6 +439,7 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
     const scheduledAt = taken.scheduled_at;
     const needs = {
       engagement: taken.kind === "announcement" || taken.audience === "event_rsvps",
+      membership: taken.audience === "members",
     };
     const blocked = await deps.blocked(claim.scope, needs);
     if (blocked !== null) {

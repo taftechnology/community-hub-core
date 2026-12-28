@@ -77,6 +77,7 @@ const reachable = (
 function fakeMembers(
   groups: Record<string, string[]>,
   events: Record<string, string[]> = {},
+  memberships: string[] = [],
 ): AudienceMembers {
   const narrow = (ids: string[], personId?: string) =>
     personId === undefined ? ids : ids.filter((id) => id === personId);
@@ -93,6 +94,9 @@ function fakeMembers(
     },
     async eventExists(_tx, _scope, { eventId }) {
       return eventId in events;
+    },
+    async activeMemberIds(_tx, _scope, { personId }) {
+      return narrow(memberships, personId);
     },
   };
 }
@@ -317,12 +321,17 @@ describe("each choice of audience", () => {
     const groupId = newId();
     const eventId = newId();
     // "second" is in another group only.
-    const members = fakeMembers({ [groupId]: all, [newId()]: [who.second] }, { [eventId]: all });
+    const members = fakeMembers(
+      { [groupId]: all, [newId()]: [who.second] },
+      { [eventId]: all },
+      all,
+    );
     const chosen: [AudienceChoice, string[]][] = [
       [{ audience: "contacts", ids: all }, [who.active]],
       [{ audience: "groups", ids: [groupId] }, [who.active]],
       [{ audience: "all_groups", ids: [] }, [who.active, who.second].sort()],
       [{ audience: "event_rsvps", ids: [eventId] }, [who.active]],
+      [{ audience: "members", ids: [] }, [who.active]],
     ];
     return { ...who, members, chosen };
   };
@@ -351,6 +360,7 @@ describe("each choice of audience", () => {
     expect(await reachable(scope, { audience: "event_rsvps", ids: [newId()] }, members)).toEqual(
       [],
     );
+    expect(await reachable(scope, { audience: "members", ids: [] }, members)).toEqual([]);
   });
 
   it("never reaches another community's contact by id", async () => {

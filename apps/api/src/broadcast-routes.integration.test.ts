@@ -27,9 +27,11 @@ import {
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { withRequest } from "@community-hub/kernel";
+import { createMembershipIn, createPlanIn, parsePlan } from "@community-hub/membership";
 import { createPerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { createMembershipsSealer } from "./memberships-sealer.js";
 import { broadcastRoutes } from "./broadcast-routes.js";
 import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
@@ -201,7 +203,12 @@ describe("broadcast routes real-database integration", { timeout: 120_000 }, () 
 
   async function newOrg(
     label: string,
-    options: { entitled?: boolean; stripeStatus?: string; communities?: number } = {},
+    options: {
+      entitled?: boolean;
+      membership?: boolean;
+      stripeStatus?: string;
+      communities?: number;
+    } = {},
   ) {
     const orgId = newId();
     const tag = orgId.slice(-12);
@@ -223,7 +230,12 @@ describe("broadcast routes real-database integration", { timeout: 120_000 }, () 
     await upsertPlan(platform, {
       key: planKey,
       entitlements:
-        options.entitled === false ? [] : [{ key: "communications.email", limit: null }],
+        options.entitled === false
+          ? []
+          : [
+              { key: "communications.email", limit: null },
+              ...(options.membership === true ? [{ key: "module.membership", limit: null }] : []),
+            ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now: CLOCK });
     await platform`
@@ -593,6 +605,91 @@ describe("broadcast routes real-database integration", { timeout: 120_000 }, () 
       recipients: 1,
       unsubscribed: 1,
     });
+  });
+
+  async function membership(org: Org, personId: string): Promise<void> {
+    const sealer = createMembershipsSealer({ kms: () => kms, keyArn: KEY_ARN });
+    const today = CLOCK.toISOString().slice(0, 10);
+    await inScope(org.scope, async (tx) => {
+      const actorUserId = org.owner.userId;
+      const plan = await createPlanIn(tx, {
+        actorUserId,
+        now: CLOCK,
+        fields: parsePlan({
+          name: "Synthetic plan",
+          type: "annual",
+          priceCents: 1000,
+          partYearPrice: false,
+          status: "published",
+        }),
+      });
+      await createMembershipIn(
+        tx,
+        { sealer },
+        {
+          actorUserId,
+          now: CLOCK,
+          today,
+          personId,
+          planId: plan.id,
+          startsOn: today,
+          status: "active",
+          notes: null,
+        },
+      );
+    });
+  }
+
+  it("counts, queues and shows a message to the active members, without ids", async () => {
+    const org = await newOrg("mem", { membership: true });
+    // Sending takes broadcasts.send alone, as for an event's RSVPs.
+    const sender = await holder(org, "mem_sender", ["broadcasts.send"]);
+    const add = (given: string) =>
+      person(
+        org.scope,
+        given,
+        "Testperson",
+        `${given.toLowerCase()}@mail.example.test`,
+        org.owner.userId,
+      );
+    await membership(org, (await add("Mem")).personId);
+    await add("Other");
+
+    const answer = await post(
+      "audience-count",
+      { communitySlug: org.slug, audience: "members" },
+      sender.accessToken,
+    );
+    expect(answer.status, answer.text).toBe(200);
+    expect(broadcastsAudienceCountResponse.parse(json(answer))).toEqual({
+      recipients: 1,
+      unsubscribed: 0,
+    });
+
+    const made = await create(sender.accessToken, org.slug, { audience: "members" });
+    const detail = await read(sender.accessToken, org.slug, made.id);
+    expect(detail.audience).toEqual({ audience: "members" });
+    const listed = await post("list", { communitySlug: org.slug }, sender.accessToken);
+    expect(broadcastsListResponse.parse(json(listed)).broadcasts[0]?.audience).toEqual({
+      audience: "members",
+    });
+  });
+
+  it("answers no count and queues nothing for members without the Membership plan", async () => {
+    const org = await newOrg("nomem");
+    await membership(
+      org,
+      (await person(org.scope, "Mem", "Testperson", "nomem@mail.example.test", org.owner.userId))
+        .personId,
+    );
+    for (const [name, body] of [
+      ["audience-count", { communitySlug: org.slug, audience: "members" }],
+      ["create", createBody(org.slug, { audience: "members" })],
+    ] as const) {
+      const answer = await post(name, body, org.owner.accessToken);
+      expect([answer.status, answer.text]).toEqual([403, ""]);
+    }
+    expect(await stored(org.orgId)).toBe(0);
   });
 
   it("deletes a message, which then reads as if it never was", async () => {
