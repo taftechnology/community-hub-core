@@ -179,7 +179,7 @@ The Plans tab has a switch, "Our prices include GST", off at first. On, the rece
 
 ### What is kept
 
-- A request that was never paid is erased 7 days after it was made. A Pending member saved without online payment stays until staff activate or delete it, as on the old site.
+- A request that was never paid loses its name, email, phone and notes 7 days after it was made. What is left names nobody: the plan, dates, amount and the payment's reference. It stays so that a payment confirmed later than that is still listed under "Needs attention", where staff find the payer in Stripe, and a repeating one can be stopped. A Pending member saved without online payment stays until staff activate or delete it, as on the old site.
 - The phone and notes are erased when a request is finished, refunded or removed.
 - A payment's record is kept for 7 years, as a gift's is, with the payer's name and email, also after the membership is deleted or the contact erased (O4). It is then linked to nobody.
 
@@ -187,13 +187,13 @@ The Plans tab has a switch, "Our prices include GST", off at first. On, the rece
 
 `app.membership_payments`, one row for each online request and each repeating payment:
 
-| Column                                                                                                                                                | Classification                   | Notes                                                                       |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------- |
-| `org_id`, `community_id`, `id`, `state`, `attention_reason`, `created_at`, `receipt_status`, `receipt_attempts`, `receipt_next_at`, `receipt_sent_at` | `internal`                       | `state`: `waiting`, `done` or `attention`                                   |
-| `payment_id`, `membership_id`, `term_id`, `subscription_id`, `plan_id`                                                                                | `internal`                       | Membership and term become null when they are erased                        |
-| `plan_name`, `plan_type`, `starts_on`, `ends_on`, `amount_cents`, `gst_included`, `invoice_number`                                                    | `internal`                       | As they were when it was paid                                               |
-| `name`, `phone`, `notes`                                                                                                                              | `confidential` (encrypted)       | Under the community key. Phone and notes are cleared once used              |
-| `email`                                                                                                                                               | `confidential-blind` (encrypted) | Its blind index is worked out when the request is matched, and isn't stored |
+| Column                                                                                                                                                | Classification                   | Notes                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `org_id`, `community_id`, `id`, `state`, `attention_reason`, `created_at`, `receipt_status`, `receipt_attempts`, `receipt_next_at`, `receipt_sent_at` | `internal`                       | `state`: `waiting`, `done` or `attention`                                                                          |
+| `payment_id`, `membership_id`, `term_id`, `subscription_id`, `plan_id`                                                                                | `internal`                       | Membership and term become null when they are erased                                                               |
+| `plan_name`, `plan_type`, `starts_on`, `ends_on`, `amount_cents`, `gst_included`, `invoice_number`                                                    | `internal`                       | As they were when it was paid                                                                                      |
+| `name`, `phone`, `notes`                                                                                                                              | `confidential` (encrypted)       | Under the community key. Phone and notes are cleared once used, and all of them with the email after 7 days unpaid |
+| `email`                                                                                                                                               | `confidential-blind` (encrypted) | Its blind index is worked out when the request is matched, and isn't stored                                        |
 
 `app.membership_subscriptions`, all `internal`: the scope, `id`, `membership_id` (null when erased), `plan_id`, `provider_account_id`, `provider_subscription_id`, `amount_cents`, `status`, `next_payment_at`, `cancel_requested_at`, `cancelled_at`.
 
