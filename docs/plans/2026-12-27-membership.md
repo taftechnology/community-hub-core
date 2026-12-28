@@ -58,7 +58,7 @@ Each task is one commit, test first. Existing code to follow: Volunteers for the
 
 ### 9. Tables for joining and paying online
 
-Tasks 9 to 13 wait for the approval of the spec's section "Joining and paying online".
+Tasks 9 to 13 are the spec's section "Joining and paying online", approved on 2026-12-27.
 
 - Migration 0076: `membership_payments`, `membership_subscriptions`, `membership_settings.prices_include_gst`, and `payments_purpose` widened to `membership`. The keys to memberships and terms are `ON DELETE SET NULL` on that column only, so the functions of 0075 need no change.
 - `app.due_membership_communities` also answers a community with a repeat to cancel, a receipt to send or an unpaid request older than 7 days.

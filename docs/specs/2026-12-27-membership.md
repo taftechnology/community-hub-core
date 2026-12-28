@@ -12,7 +12,7 @@ A community that has paid members keeps plans, members, numbers and renewals. Co
 - **It never took a payment.** The public form says "Purchase" and "Amount to Pay", then saves a Pending member. Staff collect the money themselves and press Activate.
 - **No renewal reminder was ever sent.** The daily job looks for the billing words `annual` and `monthly`, and the site stores `full` and `prorated`.
 - **There is no way to renew.** Changing the start date moves the renewal date and leaves the end date.
-- A part-year member pays for the months left and stays for those months and 12 more: joining in October on a plan that starts in July charges 9 months and runs for 21. The project owner keeps this (M2).
+- A part-year member pays for the months left and stays for those months and 12 more: joining in October on a plan that starts in July charges 9 months and runs for 21. The project owner ends the free 12 months (M2).
 - The reminder and welcome emails ignore the text that staff edited. "Test" emails every active member. The public link on each plan opens nothing. Subscribers always shows 0.
 
 ## Scope
@@ -26,7 +26,7 @@ In:
 - Lines on the contact's activity.
 - A new permission, `membership.manage`, and the existing plan key `module.membership`.
 
-- Joining and paying online (M1). The project owner brought it into this chunk on 2026-12-27. See "Joining and paying online", which needs its own approval. The form on the website itself comes with C5.
+- Joining and paying online (M1). The project owner brought it into this chunk on 2026-12-27. See "Joining and paying online". The form on the website itself comes with C5.
 
 Also out: tickets, the shop, membership in the app, and bringing over the old site's members (the migration chunk).
 
@@ -54,7 +54,7 @@ The server works out both. The form shows them before saving, and staff can't ty
 
 - **Monthly:** the full price. It ends the day before the same day next month. From 31 January it ends on 27 February (28 in a leap year).
 - **Annual:** the full price. It ends the day before the same day next year.
-- **Annual, part-year price:** for a new member, as on the old site (M2). The months left run from the start month to the month the year next starts, 1 to 12. The price is one twelfth for each month left, and the term is those months and 12 more. Joining on 15 October on a plan of A$120 that starts in July costs A$90 and ends 21 months later, on 14 July. Joining in July costs A$120 and lasts 24 months. Joining in June costs A$10 and lasts 13. Half a cent rounds up.
+- **Annual, part-year price:** for a new member (M2). The months left run from the start month, counted whole, to the month the year next starts, 1 to 12. The price is one twelfth for each month left, and the term ends the day before the year next starts. On a plan of A$120 that starts in July, joining on 15 October costs A$90 and joining in June costs A$10, and both end on 30 June. Joining in July costs A$120 and ends on 30 June of the next year. Half a cent rounds up.
 - **A renewal** is always the full price for 12 months, or one month on a Monthly plan.
 
 The renewal date is the day after the end.
@@ -136,7 +136,7 @@ As in Records: no permission, no plan key, read-only community, offline, and two
 
 ## Joining and paying online
 
-Status of this section: draft. No code for it starts before the project owner approves it.
+Status of this section: approved (2026-12-27, Abdus Salam).
 
 Core gets the public routes, the payment and everything after it. The form on the website comes with C5 and only calls them.
 
@@ -218,10 +218,12 @@ The Plans tab has a switch, "Our prices include GST", off at first. On, the rece
 - **Paid, but no membership.** One transaction holds the payment and the membership. If the service fails, Stripe sends the event again, for up to 3 days. A case that would fail each time is written to "Needs attention" instead.
 - **Charging someone who left.** Every way out cancels the repeating payment, and core repeats the request until it is confirmed.
 - **A stranger types someone else's email.** They pay for that person's membership and learn nothing. An existing contact's details never change.
-- **The part-year rule.** Joining online in June on a A$120 plan that starts in July costs A$10 and lasts 13 months, and anybody can do it again under another email (O7).
+- **The part-year price used again.** A member who lets it lapse could join again at the part-year price. A payer who already has such a plan goes to "Needs attention", so staff see it.
 - **A form filled in by robots.** Turnstile, the limit, and erasing after 7 days.
 
 ### Decisions for the project owner
+
+All approved on 2026-12-27, O6 as "the same as the parish's gifts".
 
 - **O1.** A person who pays is a member at once, without staff approval. Recommended.
 - **O2.** Monthly plans charge the card every month until cancelled. Annual plans are paid once, with a reminder. Recommended.
@@ -229,7 +231,7 @@ The Plans tab has a switch, "Our prices include GST", off at first. On, the rece
 - **O4.** Payment records stay for 7 years with the payer's name and email, as gifts do. Recommended.
 - **O5.** A GST switch for each parish, off at first. An accountant confirms the receipt's wording before production. Recommended.
 - **O6.** Community Hub's own fee on a membership payment is the one set for the parish's gifts. A fixed fee can't be used with payments that repeat. Recommended.
-- **O7.** M2 also applies online, unless the project owner changes it now that anybody can join in the last month.
+- **O7.** The part-year length online is M2's.
 
 ## Data
 
@@ -291,39 +293,39 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 
 ## Laravel parity
 
-| Laravel                                                                 | Core                                                                                   |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Four tabs                                                               | Kept                                                                                   |
-| Total Members and Active Plans cards                                    | Kept. The "+ new plans this month" line is dropped                                     |
-| Monthly Revenue card                                                    | Changed: "Monthly plan fees", active members only. The old one counted expired ones    |
-| Renewal Rate card                                                       | Changed: it was the share of active members, and now says so                           |
-| Search by name and email, though the box also promised phone and number | Kept for name and whole email. Membership number added. Phone dropped: it never worked |
-| Status filter, list columns, "Pending Activation"                       | Kept                                                                                   |
-| Add a member: contact, plan, start date                                 | Kept. Added: notes, Pending, and the welcome tick                                      |
-| Start month chosen next to the start date                               | Changed: taken from the start date, so the two can't disagree                          |
-| Part-year price                                                         | Kept, with its length (M2). A renewal is 12 months at the full price                   |
-| A month added to 31 January ended on 2 March                            | Changed: 27 February, so a monthly term never runs over a month                        |
-| Membership and invoice numbers                                          | Kept. Changed: counted for each community                                              |
-| Edit name, email and phone on the membership                            | Changed: they are the contact's                                                        |
-| Edit billing on the membership                                          | Dropped: it changed no price                                                           |
-| Status Active, Inactive, Pending; Activate; Expired set by the job      | Kept. Changed: Expired follows the date, also for a member with no email               |
-| Cancelled                                                               | Dropped: no screen offered it. Inactive does this                                      |
-| No way to renew                                                         | Added (M3)                                                                             |
-| Plans: fields, draft, publish, edit, delete                             | Kept. Changed: "Subscribers" is a real count                                           |
-| Four example features on a new plan                                     | Dropped: a parish could publish a promise it didn't mean                               |
-| Public link on a plan, public purchase page, its enquiry                | In this chunk, in its own section (M1). The link opened nothing                        |
-| Welcome email on Active                                                 | Kept, with a tick, once for a term. Changed: uses the edited text                      |
-| Daily renewal reminder                                                  | Kept, and now it works: once a term, not every day                                     |
-| Daily expired reminder                                                  | Kept, once                                                                             |
-| Editable text and its fill-ins                                          | Kept. Added: a real on and off switch                                                  |
-| "Test" that emails all active members                                   | Changed: to yourself only (M5)                                                         |
-| Bulk email to members, contacts or all                                  | Changed: Broadcast Messages, with "Active members" added (M5)                          |
-| Sent log, 10 on a page, bulk delete                                     | Kept. Changed: no copy of the address or text                                          |
-| Open Rate, No Response, Opened                                          | Dropped (project owner, 2026-12-06)                                                    |
-| `{{renewal_date}}` was the end date in the daily jobs                   | Changed: the day after the end, as the list shows                                      |
-| Making an inactive member active logged "Renewed membership"            | Changed: "Membership status changed". Only a renewal says renewed                      |
-| Contact activity lines                                                  | Kept. They follow the contact, not whoever has the same email                          |
-| `Membership Management` permission, `membership` module                 | `membership.manage`, `module.membership`                                               |
+| Laravel                                                                 | Core                                                                                                 |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Four tabs                                                               | Kept                                                                                                 |
+| Total Members and Active Plans cards                                    | Kept. The "+ new plans this month" line is dropped                                                   |
+| Monthly Revenue card                                                    | Changed: "Monthly plan fees", active members only. The old one counted expired ones                  |
+| Renewal Rate card                                                       | Changed: it was the share of active members, and now says so                                         |
+| Search by name and email, though the box also promised phone and number | Kept for name and whole email. Membership number added. Phone dropped: it never worked               |
+| Status filter, list columns, "Pending Activation"                       | Kept                                                                                                 |
+| Add a member: contact, plan, start date                                 | Kept. Added: notes, Pending, and the welcome tick                                                    |
+| Start month chosen next to the start date                               | Changed: taken from the start date, so the two can't disagree                                        |
+| Part-year price                                                         | Kept. Changed: the term ends when the paid months end (M2). A renewal is 12 months at the full price |
+| A month added to 31 January ended on 2 March                            | Changed: 27 February, so a monthly term never runs over a month                                      |
+| Membership and invoice numbers                                          | Kept. Changed: counted for each community                                                            |
+| Edit name, email and phone on the membership                            | Changed: they are the contact's                                                                      |
+| Edit billing on the membership                                          | Dropped: it changed no price                                                                         |
+| Status Active, Inactive, Pending; Activate; Expired set by the job      | Kept. Changed: Expired follows the date, also for a member with no email                             |
+| Cancelled                                                               | Dropped: no screen offered it. Inactive does this                                                    |
+| No way to renew                                                         | Added (M3)                                                                                           |
+| Plans: fields, draft, publish, edit, delete                             | Kept. Changed: "Subscribers" is a real count                                                         |
+| Four example features on a new plan                                     | Dropped: a parish could publish a promise it didn't mean                                             |
+| Public link on a plan, public purchase page, its enquiry                | In this chunk, in its own section (M1). The link opened nothing                                      |
+| Welcome email on Active                                                 | Kept, with a tick, once for a term. Changed: uses the edited text                                    |
+| Daily renewal reminder                                                  | Kept, and now it works: once a term, not every day                                                   |
+| Daily expired reminder                                                  | Kept, once                                                                                           |
+| Editable text and its fill-ins                                          | Kept. Added: a real on and off switch                                                                |
+| "Test" that emails all active members                                   | Changed: to yourself only (M5)                                                                       |
+| Bulk email to members, contacts or all                                  | Changed: Broadcast Messages, with "Active members" added (M5)                                        |
+| Sent log, 10 on a page, bulk delete                                     | Kept. Changed: no copy of the address or text                                                        |
+| Open Rate, No Response, Opened                                          | Dropped (project owner, 2026-12-06)                                                                  |
+| `{{renewal_date}}` was the end date in the daily jobs                   | Changed: the day after the end, as the list shows                                                    |
+| Making an inactive member active logged "Renewed membership"            | Changed: "Membership status changed". Only a renewal says renewed                                    |
+| Contact activity lines                                                  | Kept. They follow the contact, not whoever has the same email                                        |
+| `Membership Management` permission, `membership` module                 | `membership.manage`, `module.membership`                                                             |
 
 ## Out-of-band
 
@@ -337,7 +339,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 ## Decisions for the project owner
 
 - **M1.** Decided 2026-12-27: joining and paying online is built now, in this chunk, not later with the website's form.
-- **M2.** Decided 2026-12-27: keep the old site's length. A part-year member pays for the months left and is a member for those months and 12 more.
+- **M2.** Decided 2026-12-27, for staff and online alike: a part-year membership ends when the paid months end. The project owner first kept the old site's 12 extra months, and changed it when online joining came in.
 - **M3.** Approved: a Renew button.
 - **M4.** Welcome, renewal and expired emails also go to people who unsubscribed from parish news, since they are about their own membership. Each says how to stop them, and staff can switch them off for one member. Approved, with the legal question above.
 - **M5.** "Test" goes only to the staff member who presses it, and emailing all members moves to Broadcast Messages, which has unsubscribe. Approved.
