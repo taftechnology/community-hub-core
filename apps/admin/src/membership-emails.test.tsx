@@ -23,6 +23,7 @@ import {
   TEMPLATE_TEST,
   TEMPLATES,
   templatesBody,
+  shownDay,
   type Handler,
 } from "./test-support/membership-harness";
 
@@ -154,10 +155,10 @@ describe("Membership: the email log", () => {
     expect(rows[1]?.textContent).toContain("Waiting");
     expect(rows[2]?.textContent).toContain("Not sent");
     expect(rows[2]?.textContent).toContain("No email address");
-    expect(rows[2]?.textContent).toContain("2 Jul 2026");
+    expect(rows[2]?.textContent).toContain(shownDay("2026-07-02"));
     expect(
       within(rows[2] as HTMLElement)
-        .getByText("2 Jul 2026")
+        .getByText(shownDay("2026-07-02"))
         .closest("td")
         ?.getAttribute("data-label"),
     ).toBe("Date");
@@ -207,7 +208,7 @@ describe("Membership: the email log", () => {
     renderMembership();
     await screen.findByText("Couldn't load members. Try again.");
     tab("Emails");
-    expect(await screen.findByText("30 Jun 2026")).toBeTruthy();
+    expect(await screen.findByText(shownDay("2026-06-30"))).toBeTruthy();
   });
 
   it("pages, and a choice never carries to another page or community", async () => {

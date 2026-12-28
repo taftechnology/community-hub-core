@@ -304,3 +304,16 @@ export function renderMembership(
   );
   return { ...rendered, router };
 }
+
+/**
+ * A fixed day as this Node writes it in en-AU. ICU versions spell some short months differently
+ * ("Jul" or "July"). The day itself stays the one the test names: UTC, so no zone moves it.
+ */
+export function shownDay(isoDay: string): string {
+  return new Intl.DateTimeFormat("en-AU", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${isoDay}T00:00:00Z`));
+}

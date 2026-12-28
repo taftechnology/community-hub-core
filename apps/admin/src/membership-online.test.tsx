@@ -37,6 +37,7 @@ import {
   TEMPLATES,
   templatesBody,
   uuid,
+  shownDay,
   type Handler,
 } from "./test-support/membership-harness";
 
@@ -200,10 +201,10 @@ describe("Membership paid online", () => {
         "pat@example.com",
         "0400000001",
         "Family, Annual",
-        "1 Jul 2026 to 30 Jun 2027",
+        `${shownDay("2026-07-01")} to ${shownDay("2027-06-30")}`,
         "A$120.00",
         "A$90.00",
-        "1 Jul 2026",
+        shownDay("2026-07-01"),
         "A$10.00",
         "Pays every month",
         "The amount taken is different from the price.",
@@ -410,7 +411,7 @@ describe("Membership paid online", () => {
       for (const words of [
         "Family, Annual",
         "A$120.00",
-        "1 Jul 2026",
+        shownDay("2026-07-01"),
         "Find the payer in Stripe.",
       ]) {
         expect(within(form).getByText(words)).toBeTruthy();
@@ -570,7 +571,7 @@ describe("Membership paid online", () => {
       await withRequests([request]);
       click(`Refund for ${button}, request 1`);
       const form = await dialog("Refund payment");
-      for (const words of [who, "1 Jul 2026", "Amount taken", "A$90.00"]) {
+      for (const words of [who, shownDay("2026-07-01"), "Amount taken", "A$90.00"]) {
         expect(within(form).getByText(words)).toBeTruthy();
       }
     });
@@ -750,7 +751,9 @@ describe("Membership paid online", () => {
       ]) {
         expect(within(terms()).getByText(words)).toBeTruthy();
       }
-      expect(within(terms()).getAllByText("Paid online on 1 Jul 2026, A$120.00")).toHaveLength(2);
+      expect(
+        within(terms()).getAllByText(`Paid online on ${shownDay("2026-07-01")}, A$120.00`),
+      ).toHaveLength(2);
       expect(within(terms()).queryByRole("button", { name: /Send receipt again/ })).toBeNull();
       await axeClean(view.container);
     });
@@ -806,7 +809,13 @@ describe("Membership paid online", () => {
       expect(form.textContent).toContain("This doesn't end the membership.");
       expect(form.textContent).not.toContain("monthly payments");
       expect(form.textContent).not.toContain("closes this request");
-      for (const words of ["Invoice", "INV000001", "1 Jul 2026", "Amount taken", "A$120.00"]) {
+      for (const words of [
+        "Invoice",
+        "INV000001",
+        shownDay("2026-07-01"),
+        "Amount taken",
+        "A$120.00",
+      ]) {
         expect(within(form).getByText(words)).toBeTruthy();
       }
       press(form, "Refund");

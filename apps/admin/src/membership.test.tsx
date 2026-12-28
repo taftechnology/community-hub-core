@@ -36,6 +36,7 @@ import {
   STATUS,
   UPDATE,
   uuid,
+  shownDay,
   type Handler,
 } from "./test-support/membership-harness";
 
@@ -270,7 +271,7 @@ describe("Membership screen", () => {
       expect(card("Monthly plan fees")).toContain("A$1,234.50");
       expect(card("Monthly plan fees")).toContain("What the plans add up to, not money received.");
       const table = screen.getByRole("table", { name: "Members" });
-      const cell = within(table).getByText("1 Jul 2027");
+      const cell = within(table).getByText(shownDay("2027-07-01"));
       expect(cell.className).toContain("whitespace-nowrap");
       expect(cell.closest("td")?.getAttribute("data-label")).toBe("Renewal date");
       expect(within(table).getByText(row.invoiceNumber)).toBeTruthy();
