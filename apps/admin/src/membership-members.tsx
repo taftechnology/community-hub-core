@@ -20,7 +20,6 @@ import { Link } from "react-router";
 
 import { AddMemberDialog } from "./membership-add";
 import {
-  formatLongDate,
   formatMoney,
   listMembers,
   MAX_SEARCH,
@@ -183,32 +182,39 @@ export function MembersTab({ slug, title, onZone, onOpenChange }: MembersTabProp
       header: "Name",
       primary: true,
       render: (row) => (
-        <button
-          type="button"
-          aria-label={`${row.name}, ${row.number}`}
-          className={`cursor-pointer border-0 bg-transparent p-0 text-left font-semibold text-primary-ink underline touch:min-h-(--ch-size-touch) ${wrap}`}
-          onClick={() => {
-            show(row.id);
-          }}
-        >
-          {row.name}
-        </button>
+        // The least width keeps ordinary words whole; a longer word or address still breaks.
+        <span className="grid min-w-28 justify-items-start [overflow-wrap:anywhere]">
+          <button
+            type="button"
+            aria-label={`${row.name}, ${row.number}`}
+            className={`cursor-pointer border-0 bg-transparent p-0 text-left font-semibold text-primary-ink underline touch:min-h-(--ch-size-touch) ${wrap}`}
+            onClick={() => {
+              show(row.id);
+            }}
+          >
+            {row.name}
+          </button>
+          {row.email === null ? null : (
+            <span className="text-sm font-normal text-muted-foreground">{row.email}</span>
+          )}
+        </span>
       ),
     },
     { key: "number", header: "Membership number", render: (row) => nowrap(row.number) },
     {
-      key: "email",
-      header: "Email",
-      render: (row) => <span className={wrap}>{row.email ?? ""}</span>,
+      key: "plan",
+      header: "Plan",
+      render: (row) => (
+        <span className="sm:inline-block sm:min-w-22 [overflow-wrap:anywhere]">{row.planName}</span>
+      ),
     },
-    { key: "plan", header: "Plan", render: (row) => <span className={wrap}>{row.planName}</span> },
     {
       key: "duration",
       header: "Duration",
       // One element, so a phone keeps the two dates together and wraps only between them.
       render: (row) => (
         <span>
-          {nowrap(formatLongDate(row.startsOn))} to {nowrap(formatLongDate(row.endsOn))}
+          {nowrap(formatDueDate(row.startsOn))} to {nowrap(formatDueDate(row.endsOn))}
         </span>
       ),
     },
@@ -387,6 +393,8 @@ export function MembersTab({ slug, title, onZone, onOpenChange }: MembersTabProp
         {data !== null && data.memberships.length > 0 ? (
           <DataTable
             aria-label="Members"
+            // Closer cells on a tablet, so that the row's menu stays in sight.
+            className="sm:max-xl:[&_td]:px-1 sm:max-xl:[&_th]:px-1"
             columns={columns}
             rows={[...data.memberships]}
             rowKey={(row) => row.id}

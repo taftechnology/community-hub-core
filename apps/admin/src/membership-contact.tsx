@@ -11,6 +11,8 @@ import { isUnder18OnSydneyDate } from "./sydney-age";
 const TEXT = {
   searchFailed: "Could not load contacts. Try again.",
   saveFailed: "The contact could not be saved. Try again.",
+  // Only an adult can hold what a new adult contact collides with.
+  duplicate: "A contact with this email or phone already exists. Go back and choose them.",
   offline: "You seem to be offline. Check your connection and try again.",
   names: "Enter the given name and family name.",
   underAge: "Members must be 18 or over. A person under 18 can't be added here.",
@@ -195,9 +197,11 @@ export function NewContactForm({
       ...(phone === "" ? {} : { phone }),
       ...(data.dateOfBirth === "" ? {} : { dateOfBirth: data.dateOfBirth }),
     });
-    const ok = response !== "unavailable" && response.status === 200;
+    const ok = response !== "unavailable" && response.status === 201;
     const personId = ok ? text((await readJson(response))?.personId) : "";
     const code = !ok && response !== "unavailable" ? await readErrorCode(response) : null;
+    // An email or phone already in use is the 409 that has no code.
+    const taken = response !== "unavailable" && response.status === 409 && code === null;
     if (!alive.current) {
       return;
     }
@@ -209,7 +213,9 @@ export function NewContactForm({
           ? TEXT.offline
           : code === "duplicate_deleted"
             ? duplicateDeletedMessage(false)
-            : TEXT.saveFailed,
+            : taken
+              ? TEXT.duplicate
+              : TEXT.saveFailed,
       );
       return;
     }
@@ -237,7 +243,14 @@ export function NewContactForm({
           void save();
         }}
       >
-        <ContactFields prefix="member-new-contact" data={data} onChange={setData} />
+        <ContactFields
+          prefix="member-new-contact"
+          data={data}
+          onChange={(next) => {
+            setData(next);
+            setProblem(null);
+          }}
+        />
       </form>
     </div>
   );

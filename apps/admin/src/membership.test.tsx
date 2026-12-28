@@ -279,19 +279,33 @@ describe("Membership screen", () => {
     it.each(["pending", "active", "expired", "inactive"] as const)(
       "shows the last term's dates as the duration of a %s membership",
       async (status) => {
-        const row = makeRow({ status, startsOn: "2026-07-01", endsOn: "2027-06-30" });
+        const row = makeRow({ status, startsOn: "2026-12-28", endsOn: "2027-03-31" });
         installApi({ [LIST]: () => json(200, listBody([row])) });
         renderMembership();
         const table = await screen.findByRole("table", { name: "Members" });
-        const from = within(table).getByText("1 July 2026");
-        const to = within(table).getByText("30 June 2027");
+        const from = within(table).getByText("28 Dec 2026");
+        const to = within(table).getByText("31 Mar 2027");
         expect(from.className).toContain("whitespace-nowrap");
         expect(to.className).toContain("whitespace-nowrap");
         const cell = from.closest("td") as HTMLElement;
         expect(cell.getAttribute("data-label")).toBe("Duration");
-        expect(cell.textContent).toBe("1 July 2026 to 30 June 2027");
+        expect(cell.textContent).toBe("28 Dec 2026 to 31 Mar 2027");
       },
     );
+
+    it("puts the email under the name, with room for whole words", async () => {
+      const row = makeRow({ name: "Jo Member", email: "jo@example.com", planName: "Friends" });
+      installApi({ [LIST]: () => json(200, listBody([row])) });
+      renderMembership();
+      const table = await screen.findByRole("table", { name: "Members" });
+      expect(within(table).queryByRole("columnheader", { name: "Email" })).toBeNull();
+      const button = within(table).getByRole("button", { name: `Jo Member, ${row.number}` });
+      const cell = button.closest("td") as HTMLElement;
+      expect(cell.getAttribute("data-label")).toBe("Name");
+      expect(within(cell).getByText("jo@example.com")).toBeTruthy();
+      expect(button.parentElement?.className).toContain("min-w-");
+      expect(within(table).getByText("Friends").className).toContain("min-w-");
+    });
 
     it("searches, filters and pages, with nothing in the address", async () => {
       const first = makeRow();
@@ -499,7 +513,7 @@ describe("Membership screen", () => {
     it("saves a new contact first and chooses them, keeping the plan", async () => {
       const made = uuid();
       const { api, form } = await openAdd({
-        [PEOPLE_CREATE]: () => json(200, { personId: made }),
+        [PEOPLE_CREATE]: () => json(201, { personId: made }),
         [CREATE]: () => json(200, { id: uuid() }),
       });
       choosePlan();
@@ -523,6 +537,57 @@ describe("Membership screen", () => {
       press(form, "Save");
       await screen.findByText("Member added.");
       expect(bodiesOf(api, CREATE)[0]).toMatchObject({ personId: made, planId: published.id });
+    });
+
+    async function saveNewContact(answer: Handler) {
+      const { form } = await openAdd({ [PEOPLE_CREATE]: answer });
+      press(form, "New contact");
+      type("Given name", "Nia");
+      type("Family name", "Newcomer");
+      type("Email", "nia@example.com");
+      press(form, "Save contact");
+      return form;
+    }
+
+    it.each([
+      [
+        "an email or phone already in use",
+        () => new Response(null, { status: 409 }),
+        "A contact with this email or phone already exists. Go back and choose them.",
+      ],
+      [
+        "a deleted contact",
+        () => json(409, { code: "duplicate_deleted" }),
+        "A deleted contact has this email (or phone).",
+      ],
+    ])("says what to do about %s", async (_label, answer, words) => {
+      const form = await saveNewContact(answer);
+      expect(await within(form).findByText(words)).toBeTruthy();
+    });
+
+    it("clears the new contact's refusal once something is changed", async () => {
+      const { form } = await openAdd();
+      press(form, "New contact");
+      press(form, "Save contact");
+      expect(within(form).getByText("Enter the given name and family name.")).toBeTruthy();
+      type("Given name", "Nia");
+      expect(within(form).queryByText("Enter the given name and family name.")).toBeNull();
+    });
+
+    it("clears each missing-field error once that field is filled", async () => {
+      const { form } = await openAdd();
+      type("Start date", "");
+      press(form, "Save");
+      for (const words of ["Choose a contact.", "Choose a plan.", "Enter a start date."]) {
+        expect(within(form).getByText(words)).toBeTruthy();
+      }
+      chooseContact();
+      expect(within(form).queryByText("Choose a contact.")).toBeNull();
+      expect(within(form).getByText("Choose a plan.")).toBeTruthy();
+      choosePlan();
+      expect(within(form).queryByText("Choose a plan.")).toBeNull();
+      type("Start date", "2027-01-15");
+      expect(within(form).queryByText("Enter a start date.")).toBeNull();
     });
 
     it("offers no new contact without people.manage", async () => {
@@ -825,6 +890,9 @@ describe("Membership screen", () => {
       expect(within(list).getByText("Draft")).toBeTruthy();
       expect(within(list).getByText(/1 active member$/)).toBeTruthy();
       expect(within(list).getByText("Newsletter")).toBeTruthy();
+      expect(within(list).getByRole("list", { name: "Features of Family" }).className).toContain(
+        "list-disc",
+      );
       for (const name of ["Edit Family", "Delete Family", "Edit Single", "Delete Single"]) {
         expect(screen.getByRole("button", { name })).toBeTruthy();
       }
@@ -879,6 +947,32 @@ describe("Membership screen", () => {
       expect(within(form).getByText(words)).toBeTruthy();
       expect(document.activeElement).toBe(screen.getByLabelText("Price in A$"));
       expect(bodiesOf(api, PLAN_CREATE)).toHaveLength(0);
+    });
+
+    it("clears each field's error once that field is changed", async () => {
+      await openPlans([]);
+      await screen.findByText("No plans yet");
+      click("Add plan");
+      const form = await dialog("Add plan");
+      fireEvent.click(within(form).getByRole("checkbox", { name: "Part-year price" }));
+      type("Features (optional)", "x".repeat(121));
+      press(form, "Save");
+      const errors = [
+        "Enter a name.",
+        "Enter a price in dollars, such as 120 or 120.50.",
+        "Choose the month the year starts in.",
+        "Each feature can be up to 120 characters.",
+      ];
+      const shown = () => errors.filter((words) => within(form).queryByText(words) !== null);
+      expect(shown()).toEqual(errors);
+      type("Name", "Family");
+      expect(shown()).toEqual(errors.slice(1));
+      type("Price in A$", "120");
+      expect(shown()).toEqual(errors.slice(2));
+      type("Year starts in", "7");
+      expect(shown()).toEqual(errors.slice(3));
+      type("Features (optional)", "Newsletter");
+      expect(shown()).toEqual([]);
     });
 
     it("offers a part-year price on an Annual plan only, and asks for its month", async () => {

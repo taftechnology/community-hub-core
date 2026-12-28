@@ -171,16 +171,6 @@ export function failureText(
   }
 }
 
-/** A day as "1 July 2026". */
-export function formatLongDate(day: string): string {
-  return new Intl.DateTimeFormat("en-AU", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(`${day}T00:00:00Z`));
-}
-
 /** Cents as "A$1,200.50". The dollars and the cents are whole numbers: no sum uses a fraction. */
 export function formatMoney(cents: number): string {
   const rest = cents % 100;

@@ -162,6 +162,15 @@ export function PlanFormDialog({
 
   const change = (part: Partial<Draft>) => {
     setDraft((current) => ({ ...current, ...part }));
+    // What was said about a field no longer applies once it is changed. The month is asked for by
+    // the type and the part-year box too.
+    setErrors((current) => {
+      const next = { ...current };
+      for (const key of Object.keys(part)) {
+        delete next[key === "type" || key === "partYear" ? "month" : (key as keyof Errors)];
+      }
+      return next;
+    });
   };
 
   async function save(event: FormEvent<HTMLFormElement>) {

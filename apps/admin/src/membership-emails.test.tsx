@@ -518,6 +518,63 @@ describe("Membership: email templates", () => {
     expect(value("Welcome subject")).toBe("welcome subject");
   });
 
+  const unload = () => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  /** Membership reached from another page, so that there is somewhere to go back to. */
+  async function openTemplatesFromElsewhere() {
+    const opened = await start({ [TEMPLATES]: () => json(200, templatesBody()) });
+    await act(() => opened.router.navigate("/communication/broadcasts"));
+    await act(() => opened.router.navigate("/membership"));
+    await screen.findByText("No members yet");
+    tab("Email templates");
+    await screen.findByLabelText("Welcome subject");
+    return opened;
+  }
+
+  it.each([
+    ["by the side menu", "/communication/broadcasts" as const],
+    ["by the back button", -1 as const],
+  ])("asks before leaving the screen %s with unsaved changes", async (_label, to) => {
+    const { router } = await openTemplatesFromElsewhere();
+    type("Welcome subject", "Mine");
+    const go = () =>
+      act(async () => {
+        await (typeof to === "number" ? router.navigate(to) : router.navigate(to));
+      });
+    await go();
+    let confirm = await dialog("Leave without saving?");
+    expect(confirm.textContent).toContain("Your changes to the email templates will be lost.");
+    press(confirm, "Stay");
+    await noDialog();
+    expect(router.state.location.pathname).toBe("/membership");
+    expect(value("Welcome subject")).toBe("Mine");
+    await go();
+    confirm = await dialog("Leave without saving?");
+    press(confirm, "Leave");
+    expect(await screen.findByText("Broadcast Messages page")).toBeTruthy();
+  });
+
+  it("leaves freely with nothing unsaved", async () => {
+    const { router } = await openTemplatesFromElsewhere();
+    expect(unload()).toBe(false);
+    await act(() => router.navigate(-1));
+    expect(await screen.findByText("Broadcast Messages page")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("has the browser warn on reload or close while there are unsaved changes", async () => {
+    await openTemplates();
+    expect(unload()).toBe(false);
+    type("Welcome subject", "Mine");
+    expect(unload()).toBe(true);
+    type("Welcome subject", "welcome subject");
+    expect(unload()).toBe(false);
+  });
+
   it("does not ask when nothing changed or the change was undone", async () => {
     await openTemplates({ [EMAILS]: () => json(200, emailsBody([])) });
     type("Welcome subject", "Mine");

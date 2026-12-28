@@ -193,7 +193,7 @@ export function PlansTab({
                 {plan.features.length === 0 ? null : (
                   <ul
                     aria-label={`Features of ${plan.name}`}
-                    className={`m-0 grid gap-1 pl-4 text-sm text-foreground ${wrap}`}
+                    className={`m-0 list-disc space-y-1 pl-5 text-sm text-foreground ${wrap}`}
                   >
                     {plan.features.map((feature, index) => (
                       <li key={`${String(index)}-${feature}`}>{feature}</li>

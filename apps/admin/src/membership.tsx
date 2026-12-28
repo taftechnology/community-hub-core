@@ -1,5 +1,6 @@
 import { Alert, ConfirmDialog, Tabs } from "@community-hub/ui";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useBlocker } from "react-router";
 
 import { useCommunity } from "./community";
 import { MESSAGES } from "./membership-api";
@@ -56,6 +57,25 @@ function Membership({ slug }: { slug: string }) {
   /** The tab asked for while there are unsaved changes. */
   const [leaving, setLeaving] = useState<string | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  // Leaving the screen or closing the tab with changes asks first. The side menu's own link back
+  // here keeps them, so it isn't asked about.
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      unsaved && currentLocation.pathname !== nextLocation.pathname,
+  );
+  useEffect(() => {
+    if (!unsaved) {
+      return;
+    }
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [unsaved]);
   return (
     <div className="flex flex-col gap-6">
       <ScreenTitle ref={title}>Membership</ScreenTitle>
@@ -81,10 +101,13 @@ function Membership({ slug }: { slug: string }) {
       {tab === "emails" ? <EmailsTab slug={slug} zone={zone} onZone={setZone} /> : null}
       {tab === "templates" ? <TemplatesTab slug={slug} onUnsavedChange={setUnsaved} /> : null}
       <ConfirmDialog
-        open={leaving !== null}
+        open={leaving !== null || blocker.state === "blocked"}
         onOpenChange={(open) => {
           if (!open) {
             setLeaving(null);
+            if (blocker.state === "blocked") {
+              blocker.reset();
+            }
           }
         }}
         title="Leave without saving?"
@@ -93,7 +116,9 @@ function Membership({ slug }: { slug: string }) {
         cancelLabel="Stay"
         tone="danger"
         onConfirm={() => {
-          if (leaving !== null) {
+          if (blocker.state === "blocked") {
+            blocker.proceed();
+          } else if (leaving !== null) {
             setUnsaved(false);
             setTab(leaving);
             setLeaving(null);

@@ -276,7 +276,10 @@ export function AddMemberDialog({
             <ContactChooser
               slug={slug}
               chosen={contact}
-              onChoose={setContact}
+              onChoose={(next) => {
+                setContact(next);
+                setErrors((current) => ({ ...current, contact: undefined }));
+              }}
               {...(canCreate
                 ? {
                     onNewContact: () => {
