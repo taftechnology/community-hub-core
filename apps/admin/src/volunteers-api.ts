@@ -117,7 +117,7 @@ export const STATE_PAGES: Readonly<Record<CheckState, string>> = {
   SA: "https://www.sa.gov.au/topics/rights-and-law/rights-and-responsibilities/screening-checks/screening-wwcc/for-organisations",
   TAS: "https://www.justice.tas.gov.au/rwvp/check-a-registration",
   VIC: "https://www.service.vic.gov.au/services/working-with-children-check-status-checker/home",
-  WA: "https://www.workingwithchildren.wa.gov.au/",
+  WA: "https://www.workingwithchildren.wa.gov.au/card-validation",
 };
 export const POLICE_PAGE = "https://www.afp.gov.au/our-services/national-police-checks";
 
@@ -134,7 +134,8 @@ export const MESSAGES = {
   alreadyVolunteer: "This person is already a volunteer.",
   underAge: "Volunteers must be 18 or over. A person under 18 can't be added here.",
   needsCheck: "Record a cleared, current check for work with children first.",
-  contactGone: "This volunteer's contact has been deleted. Only Delete works.",
+  contactGone:
+    "This volunteer's contact has been deleted, so nothing can be changed. You can delete the volunteer.",
   conflict: "Someone else changed this volunteer.",
   invalidStatus: "The status has already changed. Check it and try again.",
   volunteerLimit:

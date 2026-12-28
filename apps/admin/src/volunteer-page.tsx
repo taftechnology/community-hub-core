@@ -46,7 +46,7 @@ import { useVolunteerWrites } from "./volunteers-writes";
 const TEXT = {
   failed: "Couldn't load the volunteer. Try again.",
   deleted:
-    "This volunteer's contact has been deleted. Only Delete works, and nothing else can be changed.",
+    "This volunteer's contact has been deleted, so nothing here can be changed. You can still read the record, or delete the volunteer.",
   blocked:
     "To approve, record a cleared, current check of a kind that covers children: Working With Children Check, Blue Card, Ochre Card or Working with Vulnerable People.",
   notCleared: "Not cleared to work with children",
@@ -74,6 +74,12 @@ const MOVES: Readonly<
     { to: "pending_review", label: "Back to review", done: "Volunteer is back in review." },
   ],
 };
+
+const NONE = <span className="text-muted-foreground">None</span>;
+
+/** Two checks may be of one kind, so a button's name also says when it was checked. */
+const whichCheck = (check: VolunteerCheck) =>
+  `${KIND_LABELS[check.kind]}, checked ${formatDueDate(check.checkedOn)}`;
 
 type Load =
   | { readonly kind: "loading" }
@@ -367,7 +373,9 @@ export function VolunteerPage(props: VolunteerPageProps) {
       volunteer.worksWithChildren &&
       volunteer.check?.status !== "current" &&
       volunteer.check?.status !== "expiring";
-    const day = (value: string | null) => (value === null ? "" : formatDueDate(value));
+    const contact = [emergency?.name, emergency?.relationship, emergency?.phone]
+      .filter(Boolean)
+      .join(", ");
     return (
       <Panel
         title={volunteer.name}
@@ -445,23 +453,28 @@ export function VolunteerPage(props: VolunteerPageProps) {
         )}
         <DescriptionList
           items={[
-            { term: "Email", value: volunteer.email ?? "" },
-            { term: "Phone", value: volunteer.phone ?? "" },
-            { term: "Birth date", value: day(volunteer.birthDate) },
-            { term: "Previous names", value: volunteer.previousNames ?? "" },
+            { term: "Email", value: volunteer.email || NONE },
+            { term: "Phone", value: volunteer.phone || NONE },
+            {
+              term: "Birth date",
+              value: volunteer.birthDate === null ? NONE : formatDueDate(volunteer.birthDate),
+            },
+            { term: "Previous names", value: volunteer.previousNames || NONE },
             {
               term: "Ministry areas",
               value: volunteer.ministryAreas.map((area) => AREA_LABELS[area]).join(", "),
             },
             { term: "Role", value: volunteer.roleTitle },
             { term: "Works with children", value: volunteer.worksWithChildren ? "Yes" : "No" },
+            { term: "Emergency contact", value: contact || NONE },
             {
-              term: "Emergency contact",
-              value: [emergency?.name, emergency?.relationship, emergency?.phone]
-                .filter(Boolean)
-                .join(", "),
+              term: "Notes",
+              value: volunteer.notes ? (
+                <span className="block whitespace-pre-line">{volunteer.notes}</span>
+              ) : (
+                NONE
+              ),
             },
-            { term: "Notes", value: volunteer.notes ?? "" },
             { term: "Added", value: formatAdded(volunteer.createdAt, timeZone) },
           ]}
         />
@@ -469,7 +482,8 @@ export function VolunteerPage(props: VolunteerPageProps) {
           <Checkbox
             label="Identity checked"
             checked={volunteer.identityCheckedAt !== null}
-            disabled={off || gone}
+            // Not off while saving: a disabled box drops focus. `act` stops a second call.
+            disabled={writes.writesOff || gone}
             onChange={(event) => {
               const checked = event.target.checked;
               void act(
@@ -502,7 +516,20 @@ export function VolunteerPage(props: VolunteerPageProps) {
         primary: true,
         render: (row) => <span className={wrap}>{KIND_LABELS[row.kind]}</span>,
       },
-      { key: "state", header: "State", render: (row) => row.state ?? "" },
+      { key: "state", header: "State", render: (row) => row.state ?? "None" },
+      {
+        key: "checkedAs",
+        header: "Checked as",
+        // What the check was made with: the record the states ask the parish to keep.
+        render: (row) => (
+          <span className="grid">
+            <span className={wrap}>{row.checkedName}</span>
+            <span className="whitespace-nowrap text-muted-foreground">
+              {`Born ${formatDueDate(row.checkedBirthDate)}`}
+            </span>
+          </span>
+        ),
+      },
       {
         key: "number",
         header: "Number",
@@ -511,7 +538,7 @@ export function VolunteerPage(props: VolunteerPageProps) {
             return "None";
           }
           const shown = number?.id === row.id ? number.value : null;
-          const kind = KIND_LABELS[row.kind];
+          const which = whichCheck(row);
           return (
             <div className="flex flex-wrap items-center gap-2">
               {shown === null ? (
@@ -527,7 +554,7 @@ export function VolunteerPage(props: VolunteerPageProps) {
               <Button
                 type="button"
                 variant="ghost"
-                aria-label={`${shown === null ? "View" : "Hide"} number of ${kind}`}
+                aria-label={`${shown === null ? "View" : "Hide"} number of ${which}`}
                 onClick={() => {
                   if (shown === null) {
                     void view(row);
@@ -574,7 +601,7 @@ export function VolunteerPage(props: VolunteerPageProps) {
             variant="outline"
             disabled={off}
             focusableWhenDisabled
-            aria-label={`Remove ${KIND_LABELS[row.kind]}`}
+            aria-label={`Remove ${whichCheck(row)}`}
             onClick={() => {
               quiet();
               setRemoveError(undefined);

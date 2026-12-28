@@ -535,7 +535,7 @@ describe("Volunteers screen", () => {
       [
         409,
         { code: "contact_gone" },
-        "This volunteer's contact has been deleted. Only Delete works.",
+        "This volunteer's contact has been deleted, so nothing can be changed. You can delete the volunteer.",
       ],
       [404, {}, "This volunteer no longer exists."],
     ])("says why a status was refused (%s %o)", async (status, body, words) => {
@@ -577,7 +577,11 @@ describe("Volunteers screen", () => {
         birthDate: null,
         checks: [makeCheck()],
       });
-      expect(screen.getByText(/contact has been deleted/)).toBeTruthy();
+      expect(
+        screen.getByText(
+          "This volunteer's contact has been deleted, so nothing here can be changed. You can still read the record, or delete the volunteer.",
+        ),
+      ).toBeTruthy();
       for (const name of ["Edit", "Approve", "Reject", "Add check", "Remove", "Add documents"]) {
         expect(screen.queryByRole("button", { name })).toBeNull();
       }
@@ -602,6 +606,83 @@ describe("Volunteers screen", () => {
         expect(document.activeElement?.textContent).toBe("Volunteers");
       });
     });
+  });
+
+  describe("what a check was made with, and empty details", () => {
+    it("shows the name and birth date of each check, and None for a police check's state", async () => {
+      await openVolunteer({
+        checks: [
+          makeCheck({ checkedName: "Alex Former", checkedBirthDate: "1980-04-02" }),
+          makeCheck({ kind: "police", state: null, hasNumber: false, expiresOn: null }),
+        ],
+      });
+      const table = screen.getByRole("table", { name: "Checks" });
+      expect(within(table).getByRole("columnheader", { name: "Checked as" })).toBeTruthy();
+      const rows = within(table).getAllByRole("row").slice(1);
+      const cell = (row: HTMLElement, label: string) =>
+        row.querySelector(`[data-label="${label}"]`)!;
+      expect(cell(rows[0]!, "Checked as").textContent).toBe("Alex FormerBorn 2 Apr 1980");
+      expect(within(rows[0]!).getByText("Born 2 Apr 1980").className).toContain(
+        "whitespace-nowrap",
+      );
+      expect(cell(rows[1]!, "State").textContent).toBe("None");
+    });
+
+    it("tells two checks of one kind apart by the date checked", async () => {
+      await openVolunteer({
+        checks: [makeCheck({ checkedOn: "2026-12-28" }), makeCheck({ checkedOn: "2025-01-05" })],
+      });
+      for (const day of ["28 Dec 2026", "5 Jan 2025"]) {
+        const which = `Working With Children Check, checked ${day}`;
+        expect(screen.getByRole("button", { name: `View number of ${which}` })).toBeTruthy();
+        expect(screen.getByRole("button", { name: `Remove ${which}` })).toBeTruthy();
+      }
+    });
+
+    it("says None for each empty detail", async () => {
+      await openVolunteer({ email: null, phone: null, birthDate: null });
+      for (const term of [
+        "Email",
+        "Phone",
+        "Birth date",
+        "Previous names",
+        "Emergency contact",
+        "Notes",
+      ]) {
+        const value = screen.getByText(term, { selector: "dt" }).nextElementSibling!;
+        expect(value.textContent, term).toBe("None");
+        expect(value.firstElementChild?.className, term).toContain("text-muted-foreground");
+      }
+    });
+
+    it("keeps the line breaks of notes", async () => {
+      await openVolunteer({ notes: "First line\nSecond line" });
+      const value = screen.getByText("Notes", { selector: "dt" }).nextElementSibling!;
+      expect(value.firstElementChild?.className).toContain("whitespace-pre-line");
+    });
+
+    it.each([false, true])(
+      "keeps focus on Identity checked while it is saved (ticked before: %s)",
+      async (ticked) => {
+        const answer = deferred<Response>();
+        const { api } = await openVolunteer(
+          ticked ? { identityCheckedAt: "2026-12-20T01:00:00.000Z", identityCheckedBy: ME } : {},
+          { [IDENTITY]: () => answer.promise },
+        );
+        const box = screen.getByRole("checkbox", { name: "Identity checked" });
+        box.focus();
+        fireEvent.click(box);
+        // A disabled control loses focus in a browser, which jsdom does not show.
+        expect(box.hasAttribute("disabled")).toBe(false);
+        fireEvent.click(box);
+        expect(api.count(IDENTITY)).toBe(1);
+        await act(async () => {
+          answer.resolve(json(200, { updated: true }));
+        });
+        await settle();
+        expect(document.activeElement).toBe(box);
+      },
+    );
   });
 
   describe("checks", () => {
@@ -638,14 +719,14 @@ describe("Volunteers screen", () => {
           [CHECK_NUMBER]: (body) => json(200, { number: body.id === first.id ? "N-111" : "N-222" }),
         },
       );
-      click("View number of Blue Card");
+      click("View number of Blue Card, checked 1 Dec 2026");
       expect(await screen.findByText("N-111")).toBeTruthy();
-      click("View number of Ochre Card");
+      click("View number of Ochre Card, checked 1 Dec 2026");
       expect(await screen.findByText("N-222")).toBeTruthy();
       expect(screen.queryByText("N-111")).toBeNull();
-      click("Hide number of Ochre Card");
+      click("Hide number of Ochre Card, checked 1 Dec 2026");
       expect(screen.queryByText("N-222")).toBeNull();
-      click("View number of Ochre Card");
+      click("View number of Ochre Card, checked 1 Dec 2026");
       await screen.findByText("N-222");
       click("Back to volunteers");
       fireEvent.click(await screen.findByRole("button", { name: detail.name }));
@@ -667,8 +748,8 @@ describe("Volunteers screen", () => {
             body.id === first.id ? slow.promise : json(200, { number: "N-222" }),
         },
       );
-      click("View number of Blue Card");
-      click("View number of Ochre Card");
+      click("View number of Blue Card, checked 1 Dec 2026");
+      click("View number of Ochre Card, checked 1 Dec 2026");
       await screen.findByText("N-222");
       await act(async () => {
         slow.resolve(json(200, { number: "N-111" }));
@@ -683,7 +764,7 @@ describe("Volunteers screen", () => {
         { checks: [check] },
         { [CHECK_REMOVE]: () => json(200, { removed: true }) },
       );
-      click("Remove Working With Children Check");
+      click("Remove Working With Children Check, checked 1 Dec 2026");
       expect(api.count(CHECK_REMOVE)).toBe(0);
       const confirm = await screen.findByRole("dialog", { name: "Remove check?" });
       fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
@@ -720,6 +801,9 @@ describe("Volunteers screen", () => {
         "https://www.service.nsw.gov.au/transaction/check-a-working-with-children-check-status",
       );
       expect([link().target, link().rel]).toEqual(["_blank", "noopener noreferrer"]);
+      type("State", "WA");
+      expect(link().href).toBe("https://www.workingwithchildren.wa.gov.au/card-validation");
+      type("State", "NSW");
       type("Kind", "blue_card");
       // The state the staff member chose stays.
       expect(screen.getByLabelText<HTMLSelectElement>("State").value).toBe("NSW");
