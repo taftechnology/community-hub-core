@@ -66,6 +66,12 @@ export const PUBLIC_FORMS_UPLOAD = "/v1/public/forms/uploads";
 export const PUBLIC_EVENT_RSVP = "/v1/public/events/rsvps";
 export const PUBLIC_NEWSLETTER_SIGN_UP = "/v1/public/newsletter/sign-ups";
 
+// Joining a parish on its website (spec 2026-12-27-membership): the plans, the join and the return
+// page's read. Only the join is a POST from a browser page.
+export const PUBLIC_MEMBERSHIPS_PLANS = "/v1/public/memberships/plans";
+export const PUBLIC_MEMBERSHIPS_JOIN = "/v1/public/memberships/join";
+export const PUBLIC_MEMBERSHIPS_JOIN_READ = "/v1/public/memberships/join/{session_id}";
+
 // The Parish Hub app's two reads of a community's home (spec 2026-12-17-mobile-home). Fixed GET
 // paths; the community is a query parameter, not a path part. They are not called from a browser
 // page, so they are not on the preflight list.
@@ -90,6 +96,7 @@ const PUBLIC_SUBMIT_PATHS: ReadonlySet<string> = new Set([
   PUBLIC_FORMS_UPLOAD,
   PUBLIC_EVENT_RSVP,
   PUBLIC_NEWSLETTER_SIGN_UP,
+  PUBLIC_MEMBERSHIPS_JOIN,
 ]);
 
 /** How long a browser may keep a preflight answer. */
@@ -114,8 +121,8 @@ export function publicFormsPreflight(origin: string | null): Response {
 }
 
 // The routes with a path parameter outside the compat router, each with one as its last segment: the
-// public thank-you read, by Stripe's session id, and the two pages Stripe sends an app donor back to
-// (spec 2026-12-22-app-giving), by community id.
+// public thank-you reads of a gift and of a joining, by Stripe's session id, and the two pages
+// Stripe sends an app donor back to (spec 2026-12-22-app-giving), by community id.
 export const PUBLIC_CHECKOUT_READ = "/v1/public/giving/checkouts/{session_id}";
 export const PUBLIC_GIVING_APP_DONE = "/v1/public/giving/app-done/{community}";
 export const PUBLIC_GIVING_APP_CANCELLED = "/v1/public/giving/app-cancelled/{community}";
@@ -124,6 +131,7 @@ const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 // What the last segment of each may be. This list is fixed: no other route gets a path value here.
 const PARAM_PATTERNS: ReadonlyMap<string, RegExp> = new Map([
   [PUBLIC_CHECKOUT_READ, /^[^/]+$/],
+  [PUBLIC_MEMBERSHIPS_JOIN_READ, /^[^/]+$/],
   [PUBLIC_GIVING_APP_DONE, UUID_SEGMENT],
   [PUBLIC_GIVING_APP_CANCELLED, UUID_SEGMENT],
 ]);
@@ -238,6 +246,7 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
         (route.largeBody === "forms" &&
           route.method === "POST" &&
           (route.pattern === PUBLIC_FORMS_SUBMIT ||
+            route.pattern === PUBLIC_MEMBERSHIPS_JOIN ||
             (route.surface === "tenant" &&
               (route.pattern === "/v1/forms/create" ||
                 route.pattern === "/v1/forms/save-draft")))) ||

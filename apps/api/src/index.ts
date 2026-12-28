@@ -137,7 +137,14 @@ import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js"
 import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
 import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
 import { volunteersRoutes, type VolunteersRouteDeps } from "./volunteers-routes.js";
+import { storedZoneIn } from "./community-zone.js";
+import { createMembershipPayments } from "@community-hub/membership";
 import { membershipsRoutes, type MembershipsRouteDeps } from "./memberships-routes.js";
+import { createMemberContactResolver } from "./membership-join.js";
+import {
+  membershipsPublicRoutes,
+  type MembershipsPublicDeps,
+} from "./memberships-public-routes.js";
 import { createMembershipsSealer } from "./memberships-sealer.js";
 import { startMembershipEmailTimer, type MembershipEmailTimer } from "./membership-email-timer.js";
 import { createSesMembershipMail, type MembershipMail } from "./mail/ses-membership.js";
@@ -462,6 +469,7 @@ export type BoundServices = {
   records: RecordsRouteDeps;
   volunteers: VolunteersRouteDeps;
   memberships: MembershipsRouteDeps;
+  membershipsPublic: MembershipsPublicDeps;
 };
 
 export function bindServices(
@@ -838,6 +846,13 @@ export function bindServices(
   };
   const givingProvider = overrides?.givingProvider ?? lazyGivingProvider(givingSecretOptions);
   const givingSecret = lazyGivingSecret(givingSecretOptions);
+
+  // Turns a payment, or a joining without one, into a contact.
+  const memberContact = createMemberContactResolver({
+    kms: () => shared.kms,
+    keyArn: shared.keyArn,
+    now: shared.now,
+  });
 
   const billing: BillingDeps = {
     checkout,
@@ -1632,6 +1647,33 @@ export function bindServices(
           ? undefined
           : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
     },
+    membershipsPublic: {
+      checkout: shared.checkout,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+      // Ships off: a join is saved as Pending until the switch is set.
+      paymentsEnabled: env.MEMBERSHIP_PAYMENTS_ENABLED,
+      sealer: createMembershipsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      resolveContact: memberContact,
+      provider: givingProvider,
+      returnOrigin: givingSecret.returnOrigin,
+      limiter: (sql) =>
+        createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      payments: (sql) =>
+        createPaymentsRepository({
+          sql: sql as Parameters<typeof createPaymentsRepository>[0]["sql"],
+          now: shared.now,
+        }),
+    },
     memberships: {
       checkout: shared.checkout,
       get kms() {
@@ -1883,6 +1925,13 @@ export function bindServices(
           hooks: {
             onPaid: (tx, scope, paid) => writeReceipt(tx, scope, paid).then(() => undefined),
           },
+          // Always, whatever the switch, the package or read-only say: the money was taken.
+          membership: createMembershipPayments({
+            sealer: createMembershipsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+            now: shared.now,
+            resolveContact: memberContact,
+            timeZone: storedZoneIn,
+          }),
         }),
       afterProcessed: async (sql, scope) => {
         await createReceiptsRepository({
@@ -2120,6 +2169,7 @@ export function buildRoutes(
     ...recordsRoutes(bound.records),
     ...volunteersRoutes(bound.volunteers),
     ...membershipsRoutes(bound.memberships),
+    ...membershipsPublicRoutes(bound.membershipsPublic),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

@@ -345,6 +345,9 @@ POST /v1/memberships/emails/remove tenant write
 POST /v1/memberships/templates/list tenant read
 POST /v1/memberships/templates/save tenant write
 POST /v1/memberships/templates/test tenant write
+GET /v1/public/memberships/plans tenant exempt
+POST /v1/public/memberships/join tenant exempt
+GET /v1/public/memberships/join/{session_id} tenant exempt
 POST /v1/support/requests/create tenant write
 POST /v1/support/requests/list tenant read
 POST /v1/support/requests/get tenant read

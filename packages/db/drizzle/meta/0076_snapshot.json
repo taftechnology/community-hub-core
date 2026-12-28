@@ -13369,7 +13369,7 @@
         },
         "persons_source_check": {
           "name": "persons_source_check",
-          "value": "\"app\".\"persons\".\"source\" in ('manual', 'family_records', 'website', 'form', 'donation', 'event_rsvp', 'event_booking', 'volunteer_application', 'mobile_app', 'mobile_app_family', 'newsletter', 'auto')"
+          "value": "\"app\".\"persons\".\"source\" in ('manual', 'family_records', 'website', 'form', 'donation', 'event_rsvp', 'event_booking', 'volunteer_application', 'mobile_app', 'mobile_app_family', 'newsletter', 'membership', 'auto')"
         },
         "persons_age_basis_dob": {
           "name": "persons_age_basis_dob",

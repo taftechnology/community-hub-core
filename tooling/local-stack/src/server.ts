@@ -168,6 +168,7 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     RECORD_REMINDERS_ENABLED: false,
     VOLUNTEER_REMINDERS_ENABLED: false,
     MEMBERSHIP_EMAILS_ENABLED: false,
+    MEMBERSHIP_PAYMENTS_ENABLED: false,
     BROADCAST_MAIL_ENABLED: true,
     BULK_MAIL_PER_SECOND: 1,
     // Uploads are on locally so that the stand-in is reached (Gate B). The bucket names and the

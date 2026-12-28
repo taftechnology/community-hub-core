@@ -285,6 +285,9 @@ describe("the membership email pass", { timeout: 300_000 }, () => {
   }, 300_000);
 
   beforeEach(async () => {
+    // Other files' join requests and repeats would list their communities in the pass too.
+    await t.direct`delete from app.membership_payments`;
+    await t.direct`delete from app.membership_subscriptions`;
     await t.direct`delete from app.membership_emails`;
     await t.direct`delete from app.membership_terms`;
     await t.direct`delete from app.memberships`;

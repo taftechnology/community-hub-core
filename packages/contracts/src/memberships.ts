@@ -157,6 +157,75 @@ export const membershipsTemplatesTestBody = z
   .object({ communitySlug, kind: z.enum(MEMBERSHIP_EMAIL_KINDS) })
   .strict();
 
+// ---- Joining on the parish's website (no session) ------------------------------------------
+
+/**
+ * Joining. No amount: the server works it out from the plan, and `.strict` refuses one. The typed
+ * fields are only bounded here; the server judges each and names the wrong one.
+ */
+export const publicMembershipJoinBody = z
+  .object({
+    community: uuid,
+    plan_id: uuid,
+    name: z.string().max(1000),
+    email: z.string().max(1000),
+    phone: z.string().max(1000),
+    notes: z.string().max(20_000).nullable().optional(),
+    /** The "I am 18 or older" box, which must be ticked. */
+    adult: z.literal(true),
+    /** An Annual plan only. */
+    starts_on: z.string().max(20).optional(),
+    /** As a gift's: a path on the parish's own site, one slash first. */
+    return_path: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^\/(?!\/)[A-Za-z0-9\-._~/%]*$/),
+    turnstile_token: z.string().min(1).max(2048),
+  })
+  .strict();
+export type PublicMembershipJoinBody = z.infer<typeof publicMembershipJoinBody>;
+
+/** `url` is the payment page. `saved` means the parish will be in touch. */
+export const publicMembershipJoinResponse = z.union([
+  z.object({ url: z.string() }).strict(),
+  z.object({ saved: z.literal(true) }).strict(),
+]);
+export type PublicMembershipJoinResponse = z.infer<typeof publicMembershipJoinResponse>;
+
+export const publicMembershipQuery = z.object({ community: uuid }).strict();
+
+/** The published plans, by an allow-list. No counts, no status. */
+export const publicMembershipPlansResponse = z
+  .object({
+    plans: z.array(
+      z
+        .object({
+          id: uuid,
+          name: z.string(),
+          type: z.enum(MEMBERSHIP_PLAN_TYPES),
+          priceCents: z.number().int(),
+          termStartMonth: z.number().int().nullable(),
+          partYearPrice: z.boolean(),
+          description: z.string().nullable(),
+          features: z.array(z.string()),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type PublicMembershipPlansResponse = z.infer<typeof publicMembershipPlansResponse>;
+
+/** What the return page is told: nothing about the person, and no membership number. */
+export const publicMembershipJoinReadResponse = z
+  .object({
+    status: z.enum(["pending", "paid", "failed"]),
+    amountCents: z.number().int(),
+    planName: z.string(),
+  })
+  .strict();
+export type PublicMembershipJoinReadResponse = z.infer<typeof publicMembershipJoinReadResponse>;
+
 export type MembershipsListBody = z.infer<typeof membershipsListBody>;
 export type MembershipsQuoteBody = z.infer<typeof membershipsQuoteBody>;
 export type MembershipsCreateBody = z.infer<typeof membershipsCreateBody>;

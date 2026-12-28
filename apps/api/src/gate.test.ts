@@ -28,6 +28,7 @@ import {
   PUBLIC_FORMS_SCHEMA,
   PUBLIC_FORMS_SUBMIT,
   PUBLIC_FORMS_UPLOAD,
+  PUBLIC_MEMBERSHIPS_JOIN,
 } from "./gate.js";
 import { readServiceEnv } from "./env.js";
 import { productionRoutes } from "./index.js";
@@ -884,7 +885,7 @@ describe("assertRoutes", () => {
 
     it("pin 38: answers the two public paths on the api hostname with the echoed origin and no credentials", async () => {
       const { gate, handle } = formsGate();
-      for (const path of [PUBLIC_FORMS_SCHEMA, PUBLIC_FORMS_SUBMIT]) {
+      for (const path of [PUBLIC_FORMS_SCHEMA, PUBLIC_FORMS_SUBMIT, PUBLIC_MEMBERSHIPS_JOIN]) {
         const response = await preflight(gate, HOSTS.api, path, "https://parish.example.org");
         expect(response.status).toBe(204);
         expect(await response.text()).toBe("");
@@ -972,6 +973,7 @@ describe("assertRoutes", () => {
       const others: Array<[string, string]> = [
         [HOSTS.api, "/v1/access/grants"],
         [HOSTS.api, "/v1/public/forms/other"],
+        [HOSTS.api, "/v1/public/memberships/plans"],
         [HOSTS.api, "/v1/public/giving/checkouts"],
         [HOSTS.auth, PUBLIC_FORMS_SUBMIT],
       ];
@@ -984,6 +986,20 @@ describe("assertRoutes", () => {
         expect(response.headers.get("vary")).toBeNull();
       }
     });
+  });
+
+  it('accepts largeBody: "forms" on the public joining POST, whose notes outgrow the default', () => {
+    const handle = () => new Response(null, { status: 204 });
+    const join = {
+      method: "POST",
+      pattern: PUBLIC_MEMBERSHIPS_JOIN,
+      surface: "tenant",
+      billing: "exempt",
+      largeBody: "forms",
+      handle,
+    } as const;
+    expect(() => assertRoutes([join])).not.toThrow();
+    expect(() => assertRoutes([{ ...join, method: "GET" }])).toThrow(RoutesRejected);
   });
 
   it('accepts largeBody: "forms" only on POST of the public submit path and the two staff save paths', () => {

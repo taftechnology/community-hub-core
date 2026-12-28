@@ -1,6 +1,6 @@
 -- Membership: joining and paying online (spec docs/specs/2026-12-27-membership.md, plan task 9). Expand only.
 --
--- Two new tables, app.membership_payments and app.membership_subscriptions, each with org_id, community_id, RLS and FORCE RLS. app.membership_settings gains prices_include_gst, the payments_purpose check gains membership, and app.due_membership_communities also lists communities with a repeat to cancel, a receipt to send or an old unpaid request. Two triggers mark a repeat for cancelling: when it loses its membership, and when its member's contact is hidden.
+-- Two new tables, app.membership_payments and app.membership_subscriptions, each with org_id, community_id, RLS and FORCE RLS. app.membership_settings gains prices_include_gst, the payments_purpose check gains membership, a contact may have the source 'membership' (persons_source_check), and app.due_membership_communities also lists communities with a repeat to cancel, a receipt to send or an old unpaid request. Two triggers mark a repeat for cancelling: when it loses its membership, and when its member's contact is hidden.
 --> statement-breakpoint
 CREATE TABLE "app"."membership_payments" (
 	"org_id" uuid NOT NULL,
@@ -109,6 +109,12 @@ CREATE INDEX "membership_subscriptions_membership_idx" ON "app"."membership_subs
 ALTER TABLE "app"."payments" ADD CONSTRAINT "payments_purpose" CHECK ("app"."payments"."purpose" in ('donation', 'membership')) NOT VALID;
 --> statement-breakpoint
 ALTER TABLE "app"."payments" VALIDATE CONSTRAINT "payments_purpose";
+--> statement-breakpoint
+ALTER TABLE "app"."persons" DROP CONSTRAINT "persons_source_check";
+--> statement-breakpoint
+ALTER TABLE "app"."persons" ADD CONSTRAINT "persons_source_check" CHECK ("app"."persons"."source" in ('manual', 'family_records', 'website', 'form', 'donation', 'event_rsvp', 'event_booking', 'volunteer_application', 'mobile_app', 'mobile_app_family', 'newsletter', 'membership', 'auto')) NOT VALID;
+--> statement-breakpoint
+ALTER TABLE "app"."persons" VALIDATE CONSTRAINT "persons_source_check";
 --> statement-breakpoint
 CREATE POLICY "community_isolation" ON "app"."membership_payments" AS PERMISSIVE FOR ALL TO public USING ("app"."membership_payments"."org_id" = current_setting('app.org_id')::uuid and "app"."membership_payments"."community_id" = current_setting('app.community_id')::uuid) WITH CHECK ("app"."membership_payments"."org_id" = current_setting('app.org_id')::uuid and "app"."membership_payments"."community_id" = current_setting('app.community_id')::uuid);
 --> statement-breakpoint
@@ -236,4 +242,4 @@ BEGIN
   LIMIT p_limit;
 END;
 $$;
--- Recovery note: expand only, and the function keeps all it did, so the previous build still runs. Before going back to it, with this version still running: the project owner applies membership_payments_enabled = false, every repeating payment is cancelled, and 3 days pass for payments already started, because the older service ignores what Stripe sends for them. The two tables, the column and the two triggers then stay; the trigger on app.persons still runs when a contact is hidden and finds no live repeat. A later migration puts app.due_membership_communities back to its 0074 body, then drops the two triggers and their functions, app.membership_payments, app.membership_subscriptions and membership_settings.prices_include_gst, only after their rows are exported or deleted: a payment's record is kept for 7 years. payments_purpose goes back only when no payment has the purpose membership.
+-- Recovery note: expand only, and the function keeps all it did, so the previous build still runs. Before going back to it, with this version still running: the project owner applies membership_payments_enabled = false, every repeating payment is cancelled, and 3 days pass for payments already started, because the older service ignores what Stripe sends for them. The two tables, the column and the two triggers then stay; the trigger on app.persons still runs when a contact is hidden and finds no live repeat. A later migration puts app.due_membership_communities back to its 0074 body, then drops the two triggers and their functions, app.membership_payments, app.membership_subscriptions and membership_settings.prices_include_gst, only after their rows are exported or deleted: a payment's record is kept for 7 years. payments_purpose goes back only when no payment has the purpose membership. A contact who joined online has the source 'membership': the older service reads, edits and exports such a contact as any other, its screens show the word membership in place of a label and it cannot filter the list by it, and the widened check stays, so nothing has to change before going back. A later migration that restores the 0063 form of persons_source_check must first change those contacts to another source.

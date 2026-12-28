@@ -107,6 +107,7 @@ export {
   openJoinRequestIn,
   publishedPlansIn,
   quoteJoinIn,
+  requestPlanNameIn,
   type JoinPlanInput,
   type JoinQuote,
   type PublicPlan,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   membershipsCreateBody,
+  publicMembershipJoinBody,
   membershipsPlansCreateBody,
   membershipsPlansUpdateBody,
   membershipsQuoteBody,
@@ -84,5 +85,40 @@ describe("the memberships bodies", () => {
     expect(ok(membershipsPlansCreateBody, { ...plan, priceCents: 1.5 })).toBe(false);
     expect(ok(membershipsPlansUpdateBody, { ...plan, id, version: 1 })).toBe(true);
     expect(ok(membershipsPlansUpdateBody, { ...plan, id })).toBe(false);
+  });
+});
+
+describe("the public joining body", () => {
+  const join = {
+    community: id,
+    plan_id: id,
+    name: "Pat Sample",
+    email: "pat@example.org",
+    phone: "0400 000 000",
+    adult: true,
+    return_path: "/membership/thanks",
+    turnstile_token: "synthetic-token",
+  };
+
+  it("takes the fields, with notes and a start date as options", () => {
+    expect(publicMembershipJoinBody.safeParse(join).success).toBe(true);
+    expect(
+      publicMembershipJoinBody.safeParse({ ...join, notes: "a note", starts_on: "2027-01-01" })
+        .success,
+    ).toBe(true);
+  });
+
+  it("refuses an amount, any other unknown field and anything but a ticked 18 box", () => {
+    for (const over of [
+      { amount: 100 },
+      { amount_cents: 100 },
+      { priceCents: 100 },
+      { adult: false },
+      { adult: "true" },
+      { adult: undefined },
+      { return_path: "//elsewhere.example" },
+    ]) {
+      expect(publicMembershipJoinBody.safeParse({ ...join, ...over }).success).toBe(false);
+    }
   });
 });

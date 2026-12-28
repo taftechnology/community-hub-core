@@ -121,6 +121,11 @@ export type ServiceEnv = {
    */
   MEMBERSHIP_EMAILS_ENABLED: boolean;
   /**
+   * Paying online to join. Only the exact text `true` offers it; off, a person who joins on the
+   * website is saved as Pending. A payment already made is honoured either way.
+   */
+  MEMBERSHIP_PAYMENTS_ENABLED: boolean;
+  /**
    * Sending broadcasts. Only the exact text `true` turns it on, and then the mail settings must be
    * set too. Off, nothing is claimed or sent.
    */
@@ -464,6 +469,7 @@ export function readServiceEnv(
     RECORD_REMINDERS_ENABLED: text(source, "RECORD_REMINDERS_ENABLED") === "true",
     VOLUNTEER_REMINDERS_ENABLED: text(source, "VOLUNTEER_REMINDERS_ENABLED") === "true",
     MEMBERSHIP_EMAILS_ENABLED: text(source, "MEMBERSHIP_EMAILS_ENABLED") === "true",
+    MEMBERSHIP_PAYMENTS_ENABLED: text(source, "MEMBERSHIP_PAYMENTS_ENABLED") === "true",
     FORM_UPLOADS_ENABLED: text(source, "FORM_UPLOADS_ENABLED") === "true",
     BROADCAST_MAIL_ENABLED: broadcastMail,
     BULK_MAIL_PER_SECOND: bulkRate,

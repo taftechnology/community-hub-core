@@ -257,6 +257,36 @@ export async function openMembershipPaymentIn(
   return { paymentId, reference, providerAccountId: account };
 }
 
+export interface MembershipPaymentStatus {
+  readonly status: GiftStatus["status"];
+  readonly amountCents: number;
+  /** The membership module's request. */
+  readonly requestId: string;
+}
+
+/**
+ * The membership payment of one checkout session in this community, for the return page. A gift's
+ * session answers null.
+ */
+export async function readMembershipPaymentBySessionIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  sessionId: string,
+): Promise<MembershipPaymentStatus | null> {
+  assertScope(scope);
+  if (!SESSION_RE.test(sessionId)) {
+    return null;
+  }
+  const [row] = await tx<{ status: string; amount_cents: number; purpose_id: string }[]>`
+    select status, amount_cents, purpose_id::text as purpose_id from app.payments
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+      and checkout_session_id = ${sessionId} and purpose = 'membership'
+  `;
+  return row === undefined
+    ? null
+    : { status: toStatus(row.status), amountCents: row.amount_cents, requestId: row.purpose_id };
+}
+
 /**
  * Of these payments, the ones that took no money: pending, failed or expired. It locks them until
  * the transaction ends, so none is paid meanwhile, and leaves out one that an event holds now.

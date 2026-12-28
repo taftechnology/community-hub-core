@@ -6163,6 +6163,7 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         "mobile_app",
         "mobile_app_family",
         "newsletter",
+        "membership",
         "auto",
       ];
       expect(PERSON_SOURCES).toEqual(expectedKeys);

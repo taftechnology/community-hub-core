@@ -16,6 +16,7 @@ import {
   RECEIPT_STATUSES,
   SUBSCRIPTION_STATUSES,
 } from "../domain/values.js";
+import { PAYER_LABELS } from "../infrastructure/join.js";
 import { membershipTables } from "./schema.js";
 
 function tables() {
@@ -86,6 +87,18 @@ describe("membership schema", () => {
 
   it("keeps the encrypted notes as bytes", () => {
     expect(tables().memberships.notes.getSQLType()).toBe("bytea");
+  });
+
+  it("seals a payer's details with the labels the columns declare", () => {
+    const columns = getTableColumns(tables().membershipPayments);
+    expect(PAYER_LABELS).toEqual(
+      Object.fromEntries(
+        (["name", "email", "phone", "notes"] as const).map((name) => [
+          name,
+          labelOf(columns[name]),
+        ]),
+      ),
+    );
   });
 
   it("keeps a payer's details encrypted under their own labels, with no blind index", () => {

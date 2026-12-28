@@ -486,6 +486,7 @@ describe("people contract schemas (pin 2)", () => {
       "mobile_app",
       "mobile_app_family",
       "newsletter",
+      "membership",
       "auto",
       "other",
     ]) {
@@ -509,7 +510,7 @@ describe("people contract schemas (pin 2)", () => {
     }
   });
 
-  it("PERSON_SOURCES lists the twelve keys in order", () => {
+  it("PERSON_SOURCES lists the thirteen keys in order", () => {
     expect(PERSON_SOURCES).toEqual([
       "manual",
       "family_records",
@@ -522,6 +523,7 @@ describe("people contract schemas (pin 2)", () => {
       "mobile_app",
       "mobile_app_family",
       "newsletter",
+      "membership",
       "auto",
     ]);
   });

@@ -8,7 +8,15 @@ export async function storedZone(
   sql: ZoneSql,
   scope: { orgId: string; communityId: string },
 ): Promise<string | null> {
-  const facts = await withAppTransaction(sql, scope, (tx) => readCommunityFacts(tx, scope));
+  return withAppTransaction(sql, scope, (tx) => storedZoneIn(tx, scope));
+}
+
+/** `storedZone` inside a transaction already scoped to the community, as the webhook needs it. */
+export async function storedZoneIn(
+  tx: Parameters<typeof readCommunityFacts>[0],
+  scope: { orgId: string; communityId: string },
+): Promise<string | null> {
+  const facts = await readCommunityFacts(tx, scope);
   return typeof facts.timeZone === "string" && facts.timeZone !== "" ? facts.timeZone : null;
 }
 

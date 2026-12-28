@@ -21,11 +21,13 @@ import type { PricedTerm } from "./pricing.js";
 /** How long a request that was never paid is kept. */
 const UNPAID_HOURS = 7 * 24;
 
+// The labels the columns declare in db/schema.ts, which cannot import this file; db/schema.test.ts
+// keeps them equal.
 export const PAYER_LABELS = {
-  name: "membership.payment.name",
-  email: "membership.payment.email",
-  phone: "membership.payment.phone",
-  notes: "membership.payment.notes",
+  name: "membership.membership_payments.name",
+  email: "membership.membership_payments.email",
+  phone: "membership.membership_payments.phone",
+  notes: "membership.membership_payments.notes",
 } as const;
 
 /**
@@ -90,6 +92,20 @@ export async function publishedPlansIn(tx: AppTransaction): Promise<PublicPlan[]
     description: row.description,
     features: row.features,
   }));
+}
+
+/** The plan as the payer of this request saw it, or null when the request is gone. */
+export async function requestPlanNameIn(
+  tx: AppTransaction,
+  requestId: string,
+): Promise<string | null> {
+  const [row] = await tx<{ plan_name: string }[]>`
+    select plan_name from app.membership_payments
+    where org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and id = ${requestId}::uuid
+  `;
+  return row?.plan_name ?? null;
 }
 
 export interface JoinQuote extends PricedTerm {

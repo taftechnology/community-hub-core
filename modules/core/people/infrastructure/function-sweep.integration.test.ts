@@ -89,6 +89,9 @@ type Entry = readonly [ExportClass, string];
 
 const PEOPLE_EXPORTS: Record<string, Entry> = {
   PeopleError: ["type-or-constant", "the error class; it carries a code and nothing else"],
+  normaliseName: ["type-or-constant", "a pure function of what was sent; reads no person"],
+  normaliseEmail: ["type-or-constant", "a pure function of what was sent; reads no person"],
+  normalisePhone: ["type-or-constant", "a pure function of what was sent; reads no person"],
   ensureCommunityKey: ["writer", "key setup; returns a key id, no person data"],
   ensureOrganisationKey: ["writer", "key setup; returns a key id, no person data"],
   createHousehold: ["writer", "creates a household; returns an id and a version"],

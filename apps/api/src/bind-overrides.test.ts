@@ -24,6 +24,7 @@ const spies = vi.hoisted(() => ({
   sesBrake: vi.fn(),
   sender: vi.fn<(options: unknown) => object>(),
   timer: vi.fn<(options: unknown) => object>(),
+  ledger: vi.fn<(options: unknown) => object>(),
 }));
 
 vi.mock("@aws-sdk/client-secrets-manager", async () => {
@@ -69,6 +70,10 @@ vi.mock("./broadcast-sender.js", async () => ({
   ...(await vi.importActual<typeof import("./broadcast-sender.js")>("./broadcast-sender.js")),
   createApiBroadcastSender: spies.sender,
   startBroadcastTimer: spies.timer,
+}));
+vi.mock("@community-hub/giving", async () => ({
+  ...(await vi.importActual<typeof import("@community-hub/giving")>("@community-hub/giving")),
+  createLedgerRepository: spies.ledger,
 }));
 vi.mock("./billing/stripe-adapter.js", async () => {
   const actual = await vi.importActual<typeof import("./billing/stripe-adapter.js")>(
@@ -395,6 +400,28 @@ describe("bindServices membership emails", () => {
     expect(bindServices(on(baseEnv()), pem).membershipEmailTimer).toBeUndefined();
     const listEmail = { ...fullEnv(), BROADCAST_MAIL_ENABLED: true };
     expect(bindServices(listEmail, pem).membershipEmailTimer).toBeTypeOf("function");
+  });
+});
+
+describe("bindServices joining online", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    spies.ledger.mockReturnValue({});
+  });
+
+  it("offers payment only with the switch on", () => {
+    expect(bindServices(fullEnv(), pem).membershipsPublic.paymentsEnabled).toBe(false);
+    const on = { ...fullEnv(), MEMBERSHIP_PAYMENTS_ENABLED: true };
+    expect(bindServices(on, pem).membershipsPublic.paymentsEnabled).toBe(true);
+  });
+
+  it("gives the webhook's ledger the membership module with the switch off too", () => {
+    bindServices(fullEnv(), pem).givingWebhook.ledger({} as never);
+    expect(spies.ledger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        membership: expect.objectContaining({ findRepeat: expect.any(Function) }),
+      }),
+    );
   });
 });
 
