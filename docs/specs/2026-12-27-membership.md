@@ -79,7 +79,7 @@ Today is the community's own day, in its time zone. A membership whose last term
 
 ### Renewing
 
-**Renew** adds a term with its own invoice number and keeps the membership number (M3). Staff see the plan, start date, price and end date. The start date is the day after the last term ends, or today when that has passed, and can't be inside an earlier term. Renewing makes the membership Active. A membership with a term that hasn't started yet can't be renewed again.
+**Renew** adds a term with its own invoice number and keeps the membership number (M3). Staff choose a published plan (the same one at first, if it still is) and see the start date, price and end date. The start date is the day after the last term ends, or today when that has passed, and can't be inside an earlier term. Renewing makes the membership Active. A membership with a term that hasn't started yet can't be renewed again.
 
 Edit changes the notes, and the plan and start date of the last term. Changing either works out the price and end date again and shows them first. The new start can't be inside an earlier term either, and no email that has gone for the term goes again. The name, email and phone are the contact's.
 
@@ -123,7 +123,7 @@ A log of the emails to members: recipient, which email, status (Waiting, Sent, F
 
 ### The contact's activity
 
-"Joined membership", "Renewed membership", "Membership expired" and "Membership status changed", with the plan's name. Only Renew writes the second. Activate and Make inactive write the last, with the new status. The third is written the day after the end, whether or not an email goes, for a term that ended in the last 7 days. As on the old site, everyone who can see the contact's activity sees them. They show no amount.
+"Joined membership", "Renewed membership", "Membership expired" and "Membership status changed", with the plan's name. Only Renew writes the second. Activate and Make inactive write the last, with the new status. The third is written the day after the end, whether or not an email goes, for a term that ended in the last 7 days. A term that had already ended when staff added it gets no such line. As on the old site, everyone who can see the contact's activity sees them. They show no amount.
 
 ### When the contact goes
 
@@ -229,7 +229,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 
 ## Out-of-band
 
-- No ADR: no decision at architecture level changes. Architecture §12.4 gains the memberships in the two lists of what is erased.
+- No ADR: no decision at architecture level changes. ADR 0047's one unsubscribe rule covers email to a list, and these go to one person about their own membership. The project owner decides that in M4, and architecture's Spam Act row records it. Architecture §12.4 gains the memberships in the two lists of what is erased.
 - No new vendor, AWS service or billed resource.
 - Sensitive: it adds personal data and tables, changes the two contact-deletion functions and sends email. It gets the second review.
 - **Legal question, before parishes use it in production, not blocking the build:** whether these three emails need more under the Spam Act 2003 than the closing line and the per-member switch, for a parish and for a club that is not a charity. Architecture's Spam Act row gains these emails.
