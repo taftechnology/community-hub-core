@@ -51,6 +51,18 @@ The service from before `Records` still reads a custom role that holds `records.
 
 Do the same with `volunteers.manage`: take it off every custom role in Users & Roles, then roll the image back. The tables and files stay, unused, and no volunteer email goes out. The database needs no change: the two contact-deletion functions of migration `0073` work with the older service.
 
+### Rolling back past `Membership`
+
+The older service ignores what Stripe sends about membership payments, so money could be taken with nothing recorded. Do these in order, with the current version still running:
+
+1. The project owner applies `membership_payments_enabled = false`. Nobody can start a new payment.
+2. Cancel every repeating membership payment on the members' pages, and check that none still says "Being cancelled".
+3. Wait 3 days for payments already started, and clear "Needs attention".
+4. Take `membership.manage` off every custom role in Users & Roles. Delete or stop any scheduled message to "Active members", which the older service doesn't know.
+5. Roll the image back.
+
+If online payment was never on, only steps 4 and 5 are needed. The tables stay, unused, and no member email goes out. The database needs no change: the two contact-deletion functions of migration `0075` work with the older service.
+
 ## Bootstrap
 
 This is a one-time step and it is already complete.

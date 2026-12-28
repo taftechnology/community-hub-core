@@ -32,6 +32,7 @@ Print lengths and words only, never an account id, a zone id or a token.
 7. **Switch on.** In the same pull request set `broadcast_mail_enabled = true` and update its test. Merge, plan and apply. Send one broadcast in a test community to your own address, then use its unsubscribe link. The log must not show `send_brake_on`. If it does with an error class, the service can't read the limits, and nothing on a list is sent.
 8. **Record reminders.** Staff get an email before a parish record is due only when `record_reminders_enabled = true` is in `prod.tfvars`. Turn it on the same way, when the project owner decides, and change the test that says the file doesn't mention it.
 9. **Volunteer check reminders.** Staff get an email about volunteer checks that are running out only when `volunteer_reminders_enabled = true` is in `prod.tfvars`. Turn it on the same way, and change its test.
+10. **Membership emails.** Members get the welcome, renewal and expired emails only when `membership_emails_enabled = true` is in `prod.tfvars`. Before that, a lawyer confirms the three emails under the Spam Act. Then turn it on the same way, and change its test. Receipts for online payments don't use this switch.
 
 ## If an alarm goes off
 
