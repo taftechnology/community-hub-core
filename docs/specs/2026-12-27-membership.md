@@ -26,7 +26,7 @@ In:
 - Lines on the contact's activity.
 - A new permission, `membership.manage`, and the existing plan key `module.membership`.
 
-- Joining and paying online (M1). The project owner brought it into this chunk on 2026-12-27. Its section, data and tasks are written next and need their own approval; no code for it starts before that. The form on the website itself comes with C5.
+- Joining and paying online (M1). The project owner brought it into this chunk on 2026-12-27. See "Joining and paying online", which needs its own approval. The form on the website itself comes with C5.
 
 Also out: tickets, the shop, membership in the app, and bringing over the old site's members (the migration chunk).
 
@@ -133,6 +133,100 @@ Deleting a contact hides their memberships and stops their emails. Restoring bri
 ### Errors and access
 
 As in Records: no permission, no plan key, read-only community, offline, and two people editing at once.
+
+## Joining and paying online
+
+Status of this section: draft. No code for it starts before the project owner approves it.
+
+Core gets the public routes, the payment and everything after it. The form on the website comes with C5 and only calls them.
+
+### The form's rules
+
+- It asks for a published plan, full name, email, phone, notes (optional), and a tick for "I am 18 or over". An Annual plan also asks for a start date, from today to a year ahead. A Monthly plan starts today.
+- It shows the price, the last day, and for a Monthly plan "A$10.00 now, then every month until you cancel". The server works these out again and ignores any amount from the browser.
+- It is protected as a gift is: Turnstile, the parish's own websites only, and a limit for each caller.
+
+### Paying
+
+- The person pays on Stripe's page, through GivingJar. Core never sees the card. GivingJar and Stripe get the plan's name, the amount and a reference, and nothing else about the person from core.
+- **When Stripe confirms the payment, the person is a member at once** (O1). Core finds their contact or makes one, as other forms do, then adds an Active membership, its term and "Joined membership", and sends the receipt and the welcome email. The page they come back to shows the plan, amount and whether it is paid, and no membership number.
+- **A Monthly plan repeats by itself** (O2). Each payment adds a month's term, a receipt and "Renewed membership". A repeating member gets no renewal email. If the card fails, Stripe tries again. If the month ends unpaid, the membership is Expired, and a later payment makes it Active again.
+- **An Annual plan is paid once.** The renewal email goes 30 days before the end, and the person can use the form again.
+- **Someone who already has the plan.** Active or Expired, on a plan with no part-year price: the payment renews it, from the day after the last term. Everyone else goes to "Needs attention" below. The form never says that somebody is a member.
+- A plan's new price applies to new payments. A repeating member keeps the old price until the repeat is cancelled.
+
+### Without online payment
+
+Where the parish's payments aren't ready, its plan lacks `module.giving`, or the price is under A$1, the form saves a **Pending** member and says that the parish will be in touch, as the old site's form did (O3). Staff collect the money and press Activate. An answer never says why payment isn't offered.
+
+### Needs attention
+
+A list above the members, shown when it isn't empty. It holds requests that core can't match safely: a contact that is deleted, a child's, or two different people by email and phone, and a payer who already has the plan and can't simply renew. Staff see the name, email, phone, plan, amount and dates, and **choose the contact** to finish it, **refund** it, or remove it if nothing was paid.
+
+### On the member's page
+
+- Each term shows how it was paid: "Online" with the date, any refund or dispute, and whether the receipt went. **Send receipt again** is there for a failed one.
+- **Refund**, whole or part, needs `giving.refund` as well and a fresh second factor. It doesn't end the membership, and the screen says so.
+- **Cancel repeating payments** needs a fresh second factor. The member keeps the month they paid for. Make inactive and Delete cancel first, and change nothing if that fails.
+- Payments also stop when the contact is deleted or erased. Core asks again every 15 minutes until it is confirmed. Restoring a contact doesn't start them again.
+
+### The receipt
+
+A plain email with the invoice number, the date, plan, dates, amount, the parish's legal name and ABN, and "This is a membership fee, not a donation." A receipt for a repeating payment says how to stop: reply to this email.
+
+The Plans tab has a switch, "Our prices include GST", off at first. On, the receipt is headed "Tax invoice" and shows the GST, one eleventh of the price (O5). Turning it on needs an ABN.
+
+### What is kept
+
+- A request that was never paid is erased 7 days after it was made.
+- A payment's record is kept for 7 years, as a gift's is, with the payer's name and email, also after the contact is erased (O4). It is then linked to nobody.
+
+### Data
+
+`app.membership_payments`, one row for each online request and each repeating payment:
+
+| Column                                                                                                                                                | Classification           | Notes                                                          |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------- |
+| `org_id`, `community_id`, `id`, `state`, `attention_reason`, `created_at`, `receipt_status`, `receipt_attempts`, `receipt_next_at`, `receipt_sent_at` | `internal`               | `state`: `waiting`, `done` or `attention`                      |
+| `payment_id`, `membership_id`, `term_id`, `subscription_id`, `plan_id`                                                                                | `internal`               | Membership and term become null when they are erased           |
+| `plan_name`, `plan_type`, `starts_on`, `ends_on`, `amount_cents`, `gst_included`, `invoice_number`                                                    | `internal`               | As they were when it was paid                                  |
+| `name`, `email`, `phone`, `notes`                                                                                                                     | `restricted` (encrypted) | Under the community key. Phone and notes are cleared once used |
+
+`app.membership_subscriptions`, all `internal`: the scope, `id`, `membership_id` (null when erased), `plan_id`, `provider_account_id`, `provider_subscription_id`, `amount_cents`, `status`, `next_payment_at`, `cancel_requested_at`, `cancelled_at`.
+
+`app.payments.purpose` gains `membership`. `app.membership_settings` gains `prices_include_gst`. Migration 0076, expand only.
+
+### Rules touched
+
+- **Money.** Giving's ledger stays the one place that records a payment. It checks the amount, the account and replays as for a gift, and hands a `membership` payment to this module inside the same transaction. No membership payment appears in donations, campaign totals or Giving's finance page.
+- **Residency** ([ADR 0033](../adr/0033-givingjar-holds-no-personal-data.md)). The person types their details on the parish's website, which sends them to core in Sydney. Unlike a gift, core takes no name or email from Stripe for a membership.
+- **Children.** The 18 tick is required, and a child's contact is never matched.
+- **Entitlements.** `module.membership`, and `module.giving` for paying. **Permissions** as above. No support session.
+- **Switch.** `membership_payments_enabled`, false by default. Off, the form works as without online payment.
+
+### Contracts
+
+- `GET /v1/public/memberships/plans` (published plans and their prices, by an allow-list), `POST /v1/public/memberships/join`, `GET /v1/public/memberships/join/{session_id}` (plan, amount and state).
+- `POST /v1/memberships/attention/list`, `/attention/resolve`, `/attention/remove`, `/payments/refund`, `/payments/resend-receipt`, `/payments/cancel-repeat` and `/settings/save`.
+- **GivingJar** gets one new field on a checkout, `kind`: `donation` (when absent) or `membership`. Today every checkout shows a "Donate" button and a product called "Donation". It has its own spec and pull request in its repository, and the project owner deploys it before the switch goes on.
+
+### Risks
+
+- **Paid, but no membership.** One transaction holds the payment and the membership. If it fails, Stripe sends the event again. What can't be matched is listed for staff, never dropped.
+- **Charging someone who left.** Every way out cancels the repeating payment, and core repeats the request until it is confirmed.
+- **A stranger types someone else's email.** They pay for that person's membership and learn nothing. An existing contact's details never change.
+- **The part-year rule.** Joining online in June on a A$120 plan that starts in July costs A$10 and lasts 13 months, and anybody can do it again under another email (O7).
+- **A form filled in by robots.** Turnstile, the limit, and erasing after 7 days.
+
+### Decisions for the project owner
+
+- **O1.** A person who pays is a member at once, without staff approval. Recommended.
+- **O2.** Monthly plans charge the card every month until cancelled. Annual plans are paid once, with a reminder. Recommended.
+- **O3.** Without online payment the form saves a Pending member, as the old site did. Recommended.
+- **O4.** Payment records stay for 7 years with the payer's name and email, as gifts do. Recommended.
+- **O5.** A GST switch for each parish, off at first. An accountant confirms the receipt's wording before production. Recommended.
+- **O6.** Community Hub's own fee on a membership payment is the one set for the parish's gifts. A fixed fee can't be used with payments that repeat. Recommended.
+- **O7.** M2 also applies online, unless the project owner changes it now that anybody can join in the last month.
 
 ## Data
 
