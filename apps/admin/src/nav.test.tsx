@@ -657,6 +657,24 @@ describe("AdminNav: Communication", () => {
   });
 });
 
+describe("AdminNav: Volunteers", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("lists Volunteers on volunteers.manage alone, with or without the plan key", () => {
+    renderNav({ permissions: { "volunteers.manage": true } });
+    expect(screen.getByRole("link", { name: "Volunteers" }).getAttribute("href")).toBe(
+      "/volunteers",
+    );
+  });
+
+  it("hides Volunteers without volunteers.manage", () => {
+    renderNav({ entitlements: { "module.volunteers": true } });
+    expect(screen.queryByRole("link", { name: "Volunteers" })).toBeNull();
+  });
+});
+
 describe("AdminNav: Records", () => {
   afterEach(() => {
     cleanup();

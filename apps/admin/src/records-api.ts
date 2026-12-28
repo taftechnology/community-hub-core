@@ -106,7 +106,7 @@ export function failureText(
 
 type Accept<T> = (value: unknown) => T | null;
 
-function accepting<T>(schema: {
+export function accepting<T>(schema: {
   safeParse(data: unknown): { success: true; data: T } | { success: false };
 }): Accept<T> {
   return (value) => {
@@ -124,14 +124,14 @@ function errorCode(parsed: unknown): string | null {
 }
 
 /** One call. A response that was overtaken is dropped before and after the body is read. */
-async function call<T>(
+export async function send<T>(
   path: string,
   body: object,
   accept: Accept<T>,
   isCurrent: IsCurrent,
-  send: typeof post = post,
+  by: typeof post = post,
 ): Promise<Outcome<T>> {
-  const response = await send(`/v1/records/${path}`, body as Record<string, unknown>);
+  const response = await by(path, body as Record<string, unknown>);
   if (!isCurrent()) {
     return { kind: "stale" };
   }
@@ -156,6 +156,14 @@ async function call<T>(
   }
   return { kind: "ok", data };
 }
+
+const call = <T>(
+  path: string,
+  body: object,
+  accept: Accept<T>,
+  isCurrent: IsCurrent,
+  by?: typeof post,
+) => send(`/v1/records/${path}`, body, accept, isCurrent, by);
 
 export const listRecords = (communitySlug: string, isCurrent: IsCurrent) =>
   call("list", { communitySlug }, accepting(recordsListResponse), isCurrent);
