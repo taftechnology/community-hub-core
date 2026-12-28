@@ -20,6 +20,7 @@ import {
   instantInZone,
   MESSAGES,
   people,
+  PRIVATE_HINT,
   SUBJECT_MAX,
   zoneName,
 } from "./broadcasts-api";
@@ -27,9 +28,6 @@ import { codePoints } from "./notices-api";
 
 // Communication -> Broadcast Messages: the compose form. The subject and message live in state and
 // nowhere else: not in the address, in storage or in the console.
-
-const HINT =
-  "Don't include private details, such as a child's name or anything about someone's health. Each person's mail provider may store email outside Australia.";
 
 type Schedule = { readonly date: string; readonly time: string };
 
@@ -49,8 +47,11 @@ type Audience =
 // The text as the service reads it: a tab is a space, and the ends are trimmed.
 const oneLine = (value: string) => value.replace(/\t/g, " ").trim();
 const manyLines = (value: string) => value.replace(/\t/g, " ").replace(/\r\n/g, "\n").trim();
-const contentKey = (draft: Omit<Draft, "at">, eventId: string | undefined) =>
-  JSON.stringify([draft.subject, draft.body, draft.schedule, eventId ?? null]);
+const contentKey = (
+  draft: Omit<Draft, "at">,
+  eventId: string | undefined,
+  audience: "members" | undefined,
+) => JSON.stringify([draft.subject, draft.body, draft.schedule, eventId ?? null, audience ?? null]);
 
 function lengthError(value: string, max: number, what: string): string | undefined {
   if (value === "") {
@@ -83,6 +84,8 @@ export interface BroadcastComposeProps {
   readonly onCancel: () => void;
   /** Set when the message is for the people who RSVP'd to one event. */
   readonly rsvpEvent?: { readonly id: string; readonly title: string } | undefined;
+  /** Set when the message is for the contacts with an active membership. Never with an event. */
+  readonly members?: boolean | undefined;
 }
 
 export function BroadcastCompose({
@@ -93,8 +96,10 @@ export function BroadcastCompose({
   onQueued,
   onCancel,
   rsvpEvent,
+  members = false,
 }: BroadcastComposeProps) {
   const eventId = rsvpEvent?.id;
+  const audienceName = members && eventId === undefined ? ("members" as const) : undefined;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
@@ -119,11 +124,11 @@ export function BroadcastCompose({
   const count = useCallback(async () => {
     const mine = ++counting.current;
     setAudience({ kind: "loading" });
-    const outcome = await countAudience(communitySlug, eventId);
+    const outcome = await countAudience(communitySlug, eventId, audienceName);
     if (counting.current === mine) {
       setAudience(outcome.kind === "ok" ? { kind: "ready", ...outcome.data } : { kind: "error" });
     }
-  }, [communitySlug, eventId]);
+  }, [communitySlug, eventId, audienceName]);
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -166,7 +171,7 @@ export function BroadcastCompose({
   // A retry of content already tried is not checked again: the service answers it by its key, even
   // when the time has since come close.
   const timeError =
-    submitted && schedule !== null && !keys.current.has(contentKey(current, eventId))
+    submitted && schedule !== null && !keys.current.has(contentKey(current, eventId, audienceName))
       ? scheduleError(schedule, at)
       : undefined;
 
@@ -180,7 +185,7 @@ export function BroadcastCompose({
       lengthError(current.subject, SUBJECT_MAX, "subject") !== undefined ||
       lengthError(current.body, BODY_MAX, "message") !== undefined ||
       (schedule !== null &&
-        !keys.current.has(contentKey(current, eventId)) &&
+        !keys.current.has(contentKey(current, eventId, audienceName)) &&
         scheduleError(schedule, at) !== undefined)
     ) {
       return;
@@ -197,7 +202,7 @@ export function BroadcastCompose({
     inFlight.current = true;
     setSending(true);
     setProblem(null);
-    const content = contentKey(draft, eventId);
+    const content = contentKey(draft, eventId, audienceName);
     const clientKey =
       keys.current.get(content) ?? (keys.current.size === 0 ? firstKey : crypto.randomUUID());
     keys.current.set(content, clientKey);
@@ -208,6 +213,7 @@ export function BroadcastCompose({
       body: draft.body,
       schedule: draft.schedule,
       ...(eventId === undefined ? {} : { eventId }),
+      ...(audienceName === undefined ? {} : { audience: audienceName }),
     });
     inFlight.current = false;
     setSending(false);
@@ -237,6 +243,11 @@ export function BroadcastCompose({
             {`To: ${audienceText({ audience: "event_rsvps", eventTitle: rsvpEvent.title })}`}
           </p>
         )}
+        {audienceName === undefined ? null : (
+          <p className="m-0 text-sm text-foreground">
+            {`To: ${audienceText({ audience: audienceName })}`}
+          </p>
+        )}
         <Field
           label="Subject"
           help={`${String(codePoints(current.subject))} of ${String(SUBJECT_MAX)}`}
@@ -263,7 +274,7 @@ export function BroadcastCompose({
             }}
           />
         </Field>
-        <p className="m-0 text-sm text-muted-foreground">{HINT}</p>
+        <p className="m-0 text-sm text-muted-foreground">{PRIVATE_HINT}</p>
 
         <RadioCards
           legend="When to send"
@@ -316,9 +327,11 @@ export function BroadcastCompose({
           {nobody
             ? audience.unsubscribed > 0
               ? "Nobody can get this message: everyone who could get it has unsubscribed."
-              : rsvpEvent === undefined
-                ? "Nobody can get this message: no active adult contact has an email address."
-                : "Nobody can get this message: no adult who RSVP'd has an email address."
+              : audienceName !== undefined
+                ? "Nobody can get this message: no adult with an active membership has an email address."
+                : rsvpEvent === undefined
+                  ? "Nobody can get this message: no active adult contact has an email address."
+                  : "Nobody can get this message: no adult who RSVP'd has an email address."
             : null}
         </div>
         {audience.kind === "error" ? (

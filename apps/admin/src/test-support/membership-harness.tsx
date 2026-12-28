@@ -5,7 +5,14 @@ import { vi } from "vitest";
 import { BillingStatusContext } from "../billing-status";
 import { CommunityProvider } from "../community";
 import { MembershipPage } from "../membership";
-import type { MemberDetail, MemberRow, MemberTerm, Plan } from "../membership-api";
+import type {
+  EmailLine,
+  MemberDetail,
+  MemberRow,
+  MemberTerm,
+  Plan,
+  Template,
+} from "../membership-api";
 import { defaultAccess, PeopleAccessContext, type PeopleAccess } from "../people-access";
 import { installCommunitiesList } from "./communities-list";
 import { OTHER_SLUG, SLUG } from "./events-harness";
@@ -20,6 +27,8 @@ export function accessFor({
   suspended = false,
   view = true,
   create = true,
+  send = true,
+  email = true,
 } = {}): PeopleAccess {
   return {
     ...defaultAccess,
@@ -28,8 +37,13 @@ export function accessFor({
       "membership.manage": manage,
       "people.view": view,
       "people.manage": create,
+      "broadcasts.send": send,
     },
-    entitlements: { ...defaultAccess.entitlements, "module.membership": entitled },
+    entitlements: {
+      ...defaultAccess.entitlements,
+      "module.membership": entitled,
+      "communications.email": email,
+    },
     suspended,
   };
 }
@@ -47,6 +61,11 @@ export const PLANS = `${BASE}/plans/list`;
 export const PLAN_CREATE = `${BASE}/plans/create`;
 export const PLAN_UPDATE = `${BASE}/plans/update`;
 export const PLAN_DELETE = `${BASE}/plans/delete`;
+export const EMAILS = `${BASE}/emails/list`;
+export const EMAILS_REMOVE = `${BASE}/emails/remove`;
+export const TEMPLATES = `${BASE}/templates/list`;
+export const TEMPLATE_SAVE = `${BASE}/templates/save`;
+export const TEMPLATE_TEST = `${BASE}/templates/test`;
 export const PEOPLE = "/v1/people/list";
 export const PEOPLE_CREATE = "/v1/people/create";
 
@@ -144,6 +163,40 @@ export const listBody = (
   timeZone: more.timeZone ?? "Australia/Sydney",
 });
 
+export function makeEmail(over: Partial<EmailLine> = {}): EmailLine {
+  const id = uuid();
+  return {
+    id,
+    membershipId: uuid(),
+    kind: "welcome",
+    status: "sent",
+    reason: null,
+    name: `Alex Sample ${String(counter)}`,
+    email: `alex${String(counter)}@example.com`,
+    date: "2026-07-01T01:00:00.000Z",
+    ...over,
+  };
+}
+
+export const emailsBody = (
+  emails: readonly EmailLine[],
+  more: { nextCursor?: string | null; sent?: number } = {},
+) => ({
+  emails: [...emails],
+  nextCursor: more.nextCursor ?? null,
+  sent: more.sent ?? emails.filter((line) => line.status === "sent").length,
+});
+
+export const templatesBody = (over: Partial<Record<Template["kind"], Partial<Template>>> = {}) => ({
+  templates: (["welcome", "renewal", "expired"] as const).map((kind) => ({
+    kind,
+    enabled: true,
+    subject: `${kind} subject`,
+    body: `${kind} text for {{member_name}}`,
+    ...over[kind],
+  })),
+});
+
 export const quoteBody = (amountCents = 12000, startsOn = "2026-12-27") => ({
   startsOn,
   endsOn: "2027-12-26",
@@ -154,14 +207,18 @@ export const quoteBody = (amountCents = 12000, startsOn = "2026-12-27") => ({
 export function renderMembership(
   access: PeopleAccess = accessFor(),
   billing: "ok" | "read_only" = "ok",
-): RenderResult {
+): RenderResult & { router: ReturnType<typeof createMemoryRouter> } {
   sessionStorage.setItem("community-hub.access-token", "test-token");
   sessionStorage.setItem("community-hub.community", SLUG);
-  const router = createMemoryRouter([{ path: "/membership", element: <MembershipPage /> }], {
-    initialEntries: ["/membership"],
-  });
+  const router = createMemoryRouter(
+    [
+      { path: "/membership", element: <MembershipPage /> },
+      { path: "/communication/broadcasts", element: <p>Broadcast Messages page</p> },
+    ],
+    { initialEntries: ["/membership"] },
+  );
   installCommunitiesList([SLUG, OTHER_SLUG]);
-  return render(
+  const rendered = render(
     <PeopleAccessContext.Provider value={{ access, loaded: true }}>
       <CommunityProvider>
         <BillingStatusContext.Provider
@@ -184,4 +241,5 @@ export function renderMembership(
       </CommunityProvider>
     </PeopleAccessContext.Provider>,
   );
+  return { ...rendered, router };
 }

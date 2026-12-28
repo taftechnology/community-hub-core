@@ -1,10 +1,12 @@
-import { Alert, Tabs } from "@community-hub/ui";
+import { Alert, ConfirmDialog, Tabs } from "@community-hub/ui";
 import { useRef, useState } from "react";
 
 import { useCommunity } from "./community";
 import { MESSAGES } from "./membership-api";
+import { EmailsTab } from "./membership-emails";
 import { MembersTab } from "./membership-members";
 import { PlansTab } from "./membership-plans";
+import { TemplatesTab } from "./membership-templates";
 import { useMembershipWrites } from "./membership-writes";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
@@ -14,10 +16,11 @@ const TEXT = {
   plan: "Membership is not included in your plan. Upgrade your plan to use Membership.",
 } as const;
 
-// The Emails and Email templates tabs join this list when they are built.
 const TABS = [
   { value: "members", label: "Members" },
   { value: "plans", label: "Plans" },
+  { value: "emails", label: "Emails" },
+  { value: "templates", label: "Email templates" },
 ];
 
 export function MembershipPage() {
@@ -48,19 +51,55 @@ function Membership({ slug }: { slug: string }) {
   const writes = useMembershipWrites();
   const [tab, setTab] = useState("members");
   const [viewing, setViewing] = useState(false);
+  const [zone, setZone] = useState<string | null>(null);
+  const [unsaved, setUnsaved] = useState(false);
+  /** The tab asked for while there are unsaved changes. */
+  const [leaving, setLeaving] = useState<string | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   return (
     <div className="flex flex-col gap-6">
       <ScreenTitle ref={title}>Membership</ScreenTitle>
       {writes.readOnly ? <Alert variant="warning">{MESSAGES.readOnly}</Alert> : null}
       {viewing ? null : (
-        <Tabs label="Membership sections" items={TABS} value={tab} onValueChange={setTab} />
+        <Tabs
+          label="Membership sections"
+          items={TABS}
+          value={tab}
+          onValueChange={(next) => {
+            if (unsaved && next !== tab) {
+              setLeaving(next);
+            } else {
+              setTab(next);
+            }
+          }}
+        />
       )}
-      {tab === "plans" ? (
-        <PlansTab slug={slug} title={title} />
-      ) : (
-        <MembersTab slug={slug} title={title} onOpenChange={setViewing} />
-      )}
+      {tab === "members" ? (
+        <MembersTab slug={slug} title={title} onZone={setZone} onOpenChange={setViewing} />
+      ) : null}
+      {tab === "plans" ? <PlansTab slug={slug} title={title} /> : null}
+      {tab === "emails" ? <EmailsTab slug={slug} zone={zone} onZone={setZone} /> : null}
+      {tab === "templates" ? <TemplatesTab slug={slug} onUnsavedChange={setUnsaved} /> : null}
+      <ConfirmDialog
+        open={leaving !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setLeaving(null);
+          }
+        }}
+        title="Leave without saving?"
+        description="Your changes to the email templates will be lost."
+        confirmLabel="Leave"
+        cancelLabel="Stay"
+        tone="danger"
+        onConfirm={() => {
+          if (leaving !== null) {
+            setUnsaved(false);
+            setTab(leaving);
+            setLeaving(null);
+          }
+        }}
+      />
     </div>
   );
 }

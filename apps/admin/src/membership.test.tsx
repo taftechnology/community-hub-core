@@ -167,13 +167,15 @@ describe("Membership screen", () => {
       expect(api.calls).toHaveLength(0);
     });
 
-    it("has a Members and a Plans tab, and says No members yet", async () => {
+    it("has the four tabs, and says No members yet", async () => {
       installApi({ [LIST]: () => json(200, listBody([])) });
       renderMembership();
       expect(await screen.findByText("No members yet")).toBeTruthy();
       expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
         "Members",
         "Plans",
+        "Emails",
+        "Email templates",
       ]);
     });
 

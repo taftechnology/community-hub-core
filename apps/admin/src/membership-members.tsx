@@ -1,6 +1,8 @@
 import {
   Alert,
   Button,
+  buttonVariants,
+  cn,
   DataTable,
   type DataTableColumn,
   DropdownMenu,
@@ -14,6 +16,7 @@ import {
   StatusBadge,
 } from "@community-hub/ui";
 import { type RefObject, useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 
 import { AddMemberDialog } from "./membership-add";
 import {
@@ -52,16 +55,22 @@ type Load =
   | { readonly kind: "ready"; readonly data: MembershipList };
 
 interface MembersTabProps {
+  /** The community's time zone, once the list has said it. */
+  readonly onZone: (timeZone: string) => void;
   /** Says whether one member is open, so the tabs step aside. */
   readonly onOpenChange: (open: boolean) => void;
   readonly title: RefObject<HTMLHeadingElement | null>;
   readonly slug: string;
 }
 
-export function MembersTab({ slug, title, onOpenChange }: MembersTabProps) {
+export function MembersTab({ slug, title, onZone, onOpenChange }: MembersTabProps) {
   const writes = useMembershipWrites();
+  const { access } = usePeopleAccess();
   // Adding a member also chooses a contact.
-  const canAdd = usePeopleAccess().access.permissions["people.view"] === true;
+  const canAdd = access.permissions["people.view"] === true;
+  const canEmail =
+    access.permissions["broadcasts.send"] === true &&
+    access.entitlements["communications.email"] === true;
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
   const [draft, setDraft] = useState("");
@@ -110,6 +119,9 @@ export function MembersTab({ slug, title, onOpenChange }: MembersTabProps) {
       if (outcome.kind === "stale") {
         return;
       }
+      if (outcome.kind === "ok") {
+        onZone(outcome.data.timeZone);
+      }
       setLoad(
         outcome.kind === "ok"
           ? { kind: "ready", data: outcome.data }
@@ -122,7 +134,7 @@ export function MembersTab({ slug, title, onOpenChange }: MembersTabProps) {
     return () => {
       generation.current += 1;
     };
-  }, [slug, search, status, cursor, reloadKey]);
+  }, [slug, search, status, cursor, reloadKey, onZone]);
 
   function show(id: string | null) {
     quiet();
@@ -286,19 +298,32 @@ export function MembersTab({ slug, title, onOpenChange }: MembersTabProps) {
           loading={cards === undefined}
         />
       </div>
-      {canAdd ? (
-        <div>
-          <Button
-            type="button"
-            disabled={writes.writesOff || data === null}
-            focusableWhenDisabled
-            onClick={() => {
-              quiet();
-              setAdding(true);
-            }}
-          >
-            Add member
-          </Button>
+      {canAdd || canEmail ? (
+        <div className="flex flex-wrap gap-2">
+          {canAdd ? (
+            <Button
+              type="button"
+              disabled={writes.writesOff || data === null}
+              focusableWhenDisabled
+              onClick={() => {
+                quiet();
+                setAdding(true);
+              }}
+            >
+              Add member
+            </Button>
+          ) : null}
+          {canEmail ? (
+            // Who it is for goes in the navigation state, never in the address.
+            <Link
+              to="/communication/broadcasts"
+              state={{ audience: "members" }}
+              // Merged as Button does it, or the base transparent border wins.
+              className={cn(buttonVariants({ variant: "outline" }))}
+            >
+              Email members
+            </Link>
+          ) : null}
         </div>
       ) : null}
       <Panel>

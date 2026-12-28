@@ -1,6 +1,8 @@
 import {
   membershipsCreateResponse,
   membershipsDeleteResponse,
+  membershipsEmailsListResponse,
+  membershipsEmailsRemoveResponse,
   membershipsListResponse,
   membershipsPlansCreateResponse,
   membershipsPlansDeleteResponse,
@@ -9,8 +11,12 @@ import {
   membershipsQuoteResponse,
   membershipsReadResponse,
   membershipsRenewResponse,
+  membershipsTemplatesListResponse,
+  membershipsTemplatesSaveResponse,
+  membershipsTemplatesTestResponse,
   membershipsUpdateResponse,
   type MembershipsCreateBody,
+  type MembershipsEmailsListResponse,
   type MembershipsListBody,
   type MembershipsListResponse,
   type MembershipsPlansCreateBody,
@@ -21,9 +27,11 @@ import {
   type MembershipsReadResponse,
   type MembershipsRenewBody,
   type MembershipsStatusBody,
+  type MembershipsTemplatesListResponse,
   type MembershipsUpdateBody,
 } from "@community-hub/contracts/memberships";
 
+import { post } from "./api";
 import type { Failure, IsCurrent, Outcome } from "./events-api";
 import { accepting, send } from "./records-api";
 
@@ -35,12 +43,18 @@ export type Plan = MembershipsPlansListResponse["plans"][number];
 export type Quote = MembershipsQuoteResponse;
 export type MemberState = MemberRow["status"];
 export type PlanType = Plan["type"];
+export type EmailLog = MembershipsEmailsListResponse;
+export type EmailLine = EmailLog["emails"][number];
+export type Template = MembershipsTemplatesListResponse["templates"][number];
+export type EmailKind = Template["kind"];
 
 export const PLAN_LIMIT = 50;
 /** A$100,000. */
 export const MAX_PRICE_CENTS = 10_000_000;
 export const MAX_NOTES = 2000;
 export const MAX_SEARCH = 100;
+export const MAX_SUBJECT = 150;
+export const MAX_TEXT = 10_000;
 
 export const STATE_LABELS: Readonly<Record<MemberState, string>> = {
   pending: "Pending",
@@ -59,6 +73,39 @@ export const TYPE_LABELS: Readonly<Record<PlanType, string>> = {
   annual: "Annual",
 };
 export const PLAN_STATUS_LABELS = { draft: "Draft", published: "Published" } as const;
+
+export const KIND_LABELS: Readonly<Record<EmailKind, string>> = {
+  welcome: "Welcome",
+  renewal: "Renewal",
+  expired: "Expired",
+};
+export const EMAIL_STATUS_LABELS: Readonly<Record<EmailLine["status"], string>> = {
+  waiting: "Waiting",
+  sent: "Sent",
+  failed: "Failed",
+  not_sent: "Not sent",
+};
+export const EMAIL_STATUS_TONES = {
+  waiting: "info",
+  sent: "success",
+  failed: "danger",
+  not_sent: "neutral",
+} as const;
+export const REASON_WORDS: Readonly<Record<NonNullable<EmailLine["reason"]>, string>> = {
+  no_address: "No email address",
+  contact_unavailable: "Contact is inactive or deleted",
+  switched_off: "Switched off",
+  too_late: "Too late",
+};
+
+// The words of an email as the service reads and counts them: a subject is one line, and a text
+// keeps its line breaks and loses every other control character.
+export const templateSubject = (value: string) => value.replace(/[\s\p{Cc}]+/gu, " ").trim();
+export const templateText = (value: string) =>
+  value
+    .replace(/\r\n?/g, "\n")
+    .replace(/(?!\n)\p{Cc}/gu, " ")
+    .trim();
 
 export const MESSAGES = {
   offline: "You seem to be offline. Check your connection and try again.",
@@ -205,3 +252,55 @@ export const updatePlan = (body: MembershipsPlansUpdateBody, isCurrent: IsCurren
 
 export const deletePlan = (communitySlug: string, id: string, isCurrent: IsCurrent) =>
   call("plans/delete", { communitySlug, id }, membershipsPlansDeleteResponse, isCurrent);
+
+export const listEmails = (
+  communitySlug: string,
+  cursor: string | undefined,
+  isCurrent: IsCurrent,
+) =>
+  call(
+    "emails/list",
+    { communitySlug, ...(cursor === undefined ? {} : { cursor }) },
+    membershipsEmailsListResponse,
+    isCurrent,
+  );
+
+export const removeEmails = (communitySlug: string, ids: readonly string[], isCurrent: IsCurrent) =>
+  call("emails/remove", { communitySlug, ids }, membershipsEmailsRemoveResponse, isCurrent);
+
+export const listTemplates = (communitySlug: string, isCurrent: IsCurrent) =>
+  call("templates/list", { communitySlug }, membershipsTemplatesListResponse, isCurrent);
+
+/** The `{{…}}` a 422 names, or none. */
+async function namedFillIns(response: Response): Promise<string[]> {
+  try {
+    const { fillIns } = (await response.json()) as { fillIns?: unknown };
+    return Array.isArray(fillIns) ? fillIns.filter((name) => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveTemplate(
+  body: Template & { readonly communitySlug: string },
+  isCurrent: IsCurrent,
+) {
+  let fillIns: readonly string[] = [];
+  const outcome = await send(
+    "/v1/memberships/templates/save",
+    body,
+    accepting(membershipsTemplatesSaveResponse),
+    isCurrent,
+    async (path, sent) => {
+      const response = await post(path, sent);
+      if (response !== "unavailable" && response.status === 422) {
+        fillIns = await namedFillIns(response.clone());
+      }
+      return response;
+    },
+  );
+  return { outcome, fillIns };
+}
+
+export const sendTestEmail = (communitySlug: string, kind: EmailKind, isCurrent: IsCurrent) =>
+  call("templates/test", { communitySlug, kind }, membershipsTemplatesTestResponse, isCurrent);

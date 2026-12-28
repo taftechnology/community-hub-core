@@ -177,16 +177,22 @@ function rsvpEventOf(state: unknown): { id: string; title: string } | null {
     : null;
 }
 
+/** True when Membership asked to write to the active members. */
+function membersAsked(state: unknown): boolean {
+  return (state as { audience?: unknown } | null)?.audience === "members";
+}
+
 function History({ communitySlug }: { communitySlug: string }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [rsvpEvent, setRsvpEvent] = useState(() => rsvpEventOf(location.state));
+  const [members, setMembers] = useState(() => membersAsked(location.state));
   const [mode, setMode] = useState<Mode>(() => ({
-    kind: rsvpEvent === null ? "list" : "compose",
+    kind: rsvpEvent === null && !members ? "list" : "compose",
   }));
   // Read once: a reload, Back or Forward never repeats it.
   useEffect(() => {
-    if (rsvpEventOf(location.state) !== null) {
+    if (rsvpEventOf(location.state) !== null || membersAsked(location.state)) {
       void navigate(location.pathname, { replace: true, state: null });
     }
   }, [location.state, location.pathname, navigate]);
@@ -274,6 +280,7 @@ function History({ communitySlug }: { communitySlug: string }) {
 
   function backToList() {
     setRsvpEvent(null);
+    setMembers(false);
     setMode({ kind: "list" });
     reload();
   }
@@ -360,6 +367,7 @@ function History({ communitySlug }: { communitySlug: string }) {
         <BroadcastCompose
           communitySlug={communitySlug}
           rsvpEvent={rsvpEvent ?? undefined}
+          members={members}
           timeZone={timeZone}
           sendingEnabled={sendingEnabled}
           onSendingOff={() => {
