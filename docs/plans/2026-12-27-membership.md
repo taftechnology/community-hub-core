@@ -64,6 +64,7 @@ Tasks 9 to 13 are the spec's section "Joining and paying online", approved on 20
 
 - Migration 0076: `membership_payments`, `membership_subscriptions`, `membership_settings.prices_include_gst`, and `payments_purpose` widened to `membership`. The keys to memberships and terms are `ON DELETE SET NULL` on that column only, so the functions of 0075 need no change.
 - `app.due_membership_communities` also answers a community with a repeat to cancel, a receipt to send or an unpaid request older than 7 days.
+- Two triggers on the database's side of "Every way out stops the repeating payment": a repeat that loses its membership, and one whose member's contact is hidden, are marked for cancelling. Restoring the contact doesn't clear the mark.
 - Tests: RLS and FORCE RLS; cross-community keys; both erasure paths leave the payment and its record, linked to nobody, and the repeat marked for cancelling.
 
 ### 10. The ledger takes a second purpose
@@ -74,6 +75,7 @@ Tasks 9 to 13 are the spec's section "Joining and paying online", approved on 20
 ### 11. Joining
 
 - `modules/features/membership`: opening a request, finishing a paid one, renewing by payment, "Needs attention", repeats, erasing what was never paid. `apps/api/src/memberships-public-routes.ts` and `membership-join.ts`, sharing `resolveContactIn`, Turnstile, the origin rule and the limiter with giving and forms. `resolveContactIn` gains the source `membership`.
+- Linking a repeat to a membership, by a payment or by staff, locks the contact's row first and marks the repeat for cancelling if the contact is hidden: the trigger of task 9 only sees the moment of hiding.
 - Tests: each step in order, and what each refusal writes (nothing); an amount in the body; the public list by an allow-list, with a draft plan and a member as must-fail fixtures; the matching cases (new, known, deleted, a child's, two people, already a member in each status, part-year); a finish that fails leaves the payment unrecorded, and the retry completes it; two deliveries at once make one membership; two sessions for one person both paid, once and repeating; a plan changed, unpublished and deleted, a read-only community and each switch off between opening and paying; an amount that differs; repeat terms from 29, 30 and 31 January over a year; the 3 days after a term, with the payment and without; a payment for a membership that is gone; a missing and a foreign website; an event that can't be placed is answered with an error, and a gift's is answered as before; without payments, a Pending member; answers that don't tell a member from a stranger; no name, email or phone in a log or in a call to GivingJar.
 
 ### 12. Refund, cancel, receipts and cleaning up
