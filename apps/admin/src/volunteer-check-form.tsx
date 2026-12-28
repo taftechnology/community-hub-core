@@ -64,6 +64,13 @@ function errorsOf(draft: Draft, today: string): Errors {
   }
   if (needsExpiry(draft) && draft.expiresOn === "") {
     errors.expiresOn = "Enter the expiry date.";
+  } else if (
+    draft.result === "cleared" &&
+    draft.kind !== "police" &&
+    draft.expiresOn !== "" &&
+    draft.expiresOn < draft.checkedOn
+  ) {
+    errors.expiresOn = "The expiry date can't be before the date checked.";
   }
   if (!draft.confirmed) {
     errors.confirmed = "Tick the box to confirm.";

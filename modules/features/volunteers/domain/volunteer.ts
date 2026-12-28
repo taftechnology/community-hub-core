@@ -215,7 +215,9 @@ export function parseCheck(
     !isDateOnly(input.checkedOn) ||
     input.checkedOn > today ||
     (expiresOn !== null && (police || !isDateOnly(expiresOn))) ||
-    (expiresOn === null && result === "cleared" && !police && kind !== "other")
+    (expiresOn === null && result === "cleared" && !police && kind !== "other") ||
+    // A clearance can't have run out before it was looked up: the year is mistyped.
+    (result === "cleared" && expiresOn !== null && expiresOn < input.checkedOn)
   ) {
     invalid();
   }

@@ -267,6 +267,12 @@ describe("a check's fields", () => {
     expect(failure(() => check(over))).toBe("invalid_input");
   });
 
+  it("refuses a cleared check that ran out before it was made, and not on the same day", () => {
+    expect(failure(() => check({ expiresOn: "2027-03-09" }))).toBe("invalid_input");
+    expect(check({ expiresOn: TODAY }).expiresOn).toBe(TODAY);
+    expect(check({ result: "not_cleared", expiresOn: "2027-03-09" }).expiresOn).toBe("2027-03-09");
+  });
+
   it("needs no state, number or expiry for a police check, and no number or expiry for Other", () => {
     expect(
       failure(() => check({ kind: "police", state: null, number: null, expiresOn: null })),

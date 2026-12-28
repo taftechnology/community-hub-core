@@ -792,6 +792,25 @@ describe("Volunteers screen", () => {
       expect(api.count(CHECK_ADD)).toBe(0);
     });
 
+    it("refuses a cleared check's expiry date before the date checked, not the same day", async () => {
+      const { api } = await addForm({ [CHECK_ADD]: () => json(200, { id: uuid() }) });
+      const words = "The expiry date can't be before the date checked.";
+      type("State", "NSW");
+      type("Number", "WWC-123");
+      type("Result", "cleared");
+      type("Date checked", "2026-12-01");
+      type("Expiry date", "2026-11-30");
+      tick(CONFIRM);
+      click("Save");
+      expect(screen.getByText(words)).toBeTruthy();
+      expect(screen.getByLabelText("Expiry date").getAttribute("aria-invalid")).toBe("true");
+      expect(api.count(CHECK_ADD)).toBe(0);
+      type("Expiry date", "2026-12-01");
+      click("Save");
+      expect(await screen.findByText("Check added.")).toBeTruthy();
+      expect(api.count(CHECK_ADD)).toBe(1);
+    });
+
     it("links to the state's own page, pairs a card with its state, and asks a police check differently", async () => {
       await addForm();
       const link = () => screen.getByRole<HTMLAnchorElement>("link", { name: /official page/ });
