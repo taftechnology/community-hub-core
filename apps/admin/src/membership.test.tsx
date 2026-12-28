@@ -271,9 +271,25 @@ describe("Membership screen", () => {
       expect(cell.className).toContain("whitespace-nowrap");
       expect(cell.closest("td")?.getAttribute("data-label")).toBe("Renewal date");
       expect(within(table).getByText(row.invoiceNumber)).toBeTruthy();
-      expect(within(table).getByText("Annual")).toBeTruthy();
       await axeClean(view.container);
     });
+
+    it.each(["pending", "active", "expired", "inactive"] as const)(
+      "shows the last term's dates as the duration of a %s membership",
+      async (status) => {
+        const row = makeRow({ status, startsOn: "2026-07-01", endsOn: "2027-06-30" });
+        installApi({ [LIST]: () => json(200, listBody([row])) });
+        renderMembership();
+        const table = await screen.findByRole("table", { name: "Members" });
+        const from = within(table).getByText("1 July 2026");
+        const to = within(table).getByText("30 June 2027");
+        expect(from.className).toContain("whitespace-nowrap");
+        expect(to.className).toContain("whitespace-nowrap");
+        const cell = from.closest("td") as HTMLElement;
+        expect(cell.getAttribute("data-label")).toBe("Duration");
+        expect(cell.textContent).toBe("1 July 2026 to 30 June 2027");
+      },
+    );
 
     it("searches, filters and pages, with nothing in the address", async () => {
       const first = makeRow();

@@ -17,6 +17,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { AddMemberDialog } from "./membership-add";
 import {
+  formatLongDate,
   formatMoney,
   listMembers,
   MAX_SEARCH,
@@ -26,7 +27,6 @@ import {
   MESSAGES,
   STATE_LABELS,
   STATE_TONES,
-  TYPE_LABELS,
 } from "./membership-api";
 import { useMemberActions } from "./membership-dialogs";
 import { MemberPage } from "./membership-page";
@@ -190,7 +190,16 @@ export function MembersTab({ slug, title, onOpenChange }: MembersTabProps) {
       render: (row) => <span className={wrap}>{row.email ?? ""}</span>,
     },
     { key: "plan", header: "Plan", render: (row) => <span className={wrap}>{row.planName}</span> },
-    { key: "duration", header: "Duration", render: (row) => nowrap(TYPE_LABELS[row.planType]) },
+    {
+      key: "duration",
+      header: "Duration",
+      // One element, so a phone keeps the two dates together and wraps only between them.
+      render: (row) => (
+        <span>
+          {nowrap(formatLongDate(row.startsOn))} to {nowrap(formatLongDate(row.endsOn))}
+        </span>
+      ),
+    },
     {
       key: "renewal",
       header: "Renewal date",
