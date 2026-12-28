@@ -72,7 +72,7 @@ Tasks 9 to 13 wait for the approval of the spec's section "Joining and paying on
 ### 11. Joining
 
 - `modules/features/membership`: opening a request, finishing a paid one, renewing by payment, "Needs attention", repeats, erasing what was never paid. `apps/api/src/memberships-public-routes.ts` and `membership-join.ts`, sharing `resolveContactIn`, Turnstile, the origin rule and the limiter with giving and forms. `resolveContactIn` gains the source `membership`.
-- Tests: each step in order, and what each refusal writes (nothing); an amount in the body; the public list by an allow-list, with a draft plan and a member as must-fail fixtures; the matching cases (new, known, deleted, a child's, two people, already a member in each status, part-year); a finish that fails leaves the payment unrecorded, and the retry completes it; two deliveries at once make one membership; two sessions for one person both paid, once and repeating; a plan changed, unpublished and deleted, a read-only community and each switch off between opening and paying; an amount that differs; repeat terms from 29, 30 and 31 January over a year; the 3 days after a term, with the payment and without; a payment for a membership that is gone; a missing and a foreign website; without payments, a Pending member; answers that don't tell a member from a stranger; no name, email or phone in a log or in a call to GivingJar.
+- Tests: each step in order, and what each refusal writes (nothing); an amount in the body; the public list by an allow-list, with a draft plan and a member as must-fail fixtures; the matching cases (new, known, deleted, a child's, two people, already a member in each status, part-year); a finish that fails leaves the payment unrecorded, and the retry completes it; two deliveries at once make one membership; two sessions for one person both paid, once and repeating; a plan changed, unpublished and deleted, a read-only community and each switch off between opening and paying; an amount that differs; repeat terms from 29, 30 and 31 January over a year; the 3 days after a term, with the payment and without; a payment for a membership that is gone; a missing and a foreign website; an event that can't be placed is answered with an error, and a gift's is answered as before; without payments, a Pending member; answers that don't tell a member from a stranger; no name, email or phone in a log or in a call to GivingJar.
 
 ### 12. Refund, cancel, receipts and cleaning up
 
@@ -98,7 +98,7 @@ The implementer makes each change once, sees the test fail, and restores the sou
 | Routes need `module.membership`                                      | Drop the entitlement check                |
 | Adding a member needs `people.view`                                  | Drop that check                           |
 | No route is open to a support session                                | Add one to the list                       |
-| Nothing is written in a read-only community                          | Mark one write route as a read            |
+| Staff write nothing in a read-only community                         | Mark one write route as a read            |
 | Every answer is `no-store`                                           | Drop the header                           |
 | The server works out the amount                                      | Accept an amount from the body            |
 | A start date is at most a year ahead                                 | Drop the upper limit                      |
@@ -136,7 +136,7 @@ Expand only. 0074 adds tables and widens checks. 0075 replaces two functions; th
 
 ## Rollback
 
-First, with this version still running: turn `membership_payments_enabled` off, cancel every repeating payment, and wait 3 days for payments already started, because the older service ignores what Stripe sends for them. Then deploy the version before. The tables stay unused and no email goes out. The two functions keep working. Before that, take `membership.manage` off custom roles, and delete or stop any scheduled message to members, which the older sender doesn't know.
+First, with this version still running: the project owner applies `membership_payments_enabled = false`. Then cancel every repeating payment, and wait 3 days for payments already started, because the older service ignores what Stripe sends for them. Then deploy the version before. The tables stay unused and no email goes out. The two functions keep working. Before that, take `membership.manage` off custom roles, and delete or stop any scheduled message to members, which the older sender doesn't know.
 
 ## Checks
 

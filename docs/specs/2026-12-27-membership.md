@@ -34,15 +34,15 @@ Also out: tickets, the shop, membership in the app, and bringing over the old si
 
 ### Plans
 
-| Field                 | Rule                                                                                                                                                                               |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Name                  | Required, up to 120 characters, unique among the community's plans. No email address, no web address, and no 7 digits in a row, spaces and dashes ignored: GivingJar refuses those |
-| Type                  | Monthly or Annual                                                                                                                                                                  |
-| Price                 | A$0 to A$100,000, in whole cents                                                                                                                                                   |
-| Year starts in        | A month. Annual with part-year price only                                                                                                                                          |
-| Part-year price       | Annual only. Off: every member pays the full price and gets 12 months. On: see "Price and end date"                                                                                |
-| Description, features | Optional. Up to 2,000 characters, and up to 20 lines of 120                                                                                                                        |
-| Status                | Draft or Published. Only a published plan can be given to a member                                                                                                                 |
+| Field                 | Rule                                                                                                                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Name                  | Required, up to 120 characters, unique among the community's plans. No email address, no web address, and no 7 digits with only spaces or signs between them: GivingJar refuses those, and core uses the same rule |
+| Type                  | Monthly or Annual                                                                                                                                                                                                  |
+| Price                 | A$0 to A$100,000, in whole cents                                                                                                                                                                                   |
+| Year starts in        | A month. Annual with part-year price only                                                                                                                                                                          |
+| Part-year price       | Annual only. Off: every member pays the full price and gets 12 months. On: see "Price and end date"                                                                                                                |
+| Description, features | Optional. Up to 2,000 characters, and up to 20 lines of 120                                                                                                                                                        |
+| Status                | Draft or Published. Only a published plan can be given to a member                                                                                                                                                 |
 
 A card for each plan shows its price, type, features, status and how many active members it has. A community holds at most 50 plans.
 
@@ -69,12 +69,12 @@ Each membership gets the next number, `MEM000001`, and each term the next invoic
 
 ### Status
 
-| Status   | Meaning                                                                              |
-| -------- | ------------------------------------------------------------------------------------ |
-| Pending  | Waiting for staff, for example until the money arrives. **Activate** makes it Active |
-| Active   | The last term has not ended. Its last day counts                                     |
-| Expired  | Was Active, and the last term has ended. It follows the date, and nobody sets it     |
-| Inactive | Staff ended it with **Make inactive**. **Activate** brings it back                   |
+| Status   | Meaning                                                                                 |
+| -------- | --------------------------------------------------------------------------------------- |
+| Pending  | Waiting for staff, for example until the money arrives. **Activate** makes it Active    |
+| Active   | The last term has not ended. Its last day counts. A repeating payment gives 3 days more |
+| Expired  | Was Active, and the last term has ended. It follows the date, and nobody sets it        |
+| Inactive | Staff ended it with **Make inactive**. **Activate** brings it back                      |
 
 Today is the community's own day, in its time zone. A membership whose last term has ended can't be activated: it is renewed instead. A membership whose term starts later is Active, with its dates shown.
 
@@ -99,7 +99,7 @@ Delete asks first, and removes the membership, its terms and its emails from the
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Welcome | When a membership is added as Active or activated, if staff leave the box ticked, and when somebody joins online. Not sent if it couldn't go within 48 hours |
 | Renewal | 30 days before the end, or 5 days for a term of 60 days or less. Not once the term has ended                                                                 |
-| Expired | The day after the end. Not later than 7 days after it                                                                                                        |
+| Expired | The day after the end, or the 4th day for a repeating payment. Not later than 7 days after the end                                                           |
 
 - Days left are the end date less today, by the community's day, so the last day has 0. Welcome goes within minutes, at any hour. Renewal and Expired go from 8:00 in the community's time zone. Each of the three goes once for a term, and Renew sends no welcome. A membership that has been renewed gets neither for the old term, and one that is Pending or Inactive gets none.
 - They go to the contact's own address, from the community's name, with replies to its general email. A contact with no address, or that is inactive or deleted, gets none.
@@ -124,7 +124,7 @@ A log of the emails to members: recipient, which email, status (Waiting, Sent, F
 
 ### The contact's activity
 
-"Joined membership", "Renewed membership", "Membership expired" and "Membership status changed", with the plan's name. Only Renew and a repeating payment write the second. Activate and Make inactive write the last, with the new status. The third is written the day after the end, whether or not an email goes, for a term that ended in the last 7 days. A term that had already ended when staff added it gets no such line. As on the old site, everyone who can see the contact's activity sees them. They show no amount.
+"Joined membership", "Renewed membership", "Membership expired" and "Membership status changed", with the plan's name. Only Renew and a repeating payment write the second. Activate and Make inactive write the last, with the new status. The third is written when the membership becomes Expired, whether or not an email goes, for a term that ended in the last 7 days. A term that had already ended when staff added it gets no such line. As on the old site, everyone who can see the contact's activity sees them. They show no amount.
 
 ### When the contact goes
 
@@ -150,11 +150,11 @@ Core gets the public routes, the payment and everything after it. The form on th
 
 - The person pays on Stripe's page, through GivingJar. Core never sees the card. GivingJar and Stripe get the plan's name, the amount and a reference, and nothing else about the person from core.
 - **When Stripe confirms the payment, the person is a member at once** (O1). Core finds their contact or makes one, as other forms do, then adds an Active membership, its term and "Joined membership", and sends the receipt and the welcome email. The page they come back to shows the plan, amount and whether it is paid, and no membership number.
-- **A Monthly plan repeats by itself** (O2). Each payment adds a month's term, a receipt and "Renewed membership". Its terms are counted from the first start day, as Stripe counts them: 31 January, 28 February, 31 March. A repeating member gets no renewal email. Stripe takes the money some hours into the new month, so a repeating membership stays Active for 3 days after a term ends. If it is still unpaid then, it is Expired and the expired email goes, and a later payment makes it Active again.
+- **A Monthly plan repeats by itself** (O2). Each payment adds a month's term, a receipt and "Renewed membership". Its terms are counted from the first start day, as Stripe counts them: from 31 January they start on 31 January, 28 February and 31 March, and each ends the day before the next, so there is no gap. A repeating member gets no renewal email. Stripe takes the money some hours into the new month, so a repeating membership stays Active for 3 days after a term ends. If it is still unpaid then, it is Expired and the expired email goes, and a later payment makes it Active again.
 - **An Annual plan is paid once.** The renewal email goes 30 days before the end, and the person can use the form again.
 - **Someone who already has the plan.** Active or Expired, on a plan with no part-year price: the payment renews it, from the day after the last term. Everyone else goes to "Needs attention" below. A membership has one repeating payment at most: when a second is started for it, core cancels the second at once and lists its payment for staff to refund. The form never says that somebody is a member.
 - A plan's new price applies to new payments. A repeating member keeps the old price until the repeat is cancelled, also when the plan is deleted.
-- **Once somebody has paid, the payment is honoured** with the plan, dates and price they saw, even if the plan was changed or deleted, the community became read-only, or a switch went off in between.
+- **Once somebody has paid, the payment is honoured** with the plan, dates and price they saw, even if the plan was changed or deleted, the community became read-only, or a switch went off in between. Stripe's confirmed payment is the one thing that writes a membership in a read-only community, as it writes a gift.
 
 ### Without online payment
 
@@ -162,7 +162,7 @@ Where the parish's payments aren't ready, its plan lacks `module.giving`, or the
 
 ### Needs attention
 
-A list above the members, shown when it isn't empty. It holds what core can't finish safely: a person who can't be matched to one contact, a payer who already has the plan and can't simply renew, an amount that differs from the price, a second repeating payment, and a payment that arrives for a membership that is gone. The reason shown never says that a contact is deleted or a child's. A paid request is never left out of this list or the members. Staff see the name, email, phone, plan, amount and dates, and **choose the contact** to finish it, **refund** it, or remove it if nothing was paid.
+A list above the members, shown when it isn't empty. It holds what core can't finish safely: a person who can't be matched to one contact, a payer who already has the plan and can't simply renew, an amount that differs from the price, a second repeating payment, and a payment that arrives for a membership that is gone. The reason shown never says that a contact is deleted or a child's. A paid request is never left out of this list or the members. An event about a membership payment that core can't place yet is answered with an error, so that Stripe sends it again, and is logged by its id. Staff see the name, email, phone, plan, amount and dates, and **choose the contact** to finish it, **refund** it, or remove it if nothing was paid.
 
 ### On the member's page
 
@@ -187,13 +187,13 @@ The Plans tab has a switch, "Our prices include GST", off at first. On, the rece
 
 `app.membership_payments`, one row for each online request and each repeating payment:
 
-| Column                                                                                                                                                | Classification             | Notes                                                                       |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | --------------------------------------------------------------------------- |
-| `org_id`, `community_id`, `id`, `state`, `attention_reason`, `created_at`, `receipt_status`, `receipt_attempts`, `receipt_next_at`, `receipt_sent_at` | `internal`                 | `state`: `waiting`, `done` or `attention`                                   |
-| `payment_id`, `membership_id`, `term_id`, `subscription_id`, `plan_id`                                                                                | `internal`                 | Membership and term become null when they are erased                        |
-| `plan_name`, `plan_type`, `starts_on`, `ends_on`, `amount_cents`, `gst_included`, `invoice_number`                                                    | `internal`                 | As they were when it was paid                                               |
-| `name`, `phone`, `notes`                                                                                                                              | `confidential` (encrypted) | Under the community key. Phone and notes are cleared once used              |
-| `email`                                                                                                                                               | `confidential` (encrypted) | Its blind index is worked out when the request is matched, and isn't stored |
+| Column                                                                                                                                                | Classification                   | Notes                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------- |
+| `org_id`, `community_id`, `id`, `state`, `attention_reason`, `created_at`, `receipt_status`, `receipt_attempts`, `receipt_next_at`, `receipt_sent_at` | `internal`                       | `state`: `waiting`, `done` or `attention`                                   |
+| `payment_id`, `membership_id`, `term_id`, `subscription_id`, `plan_id`                                                                                | `internal`                       | Membership and term become null when they are erased                        |
+| `plan_name`, `plan_type`, `starts_on`, `ends_on`, `amount_cents`, `gst_included`, `invoice_number`                                                    | `internal`                       | As they were when it was paid                                               |
+| `name`, `phone`, `notes`                                                                                                                              | `confidential` (encrypted)       | Under the community key. Phone and notes are cleared once used              |
+| `email`                                                                                                                                               | `confidential-blind` (encrypted) | Its blind index is worked out when the request is matched, and isn't stored |
 
 `app.membership_subscriptions`, all `internal`: the scope, `id`, `membership_id` (null when erased), `plan_id`, `provider_account_id`, `provider_subscription_id`, `amount_cents`, `status`, `next_payment_at`, `cancel_requested_at`, `cancelled_at`.
 
@@ -203,7 +203,7 @@ The Plans tab has a switch, "Our prices include GST", off at first. On, the rece
 
 - **Money.** Giving's ledger stays the one place that records a payment. It checks the amount, the account and replays as for a gift, and hands a `membership` payment to this module inside the same transaction, before it looks for a donation. It gets no gift receipt and takes no gift receipt number. No membership payment appears in donations, campaign totals or Giving's finance page.
 - **Residency** ([ADR 0033](../adr/0033-givingjar-holds-no-personal-data.md)). The person types their details on the parish's website, which sends them to core in Sydney. Unlike a gift, core takes no name or email from Stripe for a membership.
-- **Children.** The 18 tick is required, and a child's contact is never matched.
+- **Children.** The 18 tick is required, and it is the only check of a stranger's age, as nothing else is known. A child's contact is never matched, and staff aren't told that one exists.
 - **Entitlements.** `module.membership`, and `module.giving` for paying. **Permissions** as above. No support session.
 - **Switch.** `membership_payments_enabled`, one for the whole service, false by default. Off, the form works as without online payment. For each parish, payments also need `module.giving` and a ready account, as gifts do.
 
@@ -264,7 +264,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 
 - **Entitlement** `module.membership`, then `membership.manage`, held by the three admin roles. A custom role may hold it. Adding a member also needs `people.view`, to choose the contact.
 - **Money.** Amounts are whole cents, worked out on the server. A payment that staff collect themselves isn't recorded in the payment ledger. For online payment see its own section.
-- **Children.** Members are adults. A child is never matched, listed or named.
+- **Children.** Members are adults. A child's contact is never matched, listed or named.
 - **Support sessions.** No Membership route is on their list.
 - **Audit**, ids only: every change to a plan, membership, term or text, every log removal, every test email.
 - **Residency, logs.** Sydney only. No name, address, number or amount in a log or a web address.
@@ -321,7 +321,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 | Sent log, 10 on a page, bulk delete                                     | Kept. Changed: no copy of the address or text                                          |
 | Open Rate, No Response, Opened                                          | Dropped (project owner, 2026-12-06)                                                    |
 | `{{renewal_date}}` was the end date in the daily jobs                   | Changed: the day after the end, as the list shows                                      |
-| Making an inactive member active logged "Renewed membership"            | Changed: "Membership status changed". Only Renew says renewed                          |
+| Making an inactive member active logged "Renewed membership"            | Changed: "Membership status changed". Only a renewal says renewed                      |
 | Contact activity lines                                                  | Kept. They follow the contact, not whoever has the same email                          |
 | `Membership Management` permission, `membership` module                 | `membership.manage`, `module.membership`                                               |
 
