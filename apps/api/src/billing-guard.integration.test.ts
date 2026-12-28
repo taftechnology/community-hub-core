@@ -199,6 +199,10 @@ const MEMBERSHIP_WRITE_ROUTE_KEYS = [
   "POST /v1/memberships/emails/remove",
   "POST /v1/memberships/templates/save",
   "POST /v1/memberships/templates/test",
+  "POST /v1/memberships/attention/resolve",
+  "POST /v1/memberships/attention/remove",
+  "POST /v1/memberships/payments/refund",
+  "POST /v1/memberships/payments/cancel-repeat",
 ];
 
 // The two settings routes below call GivingJar after the guard, and no test here may reach it.
@@ -3299,6 +3303,7 @@ describe("billing guard against a real database", () => {
         log: () => undefined,
         guardLog: () => undefined,
         sealer: createMembershipsSealer({ kms: () => kms, keyArn: KEY_ARN }),
+        provider: {} as never,
         testEmail: {
           mail: undefined,
           brake: { holds: async () => false, sent: () => {} },
@@ -3883,7 +3888,7 @@ describe("billing guard against a real database", () => {
     }
   }, 30_000);
 
-  it("refuses the eleven membership write routes with 402 and an empty body in the read_only state", async () => {
+  it("refuses the fifteen membership write routes with 402 and an empty body in the read_only state", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
       .filter((r) => (r as { billing?: string }).billing === "write")
@@ -3927,6 +3932,10 @@ describe("billing guard against a real database", () => {
         body: "Text",
       },
       "/v1/memberships/templates/test": { communitySlug, kind: "welcome" },
+      "/v1/memberships/attention/resolve": { communitySlug, id, personId: id },
+      "/v1/memberships/attention/remove": { communitySlug, id },
+      "/v1/memberships/payments/refund": { communitySlug, id },
+      "/v1/memberships/payments/cancel-repeat": { communitySlug, id },
     };
     expect(Object.keys(bodies)).toHaveLength(MEMBERSHIP_WRITE_ROUTE_KEYS.length);
     for (const [route, body] of Object.entries(bodies)) {

@@ -38,7 +38,8 @@ const SMALLEST_PAYMENT_CENTS = 100;
 
 /**
  * The contact of a payer, found or made as the other public forms do (`resolveContactIn`): one
- * visible adult is linked and never changed; a deleted contact, a child and two matches are none.
+ * visible adult is linked and never changed; a deleted contact and two matches are none. A child's
+ * contact is never matched: the payer gets a contact of their own.
  */
 export function createMemberContactResolver(options: {
   readonly kms: () => KmsPort;

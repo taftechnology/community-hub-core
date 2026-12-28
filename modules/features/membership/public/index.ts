@@ -117,4 +117,26 @@ export {
   createMembershipPayments,
   type MembershipPaymentsDeps,
 } from "../infrastructure/payments.js";
-export { linkRepeatIn, markRepeatForCancelIn } from "../infrastructure/repeats.js";
+export {
+  linkRepeatIn,
+  markRepeatCancelledIn,
+  markRepeatForCancelIn,
+  uncancelledRepeatsIn,
+  type CancellableRepeat,
+} from "../infrastructure/repeats.js";
+export {
+  listAttentionIn,
+  refundedRequestIn,
+  removeRequestIn,
+  requestPaymentIn,
+  resolveRequestIn,
+  type AttentionRequest,
+} from "../infrastructure/attention.js";
+export {
+  onlinePaymentsIn,
+  prepareEndIn,
+  repeatsToCancelIn,
+  type MembershipEnd,
+  type OnlinePayments,
+  type TermPayment,
+} from "../infrastructure/online.js";

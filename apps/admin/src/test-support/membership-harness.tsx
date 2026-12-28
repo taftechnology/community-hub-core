@@ -124,6 +124,7 @@ export function makeTerm(over: Partial<MemberTerm> = {}): MemberTerm {
     amountCents: 12000,
     invoiceNumber: "INV000001",
     createdAt: "2026-07-01T01:00:00.000Z",
+    payment: null,
     ...over,
   };
 }
@@ -142,6 +143,7 @@ export function makeDetail(over: Partial<MemberDetail> = {}): MemberDetail {
         endsOn: row.endsOn,
       }),
     ],
+    repeat: null,
     ...over,
   };
 }

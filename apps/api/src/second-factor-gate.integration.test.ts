@@ -1672,6 +1672,26 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     { hostname: API_HOSTNAME, body: { communitySlug: slug, kind: "welcome" } },
   ],
   [
+    "POST /v1/memberships/attention/list",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  [
+    "POST /v1/memberships/attention/resolve",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID, personId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/memberships/attention/remove",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/memberships/payments/refund",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/memberships/payments/cancel-repeat",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
     "POST /v1/engagement/events/rsvps/list",
     {
       hostname: API_HOSTNAME,

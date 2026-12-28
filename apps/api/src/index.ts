@@ -139,6 +139,10 @@ import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
 import { volunteersRoutes, type VolunteersRouteDeps } from "./volunteers-routes.js";
 import { storedZoneIn } from "./community-zone.js";
 import { createMembershipPayments } from "@community-hub/membership";
+import {
+  startMembershipCancelTimer,
+  type MembershipCancelTimer,
+} from "./membership-cancel-timer.js";
 import { membershipsRoutes, type MembershipsRouteDeps } from "./memberships-routes.js";
 import { createMemberContactResolver } from "./membership-join.js";
 import {
@@ -300,6 +304,7 @@ function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) |
     bound.recordReminderTimer,
     bound.volunteerReminderTimer,
     bound.membershipEmailTimer,
+    bound.membershipCancelTimer,
   ].filter((start): start is () => BroadcastTimer => start !== undefined);
   if (starts.length === 0) {
     return undefined;
@@ -417,6 +422,7 @@ export type BoundServices = {
   volunteerReminderTimer: (() => VolunteerReminderTimer) | undefined;
   /** The emails to members, and the note of each expiry, which goes with them or without. */
   membershipEmailTimer: (() => MembershipEmailTimer) | undefined;
+  membershipCancelTimer: (() => MembershipCancelTimer) | undefined;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -1207,6 +1213,20 @@ export function bindServices(
             },
           });
 
+  // Only where there is a provider to ask. It waits for no switch: it only stops money being taken.
+  const membershipCancelTimer =
+    env.GIVING_SECRET_ARN === undefined && overrides?.givingProvider === undefined
+      ? undefined
+      : () =>
+          startMembershipCancelTimer({
+            checkout: shared.checkout,
+            now: shared.now,
+            provider: givingProvider,
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          });
+
   return {
     broadcasts,
     bulletinTimer,
@@ -1214,6 +1234,7 @@ export function bindServices(
     recordReminderTimer,
     volunteerReminderTimer,
     membershipEmailTimer,
+    membershipCancelTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,
@@ -1687,6 +1708,7 @@ export function bindServices(
         logger.info(message, fields);
       },
       sealer: createMembershipsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      provider: givingProvider,
       testEmail: {
         mail: membershipMail,
         brake: sendBrake,

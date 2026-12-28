@@ -4,7 +4,17 @@ import { holdsPermission } from "@community-hub/access";
 import type { SendBrake } from "@community-hub/communications";
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import {
+  membershipsAttentionListBody,
+  membershipsAttentionRemoveBody,
+  membershipsAttentionResolveBody,
   membershipsCreateBody,
+  membershipsPaymentsCancelRepeatBody,
+  membershipsPaymentsRefundBody,
+  type MembershipsAttentionListResponse,
+  type MembershipsAttentionRemoveResponse,
+  type MembershipsAttentionResolveResponse,
+  type MembershipsPaymentsCancelRepeatResponse,
+  type MembershipsPaymentsRefundResponse,
   membershipsDeleteBody,
   membershipsEmailsListBody,
   membershipsEmailsRemoveBody,
@@ -38,8 +48,9 @@ import {
   type MembershipsRenewResponse,
   type MembershipsUpdateResponse,
 } from "@community-hub/contracts/memberships";
-import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
+import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import type { FormsRateLimiter, RateLimitRule } from "@community-hub/forms";
+import { GivingError, refundMembershipPayment } from "@community-hub/giving";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import {
@@ -74,7 +85,19 @@ import {
   updatePlanIn,
   type MembershipRow,
   type MembershipSealer,
+  listAttentionIn,
+  markRepeatCancelledIn,
+  onlinePaymentsIn,
+  prepareEndIn,
+  refundedRequestIn,
+  removeRequestIn,
+  repeatsToCancelIn,
+  requestPaymentIn,
+  resolveRequestIn,
+  type CancellableRepeat,
+  type MembershipEnd,
 } from "@community-hub/membership";
+import { PaymentError, type PaymentProvider } from "@community-hub/payments";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { bearer, empty, presentedHostname } from "./auth-routes.js";
@@ -83,6 +106,7 @@ import type { Checkout } from "./checkout.js";
 import { storedZone } from "./community-zone.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
+import { failure, spendFreshFactor } from "./giving-route-kit.js";
 import type { BillingLogFields } from "./index.js";
 import { canReplyTo, type MembershipMail } from "./mail/ses-membership.js";
 import { readMembershipFrom } from "./membership-email-timer.js";
@@ -93,6 +117,8 @@ type Scope = { orgId: string; communityId: string };
 const MANAGE = "membership.manage";
 /** Adding a member also chooses a contact. */
 const CHOOSE_CONTACT = "people.view";
+/** Giving money back, as for a gift. */
+const REFUND = "giving.refund";
 const MEMBERSHIP_ENTITLEMENT: EntitlementKey = "module.membership";
 const BASE = "/v1/memberships";
 
@@ -114,6 +140,8 @@ export type MembershipsRouteDeps = {
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
   sealer: MembershipSealer;
+  /** Refunds and cancels of what was paid online. */
+  provider: Pick<PaymentProvider, "refund" | "cancelRecurring">;
   /** For "Send me a test". `mail` is absent while emails to members are off. */
   testEmail: {
     mail: MembershipMail | undefined;
@@ -178,6 +206,31 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
           return finish(request, answer({ code: error.code }, 409));
       }
     }
+    // A refund's and a cancel's refusals, answered as a gift's are.
+    if (error instanceof GivingError) {
+      switch (error.code) {
+        case "invalid_input":
+          return finish(request, empty(400));
+        case "not_found":
+          return finish(request, empty(404));
+        case "amount_too_large":
+        case "already_refunded":
+        case "refund_pending":
+        case "not_refundable":
+          return finish(request, failure(409, error.code));
+        default:
+          return finish(request, empty(500));
+      }
+    }
+    if (error instanceof PaymentError) {
+      // The provider's own words are never passed on. A code and a status only.
+      return finish(
+        request,
+        error.code === "account_not_ready"
+          ? failure(409, "payments_not_ready")
+          : failure(502, "provider_unavailable"),
+      );
+    }
     return finish(request, empty(500));
   }
 
@@ -189,9 +242,55 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
     return todayIn(deps.now(), await zoneOf(sql, scope));
   }
 
+  /** Asks the provider, with no transaction open, and then writes what it confirmed. */
+  async function cancelRepeat(
+    sql: MembershipsSql,
+    scope: Scope,
+    userId: string,
+    repeat: CancellableRepeat,
+  ): Promise<void> {
+    await deps.provider.cancelRecurring(repeat.providerAccountId, repeat.subscriptionId, repeat.id);
+    await withAppTransaction(sql, scope, (tx) =>
+      markRepeatCancelledIn(tx, { id: repeat.id, actorUserId: userId, now: deps.now() }),
+    );
+  }
+
+  /**
+   * Make inactive and Delete. A repeat still taking money is cancelled first, once the change is
+   * known to be allowed; if the provider fails, nothing has changed.
+   */
+  async function endMembership(
+    input: { sql: MembershipsSql; scope: Scope; userId: string; id: string },
+    end: MembershipEnd,
+    change: (tx: AppTransaction) => Promise<void>,
+  ): Promise<void> {
+    const { sql, scope, userId, id } = input;
+    const today = await todayOf(sql, scope);
+    const prepare = (tx: AppTransaction) => prepareEndIn(tx, { id, today, end });
+    const live = await withAppTransaction(sql, scope, async (tx) => {
+      const repeat = await prepare(tx);
+      if (repeat === null) {
+        await change(tx);
+      }
+      return repeat;
+    });
+    if (live === null) {
+      return;
+    }
+    await cancelRepeat(sql, scope, userId, live);
+    await withAppTransaction(sql, scope, async (tx) => {
+      // Another appeared while the provider was asked: staff try again.
+      if ((await prepare(tx)) !== null) {
+        throw new MembershipError("conflict");
+      }
+      await change(tx);
+    });
+  }
+
   type Work<T> = (input: {
     body: T;
     userId: string;
+    token: string;
     scope: Scope;
     sql: MembershipsSql;
   }) => Promise<Response>;
@@ -271,7 +370,7 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
           if (blockedBilling !== null) {
             return blockedBilling;
           }
-          return work({ body, userId, scope, sql });
+          return work({ body, userId, token, scope, sql });
         });
         return finish(request, response);
       } catch (error) {
@@ -305,10 +404,14 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
     route("/read", "read", membershipsReadBody, async ({ body, scope, sql }) => {
       const timeZone = await zoneOf(sql, scope);
       const today = todayIn(deps.now(), timeZone);
-      const found = await withAppTransaction(sql, scope, (tx) =>
-        readMembershipIn(tx, { sealer: deps.sealer }, { id: body.id, today }),
-      );
-      if (found === null) {
+      const { found, online } = await withAppTransaction(sql, scope, async (tx) => {
+        const read = await readMembershipIn(tx, { sealer: deps.sealer }, { id: body.id, today });
+        return {
+          found: read,
+          online: read === null ? null : await onlinePaymentsIn(tx, scope, read.id),
+        };
+      });
+      if (found === null || online === null) {
         return empty(404);
       }
       const response: MembershipsReadResponse = {
@@ -316,11 +419,25 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
           ...rowBody(found),
           phone: found.phone,
           notes: found.notes,
-          terms: found.terms.map((term) => ({
-            ...term,
-            invoiceNumber: formatInvoiceNumber(term.invoiceNumber),
-            createdAt: term.createdAt.toISOString(),
-          })),
+          terms: found.terms.map((term) => {
+            const payment = online.terms.get(term.id);
+            return {
+              ...term,
+              invoiceNumber: formatInvoiceNumber(term.invoiceNumber),
+              createdAt: term.createdAt.toISOString(),
+              payment:
+                payment === undefined
+                  ? null
+                  : { ...payment, paidAt: payment.paidAt?.toISOString() ?? null },
+            };
+          }),
+          repeat:
+            online.repeat === null
+              ? null
+              : {
+                  ...online.repeat,
+                  nextPaymentAt: online.repeat.nextPaymentAt?.toISOString() ?? null,
+                },
         },
         timeZone,
       };
@@ -430,7 +547,7 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
 
     route("/status", "write", membershipsStatusBody, async ({ body, userId, scope, sql }) => {
       const today = await todayOf(sql, scope);
-      await withAppTransaction(sql, scope, (tx) =>
+      const change = (tx: AppTransaction) =>
         setMembershipStatusIn(tx, {
           actorUserId: userId,
           now: deps.now(),
@@ -438,14 +555,18 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
           id: body.id,
           status: body.status,
           sendWelcome: body.sendWelcome,
-        }),
-      );
+        });
+      if (body.status === "inactive") {
+        await endMembership({ sql, scope, userId, id: body.id }, "inactive", change);
+      } else {
+        await withAppTransaction(sql, scope, change);
+      }
       const response: MembershipsUpdateResponse = { updated: true };
       return answer(response);
     }),
 
     route("/delete", "write", membershipsDeleteBody, async ({ body, userId, scope, sql }) => {
-      await withAppTransaction(sql, scope, (tx) =>
+      await endMembership({ sql, scope, userId, id: body.id }, "delete", (tx) =>
         deleteMembershipIn(tx, { actorUserId: userId, id: body.id }),
       );
       const response: MembershipsDeleteResponse = { deleted: true };
@@ -579,5 +700,114 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
       const response: MembershipsTemplatesTestResponse = { sent: true };
       return answer(response);
     }),
+
+    route("/attention/list", "read", membershipsAttentionListBody, async ({ body, scope, sql }) => {
+      const listed = await withAppTransaction(sql, scope, (tx) =>
+        listAttentionIn(tx, { sealer: deps.sealer }, scope, { cursor: body.cursor }),
+      );
+      const response: MembershipsAttentionListResponse = {
+        requests: listed.requests.map((request) => ({
+          ...request,
+          paidAt: request.paidAt?.toISOString() ?? null,
+        })),
+        nextCursor: listed.nextCursor,
+        total: listed.total,
+      };
+      return answer(response);
+    }),
+
+    route(
+      "/attention/resolve",
+      "write",
+      membershipsAttentionResolveBody,
+      async ({ body, userId, scope, sql }) => {
+        const timeZone = await zoneOf(sql, scope);
+        const now = deps.now();
+        await withAppTransaction(sql, scope, (tx) =>
+          resolveRequestIn(tx, { sealer: deps.sealer }, scope, {
+            actorUserId: userId,
+            now,
+            today: todayIn(now, timeZone),
+            timeZone,
+            id: body.id,
+            personId: body.personId,
+          }),
+        );
+        const response: MembershipsAttentionResolveResponse = { finished: true };
+        return answer(response);
+      },
+      [CHOOSE_CONTACT],
+    ),
+
+    route("/attention/remove", "write", membershipsAttentionRemoveBody, async (input) => {
+      const { body, userId, scope, sql } = input;
+      await withAppTransaction(sql, scope, (tx) =>
+        removeRequestIn(tx, scope, { actorUserId: userId, now: deps.now(), id: body.id }),
+      );
+      const response: MembershipsAttentionRemoveResponse = { removed: true };
+      return answer(response);
+    }),
+
+    // A fresh second factor is spent before anything is done, as for a gift's refund.
+    route(
+      "/payments/refund",
+      "write",
+      membershipsPaymentsRefundBody,
+      async ({ body, userId, token, scope, sql }) => {
+        const blocked = await spendFreshFactor(deps, token);
+        if (blocked !== null) {
+          return blocked;
+        }
+        const { paymentId } = await withAppTransaction(sql, scope, (tx) =>
+          requestPaymentIn(tx, body.id),
+        );
+        if (paymentId === null) {
+          return failure(409, "not_refundable");
+        }
+        const refunded = await refundMembershipPayment(
+          { sql, now: deps.now, provider: deps.provider },
+          scope,
+          {
+            paymentId,
+            requestedBy: userId,
+            ...(body.amountCents === undefined ? {} : { amountCents: body.amountCents }),
+          },
+          (tx, done) =>
+            refundedRequestIn(tx, {
+              actorUserId: userId,
+              now: deps.now(),
+              id: body.id,
+              refundId: done.refundId,
+              whole: done.refundedCents >= done.takenCents,
+            }),
+        );
+        const response: MembershipsPaymentsRefundResponse = {
+          refundedCents: refunded.refundedCents,
+          status: refunded.status,
+        };
+        return answer(response);
+      },
+      [REFUND],
+    ),
+
+    route(
+      "/payments/cancel-repeat",
+      "write",
+      membershipsPaymentsCancelRepeatBody,
+      async ({ body, userId, token, scope, sql }) => {
+        const blocked = await spendFreshFactor(deps, token);
+        if (blocked !== null) {
+          return blocked;
+        }
+        const repeats = await withAppTransaction(sql, scope, (tx) =>
+          repeatsToCancelIn(tx, body.id),
+        );
+        for (const repeat of repeats) {
+          await cancelRepeat(sql, scope, userId, repeat);
+        }
+        const response: MembershipsPaymentsCancelRepeatResponse = { cancelled: true };
+        return answer(response);
+      },
+    ),
   ];
 }

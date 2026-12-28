@@ -53,8 +53,10 @@ export interface MembershipPaymentsDeps {
   ) => Promise<string | null>;
 }
 
-interface Request {
+export interface Request {
   readonly id: string;
+  readonly paymentId: string | null;
+  readonly subscriptionId: string | null;
   readonly state: PaymentState;
   readonly attentionReason: AttentionReason | null;
   readonly term: PricedTerm;
@@ -64,7 +66,7 @@ interface Request {
   readonly notes: Uint8Array | null;
 }
 
-async function readRequest(
+export async function readRequest(
   tx: AppTransaction,
   id: string,
   options: { readonly lock?: boolean } = {},
@@ -74,6 +76,8 @@ async function readRequest(
     : await tx<
         {
           state: PaymentState;
+          payment_id: string | null;
+          subscription_id: string | null;
           attention_reason: AttentionReason | null;
           plan_id: string;
           plan_name: string;
@@ -87,7 +91,8 @@ async function readRequest(
           notes: Uint8Array | null;
         }[]
       >`
-        select state, attention_reason, plan_id::text as plan_id, plan_name, plan_type,
+        select state, payment_id::text as payment_id, subscription_id::text as subscription_id,
+          attention_reason, plan_id::text as plan_id, plan_name, plan_type,
           starts_on::text as starts_on, ends_on::text as ends_on, amount_cents, name, email,
           phone, notes
         from app.membership_payments
@@ -101,6 +106,8 @@ async function readRequest(
   }
   return {
     id,
+    paymentId: row.payment_id,
+    subscriptionId: row.subscription_id,
     state: row.state,
     attentionReason: row.attention_reason,
     term: {
@@ -118,7 +125,7 @@ async function readRequest(
   };
 }
 
-async function openDetails(
+export async function openDetails(
   tx: AppTransaction,
   sealer: MembershipSealer,
   request: Request,
@@ -187,7 +194,7 @@ async function toAttention(
 }
 
 /** The request is done: its term, its invoice number, and a receipt to send. */
-async function finish(
+export async function finish(
   tx: AppTransaction,
   input: {
     readonly requestId: string;
@@ -198,7 +205,7 @@ async function finish(
 ): Promise<void> {
   await tx`
     update app.membership_payments r
-    set state = 'done', membership_id = t.membership_id, term_id = t.id,
+    set state = 'done', attention_reason = null, membership_id = t.membership_id, term_id = t.id,
       invoice_number = t.invoice_number, starts_on = t.starts_on, ends_on = t.ends_on,
       phone = null, notes = null, receipt_status = 'pending', receipt_next_at = ${input.now}
     from app.membership_terms t
@@ -210,7 +217,7 @@ async function finish(
   `;
 }
 
-async function lockMembershipRow(tx: AppTransaction, id: string) {
+export async function lockMembershipRow(tx: AppTransaction, id: string) {
   const [row] = await tx<{ person_id: string; status: string }[]>`
     select person_id::text as person_id, status from app.memberships
     where org_id = current_setting('app.org_id')::uuid
@@ -221,7 +228,7 @@ async function lockMembershipRow(tx: AppTransaction, id: string) {
   return row ?? null;
 }
 
-async function hasLiveRepeat(tx: AppTransaction, membershipId: string): Promise<boolean> {
+export async function hasLiveRepeat(tx: AppTransaction, membershipId: string): Promise<boolean> {
   const rows = await tx`
     select 1 from app.memberships m
     where m.org_id = current_setting('app.org_id')::uuid
@@ -494,7 +501,7 @@ export function createMembershipPayments(deps: MembershipPaymentsDeps): Membersh
     event: MembershipPaidAgain,
   ): Promise<void> {
     // Not locked: a staff delete writes this row while it holds what is locked below.
-    const first = await readRequest(tx, event.firstRequestId);
+    let first = await readRequest(tx, event.firstRequestId);
     if (first.state === "waiting") {
       throw new MembershipError("not_found");
     }
@@ -507,6 +514,8 @@ export function createMembershipPayments(deps: MembershipPaymentsDeps): Membersh
     };
     const { name, email } = await openDetails(tx, deps.sealer, first);
     await lockSettings(tx);
+    // Read again: staff may have finished or removed it while this waited for the settings row.
+    first = await readRequest(tx, event.firstRequestId);
     // Told once already.
     const written = await tx`
       select 1 from app.membership_payments

@@ -85,6 +85,41 @@ export type Prepared<T, P> =
   | { ok: false; response: Response };
 
 /**
+ * Spends the caller's fresh second factor (as removing a member does). Null means it was fresh
+ * and is now spent; a Response is the refusal. Nothing else has run before this on a refusal.
+ */
+export async function spendFreshFactor(
+  deps: Pick<GivingRouteDeps<unknown>, "checkout" | "kms" | "keyArn" | "now">,
+  token: string,
+): Promise<Response | null> {
+  const freshness = await deps.checkout("identity", (sql) =>
+    readSessionFreshness(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
+  );
+  if (freshness.recovery) {
+    return failure(403, "recovery_session");
+  }
+  if (!freshness.fresh) {
+    return failure(403, "fresh_required");
+  }
+  const spent = await deps.checkout("identity", (sql) =>
+    consumeFreshFactor({
+      sql,
+      kms: deps.kms,
+      keyArn: deps.keyArn,
+      accessToken: token,
+      now: deps.now(),
+    }),
+  );
+  if (spent.outcome === "recovery") {
+    return failure(403, "recovery_session");
+  }
+  if (spent.outcome === "not_fresh") {
+    return failure(403, "fresh_required");
+  }
+  return null;
+}
+
+/**
  * The shared shape of an admin Giving route: hostname, media type, body, session, community, the
  * entitlement (before the permission, so a community without it learns nothing and no denial row
  * is written for it), the billing guard on writes, then the permission check (a denial is audited)
@@ -300,37 +335,7 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
     }
   }
 
-  /**
-   * Spends the caller's fresh second factor (as removing a member does). Null means it was fresh
-   * and is now spent; a Response is the refusal. Nothing else has run before this on a refusal.
-   */
-  async function requireFresh(token: string): Promise<Response | null> {
-    const freshness = await deps.checkout("identity", (sql) =>
-      readSessionFreshness(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
-    );
-    if (freshness.recovery) {
-      return failure(403, "recovery_session");
-    }
-    if (!freshness.fresh) {
-      return failure(403, "fresh_required");
-    }
-    const spent = await deps.checkout("identity", (sql) =>
-      consumeFreshFactor({
-        sql,
-        kms: deps.kms,
-        keyArn: deps.keyArn,
-        accessToken: token,
-        now: deps.now(),
-      }),
-    );
-    if (spent.outcome === "recovery") {
-      return failure(403, "recovery_session");
-    }
-    if (spent.outcome === "not_fresh") {
-      return failure(403, "fresh_required");
-    }
-    return null;
-  }
+  const requireFresh = (token: string) => spendFreshFactor(deps, token);
 
   return { finish, handle, record, mapError, prepare, requireFresh };
 }

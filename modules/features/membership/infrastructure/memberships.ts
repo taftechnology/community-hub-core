@@ -559,7 +559,7 @@ interface Locked {
  * Locks a membership for a write. The contact is locked first, the order an erasure takes them in.
  * `not_found` when there is none, or its contact is hidden.
  */
-async function lockMembership(tx: AppTransaction, id: string): Promise<Locked> {
+export async function lockMembership(tx: AppTransaction, id: string): Promise<Locked> {
   const [found] = !isUuid(id)
     ? []
     : await tx<{ person_id: string }[]>`

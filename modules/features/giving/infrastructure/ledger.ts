@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
+import { GIFT_MAX_CENTS, GIFT_MIN_CENTS } from "../domain/campaign.js";
 import { GivingError } from "../domain/error.js";
 import { mapAccountStatus, type AccountState, type Capability } from "../domain/settings.js";
 
@@ -75,7 +76,7 @@ export interface MembershipPaid {
   readonly paymentId: string;
   /** The `purpose_id` of the payment: the request the membership module opened it for. */
   readonly requestId: string;
-  /** What the provider took, which is what was asked except in `amountDiffers`. */
+  /** What the provider took. It differs from what was asked only in `amountDiffers`. */
   readonly amountCents: number;
   readonly paidAt: Date;
   readonly providerAccountId: string;
@@ -408,7 +409,8 @@ function isSettleable(status: string): boolean {
 
 /**
  * Moves a pending (or declined) payment to paid, unless the amount Stripe took differs from the amount core
- * asked for: then it is held for review and is not counted (spec "Webhook").
+ * asked for: then it is held for review and is not counted (spec "Webhook"). A held membership
+ * payment's amount becomes what was taken.
  */
 async function settle(
   ctx: Ctx,
@@ -428,9 +430,18 @@ async function settle(
       subscriptionId !== null && STRIPE_ID_RE.test(subscriptionId) ? subscriptionId : null,
   };
   if (paidAmountCents !== payment.amount_cents) {
+    // A membership's held payment records what was taken, so staff can finish or refund it: its
+    // amount then, with `settled_at` set. An amount the column can't hold leaves the asked amount
+    // and `settled_at` null, which is how the two are told apart: what was taken is unknown to
+    // core, and staff use Stripe. A gift's row keeps the asked amount and no settled time.
+    const known =
+      payment.purpose === "membership" &&
+      paidAmountCents >= GIFT_MIN_CENTS &&
+      paidAmountCents <= GIFT_MAX_CENTS;
     await ctx.tx`
       update app.payments
       set status = 'review', review_reason = 'amount_mismatch',
+          ${known ? ctx.tx`amount_cents = ${paidAmountCents}, settled_at = ${ctx.now},` : ctx.tx``}
           payment_intent_id = coalesce(payment_intent_id, ${intent})
       where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
         and id = ${payment.id}::uuid and status in ('pending', 'failed')

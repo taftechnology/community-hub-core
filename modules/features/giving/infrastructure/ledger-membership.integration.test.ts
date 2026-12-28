@@ -261,6 +261,14 @@ async function givingRows(scope: Scope): Promise<string> {
   return rows.map((r) => r.t).join("\n");
 }
 
+async function settlement(paymentId: string) {
+  const [row] = await direct<{ review_reason: string | null; settled: boolean }[]>`
+    select review_reason, settled_at is not null as settled from app.payments
+    where id = ${paymentId}
+  `;
+  return row;
+}
+
 async function giftTables(scope: Scope) {
   const rows = await direct<{ donations: number; recurring: number; receipts: number }[]>`
     select
@@ -409,7 +417,11 @@ describe("a one-off membership payment", () => {
     const intent = intentId();
     await apply(scope, session(pending.reference, { amountCents: 4000, paymentIntentId: intent }));
     await apply(scope, succeeded(intent, pending.reference, 4000));
-    expect((await payments(scope))[0]).toMatchObject({ status: "review", amount_cents: 5000 });
+    expect((await payments(scope))[0]).toMatchObject({ status: "review", amount_cents: 4000 });
+    expect(await settlement(pending.paymentId)).toEqual({
+      review_reason: "amount_mismatch",
+      settled: true,
+    });
     expect(told).toEqual([
       {
         call: "amountDiffers",
@@ -538,6 +550,47 @@ describe("a repeating membership payment", () => {
     await apply(scope, sessionFor(pending.reference, sub));
     expect(told.map((t) => t.call)).toEqual(["paid", "repeatChanged"]);
     expect((await payments(scope)).map((r) => r.status)).toEqual(["paid"]);
+  });
+
+  it.each([99, 10_000_001])(
+    "keeps the asked amount and no settled time when %i was taken, and still answers",
+    async (taken) => {
+      const scope = await makeScope();
+      const pending = await open(scope);
+      expect(await apply(scope, session(pending.reference, { amountCents: taken }))).toBe(
+        "processed",
+      );
+      expect((await payments(scope))[0]).toMatchObject({ status: "review", amount_cents: 5000 });
+      expect(await settlement(pending.paymentId)).toEqual({
+        review_reason: "amount_mismatch",
+        settled: false,
+      });
+      expect(told.map((t) => t.call)).toEqual(["amountDiffers"]);
+    },
+  );
+
+  it("leaves a gift's row of a different amount exactly as before", async () => {
+    const scope = await makeScope();
+    const gift = await openGift(scope);
+    const intent = intentId();
+    const row = async () =>
+      (
+        await direct<Record<string, unknown>[]>`
+          select to_jsonb(p) - 'id' - 'status' - 'review_reason' - 'payment_intent_id' as kept,
+            status, review_reason, payment_intent_id
+          from app.payments p where id = ${gift.paymentId}
+        `
+      )[0]!;
+    const before = await row();
+    await apply(scope, session(gift.reference, { amountCents: 4000, paymentIntentId: intent }));
+    const after = await row();
+    expect(after).toEqual({
+      kept: before.kept,
+      status: "review",
+      review_reason: "amount_mismatch",
+      payment_intent_id: intent,
+    });
+    expect(after.kept).toMatchObject({ amount_cents: 2000, settled_at: null });
   });
 
   it("holds a first payment of a different amount, with its subscription", async () => {

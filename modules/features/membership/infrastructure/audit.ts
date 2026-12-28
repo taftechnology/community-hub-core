@@ -13,6 +13,10 @@ export const MEMBERSHIP_AUDIT = {
   emailsRemoved: "membership.email.removed",
   testSent: "membership.email.test_sent",
   templateSaved: "membership.template.saved",
+  requestFinished: "membership.request.finished",
+  requestRemoved: "membership.request.removed",
+  paymentRefunded: "membership.payment.refunded",
+  repeatCancelled: "membership.repeat.cancelled",
   denied: "membership.permission.denied",
 } as const;
 
@@ -40,3 +44,11 @@ defineAuditAction("membership.template.saved");
 defineAuditPurpose("membership.template.saved");
 defineAuditAction("membership.permission.denied");
 defineAuditPurpose("membership.permission.denied");
+defineAuditAction("membership.request.finished");
+defineAuditPurpose("membership.request.finished");
+defineAuditAction("membership.request.removed");
+defineAuditPurpose("membership.request.removed");
+defineAuditAction("membership.payment.refunded");
+defineAuditPurpose("membership.payment.refunded");
+defineAuditAction("membership.repeat.cancelled");
+defineAuditPurpose("membership.repeat.cancelled");

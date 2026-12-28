@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 // The staff routes of membership (spec 2026-12-27-membership). Every id travels in a body. No body
-// takes an amount or an end date for a membership: the server works out both from the plan.
+// takes an amount or an end date for a membership: the server works out both from the plan. The one
+// amount a body takes is how much of a payment to refund.
 
 const uuid = z.string().uuid();
 const communitySlug = z.string().min(1).max(100);
@@ -20,6 +21,17 @@ export const MEMBERSHIP_EMAIL_REASONS = [
 ] as const;
 /** What staff see. Expired follows the date of the last term. */
 export const MEMBERSHIP_STATE_VALUES = ["pending", "active", "expired", "inactive"] as const;
+
+export const MEMBERSHIP_RECEIPT_STATUSES = ["pending", "sent", "failed"] as const;
+export const MEMBERSHIP_REPEAT_STATUSES = ["pending", "active", "past_due", "cancelled"] as const;
+/** Why a paid request waits in "Needs attention". */
+export const MEMBERSHIP_ATTENTION_REASONS = [
+  "no_single_contact",
+  "already_has_plan",
+  "amount_differs",
+  "second_repeat",
+  "membership_gone",
+] as const;
 
 /** Why a write was refused with 409. */
 export const MEMBERSHIP_CONFLICT_CODES = [
@@ -268,6 +280,20 @@ const term = z
     amountCents: z.number().int(),
     invoiceNumber: z.string(),
     createdAt: z.string(),
+    /** For a term paid online. */
+    payment: z
+      .object({
+        /** What a refund names. */
+        requestId: uuid,
+        paidAt: z.string().nullable(),
+        takenCents: z.number().int().nullable(),
+        refundedCents: z.number().int(),
+        disputed: z.boolean(),
+        refundableCents: z.number().int(),
+        receiptStatus: z.enum(MEMBERSHIP_RECEIPT_STATUSES).nullable(),
+      })
+      .strict()
+      .nullable(),
   })
   .strict();
 
@@ -313,6 +339,17 @@ export const membershipsReadResponse = z
         notes: z.string().nullable(),
         /** The newest first. */
         terms: z.array(term),
+        /** The repeating payment made online. */
+        repeat: z
+          .object({
+            amountCents: z.number().int(),
+            nextPaymentAt: z.string().nullable(),
+            status: z.enum(MEMBERSHIP_REPEAT_STATUSES),
+            /** A cancel is waiting for the payment provider to confirm it. */
+            cancelPending: z.boolean(),
+          })
+          .strict()
+          .nullable(),
       })
       .strict(),
     timeZone: z.string(),
@@ -376,6 +413,79 @@ export const membershipsTemplatesListResponse = z
 export const membershipsTemplatesSaveResponse = z.object({ updated: z.literal(true) }).strict();
 export const membershipsTemplatesTestResponse = z.object({ sent: z.literal(true) }).strict();
 
+export const membershipsAttentionListBody = z
+  .object({ communitySlug, cursor: z.string().max(500).optional() })
+  .strict();
+export const membershipsAttentionResolveBody = z
+  .object({ communitySlug, id: uuid, personId: uuid })
+  .strict();
+export const membershipsAttentionRemoveBody = byId;
+export const membershipsPaymentsRefundBody = z
+  .object({
+    communitySlug,
+    /** The request's id. */
+    id: uuid,
+    /** Left out, all that is left to refund. */
+    amountCents: z.number().int().min(1).max(10_000_000).optional(),
+  })
+  .strict();
+/** `id` is the membership's. */
+export const membershipsPaymentsCancelRepeatBody = byId;
+
+export const membershipsAttentionListResponse = z
+  .object({
+    /** The oldest first. */
+    requests: z.array(
+      z
+        .object({
+          id: uuid,
+          name: z.string(),
+          email: z.string(),
+          phone: z.string().nullable(),
+          planName: z.string(),
+          planType: z.enum(MEMBERSHIP_PLAN_TYPES),
+          startsOn: dateOnly,
+          endsOn: dateOnly,
+          /** What was asked. */
+          amountCents: z.number().int(),
+          /** 0 without a payment, and null when core doesn't know it. */
+          takenCents: z.number().int().nullable(),
+          paidAt: z.string().nullable(),
+          refundedCents: z.number().int(),
+          reason: z.enum(MEMBERSHIP_ATTENTION_REASONS),
+          repeats: z.boolean(),
+          canRefund: z.boolean(),
+          canFinish: z.boolean(),
+          canRemove: z.boolean(),
+        })
+        .strict(),
+    ),
+    nextCursor: z.string().nullable(),
+    total: z.number().int(),
+  })
+  .strict();
+export const membershipsAttentionResolveResponse = z.object({ finished: z.literal(true) }).strict();
+export const membershipsAttentionRemoveResponse = z.object({ removed: z.literal(true) }).strict();
+export const membershipsPaymentsRefundResponse = z
+  .object({
+    /** All refunds of this payment so far. */
+    refundedCents: z.number().int(),
+    status: z.enum(["refunded", "partly_refunded"]),
+  })
+  .strict();
+export const membershipsPaymentsCancelRepeatResponse = z
+  .object({ cancelled: z.literal(true) })
+  .strict();
+
+export type MembershipsAttentionListResponse = z.infer<typeof membershipsAttentionListResponse>;
+export type MembershipsAttentionResolveResponse = z.infer<
+  typeof membershipsAttentionResolveResponse
+>;
+export type MembershipsAttentionRemoveResponse = z.infer<typeof membershipsAttentionRemoveResponse>;
+export type MembershipsPaymentsRefundResponse = z.infer<typeof membershipsPaymentsRefundResponse>;
+export type MembershipsPaymentsCancelRepeatResponse = z.infer<
+  typeof membershipsPaymentsCancelRepeatResponse
+>;
 export type MembershipsEmailsListResponse = z.infer<typeof membershipsEmailsListResponse>;
 export type MembershipsEmailsRemoveResponse = z.infer<typeof membershipsEmailsRemoveResponse>;
 export type MembershipsTemplatesListResponse = z.infer<typeof membershipsTemplatesListResponse>;

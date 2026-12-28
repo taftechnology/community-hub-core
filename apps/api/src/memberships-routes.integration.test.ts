@@ -207,6 +207,8 @@ describe("the memberships routes", { timeout: 300_000 }, () => {
       membershipsRoutes({
         ...staffDeps,
         checkout: staffDeps.checkout as never,
+        // No membership here was paid online, so nothing is asked of a provider.
+        provider: {} as never,
         sealer: createMembershipsSealer({ kms: () => t.kms, keyArn: arn() }),
         testEmail: {
           get mail() {

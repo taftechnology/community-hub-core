@@ -105,6 +105,13 @@ export {
   type CheckoutSplitInput,
 } from "../domain/checkout.js";
 export {
+  lockMembershipPaymentIn,
+  readMembershipPaymentsIn,
+  refundMembershipPayment,
+  settleReviewedMembershipPaymentIn,
+  type MembershipPaymentMoney,
+} from "../infrastructure/membership-payments.js";
+export {
   checkGiftIn,
   createPaymentsRepository,
   lockUnpaidPaymentsIn,
