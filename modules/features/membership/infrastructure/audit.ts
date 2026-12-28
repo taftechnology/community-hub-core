@@ -17,6 +17,8 @@ export const MEMBERSHIP_AUDIT = {
   requestRemoved: "membership.request.removed",
   paymentRefunded: "membership.payment.refunded",
   repeatCancelled: "membership.repeat.cancelled",
+  receiptResent: "membership.receipt.resent",
+  settingsSaved: "membership.settings.saved",
   denied: "membership.permission.denied",
 } as const;
 
@@ -52,3 +54,7 @@ defineAuditAction("membership.payment.refunded");
 defineAuditPurpose("membership.payment.refunded");
 defineAuditAction("membership.repeat.cancelled");
 defineAuditPurpose("membership.repeat.cancelled");
+defineAuditAction("membership.receipt.resent");
+defineAuditPurpose("membership.receipt.resent");
+defineAuditAction("membership.settings.saved");
+defineAuditPurpose("membership.settings.saved");

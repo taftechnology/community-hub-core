@@ -88,7 +88,8 @@ const people = () =>
 const published = makePlan({ name: "Family" });
 const monthly = makePlan({ name: "Single", type: "monthly", priceCents: 1000 });
 const draft = makePlan({ name: "Hidden", status: "draft" });
-const plansAnswer = () => json(200, { plans: [published, monthly, draft] });
+const settings = { pricesIncludeGst: false, hasAbn: false };
+const plansAnswer = () => json(200, { plans: [published, monthly, draft], settings });
 
 /** Opens Add member and chooses the contact and the plan. */
 async function openAdd(more: Record<string, Handler> = {}) {
@@ -871,7 +872,7 @@ describe("Membership screen", () => {
     async function openPlans(plans = [published, monthly], more: Record<string, Handler> = {}) {
       const api = installApi({
         [LIST]: () => json(200, listBody([])),
-        [PLANS]: () => json(200, { plans }),
+        [PLANS]: () => json(200, { plans, settings }),
         ...more,
       });
       const view = renderMembership();
@@ -1016,6 +1017,7 @@ describe("Membership screen", () => {
         [PLANS]: () =>
           json(200, {
             plans: [++lists === 1 ? plan : { ...plan, version: 3, description: "Theirs" }],
+            settings,
           }),
         [PLAN_UPDATE]: () =>
           ++saves === 1 ? json(409, { code: "conflict" }) : json(200, { updated: true }),

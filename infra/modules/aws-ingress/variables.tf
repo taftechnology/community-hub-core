@@ -389,6 +389,12 @@ variable "membership_emails_enabled" {
   description = "Sets MEMBERSHIP_EMAILS_ENABLED on the task: true turns the emails to members on. Staging only until the proof; production stays false."
 }
 
+variable "membership_payments_enabled" {
+  type        = bool
+  default     = false
+  description = "Sets MEMBERSHIP_PAYMENTS_ENABLED on the task: true lets a join be paid online. Off in every environment: GivingJar must be deployed with membership payments first."
+}
+
 variable "form_uploads_enabled" {
   type        = bool
   default     = false

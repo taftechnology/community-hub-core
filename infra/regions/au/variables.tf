@@ -156,6 +156,12 @@ variable "membership_emails_enabled" {
   description = "Turns the welcome, renewal and expired emails to members on for the service task (MEMBERSHIP_EMAILS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
 }
 
+variable "membership_payments_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns paying for a membership online on for the service task (MEMBERSHIP_PAYMENTS_ENABLED). Set in neither staging.tfvars nor prod.tfvars: GivingJar must be deployed with membership payments first."
+}
+
 variable "form_uploads_enabled" {
   type        = bool
   default     = false

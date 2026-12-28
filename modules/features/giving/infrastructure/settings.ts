@@ -95,6 +95,18 @@ function toRecord(row: Row): SettingsRecord {
   };
 }
 
+/** Who the parish's receipts say it is, inside the caller's transaction. */
+export async function readReceiptIdentityIn(
+  tx: AppTransaction,
+  scope: SettingsScope,
+): Promise<{ legalName: string | null; abn: string | null }> {
+  const [row] = await tx<{ legal_name: string | null; abn: string | null }[]>`
+    select legal_name, abn from app.giving_settings
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+  `;
+  return { legalName: row?.legal_name ?? null, abn: row?.abn ?? null };
+}
+
 export function createSettingsRepository(deps: SettingsRepositoryDeps): SettingsRepository {
   const now = deps.now ?? (() => new Date());
 

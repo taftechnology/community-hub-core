@@ -45,6 +45,7 @@ export const MEMBERSHIP_CONFLICT_CODES = [
   "term_ended",
   "term_not_started",
   "overlaps_term",
+  "abn_missing",
 ] as const;
 
 /** The server trims and measures the text; these bounds only limit the request. */
@@ -367,7 +368,18 @@ export const membershipsCreateResponse = z.object({ id: uuid }).strict();
 export const membershipsUpdateResponse = z.object({ updated: z.literal(true) }).strict();
 export const membershipsRenewResponse = z.object({ renewed: z.literal(true) }).strict();
 export const membershipsDeleteResponse = z.object({ deleted: z.literal(true) }).strict();
-export const membershipsPlansListResponse = z.object({ plans: z.array(plan) }).strict();
+export const membershipsPlansListResponse = z
+  .object({
+    plans: z.array(plan),
+    settings: z
+      .object({
+        pricesIncludeGst: z.boolean(),
+        /** The parish's giving settings hold an ABN, so GST can be turned on. */
+        hasAbn: z.boolean(),
+      })
+      .strict(),
+  })
+  .strict();
 export const membershipsPlansCreateResponse = z.object({ id: uuid }).strict();
 export const membershipsPlansUpdateResponse = z.object({ updated: z.literal(true) }).strict();
 export const membershipsPlansDeleteResponse = z.object({ deleted: z.literal(true) }).strict();
@@ -431,6 +443,11 @@ export const membershipsPaymentsRefundBody = z
   .strict();
 /** `id` is the membership's. */
 export const membershipsPaymentsCancelRepeatBody = byId;
+/** `id` is the request's. */
+export const membershipsPaymentsResendReceiptBody = byId;
+export const membershipsSettingsSaveBody = z
+  .object({ communitySlug, pricesIncludeGst: z.boolean() })
+  .strict();
 
 export const membershipsAttentionListResponse = z
   .object({
@@ -439,8 +456,9 @@ export const membershipsAttentionListResponse = z
       z
         .object({
           id: uuid,
-          name: z.string(),
-          email: z.string(),
+          /** Null, with the email, when the payer was erased before the payment came. */
+          name: z.string().nullable(),
+          email: z.string().nullable(),
           phone: z.string().nullable(),
           planName: z.string(),
           planType: z.enum(MEMBERSHIP_PLAN_TYPES),
@@ -476,6 +494,10 @@ export const membershipsPaymentsRefundResponse = z
 export const membershipsPaymentsCancelRepeatResponse = z
   .object({ cancelled: z.literal(true) })
   .strict();
+export const membershipsPaymentsResendReceiptResponse = z
+  .object({ queued: z.literal(true) })
+  .strict();
+export const membershipsSettingsSaveResponse = z.object({ saved: z.literal(true) }).strict();
 
 export type MembershipsAttentionListResponse = z.infer<typeof membershipsAttentionListResponse>;
 export type MembershipsAttentionResolveResponse = z.infer<
@@ -486,6 +508,10 @@ export type MembershipsPaymentsRefundResponse = z.infer<typeof membershipsPaymen
 export type MembershipsPaymentsCancelRepeatResponse = z.infer<
   typeof membershipsPaymentsCancelRepeatResponse
 >;
+export type MembershipsPaymentsResendReceiptResponse = z.infer<
+  typeof membershipsPaymentsResendReceiptResponse
+>;
+export type MembershipsSettingsSaveResponse = z.infer<typeof membershipsSettingsSaveResponse>;
 export type MembershipsEmailsListResponse = z.infer<typeof membershipsEmailsListResponse>;
 export type MembershipsEmailsRemoveResponse = z.infer<typeof membershipsEmailsRemoveResponse>;
 export type MembershipsTemplatesListResponse = z.infer<typeof membershipsTemplatesListResponse>;

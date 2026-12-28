@@ -203,6 +203,8 @@ const MEMBERSHIP_WRITE_ROUTE_KEYS = [
   "POST /v1/memberships/attention/remove",
   "POST /v1/memberships/payments/refund",
   "POST /v1/memberships/payments/cancel-repeat",
+  "POST /v1/memberships/settings/save",
+  "POST /v1/memberships/payments/resend-receipt",
 ];
 
 // The two settings routes below call GivingJar after the guard, and no test here may reach it.
@@ -3936,6 +3938,8 @@ describe("billing guard against a real database", () => {
       "/v1/memberships/attention/remove": { communitySlug, id },
       "/v1/memberships/payments/refund": { communitySlug, id },
       "/v1/memberships/payments/cancel-repeat": { communitySlug, id },
+      "/v1/memberships/settings/save": { communitySlug, pricesIncludeGst: false },
+      "/v1/memberships/payments/resend-receipt": { communitySlug, id },
     };
     expect(Object.keys(bodies)).toHaveLength(MEMBERSHIP_WRITE_ROUTE_KEYS.length);
     for (const [route, body] of Object.entries(bodies)) {

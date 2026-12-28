@@ -148,7 +148,8 @@ export interface NewRequest {
   readonly paymentId: string | null;
   readonly term: PricedTerm;
   readonly gstIncluded: boolean;
-  readonly details: JoinDetails;
+  /** Null for a later payment of a request whose payer was erased. */
+  readonly details: JoinDetails | null;
   readonly subscriptionId?: string | null;
   readonly now: Date;
 }
@@ -179,15 +180,15 @@ export async function insertRequest(
 ): Promise<void> {
   const session = await sealer.openOrCreate(tx);
   const { details, term, id } = input;
-  const name = await sealOptional(session, PAYER_LABELS.name, id, details.name);
-  const email = await sealOptional(session, PAYER_LABELS.email, id, details.email);
+  const name = await sealOptional(session, PAYER_LABELS.name, id, details?.name ?? null);
+  const email = await sealOptional(session, PAYER_LABELS.email, id, details?.email ?? null);
   const phone = await sealOptional(
     session,
     PAYER_LABELS.phone,
     id,
-    details.phone === "" ? null : details.phone,
+    details === null || details.phone === "" ? null : details.phone,
   );
-  const notes = await sealOptional(session, PAYER_LABELS.notes, id, details.notes);
+  const notes = await sealOptional(session, PAYER_LABELS.notes, id, details?.notes ?? null);
   await tx`
     insert into app.membership_payments
       (org_id, community_id, id, state, attention_reason, payment_id, subscription_id, plan_id,
@@ -338,20 +339,23 @@ export async function joinWithoutPaymentIn(
 }
 
 /**
- * Deletes this community's requests that were never paid, 7 days after they were made. A request
- * that is finished, that needs attention, or whose payment took money is never deleted. It answers
- * how many went.
+ * Erases the payer from this community's requests that were never paid, 7 days after they were
+ * made. Each is deleted and written again as a stub with no name, email, phone or notes, so that a
+ * payment confirmed later is still listed and its repeat can be stopped. A request that is
+ * finished, that needs attention, or whose payment took money is never touched. It answers how
+ * many were erased.
  */
 export async function eraseUnpaidRequestsIn(
   tx: AppTransaction,
   scope: { readonly orgId: string; readonly communityId: string },
   now: Date,
 ): Promise<number> {
+  // One that still names its payer: a stub is not written again.
   const old = await tx<{ id: string; payment_id: string | null }[]>`
     select id::text as id, payment_id::text as payment_id from app.membership_payments
     where org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
-      and state = 'waiting'
+      and state = 'waiting' and name is not null
       and created_at < ${new Date(now.getTime() - UNPAID_HOURS * 3_600_000)}
   `;
   // The payments first, then the requests: the order the ledger's events lock them in.
@@ -360,18 +364,48 @@ export async function eraseUnpaidRequestsIn(
     scope,
     old.flatMap((row) => (row.payment_id === null ? [] : [row.payment_id])),
   );
-  const ids = old
-    .filter((row) => row.payment_id === null || unpaid.includes(row.payment_id))
-    .map((row) => row.id);
-  if (ids.length === 0) {
-    return 0;
+  let erased = 0;
+  for (const { id, payment_id: paymentId } of old) {
+    if (paymentId !== null && !unpaid.includes(paymentId)) {
+      continue;
+    }
+    // The app role can't update a name or an email, so the row goes and its stub takes its place.
+    const [row] = await tx<
+      {
+        payment_id: string | null;
+        subscription_id: string | null;
+        plan_id: string;
+        plan_name: string;
+        plan_type: PlanType;
+        starts_on: string;
+        ends_on: string;
+        amount_cents: number;
+        gst_included: boolean;
+        created_at: string;
+      }[]
+    >`
+      delete from app.membership_payments
+      where org_id = current_setting('app.org_id')::uuid
+        and community_id = current_setting('app.community_id')::uuid
+        and id = ${id}::uuid and state = 'waiting'
+      returning payment_id::text as payment_id, subscription_id::text as subscription_id,
+        plan_id::text as plan_id, plan_name, plan_type, starts_on::text as starts_on,
+        ends_on::text as ends_on, amount_cents, gst_included, created_at::text as created_at
+    `;
+    if (row === undefined) {
+      continue;
+    }
+    await tx`
+      insert into app.membership_payments
+        (org_id, community_id, id, state, payment_id, subscription_id, plan_id, plan_name,
+         plan_type, starts_on, ends_on, amount_cents, gst_included, created_at)
+      values (current_setting('app.org_id')::uuid, current_setting('app.community_id')::uuid,
+        ${id}::uuid, 'waiting', ${row.payment_id}::uuid, ${row.subscription_id}::uuid,
+        ${row.plan_id}::uuid, ${row.plan_name}, ${row.plan_type}, ${row.starts_on}::date,
+        ${row.ends_on}::date, ${row.amount_cents}, ${row.gst_included},
+        ${row.created_at}::text::timestamptz)
+    `;
+    erased += 1;
   }
-  const gone = await tx`
-    delete from app.membership_payments
-    where org_id = current_setting('app.org_id')::uuid
-      and community_id = current_setting('app.community_id')::uuid
-      and id = any(${ids}::uuid[]) and state = 'waiting'
-    returning id
-  `;
-  return gone.length;
+  return erased;
 }

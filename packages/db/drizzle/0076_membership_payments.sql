@@ -1,6 +1,6 @@
 -- Membership: joining and paying online (spec docs/specs/2026-12-27-membership.md, plan task 9). Expand only.
 --
--- Two new tables, app.membership_payments and app.membership_subscriptions, each with org_id, community_id, RLS and FORCE RLS. app.membership_settings gains prices_include_gst, the payments_purpose check gains membership, a contact may have the source 'membership' (persons_source_check), and app.due_membership_communities also lists communities with a repeat to cancel, a receipt to send or an old unpaid request. Two triggers mark a repeat for cancelling: when it loses its membership, and when its member's contact is hidden.
+-- Two new tables, app.membership_payments and app.membership_subscriptions, each with org_id, community_id, RLS and FORCE RLS. app.membership_settings gains prices_include_gst, the payments_purpose check gains membership, a contact may have the source 'membership' (persons_source_check), and app.due_membership_communities also lists communities with a repeat to cancel, a receipt to send or an old unpaid request that still names its payer. Two triggers mark a repeat for cancelling: when it loses its membership, and when its member's contact is hidden.
 --> statement-breakpoint
 CREATE TABLE "app"."membership_payments" (
 	"org_id" uuid NOT NULL,
@@ -20,8 +20,8 @@ CREATE TABLE "app"."membership_payments" (
 	"amount_cents" integer NOT NULL,
 	"gst_included" boolean NOT NULL,
 	"invoice_number" integer,
-	"name" "bytea" NOT NULL,
-	"email" "bytea" NOT NULL,
+	"name" "bytea",
+	"email" "bytea",
 	"phone" "bytea",
 	"notes" "bytea",
 	"receipt_status" text,
@@ -30,6 +30,7 @@ CREATE TABLE "app"."membership_payments" (
 	"receipt_sent_at" timestamp with time zone,
 	"created_at" timestamp with time zone NOT NULL,
 	CONSTRAINT "membership_payments_org_id_id_pk" PRIMARY KEY("org_id","id"),
+	CONSTRAINT "membership_payments_payer" CHECK (("app"."membership_payments"."name" is null) = ("app"."membership_payments"."email" is null) and ("app"."membership_payments"."name" is not null or ("app"."membership_payments"."phone" is null and "app"."membership_payments"."notes" is null))),
 	CONSTRAINT "membership_payments_state" CHECK ("app"."membership_payments"."state" in ('waiting', 'done', 'attention')),
 	CONSTRAINT "membership_payments_attention_reason" CHECK ("app"."membership_payments"."attention_reason" in ('no_single_contact', 'already_has_plan', 'amount_differs', 'second_repeat', 'membership_gone')),
 	CONSTRAINT "membership_payments_reason_given" CHECK (("app"."membership_payments"."state" = 'attention') = ("app"."membership_payments"."attention_reason" is not null)),
@@ -120,7 +121,7 @@ CREATE POLICY "community_isolation" ON "app"."membership_payments" AS PERMISSIVE
 --> statement-breakpoint
 CREATE POLICY "community_isolation" ON "app"."membership_subscriptions" AS PERMISSIVE FOR ALL TO public USING ("app"."membership_subscriptions"."org_id" = current_setting('app.org_id')::uuid and "app"."membership_subscriptions"."community_id" = current_setting('app.community_id')::uuid) WITH CHECK ("app"."membership_subscriptions"."org_id" = current_setting('app.org_id')::uuid and "app"."membership_subscriptions"."community_id" = current_setting('app.community_id')::uuid);
 --> statement-breakpoint
--- The default privileges give app a full UPDATE and DELETE. It updates only what finishing, matching, a receipt, a cancel or a provider event writes: the plan, the amount, the ledger payment and the payer's name and email never change. A request that was never paid is erased; a repeat stays.
+-- The default privileges give app a full UPDATE and DELETE. It updates only what finishing, matching, a receipt, a cancel or a provider event writes: the plan, the amount, the ledger payment and the payer's name and email are never updated. A request that was never paid is deleted and written again as a stub with no name, email, phone or notes, so that a payment confirmed later is still listed; a repeat stays.
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE app.membership_payments, app.membership_subscriptions FROM app;
 --> statement-breakpoint
 GRANT UPDATE (state, attention_reason, membership_id, term_id, subscription_id, starts_on, ends_on, invoice_number, phone, notes, receipt_status, receipt_attempts, receipt_next_at, receipt_sent_at) ON app.membership_payments TO app;
@@ -191,7 +192,7 @@ CREATE POLICY "membership_payments_definer_read" ON "app"."membership_payments" 
 --> statement-breakpoint
 CREATE POLICY "membership_subscriptions_definer_read" ON "app"."membership_subscriptions" AS PERMISSIVE FOR SELECT TO migrator USING (true);
 --> statement-breakpoint
--- As in 0074, with three more reasons: a cancel asked for and not confirmed, a receipt that waits, and a request still waiting after 168 hours.
+-- As in 0074, with three more reasons: a cancel asked for and not confirmed, a receipt that waits, and a request still waiting after 168 hours that still has its payer's details.
 CREATE OR REPLACE FUNCTION app.due_membership_communities(p_limit integer, p_after uuid)
 RETURNS TABLE(org_id uuid, community_id uuid)
 LANGUAGE plpgsql
@@ -235,7 +236,7 @@ BEGIN
     SELECT r.org_id, r.community_id
     FROM app.membership_payments r
     WHERE r.receipt_status = 'pending'
-      OR (r.state = 'waiting' AND r.created_at < now() - interval '168 hours')
+      OR (r.state = 'waiting' AND r.name IS NOT NULL AND r.created_at < now() - interval '168 hours')
   ) d
   WHERE p_after IS NULL OR d.community_id > p_after
   ORDER BY d.community_id

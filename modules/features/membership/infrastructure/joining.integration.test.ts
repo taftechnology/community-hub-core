@@ -26,6 +26,7 @@ import {
   type Scope,
 } from "../test/fixtures/support.js";
 import { activeMemberIds } from "./active-members.js";
+import { resolveRequestIn } from "./attention.js";
 import { MEMBERSHIP_AUDIT } from "./audit.js";
 import { findDueEmailsIn, prepareEmailIn, claimEmailIn } from "./emails.js";
 import {
@@ -34,6 +35,7 @@ import {
   openJoinRequestIn,
   publishedPlansIn,
   quoteJoinIn,
+  requestPlanNameIn,
   type ResolveMemberContact,
 } from "./join.js";
 import {
@@ -1183,6 +1185,7 @@ describe("the 3 days' grace", () => {
 });
 
 describe("erasing what was never paid", () => {
+  const NOBODY = { name: null, email: null, phone: null, notes: null };
   const hoursAgo = (hours: number) => new Date(NOW.getTime() - hours * 3_600_000);
   const erase = (scope: Scope) => run(scope, (tx) => eraseUnpaidRequestsIn(tx, scope, NOW));
 
@@ -1211,15 +1214,138 @@ describe("erasing what was never paid", () => {
 
     expect(await erase(scope)).toBe(3);
     for (const id of gone) {
-      expect(await requestRow(id)).toBeUndefined();
+      expect(await requestRow(id)).toMatchObject({ state: "waiting", ...NOBODY });
     }
     for (const id of [...kept, done.requestId, theirs.requestId]) {
-      expect(await requestRow(id)).toBeDefined();
+      expect((await requestRow(id))!.name).not.toBeNull();
     }
+    // What is left is not written again.
+    expect(await erase(scope)).toBe(0);
     expect(
       await inScopeWithoutRls(owner, scope, (tx) => eraseUnpaidRequestsIn(tx, scope, NOW)),
     ).toBe(0);
-    expect(await requestRow(theirs.requestId)).toBeDefined();
+    expect((await requestRow(theirs.requestId))!.name).not.toBeNull();
+  });
+
+  /** A request made 8 days ago, never paid and then erased. */
+  async function stub(scope: Scope, planId: string, repeatId: string | null = null) {
+    const opened = await open(scope, planId, someone(), { now: hoursAgo(192) });
+    if (repeatId !== null) {
+      // The provider told of the repeat before any money moved.
+      await changed(scope, repeatId, { requestId: opened.requestId });
+    }
+    const before = (await requestRow(opened.requestId))!;
+    expect(await erase(scope)).toBe(1);
+    return { ...opened, before };
+  }
+
+  it("leaves a stub with everything but the person, and no personal data in it", async () => {
+    const scope = await makeScope(direct);
+    const planId = await monthly(scope);
+    const subscriptionId = sub();
+    const { requestId, before } = await stub(scope, planId, subscriptionId);
+    const after = (await requestRow(requestId))!;
+    expect(before.subscription_id).not.toBeNull();
+    expect(after).toEqual({ ...before, ...NOBODY });
+    const [bytes] = await direct<Record<string, number | null>[]>`
+      select octet_length(name) as name, octet_length(email) as email,
+        octet_length(phone) as phone, octet_length(notes) as notes
+      from app.membership_payments where id = ${requestId}
+    `;
+    expect(bytes).toEqual(NOBODY);
+    const text = stored(after);
+    for (const sentinel of ["Sentinel", "sentinel", "@example.org", "0400000000"]) {
+      expect(text).not.toContain(sentinel);
+    }
+    // The return page still says which plan it was.
+    expect(await run(scope, (tx) => requestPlanNameIn(tx, requestId))).toBe(before.plan_name);
+  });
+
+  it("lists a stub that is paid later, and makes no contact and no member", async () => {
+    const scope = await makeScope(direct);
+    const planId = await addPlan(scope);
+    const late = await stub(scope, planId);
+    let asked = 0;
+    const resolveContact = async () => {
+      asked += 1;
+      return null;
+    };
+    await pay(scope, late, null, portWith({ resolveContact }));
+
+    expect(asked).toBe(0);
+    expect(await requestRow(late.requestId)).toMatchObject({
+      state: "attention",
+      attention_reason: "no_single_contact",
+      receipt_status: null,
+      ...NOBODY,
+    });
+    expect(await memberships(scope)).toEqual([]);
+
+    const differs = await stub(scope, planId);
+    await direct`
+      update app.payments set status = 'review', review_reason = 'amount_mismatch'
+      where id = ${differs.paymentId}
+    `;
+    await run(scope, (tx) => port.amountDiffers(tx, scope, { ...event(differs), amountCents: 1 }));
+    expect(await requestRow(differs.requestId)).toMatchObject({
+      state: "attention",
+      attention_reason: "amount_differs",
+      ...NOBODY,
+    });
+  });
+
+  it("records a paid stub's repeat, unmarked, and lists later payments without details", async () => {
+    const scope = await makeScope(direct);
+    const planId = await monthly(scope);
+    const late = await stub(scope, planId);
+    const subscriptionId = sub();
+    await pay(scope, late, subscriptionId);
+    const second = await payAgain(scope, late, subscriptionId);
+
+    expect(await repeats(scope)).toMatchObject([
+      { membership_id: null, status: "active", cancel_requested_at: null },
+    ]);
+    for (const id of [late.requestId, second]) {
+      expect(await requestRow(id)).toMatchObject({
+        state: "attention",
+        attention_reason: "no_single_contact",
+        receipt_status: null,
+        ...NOBODY,
+      });
+    }
+  });
+
+  it("finishes a paid stub by staff with no notes and no receipt, then and later", async () => {
+    const scope = await makeScope(direct);
+    const planId = await monthly(scope);
+    const late = await stub(scope, planId);
+    const subscriptionId = sub();
+    await pay(scope, late, subscriptionId);
+    const waiting = await payAgain(scope, late, subscriptionId);
+    const personId = await adult(direct, scope, sealer, { given: "Found", family: "Byname" });
+    await run(scope, (tx) =>
+      resolveRequestIn(tx, deps, scope, {
+        actorUserId: ACTOR,
+        now: NOW,
+        today: TODAY,
+        timeZone: "Australia/Sydney",
+        id: late.requestId,
+        personId,
+      }),
+    );
+    const [membership] = await memberships(scope);
+    expect(membership).toMatchObject({ person_id: personId, status: "active", notes: null });
+    const next = await payAgain(scope, late, subscriptionId);
+
+    for (const id of [late.requestId, waiting, next]) {
+      expect(await requestRow(id)).toMatchObject({
+        state: "done",
+        membership_id: membership!.id,
+        receipt_status: null,
+        receipt_next_at: null,
+        ...NOBODY,
+      });
+    }
   });
 });
 

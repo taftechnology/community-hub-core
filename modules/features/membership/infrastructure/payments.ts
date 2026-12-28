@@ -60,8 +60,9 @@ export interface Request {
   readonly state: PaymentState;
   readonly attentionReason: AttentionReason | null;
   readonly term: PricedTerm;
-  readonly name: Uint8Array;
-  readonly email: Uint8Array;
+  /** Null, with the email, phone and notes, once the payer was erased unpaid. */
+  readonly name: Uint8Array | null;
+  readonly email: Uint8Array | null;
   readonly phone: Uint8Array | null;
   readonly notes: Uint8Array | null;
 }
@@ -85,8 +86,8 @@ export async function readRequest(
           starts_on: string;
           ends_on: string;
           amount_cents: number;
-          name: Uint8Array;
-          email: Uint8Array;
+          name: Uint8Array | null;
+          email: Uint8Array | null;
           phone: Uint8Array | null;
           notes: Uint8Array | null;
         }[]
@@ -129,7 +130,10 @@ export async function openDetails(
   tx: AppTransaction,
   sealer: MembershipSealer,
   request: Request,
-): Promise<JoinDetails> {
+): Promise<JoinDetails | null> {
+  if (request.name === null) {
+    return null;
+  }
   const session = await sealer.openExisting(tx);
   if (session === null) {
     throw new MembershipError("unavailable");
@@ -193,7 +197,10 @@ async function toAttention(
   `;
 }
 
-/** The request is done: its term, its invoice number, and a receipt to send. */
+/**
+ * The request is done: its term, its invoice number, and a receipt to send. A stub has no address,
+ * so it gets no receipt.
+ */
 export async function finish(
   tx: AppTransaction,
   input: {
@@ -207,7 +214,9 @@ export async function finish(
     update app.membership_payments r
     set state = 'done', attention_reason = null, membership_id = t.membership_id, term_id = t.id,
       invoice_number = t.invoice_number, starts_on = t.starts_on, ends_on = t.ends_on,
-      phone = null, notes = null, receipt_status = 'pending', receipt_next_at = ${input.now}
+      phone = null, notes = null,
+      receipt_status = case when r.email is null then null else 'pending' end,
+      receipt_next_at = case when r.email is null then null else ${input.now}::timestamptz end
     from app.membership_terms t
     where r.org_id = current_setting('app.org_id')::uuid
       and r.community_id = current_setting('app.community_id')::uuid
@@ -302,7 +311,11 @@ export function createMembershipPayments(deps: MembershipPaymentsDeps): Membersh
     const details = await openDetails(tx, deps.sealer, request);
     // Before the contact: making one writes an audit row, which other settings holders wait for.
     await lockSettings(tx);
-    const personId = await contactOf(tx, deps.resolveContact, scope, request.id, details);
+    // A stub has nobody to match: staff find the payer at the provider.
+    const personId =
+      details === null
+        ? null
+        : await contactOf(tx, deps.resolveContact, scope, request.id, details);
     const visible = personId !== null && (await lockAdult(tx, personId));
     if (!visible) {
       await toAttention(tx, request.id, "no_single_contact");
@@ -328,7 +341,7 @@ export function createMembershipPayments(deps: MembershipPaymentsDeps): Membersh
         today,
         personId,
         status: "active",
-        notes: details.notes,
+        notes: details?.notes ?? null,
         sendWelcome: true,
         term,
       });
@@ -512,7 +525,7 @@ export function createMembershipPayments(deps: MembershipPaymentsDeps): Membersh
       providerAccountId: event.providerAccountId,
       subscriptionId: event.subscriptionId,
     };
-    const { name, email } = await openDetails(tx, deps.sealer, first);
+    const payer = await openDetails(tx, deps.sealer, first);
     await lockSettings(tx);
     // Read again: staff may have finished or removed it while this waited for the settings row.
     first = await readRequest(tx, event.firstRequestId);
@@ -572,7 +585,7 @@ export function createMembershipPayments(deps: MembershipPaymentsDeps): Membersh
       paymentId: event.paymentId,
       subscriptionId: repeat.id,
       gstIncluded: await pricesIncludeGst(tx),
-      details: { name, email, phone: "", notes: null },
+      details: payer === null ? null : { ...payer, phone: "", notes: null },
       now,
     };
     if (reason !== null) {

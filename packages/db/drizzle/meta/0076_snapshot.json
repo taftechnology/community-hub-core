@@ -8777,13 +8777,13 @@
           "name": "name",
           "type": "bytea",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "email": {
           "name": "email",
           "type": "bytea",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "phone": {
           "name": "phone",
@@ -9037,6 +9037,10 @@
         }
       },
       "checkConstraints": {
+        "membership_payments_payer": {
+          "name": "membership_payments_payer",
+          "value": "(\"app\".\"membership_payments\".\"name\" is null) = (\"app\".\"membership_payments\".\"email\" is null) and (\"app\".\"membership_payments\".\"name\" is not null or (\"app\".\"membership_payments\".\"phone\" is null and \"app\".\"membership_payments\".\"notes\" is null))"
+        },
         "membership_payments_state": {
           "name": "membership_payments_state",
           "value": "\"app\".\"membership_payments\".\"state\" in ('waiting', 'done', 'attention')"

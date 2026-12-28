@@ -46,6 +46,16 @@ export {
 export { joinTerm, renewalTerm, type Term, type TermPlan } from "../domain/term.js";
 export { FILL_INS, fillIn, fillValues, unknownFillIns, type FillIn } from "../domain/fill-ins.js";
 export { MEMBERSHIP_AUDIT } from "../infrastructure/audit.js";
+export { composeReceipt, type ReceiptFacts } from "../domain/receipt.js";
+export {
+  claimReceiptIn,
+  failReceiptIn,
+  finishReceiptIn,
+  prepareReceiptIn,
+  resendReceiptIn,
+  type ReceiptClaim,
+} from "../infrastructure/receipts.js";
+export { readMembershipSettingsIn, savePricesIncludeGstIn } from "../infrastructure/settings.js";
 export { type MembershipSealer, type MembershipSealSession } from "../infrastructure/ports.js";
 export {
   createPlanIn,

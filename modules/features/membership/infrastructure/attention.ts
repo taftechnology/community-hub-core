@@ -71,8 +71,9 @@ function nothingHeld(money: MembershipPaymentMoney | undefined): boolean {
 
 export interface AttentionRequest {
   readonly id: string;
-  readonly name: string;
-  readonly email: string;
+  /** Null, with the email, when the payer was erased before the payment came. */
+  readonly name: string | null;
+  readonly email: string | null;
   readonly phone: string | null;
   readonly planName: string;
   readonly planType: PlanType;
@@ -102,8 +103,8 @@ export async function listAttentionIn(
   const rows = await tx<
     {
       id: string;
-      name: Uint8Array;
-      email: Uint8Array;
+      name: Uint8Array | null;
+      email: Uint8Array | null;
       phone: Uint8Array | null;
       plan_name: string;
       plan_type: PlanType;
@@ -150,8 +151,8 @@ export async function listAttentionIn(
     const paid = row.payment_id === null ? undefined : money.get(row.payment_id);
     requests.push({
       id: row.id,
-      name: (await open(PAYER_LABELS.name, row.id, row.name))!,
-      email: (await open(PAYER_LABELS.email, row.id, row.email))!,
+      name: await open(PAYER_LABELS.name, row.id, row.name),
+      email: await open(PAYER_LABELS.email, row.id, row.email),
       phone: await open(PAYER_LABELS.phone, row.id, row.phone),
       planName: row.plan_name,
       planType: row.plan_type,
@@ -422,7 +423,7 @@ async function savePending(
   if (holding.some((membership) => membership.status !== "inactive")) {
     throw new MembershipError("already_member");
   }
-  const { notes } = await openDetails(tx, deps.sealer, request);
+  const notes = (await openDetails(tx, deps.sealer, request))?.notes ?? null;
   const made = await insertMembershipIn(tx, deps, {
     actorUserId,
     now,
@@ -479,7 +480,7 @@ export async function resolveRequestIn(
   let membershipId: string;
   let termId: string;
   if (existing === undefined) {
-    const { notes } = await openDetails(tx, deps.sealer, request);
+    const notes = (await openDetails(tx, deps.sealer, request))?.notes ?? null;
     const made = await insertMembershipIn(tx, deps, {
       actorUserId,
       now,

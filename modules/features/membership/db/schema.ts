@@ -362,14 +362,6 @@ export function membershipTables(app: PgSchema, refs: MembershipSchemaRefs) {
     )
     .enableRLS();
 
-  // Wrapper avoids @community-hub/no-encrypted-column-query false positive on .notNull() in table definitions.
-  const requiredEncrypted = {
-    encryptedColumn: <TName extends string, TLabel extends string>(
-      name: TName,
-      config: { label: TLabel },
-    ) => refs.encryptedColumn(name, config).notNull(),
-  };
-
   // One row for each online request and each repeating payment. It outlives the membership and the
   // contact, linked to nobody (spec "What is kept").
   const membershipPayments = app
@@ -394,14 +386,11 @@ export function membershipTables(app: PgSchema, refs: MembershipSchemaRefs) {
         amountCents: integer("amount_cents").notNull(),
         gstIncluded: boolean("gst_included").notNull(),
         invoiceNumber: integer("invoice_number"),
-        // Sealed under the community key. Never filtered, sorted or aggregated (rule 3); the
-        // email's blind index is worked out when the request is matched and is not stored.
-        name: requiredEncrypted.encryptedColumn("name", {
-          label: "membership.membership_payments.name",
-        }),
-        email: requiredEncrypted.encryptedColumn("email", {
-          label: "membership.membership_payments.email",
-        }),
+        // Sealed under the community key. Never filtered, sorted or aggregated by value (rule 3);
+        // the email's blind index is worked out when the request is matched and is not stored.
+        // Both are null in what is left of a request erased unpaid.
+        name: refs.encryptedColumn("name", { label: "membership.membership_payments.name" }),
+        email: refs.encryptedColumn("email", { label: "membership.membership_payments.email" }),
         phone: refs.encryptedColumn("phone", { label: "membership.membership_payments.phone" }),
         notes: refs.encryptedColumn("notes", { label: "membership.membership_payments.notes" }),
         // Null until there is a receipt to send.
@@ -460,6 +449,10 @@ export function membershipTables(app: PgSchema, refs: MembershipSchemaRefs) {
           t.communityId,
           t.membershipId,
           t.termId,
+        ),
+        check(
+          "membership_payments_payer",
+          sql`(${t.name} is null) = (${t.email} is null) and (${t.name} is not null or (${t.phone} is null and ${t.notes} is null))`,
         ),
         check("membership_payments_state", sql`${t.state} in ('waiting', 'done', 'attention')`),
         check(

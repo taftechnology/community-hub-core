@@ -148,6 +148,8 @@ describe("membership payments, migration 0076", () => {
     invoice: number | null;
     name: Buffer | null;
     email: Buffer | null;
+    phone: Buffer | null;
+    notes: Buffer | null;
     receipt: string | null;
     receiptSentAt: string | null;
     receiptAttempts: number;
@@ -170,7 +172,9 @@ describe("membership payments, migration 0076", () => {
           ${over.subscriptionId ?? null}, ${planId}, 'Family', ${over.planType ?? "annual"},
           ${over.starts ?? "2030-01-01"}, ${over.ends ?? "2030-12-31"}, ${over.amount ?? 12000},
           false, ${over.invoice ?? null}, ${over.name === undefined ? BLOB : over.name},
-          ${over.email === undefined ? BLOB : over.email}, ${BLOB}, ${BLOB},
+          ${over.email === undefined ? BLOB : over.email},
+          ${over.phone === undefined ? BLOB : over.phone},
+          ${over.notes === undefined ? BLOB : over.notes},
           ${over.receipt ?? null}, ${over.receiptAttempts ?? 0}, ${over.receiptSentAt ?? null},
           now())
       `;
@@ -238,6 +242,8 @@ describe("membership payments, migration 0076", () => {
   });
 
   const TABLES = ["membership_payments", "membership_subscriptions"];
+  // What is left of an erased request: nobody's details.
+  const NOBODY = { name: null, email: null, phone: null, notes: null };
 
   describe("tenancy", () => {
     it("has RLS and FORCE RLS, with definer reads for the timer only", async () => {
@@ -414,10 +420,34 @@ describe("membership payments, migration 0076", () => {
       expect((await failureOf(() => request(scope, over))).constraint_name).toBe(constraint);
     });
 
-    it("requires the payer's name and email", async () => {
+    it("holds a name and an email together, and a phone and notes only with them", async () => {
       const scope = await community();
-      for (const over of [{ name: null }, { email: null }]) {
-        expect((await failureOf(() => request(scope, over))).code).toBe("23502");
+      for (const over of [
+        { name: null },
+        { email: null },
+        { ...NOBODY, phone: BLOB },
+        { ...NOBODY, notes: BLOB },
+      ]) {
+        expect((await failureOf(() => request(scope, over))).constraint_name).toBe(
+          "membership_payments_payer",
+        );
+      }
+      await request(scope, NOBODY);
+    });
+
+    it("refuses app an update of a payer's name or email", async () => {
+      const scope = await community();
+      const requestId = await request(scope);
+      for (const column of ["name", "email"]) {
+        const failure = await failureOf(() =>
+          asApp(
+            sql,
+            scope,
+            (tx) =>
+              tx`update app.membership_payments set ${tx(column)} = null where id = ${requestId}`,
+          ),
+        );
+        expect(failure.code, column).toBe("42501");
       }
     });
 
@@ -838,6 +868,8 @@ describe("membership payments, migration 0076", () => {
         (scope) => request(scope, { state: "done", receipt: "failed" }),
         (scope) => request(scope, { state: "done", receipt: "sent", receiptSentAt: NOW }),
         async (scope) => age(await request(scope), "167 hours"),
+        // A stub: the person is erased already, and it waits only for a late payment.
+        async (scope) => age(await request(scope, NOBODY), "30 days"),
         async (scope) => age(await request(scope, { state: "attention" }), "30 days"),
         async (scope) => age(await request(scope, { state: "done" }), "30 days"),
       ];

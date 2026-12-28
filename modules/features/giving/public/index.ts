@@ -88,6 +88,7 @@ export {
 } from "../domain/settings.js";
 export {
   createSettingsRepository,
+  readReceiptIdentityIn,
   type SettingsRecord,
   type SettingsRepository,
   type SettingsRepositoryDeps,

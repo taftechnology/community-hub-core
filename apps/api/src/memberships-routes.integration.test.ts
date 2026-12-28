@@ -334,7 +334,9 @@ describe("the memberships routes", { timeout: 300_000 }, () => {
     const listed = membershipsListResponse.parse(json(await theirs("/list", {})));
     expect(listed.memberships).toEqual([]);
     expect(listed.cards.total).toBe(0);
-    expect((await theirs("/plans/list", {})).text).toBe(JSON.stringify({ plans: [] }));
+    expect((await theirs("/plans/list", {})).text).toBe(
+      JSON.stringify({ plans: [], settings: { pricesIncludeGst: false, hasAbn: false } }),
+    );
     await read(mine.id);
   });
 

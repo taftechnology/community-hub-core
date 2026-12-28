@@ -11,6 +11,7 @@ export const MEMBERSHIP_ERROR_CODES = [
   "term_ended",
   "term_not_started",
   "overlaps_term",
+  "abn_missing",
   "unavailable",
   "unknown_fill_ins",
 ] as const;

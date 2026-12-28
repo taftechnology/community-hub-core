@@ -27,7 +27,15 @@ import {
   type LedgerPaymentRead,
 } from "@community-hub/giving";
 import {
+  claimReceiptIn,
   createMembershipPayments,
+  eraseUnpaidRequestsIn,
+  failReceiptIn,
+  finishReceiptIn,
+  prepareReceiptIn,
+  readMembershipSettingsIn,
+  resendReceiptIn,
+  savePricesIncludeGstIn,
   joinWithoutPaymentIn,
   listAttentionIn,
   markRepeatCancelledIn,
@@ -46,7 +54,12 @@ import { createHousehold, createPerson } from "@community-hub/people";
 import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { sendDueMembershipCancels, createCancelMemory } from "./membership-cancel-timer.js";
+import type { MembershipMessage } from "./mail/ses-membership.js";
+import {
+  createCancelMemory,
+  runDueMembershipPayments,
+  type MembershipPaymentsTimerOptions,
+} from "./membership-payments-timer.js";
 import { createMemberContactResolver } from "./membership-join.js";
 import { membershipsRoutes } from "./memberships-routes.js";
 import { createMembershipsSealer } from "./memberships-sealer.js";
@@ -86,6 +99,8 @@ const PAYMENT_ROUTES = [
   "/attention/remove",
   "/payments/refund",
   "/payments/cancel-repeat",
+  "/payments/resend-receipt",
+  "/settings/save",
 ];
 
 interface World12 {
@@ -120,6 +135,8 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
   let now = NOW;
   /** Whether the payer is matched to a contact, or held for staff. */
   let matching = true;
+  /** Set, it holds the next event inside its transaction, at the payer's contact. */
+  let atContact: (() => Promise<void>) | null = null;
 
   const calls: { kind: "cancel" | "refund"; args: unknown[] }[] = [];
   let providerError: PaymentErrorCode | null = null;
@@ -171,7 +188,12 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
       membership: createMembershipPayments({
         sealer,
         now: () => now,
-        resolveContact: async (tx, input) => (matching ? resolve(tx, input) : null),
+        resolveContact: async (tx, input) => {
+          const hold = atContact;
+          atContact = null;
+          await hold?.();
+          return matching ? resolve(tx, input) : null;
+        },
       }),
     });
   };
@@ -486,19 +508,29 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
 
   const resolve = (id: string, personId: string) => ok("/attention/resolve", { id, personId });
 
-  const sweep = (memory = createCancelMemory(), log: unknown[] = []) =>
-    sendDueMembershipCancels(
+  /** One pass of the payments timer. */
+  const pass = (
+    over: Partial<MembershipPaymentsTimerOptions> = {},
+    memory = createCancelMemory(),
+    log: unknown[] = [],
+  ) =>
+    runDueMembershipPayments(
       {
         checkout: (async (role: string, run: (sql: never) => Promise<unknown>) =>
           run((role === "app" ? t.app : t.platform) as never)) as never,
         now: () => now,
         provider,
+        mail: undefined,
+        sealer,
         log: (message, fields) => {
           log.push({ message, fields });
         },
+        ...over,
       },
       memory,
     );
+
+  const sweep = (memory = createCancelMemory(), log: unknown[] = []) => pass({}, memory, log);
 
   async function newWorld12(label: string): Promise<World12> {
     const world = await t.h.newWorld(label);
@@ -563,6 +595,7 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
     calls.length = 0;
     providerError = null;
     matching = true;
+    atContact = null;
     now = NOW;
   });
 
@@ -643,6 +676,8 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
         "/attention/remove": { id: newId() },
         "/payments/refund": { id: newId() },
         "/payments/cancel-repeat": { id: newId() },
+        "/payments/resend-receipt": { id: newId() },
+        "/settings/save": { pricesIncludeGst: false },
       };
       for (const route of PAYMENT_ROUTES) {
         await fresh(refundOnly);
@@ -799,6 +834,77 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
         before,
       );
       expect(await repeatRows(theirMember.subscriptionId)).toMatchObject([{ cancelled: false }]);
+
+      // Receipts: theirs is the oldest there is, one more is at its last try and one has failed.
+      const [lastTry, failed] = [await repeating(other), await repeating(other)];
+      const long = new Date("2000-01-01T00:00:00Z");
+      await t.direct`
+        update app.membership_payments
+        set receipt_next_at = ${long},
+          receipt_attempts = case when id = ${lastTry.requestId} then 5 else 0 end,
+          receipt_status = case when id = ${failed.requestId} then 'failed' else 'pending' end
+        where id in ${t.direct([theirMember.requestId, lastTry.requestId, failed.requestId])}
+      `;
+      const receipts = () => t.direct`
+        select id::text as id, receipt_status, receipt_attempts from app.membership_payments
+        where community_id = ${other.world.scope.communityId} order by id
+      `;
+      const receiptsBefore = await receipts();
+      const taken = await bypassed((tx) => claimReceiptIn(tx, { now: NOW }));
+      expect(receiptsBefore.map((row) => row.id)).not.toContain(taken?.id);
+      const claim = { id: theirMember.requestId, attempts: 0, nextAt: long };
+      await expect(
+        bypassed((tx) =>
+          prepareReceiptIn(tx, { sealer }, scope, {
+            claim,
+            timeZone: "Australia/Sydney",
+            communityName: "Synthetic",
+            canReply: false,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "unavailable" });
+      await bypassed((tx) => finishReceiptIn(tx, { claim, now: NOW }));
+      await bypassed((tx) => failReceiptIn(tx, { claim: { ...claim, attempts: 5 } }));
+      await bypassed((tx) => failReceiptIn(tx, { claim }));
+      await expect(
+        bypassed((tx) => resendReceiptIn(tx, { ...actor, id: failed.requestId })),
+      ).rejects.toMatchObject({ code: "not_found" });
+      expect(await receipts()).toEqual(receiptsBefore);
+
+      // Settings, and the erasing.
+      const unpaidOne = await open(await newPlan(other), other);
+      await t.direct`
+        update app.giving_settings set abn = '51824753556'
+        where community_id = ${other.world.scope.communityId}
+      `;
+      await ok("/settings/save", { pricesIncludeGst: true }, other.treasurer, other);
+      expect(await bypassed((tx) => readMembershipSettingsIn(tx, scope))).toEqual({
+        pricesIncludeGst: false,
+        hasAbn: false,
+      });
+      await expect(
+        bypassed((tx) => savePricesIncludeGstIn(tx, scope, { ...actor, pricesIncludeGst: true })),
+      ).rejects.toMatchObject({ code: "abn_missing" });
+      await bypassed((tx) =>
+        savePricesIncludeGstIn(tx, scope, { ...actor, pricesIncludeGst: false }),
+      );
+      await bypassed((tx) =>
+        eraseUnpaidRequestsIn(tx, scope, new Date(NOW.getTime() + 8 * 86_400_000)),
+      );
+      expect(
+        await t.direct`
+          select p.name is not null as named, s.prices_include_gst as gst
+          from app.membership_payments p
+          join app.membership_settings s
+            on s.org_id = p.org_id and s.community_id = p.community_id
+          where p.id = ${unpaidOne.requestId}
+        `,
+      ).toEqual([{ named: true, gst: true }]);
+      await ok("/settings/save", { pricesIncludeGst: false }, other.treasurer, other);
+      await t.direct`
+        update app.giving_settings set abn = null
+        where community_id = ${other.world.scope.communityId}
+      `;
     });
   });
 
@@ -1328,6 +1434,501 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
   });
 
   // ---- Cancelling --------------------------------------------------------------------------
+
+  describe("a request erased unpaid, and paid afterwards", () => {
+    const eightDaysOn = new Date(NOW.getTime() + 8 * 86_400_000);
+    const eraseUnpaid = (at: World12) =>
+      t.inScope(at.world.scope, (tx) => eraseUnpaidRequestsIn(tx, at.world.scope, eightDaysOn));
+
+    /** A community of its own: erasing takes every unpaid request there is. */
+    async function stubbed(label: string, type: "annual" | "monthly" = "annual") {
+      const at = await newWorld12(label);
+      const planId = await newPlan(at, type === "annual" ? {} : { type, priceCents: 1500 });
+      const opened = await open(planId, at);
+      expect(await eraseUnpaid(at)).toBe(1);
+      return { at, planId, opened };
+    }
+
+    const listedAt = async (at: World12) => (await attention(at)).requests;
+
+    const NOBODY = { name: null, email: null, phone: null };
+
+    it("lists a one-off payment with no details, and finishes it with no receipt", async () => {
+      const { at, opened } = await stubbed("stubonce");
+      await payOnce(opened, opened.amountCents, at);
+
+      expect(await listedAt(at)).toEqual([
+        expect.objectContaining({
+          id: opened.requestId,
+          ...NOBODY,
+          reason: "no_single_contact",
+          takenCents: 12000,
+          canRefund: true,
+          canFinish: true,
+          canRemove: false,
+        }),
+      ]);
+      const personId = await contact(at);
+      await ok("/attention/resolve", { id: opened.requestId, personId }, at.treasurer, at);
+      expect(await requestRow(opened.requestId)).toMatchObject({
+        state: "done",
+        receipt_status: null,
+        notes: null,
+      });
+      expect(await membershipsOf(personId)).toMatchObject([{ status: "active" }]);
+    });
+
+    it("lists a repeat's first and second charge, and cancels it after a refund", async () => {
+      const { at, opened } = await stubbed("stubrepeat", "monthly");
+      const subscriptionId = subId();
+      await invoice(opened, subscriptionId, opened.amountCents, at);
+      await invoice(opened, subscriptionId, opened.amountCents, at);
+
+      const requests = await listedAt(at);
+      expect(requests).toHaveLength(2);
+      for (const request of requests) {
+        expect(request).toMatchObject({ ...NOBODY, repeats: true, reason: "no_single_contact" });
+      }
+      expect(await repeatRows(subscriptionId)).toMatchObject([
+        { membership_id: null, marked: false },
+      ]);
+
+      await fresh(at.treasurer);
+      await ok("/payments/refund", { id: opened.requestId }, at.treasurer, at);
+      expect(await repeatRows(subscriptionId)).toMatchObject([{ marked: true }]);
+      await sweep();
+      expect(cancels().map((c) => c.args[1])).toContain(subscriptionId);
+      expect(await repeatRows(subscriptionId)).toMatchObject([{ cancelled: true }]);
+    });
+
+    it("is left as it was by an expired session", async () => {
+      const { at, opened } = await stubbed("stubexpired");
+      await apply(at, { kind: "session_expired", reference: opened.reference });
+      expect((await paymentRow(opened.paymentId)).status).toBe("expired");
+      expect(await requestRow(opened.requestId)).toMatchObject({ state: "waiting" });
+      expect(await listedAt(at)).toEqual([]);
+      expect(await eraseUnpaid(at)).toBe(0);
+    });
+
+    const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 300));
+
+    function gate() {
+      let release!: () => void;
+      let reached!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const arrived = new Promise<void>((resolve) => (reached = resolve));
+      return {
+        release: () => release(),
+        arrived,
+        hold: async () => {
+          reached();
+          await released;
+        },
+      };
+    }
+
+    it("leaves a payment that is being recorded to make its member", async () => {
+      const at = await newWorld12("stubracepaid");
+      const opened = await open(await newPlan(at), at);
+      const event = gate();
+      atContact = event.hold;
+      const paying = payOnce(opened, opened.amountCents, at);
+      await event.arrived;
+      // The event holds the payment, so the erasing passes it by and does not wait.
+      expect(await eraseUnpaid(at)).toBe(0);
+      event.release();
+      await paying;
+
+      expect(await requestRow(opened.requestId)).toMatchObject({ state: "done" });
+    });
+
+    it("lists a payment that arrives while the request is being erased", async () => {
+      const at = await newWorld12("stubraceerase");
+      const opened = await open(await newPlan(at), at);
+      const erasing = gate();
+      const erased = t.inScope(at.world.scope, async (tx) => {
+        const n = await eraseUnpaidRequestsIn(tx, at.world.scope, eightDaysOn);
+        await erasing.hold();
+        return n;
+      });
+      await erasing.arrived;
+      let recorded = false;
+      const paying = payOnce(opened, opened.amountCents, at).then(() => (recorded = true));
+      await pause();
+      expect(recorded).toBe(false);
+      erasing.release();
+      expect(await erased).toBe(1);
+      await paying;
+
+      expect((await paymentRow(opened.paymentId)).status).toBe("paid");
+      expect(await listedAt(at)).toEqual([
+        expect.objectContaining({ id: opened.requestId, ...NOBODY }),
+      ]);
+    });
+  });
+
+  describe("a receipt", () => {
+    const sent: MembershipMessage[] = [];
+    let failing = false;
+    const mail = {
+      async send(message: MembershipMessage) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (failing) {
+          throw new TypeError(`could not reach ${message.to}`);
+        }
+        sent.push(message);
+      },
+    };
+    const to = (email: string) => sent.filter((message) => message.to === email);
+    const ABN = "51824753556";
+    let at: World12;
+    let annual: string;
+    let monthlyPlan: string;
+
+    beforeAll(async () => {
+      at = await newWorld12("receipts");
+      annual = await newPlan(at);
+      monthlyPlan = await newPlan(at, { type: "monthly", priceCents: 1500 });
+      await t.direct`
+        insert into app.community_profiles
+          (org_id, community_id, site_title, general_email, time_zone, version, updated_at,
+           updated_by_user_id)
+        values (${at.world.scope.orgId}, ${at.world.scope.communityId}, 'St Synthetic',
+          'office.synth@example.org', 'Australia/Sydney', 1, now(), ${newId()})
+      `;
+    });
+
+    beforeEach(() => {
+      sent.length = 0;
+      failing = false;
+    });
+
+    const abn = (value: string | null, legalName: string | null = null) => t.direct`
+      update app.giving_settings set abn = ${value}, legal_name = ${legalName}
+      where community_id = ${at.world.scope.communityId}
+    `;
+    const gst = (pricesIncludeGst: boolean) =>
+      ok("/settings/save", { pricesIncludeGst }, at.treasurer, at);
+
+    async function paid(planId = annual) {
+      const opened = await open(planId, at);
+      if (planId === monthlyPlan) {
+        await invoice(opened, subId(), opened.amountCents, at);
+      } else {
+        await payOnce(opened, opened.amountCents, at);
+      }
+      return opened;
+    }
+
+    async function receipt(id: string) {
+      const [row] = await t.direct<
+        {
+          status: string | null;
+          attempts: number;
+          next_at: Date | null;
+          sent: boolean;
+          invoice: number;
+        }[]
+      >`
+        select receipt_status as status, receipt_attempts as attempts,
+          receipt_next_at as next_at, receipt_sent_at is not null as sent,
+          invoice_number as invoice
+        from app.membership_payments where id = ${id}
+      `;
+      return row!;
+    }
+
+    const send = (over: Partial<MembershipPaymentsTimerOptions> = {}, log: unknown[] = []) =>
+      pass({ mail, ...over }, createCancelMemory(), log);
+
+    it("goes once, to the request's email, as a tax invoice with GST and an ABN", async () => {
+      await abn(ABN, "Synthetic Parish Incorporated");
+      await gst(true);
+      const opened = await paid();
+      await send();
+      await send();
+
+      const { invoice: number } = await receipt(opened.requestId);
+      expect(to(opened.email)).toEqual([
+        {
+          to: opened.email,
+          fromName: "St Synthetic",
+          replyTo: "office.synth@example.org",
+          subject: "Tax invoice for your membership, St Synthetic",
+          text: expect.any(String),
+        },
+      ]);
+      const { text } = to(opened.email)[0]!;
+      for (const line of [
+        "Payer Synth",
+        `Invoice number: INV${String(number).padStart(6, "0")}`,
+        "Date paid: 14 December 2026",
+        "from 14 December 2026 to 13 December 2027",
+        "Amount: A$120.00",
+        "Includes GST of A$10.91",
+        "Synthetic Parish Incorporated\nABN 51 824 753 556",
+        "This is a membership fee, not a donation.",
+      ]) {
+        expect(text).toContain(line);
+      }
+      expect(text).not.toContain("monthly payments");
+      expect(await receipt(opened.requestId)).toMatchObject({
+        status: "sent",
+        attempts: 1,
+        sent: true,
+      });
+    });
+
+    it("says how a monthly payment is stopped, and names no GST when off or without an ABN", async () => {
+      await abn(ABN);
+      await gst(false);
+      const opened = await paid(monthlyPlan);
+      // Marked as including GST, and then the parish's ABN goes.
+      await gst(true);
+      const later = await paid();
+      await abn(null);
+      await send();
+
+      for (const one of [opened, later]) {
+        const [message] = to(one.email);
+        expect(message!.subject).toBe("Receipt for your membership, St Synthetic");
+        expect(message!.text).not.toMatch(/GST|ABN|Tax invoice/);
+      }
+      expect(to(opened.email)[0]!.text).toContain(
+        "To stop your monthly payments, reply to this email.",
+      );
+    });
+
+    it("still goes after the membership and the contact are erased", async () => {
+      const opened = await paid();
+      const row = await requestRow(opened.requestId);
+      const [member] = await t.direct<{ person_id: string }[]>`
+        select person_id::text as person_id from app.memberships where id = ${row.membership_id}
+      `;
+      await ok("/delete", { id: row.membership_id }, at.treasurer, at);
+      await t.direct`delete from app.person_activity where person_id = ${member!.person_id}`;
+      await t.direct`delete from app.persons where id = ${member!.person_id}`;
+      await send();
+      expect(to(opened.email)).toHaveLength(1);
+    });
+
+    it("goes for a read-only and a suspended community", async () => {
+      const quiet = await newWorld12("receiptsquiet");
+      const opened = await open(await newPlan(quiet), quiet);
+      await payOnce(opened, opened.amountCents, quiet);
+      await t.platform`
+        update platform.billing_accounts set stripe_status = 'canceled'
+        where organisation_id = ${quiet.world.scope.orgId}::uuid
+      `;
+      await suspendCommunity(t.platform as never, {
+        communityId: quiet.world.scope.communityId,
+        operatorUserId: newId(),
+        reason: "other",
+        now: CLOCK,
+      });
+      await send();
+      expect(to(opened.email)).toHaveLength(1);
+    });
+
+    it("is sent once by two tasks at once", async () => {
+      const opened = await paid();
+      await Promise.all([send(), send()]);
+      expect(to(opened.email)).toHaveLength(1);
+    });
+
+    it("is tried 5 times, 15 minutes apart, then is failed, and logs a class only", async () => {
+      const opened = await paid();
+      failing = true;
+      const log: unknown[] = [];
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        await send({}, log);
+        // Not again until its time.
+        await send({}, log);
+        const row = await receipt(opened.requestId);
+        expect(row).toMatchObject({
+          attempts: attempt,
+          status: attempt < 5 ? "pending" : "failed",
+        });
+        expect(row.next_at).toEqual(new Date(now.getTime() + 15 * 60_000));
+        now = row.next_at!;
+      }
+      expect(log).toContainEqual({
+        message: "membership_receipt_failed",
+        fields: { errorClass: "TypeError" },
+      });
+      expect(JSON.stringify(log)).not.toContain("@");
+    });
+
+    it("is failed, not sent again, when the last try never answered", async () => {
+      const opened = await paid();
+      await t.direct`
+        update app.membership_payments set receipt_attempts = 5 where id = ${opened.requestId}
+      `;
+      await send();
+      expect(to(opened.email)).toEqual([]);
+      expect(await receipt(opened.requestId)).toMatchObject({ status: "failed" });
+    });
+
+    it("can be sent again by staff only once it failed", async () => {
+      const opened = await paid();
+      const again = (id: string, at_: World12 = at) =>
+        call("/payments/resend-receipt", at_.treasurer, { id }, at_);
+      await fresh(at.treasurer);
+      for (const status of ["pending", "sent"]) {
+        const answer = await again(opened.requestId);
+        expect([answer.status, answer.text], status).toEqual([409, '{"code":"invalid_status"}']);
+        await send();
+      }
+      await t.direct`
+        update app.membership_payments
+        set receipt_status = 'failed', receipt_sent_at = null, receipt_attempts = 5
+        where id = ${opened.requestId}
+      `;
+      expect((await again(opened.requestId, other)).status).toBe(404);
+      expect(await receipt(opened.requestId)).toMatchObject({ status: "failed" });
+
+      sent.length = 0;
+      expect(
+        await ok("/payments/resend-receipt", { id: opened.requestId }, at.treasurer, at),
+      ).toEqual({ queued: true });
+      expect(await receipt(opened.requestId)).toMatchObject({ status: "pending", attempts: 0 });
+      await send();
+      expect(to(opened.email)).toHaveLength(1);
+      const audit = await t.direct<{ target_ids: string[] }[]>`
+        select target_ids from app.audit_events
+        where action = 'membership.receipt.resent' and org_id = ${at.world.scope.orgId}
+      `;
+      expect(audit).toEqual([{ target_ids: [opened.requestId] }]);
+    });
+
+    it("takes a community's share of a pass and says there is more", async () => {
+      await send();
+      sent.length = 0;
+      const first = await paid();
+      const second = await paid();
+      const ours = () => [...to(first.email), ...to(second.email)];
+      expect(await send({ perCommunity: 1 })).toBe(true);
+      expect(ours()).toHaveLength(1);
+      expect(await send({ perCommunity: 25 })).toBe(false);
+      expect(ours()).toHaveLength(2);
+    });
+
+    it("waits without a try where there is no mail", async () => {
+      const opened = await paid();
+      await send({ mail: undefined });
+      expect(await receipt(opened.requestId)).toMatchObject({ status: "pending", attempts: 0 });
+    });
+  });
+
+  describe("prices that include GST", () => {
+    const listPlans = async (at: World12) =>
+      (await ok("/plans/list", {}, at.treasurer, at)).settings;
+
+    it("is turned on only with an ABN, and changes no earlier request", async () => {
+      const at = await newWorld12("gst");
+      const planId = await newPlan(at);
+      const before = await open(planId, at);
+      expect(await listPlans(at)).toEqual({ pricesIncludeGst: false, hasAbn: false });
+      await refused(
+        "/settings/save",
+        { pricesIncludeGst: true },
+        409,
+        { code: "abn_missing" },
+        at.treasurer,
+        at,
+      );
+      await t.direct`
+        update app.giving_settings set abn = '51824753556'
+        where community_id = ${at.world.scope.communityId}
+      `;
+      expect(await ok("/settings/save", { pricesIncludeGst: true }, at.treasurer, at)).toEqual({
+        saved: true,
+      });
+      expect(await listPlans(at)).toEqual({ pricesIncludeGst: true, hasAbn: true });
+      const after = await open(planId, at);
+      const rows = await t.direct<{ gst: boolean }[]>`
+        select gst_included as gst from app.membership_payments
+        where id in ${t.direct([before.requestId, after.requestId])} order by created_at, id
+      `;
+      expect(rows.map((row) => row.gst).sort()).toEqual([false, true]);
+
+      await t.direct`
+        update app.giving_settings set abn = null where community_id = ${at.world.scope.communityId}
+      `;
+      await ok("/settings/save", { pricesIncludeGst: false }, at.treasurer, at);
+      expect(await listPlans(at)).toEqual({ pricesIncludeGst: false, hasAbn: false });
+      // Another community's setting is its own.
+      expect(await listPlans(other)).toEqual({ pricesIncludeGst: false, hasAbn: false });
+      const audit = await t.direct<{ target_ids: string[] }[]>`
+        select target_ids from app.audit_events
+        where action = 'membership.settings.saved' and org_id = ${at.world.scope.orgId}
+      `;
+      expect(audit).toHaveLength(2);
+    });
+  });
+
+  describe("a pass of the payments timer", () => {
+    const HOUR = 3_600_000;
+    const MADE = new Date("2020-01-01T00:00:00Z");
+
+    async function oldRequest(label: string) {
+      const at = await newWorld12(label);
+      const opened = await open(await newPlan(at), at);
+      await t.direct`
+        update app.membership_payments set created_at = ${MADE} where id = ${opened.requestId}
+      `;
+      const named = async () =>
+        (
+          await t.direct<{ named: boolean }[]>`
+            select name is not null as named from app.membership_payments
+            where id = ${opened.requestId}
+          `
+        )[0]!.named;
+      return { named };
+    }
+
+    it("erases on day 8 and not on day 7, with no provider and no mail", async () => {
+      const { named } = await oldRequest("passerase");
+      const at = (hours: number) => () => new Date(MADE.getTime() + hours * HOUR);
+      await pass({ now: at(167), provider: undefined });
+      expect(await named()).toBe(true);
+      await pass({ now: at(169), provider: undefined });
+      expect(await named()).toBe(false);
+    });
+
+    it("goes on to erase when the mail and the provider fail", async () => {
+      const at = await newWorld12("passfails");
+      const member = await repeating(at);
+      const opened = await open(member.planId, at);
+      await t.direct`
+        update app.membership_payments set created_at = ${MADE} where id = ${opened.requestId}
+      `;
+      await t.direct`
+        update app.membership_subscriptions set cancel_requested_at = now()
+        where community_id = ${at.world.scope.communityId}
+      `;
+      providerError = "provider_unavailable";
+      const log: { message: string }[] = [];
+      await pass(
+        { mail: { send: () => Promise.reject(new TypeError("synthetic")) } },
+        createCancelMemory(),
+        log,
+      );
+      const [row] = await t.direct<{ named: boolean; attempts: number }[]>`
+        select name is not null as named, receipt_attempts as attempts
+        from app.membership_payments where id = ${member.requestId}
+      `;
+      expect(row!.attempts).toBe(1);
+      expect(
+        (
+          await t.direct`select 1 from app.membership_payments where id = ${opened.requestId} and name is null`
+        ).length,
+      ).toBe(1);
+      expect(new Set(log.map((line) => line.message))).toEqual(
+        new Set(["membership_cancel_failed", "membership_receipt_failed"]),
+      );
+    });
+  });
 
   describe("cancelling a repeating payment", () => {
     async function personOf(membershipId: string) {

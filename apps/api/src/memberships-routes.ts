@@ -10,6 +10,10 @@ import {
   membershipsCreateBody,
   membershipsPaymentsCancelRepeatBody,
   membershipsPaymentsRefundBody,
+  membershipsPaymentsResendReceiptBody,
+  membershipsSettingsSaveBody,
+  type MembershipsPaymentsResendReceiptResponse,
+  type MembershipsSettingsSaveResponse,
   type MembershipsAttentionListResponse,
   type MembershipsAttentionRemoveResponse,
   type MembershipsAttentionResolveResponse,
@@ -71,6 +75,9 @@ import {
   listPlansIn,
   listTemplatesIn,
   membershipCardsIn,
+  readMembershipSettingsIn,
+  resendReceiptIn,
+  savePricesIncludeGstIn,
   parsePlan,
   quoteMembershipIn,
   readMembershipIn,
@@ -575,9 +582,13 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
 
     route("/plans/list", "read", membershipsPlansListBody, async ({ scope, sql }) => {
       const today = await todayOf(sql, scope);
-      const plans = await withAppTransaction(sql, scope, (tx) => listPlansIn(tx, { today }));
+      const { plans, settings } = await withAppTransaction(sql, scope, async (tx) => ({
+        plans: await listPlansIn(tx, { today }),
+        settings: await readMembershipSettingsIn(tx, scope),
+      }));
       const response: MembershipsPlansListResponse = {
         plans: plans.map((plan) => ({ ...plan, features: [...plan.features] })),
+        settings,
       };
       return answer(response);
     }),
@@ -806,6 +817,32 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
           await cancelRepeat(sql, scope, userId, repeat);
         }
         const response: MembershipsPaymentsCancelRepeatResponse = { cancelled: true };
+        return answer(response);
+      },
+    ),
+
+    route("/settings/save", "write", membershipsSettingsSaveBody, async (input) => {
+      const { body, userId, scope, sql } = input;
+      await withAppTransaction(sql, scope, (tx) =>
+        savePricesIncludeGstIn(tx, scope, {
+          actorUserId: userId,
+          pricesIncludeGst: body.pricesIncludeGst,
+        }),
+      );
+      const response: MembershipsSettingsSaveResponse = { saved: true };
+      return answer(response);
+    }),
+
+    route(
+      "/payments/resend-receipt",
+      "write",
+      membershipsPaymentsResendReceiptBody,
+      async (input) => {
+        const { body, userId, scope, sql } = input;
+        await withAppTransaction(sql, scope, (tx) =>
+          resendReceiptIn(tx, { actorUserId: userId, now: deps.now(), id: body.id }),
+        );
+        const response: MembershipsPaymentsResendReceiptResponse = { queued: true };
         return answer(response);
       },
     ),
