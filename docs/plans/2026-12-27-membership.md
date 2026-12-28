@@ -13,8 +13,8 @@ Each task is one commit, test first. Existing code to follow: Volunteers for the
 - New module `modules/features/membership`: schema, manifest (feature `module.membership`, permission `membership.manage`, data classes).
 - `membership.manage` in the three permission lists, held by the three admin roles; `module.membership` in the capabilities answer.
 - `core/people`: activity kinds `membership_added`, `membership_renewed`, `membership_expired` and `membership_status_changed`, with `detail` `{ membershipId, planName, status? }`, in the database check, `db/schema.ts`, `activity.ts` and `packages/contracts/src/people.ts`.
-- Migration 0074, generated and then finished by hand: five tables; composite foreign keys with the community between them; the key to `app.persons` on `(org_id, id)`, `ON DELETE RESTRICT`; unique membership and invoice numbers, unique plan names among plans not deleted, unique `(term_id, kind)` and `(membership_id, starts_on)`; checks for type, status, kind, price, `ends_on >= starts_on`, and "a year start and a part-year price only on an Annual plan"; `UPDATE` by column; the broadcast audience checks gain `members`, with no ids; `app.due_membership_communities`, as `app.due_volunteer_communities`, with its own definer read policy on each table it reads.
-- Tests: RLS and FORCE RLS; cross-community keys refused; each check; which roles hold the permission.
+- Migration 0074, generated and then finished by hand: five tables; composite foreign keys with the community between them; the key to `app.persons` on `(org_id, id)`, `ON DELETE RESTRICT`; unique membership and invoice numbers, unique plan names among plans not deleted, unique `(term_id, kind)` and `(membership_id, starts_on)`; checks for type, status, kind, price, `ends_on >= starts_on`, and "a year start and a part-year price only on an Annual plan"; `UPDATE` by column; the trigger `memberships_visible_adult`, as `volunteers_visible_adult` in 0072, because the key to `app.persons` does not name the community; `custom_role_permissions_permission`, `person_activity_kind` and the two broadcast audience checks dropped and added again with the new values, `members` with no ids, as 0072 does it (the activity check `NOT VALID`, then validated); `app.due_membership_communities`, as `app.due_volunteer_communities`, with its own definer read policy on each table it reads. The function is wider than the emails: an active membership whose last term ends from 9 days ago to 32 days ahead by UTC, or an email that waits. The service decides by the community's own day and hour.
+- Tests: RLS and FORCE RLS; cross-community keys refused; a contact of another community in the same organisation, a child and a deleted contact refused by the database; each check, and that each widened check matches its TypeScript list; which roles hold the permission.
 
 ### 2. When the contact goes
 
@@ -24,8 +24,8 @@ Each task is one commit, test first. Existing code to follow: Volunteers for the
 ### 3. Plans, prices and memberships in the module
 
 - `domain/`: plan and membership field rules, `termFor(plan, startsOn)` (dates and cents), `statusOf(membership, lastTerm, today)`, allowed status changes, the fill-ins. No framework code.
-- `infrastructure/`: plans (list with active counts, create, update, delete, the limit of 50 under a lock); memberships (list, cards, read, create, update, renew, status, delete); numbers taken from `membership_settings` under a row lock; notes sealed under the community key. Create, renew, activate and make inactive write the activity line in the same transaction.
-- Tests: `termFor` for 29, 30 and 31 January, 29 February, 31 December, each month against each year start, half a cent, A$0; the last day is Active and the next is Expired, in two time zones; a changed plan leaves old terms alone; each refused status change; a second membership of one plan; two creates at once get two numbers; a renewal inside a term, a second future renewal, a draft or deleted plan; an edit of the notes only leaves the amount alone; search by name, number and email; a hidden contact is not listed, counted or found; notes unreadable in the table; audit rows with ids only.
+- `infrastructure/`: plans (list with active counts, create, update, delete, the limit of 50 under a lock); memberships (list, cards, read, create, update, renew, status, delete); the community's `membership_settings` row is locked first by create, renew, activate and edit, so numbers and the "one membership of a plan" rule hold under two requests at once; notes sealed under the community key. Create, renew, activate and make inactive write the activity line in the same transaction.
+- Tests: `termFor` for 29, 30 and 31 January, 29 February, 31 December, each month against each year start, half a cent, A$0; the last day is Active and the next is Expired, in two time zones; a changed plan leaves old terms alone; each refused status change; a second membership of one plan by create, renew, activate and edit; two creates at once get two numbers, and two of one plan make one membership; an edit whose start is inside an earlier term; activating after the term has ended; a past and a future start; which activity line each action writes; a renewal inside a term, a second future renewal, a draft or deleted plan; an edit of the notes only leaves the amount alone; search by name, number and email; a hidden contact is not listed, counted or found; notes unreadable in the table; audit rows with ids only.
 
 ### 4. Routes
 
@@ -36,15 +36,15 @@ Each task is one commit, test first. Existing code to follow: Volunteers for the
 ### 5. The emails to members
 
 - `modules/features/membership`: queueing a welcome in the same transaction as create and activate; finding the due renewal and expired emails; claim, finish, fail and skip; noting an expiry with its activity line, also for a member who gets no email.
-- `apps/api/src/membership-email-timer.ts` and `mail/ses-membership.ts`: 8:00, 15 minutes and 5 tries as for Volunteers; the pace (`BULK_MAIL_PER_SECOND`) and the shared `SendBrake` of Broadcast Messages; `readMailableAddress` just before each send; the community's name, reply address and postal address as in Broadcast Messages.
+- `apps/api/src/membership-email-timer.ts` and `mail/ses-membership.ts`: 15 minutes and 5 tries as for Volunteers; the 8:00 rule for renewal and expired only, never for the community as a whole; the keys asked are `module.membership` alone; while the brake holds, an email waits and no try is counted; the pace (`BULK_MAIL_PER_SECOND`) and the shared `SendBrake` of Broadcast Messages; `readMailableAddress` just before each send; the community's name, reply address and postal address as in Broadcast Messages.
 - `/templates/test` sends through the same mailer to the caller's own address, and answers 503 while emails are off or the brake holds.
 - `MEMBERSHIP_EMAILS_ENABLED` and `membership_emails_enabled` in `infra/`, with the asserts run in a scratch probe first.
-- Tests: each window on its edge days (31, 30 and 0 days left, 6 and 5 for a short term, 1, 7 and 8 days after); one row a term and kind over two passes and two timers; renewed, Pending, Inactive, hidden, inactive contact, no address; a template switched off; the edited text is used, and a fill-in is never read twice; a welcome older than 48 hours; the read-only, suspended and missing-plan communities, and one that comes back; the brake holds; one community's failure doesn't stop the others; no name, address or number in a log.
+- Tests: each window on its edge days (31, 30 and 0 days left, 6 and 5 for a short term, 1, 7 and 8 days after); one row a term and kind over two passes and two timers; renewed, Pending, Inactive, hidden, inactive contact, no address; a template switched off; the edited text is used, and a fill-in is never read twice; a welcome queued at 21:00 goes at once; a welcome older than 48 hours; the member's own switch; a pass at 21:00 UTC, when Sydney is already on the next day; an address inside a mail service's error is neither stored nor logged; the read-only, suspended and missing-plan communities, and one that comes back; the brake holds; one community's failure doesn't stop the others; no name, address or number in a log.
 
 ### 6. "Active members" in Broadcast Messages
 
-- `activeMemberIds(tx, { personId? })` in the membership module's `public/`; the audience `members` in the communications domain, `resolveAudience`, the contracts, the routes and the history. The sender asks the plan for `module.membership` too, and checks each person again before their email.
-- Tests: Active only, by today's date; a person with two memberships gets one email; an unsubscribed member gets none; a membership that ends between scheduling and sending; without `module.membership`; the existing audiences unchanged.
+- `activeMemberIds(tx, { personId? })` in the membership module's `public/`; the audience `members` in the communications domain, `resolveAudience`, the contracts, the routes and the history. The sender asks the plan for `module.membership` too, and checks each person again before their email. The new member port is wired in `apps/api/src/audience-members.ts`, `broadcast-sender.ts`, `push-sender.ts` and `index.ts`. Messages only: an announcement, by email or push, can't have this audience, as with `event_rsvps`.
+- Tests: Active only, by today's date; a person with two memberships gets one email; an unsubscribed member gets none; a membership that ends between scheduling and sending; without `module.membership`; an announcement and a push with `members` refused by the contract and the database; the existing audiences unchanged.
 
 ### 7. The Membership screen: members and plans
 
@@ -58,7 +58,7 @@ Each task is one commit, test first. Existing code to follow: Volunteers for the
 
 ### 9. Documents
 
-- `architecture.md` (§9: online payment in the second chunk; §11.3; §12.1; §12.4: the two lists of what is erased), the staging runbook's rollback note, `docs/roadmap.md` (this row done, a new row `Join and pay online`) and `docs/work-split.md` (A12, and C5's wait for the new row).
+- `architecture.md` (§9: online payment in the second chunk; the Spam Act row; §11.3; §12.1; §12.4: the two lists of what is erased), the staging runbook's rollback note, `docs/roadmap.md` (this row done, a new row `Join and pay online`) and `docs/work-split.md` (A12, and C5's wait for the new row).
 
 ## Settings and the tests that pin them
 
@@ -73,11 +73,13 @@ The implementer makes each change once, sees the test fail, and restores the sou
 | Nothing is written in a read-only community         | Mark one write route as a read      |
 | Every answer is `no-store`                          | Drop the header                     |
 | The server works out the amount                     | Accept an amount from the body      |
-| A child or a deleted contact is never a member      | Drop the check at insert            |
+| Only a visible adult of the community is a member   | Drop the trigger                    |
 | Notes are encrypted                                 | Store them clear                    |
 | One email for each term and kind                    | Drop the unique key                 |
 | An email goes only to the contact's present address | Read the address when queueing      |
 | The daily limit keeps room for sign-in codes        | Skip the brake                      |
+| The member's own switch stops all three emails      | Skip it when finding due emails     |
+| No answer of the mail service is stored             | Write the error's text to `reason`  |
 | Emails are off unless switched on                   | Default the variable to true        |
 | A test goes to the caller only                      | Take the address from the body      |
 | A message to members respects unsubscribe           | Skip the block list for `members`   |

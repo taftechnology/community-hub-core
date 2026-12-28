@@ -144,13 +144,13 @@ As in Records: no permission, no plan key, read-only community, offline, and two
 
 `app.memberships`
 
-| Column                                                                                        | Classification           | Notes                                      |
-| --------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------ |
-| `org_id`, `community_id`, `id`, `version`, `number`, `created_by`, `created_at`, `updated_at` | `internal`               | `number` is unique in a community          |
-| `person_id`                                                                                   | `internal`               | A visible adult contact, checked at insert |
-| `status`                                                                                      | `internal`               | `pending`, `active` or `inactive`          |
-| `emails_enabled` | `internal` | The member's own switch for the three emails |
-| `notes`                                                                                       | `restricted` (encrypted) | Under the community key                    |
+| Column                                                                                        | Classification           | Notes                                        |
+| --------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------- |
+| `org_id`, `community_id`, `id`, `version`, `number`, `created_by`, `created_at`, `updated_at` | `internal`               | `number` is unique in a community            |
+| `person_id`                                                                                   | `internal`               | A visible adult contact, checked at insert   |
+| `status`                                                                                      | `internal`               | `pending`, `active` or `inactive`            |
+| `emails_enabled`                                                                              | `internal`               | The member's own switch for the three emails |
+| `notes`                                                                                       | `restricted` (encrypted) | Under the community key                      |
 
 `app.membership_terms`, all `internal`: the scope, `id`, `membership_id`, `plan_id`, the plan's `plan_name`, `plan_type` as they were, `starts_on`, `ends_on`, `amount_cents`, `invoice_number` (unique in a community), `expired_noted_at` (when the activity line was written), `created_by`, `created_at`.
 
@@ -204,7 +204,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 | Add a member: contact, plan, start date                                 | Kept. Added: notes, Pending, and the welcome tick                                      |
 | Start month chosen next to the start date                               | Changed: taken from the start date, so the two can't disagree                          |
 | Part-year price                                                         | Kept. Changed: the term ends when the paid months end (M2)                             |
-| A month added to 31 January ended on 2 March                            | Changed: 27 February, so a monthly term never runs over a month |
+| A month added to 31 January ended on 2 March                            | Changed: 27 February, so a monthly term never runs over a month                        |
 | Membership and invoice numbers                                          | Kept. Changed: counted for each community                                              |
 | Edit name, email and phone on the membership                            | Changed: they are the contact's                                                        |
 | Edit billing on the membership                                          | Dropped: it changed no price                                                           |
@@ -214,7 +214,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 | Plans: fields, draft, publish, edit, delete                             | Kept. Changed: "Subscribers" is a real count                                           |
 | Four example features on a new plan                                     | Dropped: a parish could publish a promise it didn't mean                               |
 | Public link on a plan, public purchase page, its enquiry                | Second chunk (M1). The link opened nothing                                             |
-| Welcome email on Active                                                 | Kept, with a tick, once for a term. Changed: uses the edited text                                       |
+| Welcome email on Active                                                 | Kept, with a tick, once for a term. Changed: uses the edited text                      |
 | Daily renewal reminder                                                  | Kept, and now it works: once a term, not every day                                     |
 | Daily expired reminder                                                  | Kept, once                                                                             |
 | Editable text and its fill-ins                                          | Kept. Added: a real on and off switch                                                  |
@@ -222,8 +222,8 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 | Bulk email to members, contacts or all                                  | Changed: Broadcast Messages, with "Active members" added (M5)                          |
 | Sent log, 10 on a page, bulk delete                                     | Kept. Changed: no copy of the address or text                                          |
 | Open Rate, No Response, Opened                                          | Dropped (project owner, 2026-12-06)                                                    |
-| `{{renewal_date}}` was the end date in the daily jobs                   | Changed: the day after the end, as the list shows |
-| Making an inactive member active logged "Renewed membership"            | Changed: "Membership status changed". Only Renew says renewed |
+| `{{renewal_date}}` was the end date in the daily jobs                   | Changed: the day after the end, as the list shows                                      |
+| Making an inactive member active logged "Renewed membership"            | Changed: "Membership status changed". Only Renew says renewed                          |
 | Contact activity lines                                                  | Kept. They follow the contact, not whoever has the same email                          |
 | `Membership Management` permission, `membership` module                 | `membership.manage`, `module.membership`                                               |
 
