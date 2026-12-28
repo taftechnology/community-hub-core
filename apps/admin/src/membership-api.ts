@@ -1,0 +1,197 @@
+import {
+  membershipsCreateResponse,
+  membershipsDeleteResponse,
+  membershipsListResponse,
+  membershipsPlansCreateResponse,
+  membershipsPlansDeleteResponse,
+  membershipsPlansListResponse,
+  membershipsPlansUpdateResponse,
+  membershipsQuoteResponse,
+  membershipsReadResponse,
+  membershipsRenewResponse,
+  membershipsUpdateResponse,
+  type MembershipsCreateBody,
+  type MembershipsListBody,
+  type MembershipsListResponse,
+  type MembershipsPlansCreateBody,
+  type MembershipsPlansListResponse,
+  type MembershipsPlansUpdateBody,
+  type MembershipsQuoteBody,
+  type MembershipsQuoteResponse,
+  type MembershipsReadResponse,
+  type MembershipsRenewBody,
+  type MembershipsStatusBody,
+  type MembershipsUpdateBody,
+} from "@community-hub/contracts/memberships";
+
+import type { Failure, IsCurrent, Outcome } from "./events-api";
+import { accepting, send } from "./records-api";
+
+export type MembershipList = MembershipsListResponse;
+export type MemberRow = MembershipsListResponse["memberships"][number];
+export type MemberDetail = MembershipsReadResponse["membership"];
+export type MemberTerm = MemberDetail["terms"][number];
+export type Plan = MembershipsPlansListResponse["plans"][number];
+export type Quote = MembershipsQuoteResponse;
+export type MemberState = MemberRow["status"];
+export type PlanType = Plan["type"];
+
+export const PLAN_LIMIT = 50;
+/** A$100,000. */
+export const MAX_PRICE_CENTS = 10_000_000;
+export const MAX_NOTES = 2000;
+export const MAX_SEARCH = 100;
+
+export const STATE_LABELS: Readonly<Record<MemberState, string>> = {
+  pending: "Pending",
+  active: "Active",
+  expired: "Expired",
+  inactive: "Inactive",
+};
+export const STATE_TONES = {
+  pending: "warning",
+  active: "success",
+  expired: "danger",
+  inactive: "neutral",
+} as const;
+export const TYPE_LABELS: Readonly<Record<PlanType, string>> = {
+  monthly: "Monthly",
+  annual: "Annual",
+};
+export const PLAN_STATUS_LABELS = { draft: "Draft", published: "Published" } as const;
+
+export const MESSAGES = {
+  offline: "You seem to be offline. Check your connection and try again.",
+  invalid: "Check what you entered and try again.",
+  readOnly: "Read-only until billing is settled.",
+  forbidden: "You do not have permission to do that.",
+  gone: "This membership no longer exists.",
+  planGone: "This plan no longer exists.",
+  conflict: "Someone else changed this membership.",
+  planConflict: "Someone else changed this plan.",
+  planLimit:
+    "Your community has 50 plans, which is the most it can hold. Delete one you no longer need.",
+  nameTaken: "Another plan already has this name.",
+  contactGone: "This contact can't be a member. Check the contact in All Contacts.",
+  alreadyMember: "This person already has this membership. Renew it instead.",
+  planUnavailable: "This plan can't be chosen now. Choose another plan.",
+  invalidStatus: "The status has already changed. Check it and try again.",
+  termEnded: "This membership has ended, so it can't be activated. Renew it instead.",
+  termNotStarted:
+    "This membership already has a term that hasn't started, so it can't be renewed yet.",
+  overlaps: "The start date is inside an earlier term. Choose a later date.",
+  tooFarAhead: "Choose a start date no more than a year ahead.",
+  suspended: "This community is suspended, so nothing was changed.",
+} as const;
+
+const CODE_WORDS: Readonly<Record<string, string>> = {
+  conflict: MESSAGES.conflict,
+  limit_reached: MESSAGES.planLimit,
+  name_taken: MESSAGES.nameTaken,
+  contact_gone: MESSAGES.contactGone,
+  already_member: MESSAGES.alreadyMember,
+  plan_unavailable: MESSAGES.planUnavailable,
+  invalid_status: MESSAGES.invalidStatus,
+  term_ended: MESSAGES.termEnded,
+  term_not_started: MESSAGES.termNotStarted,
+  overlaps_term: MESSAGES.overlaps,
+};
+
+/** The words for an answer that was not a success; `fallback` is for any other failure. */
+export function failureText(
+  outcome: Failure,
+  fallback: string,
+  words: { readonly gone?: string; readonly limit?: string } = {},
+): string {
+  if (outcome.kind === "unavailable") {
+    return MESSAGES.offline;
+  }
+  switch (outcome.status) {
+    case 400:
+      return MESSAGES.invalid;
+    case 402:
+      return MESSAGES.readOnly;
+    case 403:
+      return MESSAGES.forbidden;
+    case 404:
+      return words.gone ?? MESSAGES.gone;
+    case 409:
+      return (outcome.error === null ? undefined : CODE_WORDS[outcome.error]) ?? fallback;
+    case 423:
+      return MESSAGES.suspended;
+    default:
+      return fallback;
+  }
+}
+
+/** Cents as "A$1,200.50". The dollars and the cents are whole numbers: no sum uses a fraction. */
+export function formatMoney(cents: number): string {
+  const rest = cents % 100;
+  const dollars = (cents - rest) / 100;
+  return `A$${dollars.toLocaleString("en-AU")}.${String(rest).padStart(2, "0")}`;
+}
+
+/** Cents as a person would type them: "120" or "120.50". */
+export function centsToInput(cents: number): string {
+  const rest = cents % 100;
+  const dollars = String((cents - rest) / 100);
+  return rest === 0 ? dollars : `${dollars}.${String(rest).padStart(2, "0")}`;
+}
+
+/** "120", "120.50", "A$1,200" as cents, or null when it is not an amount of money. */
+export function parseMoney(text: string): number | null {
+  const match = /^(?:A?\$)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/.exec(text.trim());
+  if (match === null) {
+    return null;
+  }
+  const dollars = Number((match[1] as string).replaceAll(",", ""));
+  return dollars * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+}
+
+export const priceText = (cents: number, type: PlanType) =>
+  `${formatMoney(cents)} ${type === "monthly" ? "a month" : "a year"}`;
+
+function call<T>(
+  path: string,
+  body: object,
+  schema: Parameters<typeof accepting<T>>[0],
+  isCurrent: IsCurrent,
+): Promise<Outcome<T>> {
+  return send(`/v1/memberships/${path}`, body, accepting(schema), isCurrent);
+}
+
+export const listMembers = (body: MembershipsListBody, isCurrent: IsCurrent) =>
+  call("list", body, membershipsListResponse, isCurrent);
+
+export const readMember = (communitySlug: string, id: string, isCurrent: IsCurrent) =>
+  call("read", { communitySlug, id }, membershipsReadResponse, isCurrent);
+
+export const quote = (body: MembershipsQuoteBody, isCurrent: IsCurrent) =>
+  call("quote", body, membershipsQuoteResponse, isCurrent);
+
+export const createMember = (body: MembershipsCreateBody, isCurrent: IsCurrent) =>
+  call("create", body, membershipsCreateResponse, isCurrent);
+
+export const updateMember = (body: MembershipsUpdateBody, isCurrent: IsCurrent) =>
+  call("update", body, membershipsUpdateResponse, isCurrent);
+
+export const renewMember = (body: MembershipsRenewBody, isCurrent: IsCurrent) =>
+  call("renew", body, membershipsRenewResponse, isCurrent);
+
+export const setMemberStatus = (body: MembershipsStatusBody, isCurrent: IsCurrent) =>
+  call("status", body, membershipsUpdateResponse, isCurrent);
+
+export const deleteMember = (communitySlug: string, id: string, isCurrent: IsCurrent) =>
+  call("delete", { communitySlug, id }, membershipsDeleteResponse, isCurrent);
+
+export const listPlans = (communitySlug: string, isCurrent: IsCurrent) =>
+  call("plans/list", { communitySlug }, membershipsPlansListResponse, isCurrent);
+
+export const createPlan = (body: MembershipsPlansCreateBody, isCurrent: IsCurrent) =>
+  call("plans/create", body, membershipsPlansCreateResponse, isCurrent);
+
+export const updatePlan = (body: MembershipsPlansUpdateBody, isCurrent: IsCurrent) =>
+  call("plans/update", body, membershipsPlansUpdateResponse, isCurrent);
+
+export const deletePlan = (communitySlug: string, id: string, isCurrent: IsCurrent) =>
+  call("plans/delete", { communitySlug, id }, membershipsPlansDeleteResponse, isCurrent);

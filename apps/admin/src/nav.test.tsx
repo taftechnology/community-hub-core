@@ -110,6 +110,22 @@ describe("AdminNav", () => {
     expect(el.getAttribute("href")).toBe("/family-records");
   });
 
+  it("shows Membership only with membership.manage and module.membership", () => {
+    const both = renderNav({
+      permissions: { "membership.manage": true },
+      entitlements: { "module.membership": true },
+    });
+    expect(screen.getByRole("link", { name: "Membership" }).getAttribute("href")).toBe(
+      "/membership",
+    );
+    both.unmount();
+    const noPlan = renderNav({ permissions: { "membership.manage": true } });
+    expect(screen.queryByRole("link", { name: "Membership" })).toBeNull();
+    noPlan.unmount();
+    renderNav({ entitlements: { "module.membership": true } });
+    expect(screen.queryByRole("link", { name: "Membership" })).toBeNull();
+  });
+
   it("renders Certifications after Family Records with people.households and certifications.manage", () => {
     renderNav({
       permissions: { "people.view": true, "certifications.manage": true },

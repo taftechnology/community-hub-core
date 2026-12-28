@@ -76,6 +76,12 @@ describe("permissionDescription", () => {
     );
   });
 
+  it("describes the membership.manage permission in the role editor's words", () => {
+    expect(permissionDescription("membership.manage")).toBe(
+      "Keep members, membership plans and their emails",
+    );
+  });
+
   it("describes the events.manage permission in the role editor's words", () => {
     expect(permissionDescription("events.manage")).toBe("Create, edit and delete events");
   });

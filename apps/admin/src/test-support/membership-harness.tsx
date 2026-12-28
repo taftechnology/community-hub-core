@@ -1,0 +1,187 @@
+import { render, type RenderResult } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { vi } from "vitest";
+
+import { BillingStatusContext } from "../billing-status";
+import { CommunityProvider } from "../community";
+import { MembershipPage } from "../membership";
+import type { MemberDetail, MemberRow, MemberTerm, Plan } from "../membership-api";
+import { defaultAccess, PeopleAccessContext, type PeopleAccess } from "../people-access";
+import { installCommunitiesList } from "./communities-list";
+import { OTHER_SLUG, SLUG } from "./events-harness";
+import { ChooseCommunityControls } from "./test-shell";
+
+export { cleanup, deferred, installApi, json, OTHER_SLUG, SLUG } from "./events-harness";
+export type { Handler } from "./events-harness";
+
+export function accessFor({
+  manage = true,
+  entitled = true,
+  suspended = false,
+  view = true,
+  create = true,
+} = {}): PeopleAccess {
+  return {
+    ...defaultAccess,
+    permissions: {
+      ...defaultAccess.permissions,
+      "membership.manage": manage,
+      "people.view": view,
+      "people.manage": create,
+    },
+    entitlements: { ...defaultAccess.entitlements, "module.membership": entitled },
+    suspended,
+  };
+}
+
+const BASE = "/v1/memberships";
+export const LIST = `${BASE}/list`;
+export const READ = `${BASE}/read`;
+export const QUOTE = `${BASE}/quote`;
+export const CREATE = `${BASE}/create`;
+export const UPDATE = `${BASE}/update`;
+export const RENEW = `${BASE}/renew`;
+export const STATUS = `${BASE}/status`;
+export const DELETE = `${BASE}/delete`;
+export const PLANS = `${BASE}/plans/list`;
+export const PLAN_CREATE = `${BASE}/plans/create`;
+export const PLAN_UPDATE = `${BASE}/plans/update`;
+export const PLAN_DELETE = `${BASE}/plans/delete`;
+export const PEOPLE = "/v1/people/list";
+export const PEOPLE_CREATE = "/v1/people/create";
+
+let counter = 0;
+export const uuid = () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`;
+
+export function makePlan(over: Partial<Plan> = {}): Plan {
+  return {
+    id: uuid(),
+    version: 1,
+    name: "Family",
+    type: "annual",
+    priceCents: 12000,
+    partYearPrice: false,
+    termStartMonth: null,
+    description: null,
+    features: [],
+    status: "published",
+    activeMembers: 0,
+    ...over,
+  };
+}
+
+export function makeRow(over: Partial<MemberRow> = {}): MemberRow {
+  const id = uuid();
+  return {
+    id,
+    version: 1,
+    number: `MEM${String(counter).padStart(6, "0")}`,
+    personId: uuid(),
+    name: `Alex Sample ${String(counter)}`,
+    email: `alex${String(counter)}@example.com`,
+    planId: uuid(),
+    planName: "Family",
+    planType: "annual",
+    startsOn: "2026-07-01",
+    endsOn: "2099-06-30",
+    renewalDate: "2099-07-01",
+    invoiceNumber: `INV${String(counter).padStart(6, "0")}`,
+    status: "active",
+    emailsEnabled: true,
+    createdAt: "2026-07-01T01:00:00.000Z",
+    ...over,
+  };
+}
+
+export function makeTerm(over: Partial<MemberTerm> = {}): MemberTerm {
+  return {
+    id: uuid(),
+    planId: uuid(),
+    planName: "Family",
+    planType: "annual",
+    startsOn: "2026-07-01",
+    endsOn: "2099-06-30",
+    renewalDate: "2099-07-01",
+    amountCents: 12000,
+    invoiceNumber: "INV000001",
+    createdAt: "2026-07-01T01:00:00.000Z",
+    ...over,
+  };
+}
+
+export function makeDetail(over: Partial<MemberDetail> = {}): MemberDetail {
+  const row = makeRow(over);
+  return {
+    ...row,
+    phone: "0400000000",
+    notes: null,
+    terms: [
+      makeTerm({
+        planId: row.planId,
+        planName: row.planName,
+        startsOn: row.startsOn,
+        endsOn: row.endsOn,
+      }),
+    ],
+    ...over,
+  };
+}
+
+export const listBody = (
+  rows: readonly MemberRow[],
+  more: { nextCursor?: string | null; timeZone?: string; cards?: object } = {},
+) => ({
+  memberships: [...rows],
+  nextCursor: more.nextCursor ?? null,
+  cards: {
+    total: rows.length,
+    joinedThisMonth: 0,
+    active: rows.length,
+    publishedPlans: 1,
+    monthlyFeesCents: 0,
+    ...more.cards,
+  },
+  timeZone: more.timeZone ?? "Australia/Sydney",
+});
+
+export const quoteBody = (amountCents = 12000, startsOn = "2026-12-27") => ({
+  startsOn,
+  endsOn: "2027-12-26",
+  renewalDate: "2027-12-27",
+  amountCents,
+});
+
+export function renderMembership(
+  access: PeopleAccess = accessFor(),
+  billing: "ok" | "read_only" = "ok",
+): RenderResult {
+  sessionStorage.setItem("community-hub.access-token", "test-token");
+  sessionStorage.setItem("community-hub.community", SLUG);
+  const router = createMemoryRouter([{ path: "/membership", element: <MembershipPage /> }], {
+    initialEntries: ["/membership"],
+  });
+  installCommunitiesList([SLUG, OTHER_SLUG]);
+  return render(
+    <PeopleAccessContext.Provider value={{ access, loaded: true }}>
+      <CommunityProvider>
+        <BillingStatusContext.Provider
+          value={{
+            status: {
+              state: billing,
+              trial_end: null,
+              grace_until: null,
+              canView: true,
+              canManage: true,
+            },
+            readiness: "ready",
+            refresh: vi.fn(async () => {}),
+            returnMessage: null,
+          }}
+        >
+          <ChooseCommunityControls />
+          <RouterProvider router={router} />
+        </BillingStatusContext.Provider>
+      </CommunityProvider>
+    </PeopleAccessContext.Provider>,
+  );
+}
