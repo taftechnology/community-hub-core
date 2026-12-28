@@ -60,9 +60,9 @@ The renewal date is the day after the end.
 
 ### Adding a member
 
-Staff choose a contact, as when adding someone to a group, or add a new contact first. Then: plan, start date (today at first), notes (optional, up to 2,000 characters), and Active or Pending. "Send the welcome email" is ticked at first and only offered for Active.
+Staff choose a contact, as when adding someone to a group, or add a new contact first. Then: plan, start date (today at first), notes (optional, up to 2,000 characters), and Active or Pending. "Send the welcome email" is ticked at first and only offered for Active. The start date can be in the past, for people who are members already, and up to a year ahead. A term that has already ended shows as Expired and sends nothing.
 
-Only an adult contact that isn't deleted can be a member. A contact may hold several memberships, but not two of one plan that are Pending, Active or Expired: "This person already has this membership. Renew it instead."
+Only an adult contact that isn't deleted can be a member. A contact may hold several memberships, but not two of one plan that are Pending, Active or Expired: "This person already has this membership. Renew it instead." Renewing, activating and editing follow the same rule.
 
 Each membership gets the next number, `MEM000001`, and each term the next invoice number, `INV000001`. Numbers belong to the community and are never used again.
 
@@ -75,13 +75,13 @@ Each membership gets the next number, `MEM000001`, and each term the next invoic
 | Expired  | Was Active, and the last term has ended. It follows the date, and nobody sets it     |
 | Inactive | Staff ended it with **Make inactive**. **Activate** brings it back                   |
 
-Today is the community's own day, in its time zone. Activating a membership whose term has ended shows it as Expired, so the button is Renew instead.
+Today is the community's own day, in its time zone. A membership whose last term has ended can't be activated: it is renewed instead. A membership whose term starts later is Active, with its dates shown.
 
 ### Renewing
 
 **Renew** adds a term with its own invoice number and keeps the membership number (M3). Staff see the plan, start date, price and end date. The start date is the day after the last term ends, or today when that has passed, and can't be inside an earlier term. Renewing makes the membership Active. A membership with a term that hasn't started yet can't be renewed again.
 
-Edit changes the notes, and the plan and start date of the last term. Changing either works out the price and end date again and shows them first. The name, email and phone are the contact's.
+Edit changes the notes, and the plan and start date of the last term. Changing either works out the price and end date again and shows them first. The new start can't be inside an earlier term either, and no email that has gone for the term goes again. The name, email and phone are the contact's.
 
 Delete asks first, and removes the membership, its terms and its emails from the log for good. The contact stays.
 
@@ -100,22 +100,22 @@ Delete asks first, and removes the membership, its terms and its emails from the
 | Renewal | 30 days before the end, or 5 days for a term of 60 days or less. Not once the term has ended                                 |
 | Expired | The day after the end. Not later than 7 days after it                                                                        |
 
-- Renewal and Expired go from 8:00 in the community's time zone. Each goes once for a term. A membership that has been renewed gets neither for the old term, and one that is Pending or Inactive gets none.
+- Days left are the end date less today, by the community's day, so the last day has 0. Welcome goes within minutes, at any hour. Renewal and Expired go from 8:00 in the community's time zone. Each of the three goes once for a term, and Renew sends no welcome. A membership that has been renewed gets neither for the old term, and one that is Pending or Inactive gets none.
 - They go to the contact's own address, from the community's name, with replies to its general email. A contact with no address, or that is inactive or deleted, gets none.
-- They are about the person's own membership, so they still go to someone who unsubscribed from the community's news (M4). Staff can switch each of the three off.
+- They are about the person's own membership, so they still go to someone who unsubscribed from the community's news (M4). Each ends with: "To stop emails about your membership, reply to this email." Without a general email saved, it says to contact the community. Staff then untick "Send membership emails" on that member. They can also switch each of the three emails off for everyone.
 - A failed email is tried 5 times at most, 15 minutes apart. If the service stops at the moment of sending, an email may, rarely, arrive twice.
 - They go at the same pace as Broadcast Messages and count towards the same daily limit, so sign-in codes keep their share.
-- A community that is read-only or suspended, or whose plan lacks Membership, sends none. When it is back, emails still inside their time go.
+- A community that is read-only or suspended, or whose plan lacks `module.membership`, sends none. The plan's `communications.email` isn't needed, as for the reminders of Records and Volunteers. When it is back, emails still inside their time go.
 
 ### Email templates tab
 
-The three texts, starting with the old site's words. Staff edit the subject (up to 150 characters) and the text (up to 10,000), and switch each one on or off. The fill-ins are the old ones: `{{member_name}}`, `{{membership_number}}`, `{{start_date}}`, `{{renewal_date}}` and `{{expiration_date}}`. Any other `{{…}}` is refused, by name. The help says not to write private details.
+The three texts, starting with the old site's words. Staff edit the subject (up to 150 characters) and the text (up to 10,000), and switch each one on or off. The fill-ins are the old ones: `{{member_name}}`, `{{membership_number}}`, `{{start_date}}`, `{{renewal_date}}` and `{{expiration_date}}`. Any other `{{…}}` is refused, by name. They stand for the contact's full name, the membership number, the last term's start, the day after its end, and its last day. Dates read "30 June 2027". The help says not to write private details.
 
 **Send me a test** sends the saved text, with made-up details, to the signed-in staff member only (M5).
 
 ### Emails tab
 
-A log of the emails to members: recipient, which email, status (Waiting, Sent, Failed, or Not sent with the reason) and date, 50 on a page, with how many were sent. Staff can remove chosen lines. The log keeps no address and no text: the name and email shown are the contact's.
+A log of the emails to members: recipient, which email, status (Waiting, Sent, Failed, or Not sent) and, for Not sent, one of four fixed reasons (no email address, contact inactive or deleted, switched off, too late) and the date, 50 on a page, with how many were sent. Staff can remove chosen lines. The log keeps no address and no text: the name and email shown are the contact's.
 
 ### Emailing all members
 
@@ -123,7 +123,7 @@ A log of the emails to members: recipient, which email, status (Waiting, Sent, F
 
 ### The contact's activity
 
-"Joined membership", "Renewed membership", "Membership expired" and "Membership status changed", with the plan's name. As on the old site, everyone who can see the contact's activity sees them. They show no amount.
+"Joined membership", "Renewed membership", "Membership expired" and "Membership status changed", with the plan's name. Only Renew writes the second. Activate and Make inactive write the last, with the new status. The third is written the day after the end, whether or not an email goes, for a term that ended in the last 7 days. As on the old site, everyone who can see the contact's activity sees them. They show no amount.
 
 ### When the contact goes
 
@@ -149,17 +149,18 @@ As in Records: no permission, no plan key, read-only community, offline, and two
 | `org_id`, `community_id`, `id`, `version`, `number`, `created_by`, `created_at`, `updated_at` | `internal`               | `number` is unique in a community          |
 | `person_id`                                                                                   | `internal`               | A visible adult contact, checked at insert |
 | `status`                                                                                      | `internal`               | `pending`, `active` or `inactive`          |
+| `emails_enabled` | `internal` | The member's own switch for the three emails |
 | `notes`                                                                                       | `restricted` (encrypted) | Under the community key                    |
 
-`app.membership_terms`, all `internal`: the scope, `id`, `membership_id`, `plan_id`, the plan's `plan_name`, `plan_type` as they were, `starts_on`, `ends_on`, `amount_cents`, `invoice_number` (unique in a community), `expired_noted_at`, `created_by`, `created_at`.
+`app.membership_terms`, all `internal`: the scope, `id`, `membership_id`, `plan_id`, the plan's `plan_name`, `plan_type` as they were, `starts_on`, `ends_on`, `amount_cents`, `invoice_number` (unique in a community), `expired_noted_at` (when the activity line was written), `created_by`, `created_at`.
 
-`app.membership_emails`, all `internal`: the scope, `id`, `membership_id`, `term_id`, `kind`, `status`, `reason`, `attempts`, `next_attempt_at`, `attempted_at`, `created_at`, `hidden_at`. Unique on term and kind, which is why a removed line is hidden and not deleted.
+`app.membership_emails`, all `internal`: the scope, `id`, `membership_id`, `term_id`, `kind`, `status`, `reason`, `attempts`, `next_attempt_at`, `attempted_at`, `created_at`, `hidden_at`. `reason` holds one of the four codes. An answer from the mail service is never stored. Unique on term and kind, which is why a removed line is hidden and not deleted.
 
-`app.membership_settings`, one row a community, all `internal`: `next_number`, `next_invoice_number`, and for each of the three emails `enabled`, `subject` and `body`, null for the original words.
+`app.membership_settings`, one row a community, all `internal`: `next_number`, `next_invoice_number`, and for each of the three emails `enabled`, `subject` and `body`, null for the original words. The text is the same for every member, and is `internal` as Giving's receipt wording is.
 
 SQL never filters, sorts or counts an encrypted column. Contact names are clear, and an email is found by its blind index, as in All Contacts.
 
-Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL SECURITY`, widens the permission, activity and broadcast audience checks, and adds a definer function that returns organisation and community ids only. 0075 replaces the two contact-deletion functions, whose newest text is in 0073.
+Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL SECURITY`, widens the permission, activity and broadcast audience checks, and adds a trigger that refuses a contact that is a child, deleted or of another community, and a definer function that returns organisation and community ids only. 0075 replaces the two contact-deletion functions, whose newest text is in 0073.
 
 ## Rules touched
 
@@ -182,6 +183,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 ## Risks
 
 - **Many emails on one day.** All part-year members end on the same day. The pace and the daily limit of Broadcast Messages hold, and an email waits for the next day inside its time.
+- **A renewal email counted as advertising.** "Please renew" may be a commercial message under the Spam Act. Every email says how to stop them, staff can stop them for one member, and a lawyer is asked before production.
 - **An email to the wrong person.** The address is read from the contact just before sending, inside the community's scope.
 - **A second email for one term.** The database allows one row for each term and kind.
 - **A number given twice.** The counters are locked while a number is taken, and each number is unique.
@@ -202,6 +204,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 | Add a member: contact, plan, start date                                 | Kept. Added: notes, Pending, and the welcome tick                                      |
 | Start month chosen next to the start date                               | Changed: taken from the start date, so the two can't disagree                          |
 | Part-year price                                                         | Kept. Changed: the term ends when the paid months end (M2)                             |
+| A month added to 31 January ended on 2 March                            | Changed: 27 February, so a monthly term never runs over a month |
 | Membership and invoice numbers                                          | Kept. Changed: counted for each community                                              |
 | Edit name, email and phone on the membership                            | Changed: they are the contact's                                                        |
 | Edit billing on the membership                                          | Dropped: it changed no price                                                           |
@@ -211,7 +214,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 | Plans: fields, draft, publish, edit, delete                             | Kept. Changed: "Subscribers" is a real count                                           |
 | Four example features on a new plan                                     | Dropped: a parish could publish a promise it didn't mean                               |
 | Public link on a plan, public purchase page, its enquiry                | Second chunk (M1). The link opened nothing                                             |
-| Welcome email on Active                                                 | Kept, with a tick. Changed: uses the edited text                                       |
+| Welcome email on Active                                                 | Kept, with a tick, once for a term. Changed: uses the edited text                                       |
 | Daily renewal reminder                                                  | Kept, and now it works: once a term, not every day                                     |
 | Daily expired reminder                                                  | Kept, once                                                                             |
 | Editable text and its fill-ins                                          | Kept. Added: a real on and off switch                                                  |
@@ -219,6 +222,8 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 | Bulk email to members, contacts or all                                  | Changed: Broadcast Messages, with "Active members" added (M5)                          |
 | Sent log, 10 on a page, bulk delete                                     | Kept. Changed: no copy of the address or text                                          |
 | Open Rate, No Response, Opened                                          | Dropped (project owner, 2026-12-06)                                                    |
+| `{{renewal_date}}` was the end date in the daily jobs                   | Changed: the day after the end, as the list shows |
+| Making an inactive member active logged "Renewed membership"            | Changed: "Membership status changed". Only Renew says renewed |
 | Contact activity lines                                                  | Kept. They follow the contact, not whoever has the same email                          |
 | `Membership Management` permission, `membership` module                 | `membership.manage`, `module.membership`                                               |
 
@@ -227,6 +232,7 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 - No ADR: no decision at architecture level changes. Architecture §12.4 gains the memberships in the two lists of what is erased.
 - No new vendor, AWS service or billed resource.
 - Sensitive: it adds personal data and tables, changes the two contact-deletion functions and sends email. It gets the second review.
+- **Legal question, before parishes use it in production, not blocking the build:** whether these three emails need more under the Spam Act 2003 than the closing line and the per-member switch, for a parish and for a club that is not a charity. Architecture's Spam Act row gains these emails.
 - The second chunk must ask about GST and the wording of a membership receipt.
 - Staging: the next milestone proof, which applies the variable.
 
@@ -235,6 +241,6 @@ Migrations, expand only. 0074 adds the five tables with RLS and `FORCE ROW LEVEL
 - **M1.** Two chunks: plans, members and emails now; joining and paying online together with the website's form. Recommended: nothing can call the public form before the website exists, and the old site never took these payments, so nobody loses anything.
 - **M2.** A part-year member pays for the months left and is a member until the plan's year starts again. The old site charged for those months and gave 12 more free. Recommended.
 - **M3.** A Renew button. Staff renew each member, monthly ones too, until payments repeat by themselves in the second chunk. Recommended.
-- **M4.** Welcome, renewal and expired emails also go to people who unsubscribed from parish news, since they are about their own membership. Recommended.
+- **M4.** Welcome, renewal and expired emails also go to people who unsubscribed from parish news, since they are about their own membership. Each says how to stop them, and staff can switch them off for one member. Recommended, with the legal question above.
 - **M5.** "Test" goes only to the staff member who presses it, and emailing all members moves to Broadcast Messages, which has unsubscribe. Recommended.
 - **M6.** When a contact is erased, so are their memberships. Recommended: core holds no payment for them. The second chunk decides what stays for payments made online.
