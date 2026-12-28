@@ -35,14 +35,16 @@ describe("createSesMemberAccountMail", () => {
     expect(simple?.Subject?.Data).toBe("Your Parish Hub account has been deleted");
     const body = simple?.Body?.Text?.Data ?? "";
     expect(body).toContain("St Synthetic Parish");
-    expect(body).toContain("Donation records are kept for 7 years for tax and audit purposes.");
+    expect(body).toContain(
+      "Donation and membership payment records are kept for 7 years for tax and audit purposes.",
+    );
     expect(body).not.toContain(to);
     expect(body).not.toMatch(/https?:\/\//i);
     expect(simple).not.toHaveProperty("Html");
     expect(commands[0]?.input.Destination).toEqual({ ToAddresses: [to] });
     expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
     expect(memberDeletedBody("X")).toBe(
-      "Your Parish Hub account for X has been deleted. Your contact record and the details held with it have been removed.\n\nDonation records are kept for 7 years for tax and audit purposes. If you volunteered, your parish may keep the record of your volunteer checks.\n\nIf you didn't ask for this, contact your parish office.",
+      "Your Parish Hub account for X has been deleted. Your contact record and the details held with it have been removed.\n\nDonation and membership payment records are kept for 7 years for tax and audit purposes. If you volunteered, your parish may keep the record of your volunteer checks.\n\nIf you didn't ask for this, contact your parish office.",
     );
   });
 
