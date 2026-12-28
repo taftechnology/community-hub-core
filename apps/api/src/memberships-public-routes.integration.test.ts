@@ -182,7 +182,27 @@ describe("joining a parish online", { timeout: 180_000 }, () => {
     providerFails: false,
     refusal: null as "account_not_ready" | "fee_not_supported" | null,
     now: CLOCK,
+    /** Hold the new payment's row from another connection while the provider refuses. */
+    holdPayment: false,
   };
+  let releasePayment: (() => Promise<void>) | null = null;
+
+  /**
+   * A key-share lock: `markFailed` can still update the row, while the `for update skip locked`
+   * read that follows passes over it.
+   */
+  async function hold(reference: string): Promise<void> {
+    const other = await direct.reserve();
+    await other`begin`;
+    const held = await other`
+      select 1 from app.payments where reference = ${reference} for key share
+    `;
+    expect(held).toHaveLength(1);
+    releasePayment = async () => {
+      await other`rollback`;
+      other.release();
+    };
+  }
   const now = () => state.now;
   const resolveContact = createMemberContactResolver({ kms, keyArn: KEY_ARN, now });
   const logs: unknown[] = [];
@@ -228,6 +248,9 @@ describe("joining a parish online", { timeout: 180_000 }, () => {
             createCheckout: async (account, input) => {
               if (state.providerFails) {
                 throw new PaymentError("provider_unavailable");
+              }
+              if (state.holdPayment) {
+                await hold(input.reference);
               }
               if (state.refusal !== null) {
                 throw new PaymentError(state.refusal);
@@ -302,6 +325,7 @@ describe("joining a parish online", { timeout: 180_000 }, () => {
     state.paymentsEnabled = true;
     state.providerFails = false;
     state.refusal = null;
+    state.holdPayment = false;
     faults.accountNotReady = false;
     faults.savingFails = false;
     state.now = CLOCK;
@@ -1100,6 +1124,26 @@ describe("joining a parish online", { timeout: 180_000 }, () => {
       expect((await post(joinBody(world))).status).toBe(500);
       expect(await paymentStatuses(world.scope)).toEqual(["failed"]);
       expect(await counts(world.scope)).toMatchObject({ persons: 0, memberships: 0 });
+    });
+
+    it("never answers saved when the payment's row is held and nothing was saved", async () => {
+      const world = await newWorld();
+      state.refusal = "account_not_ready";
+      state.holdPayment = true;
+      try {
+        const answer = await post(joinBody(world));
+        expect([answer.status, answer.text]).toEqual([500, ""]);
+      } finally {
+        await releasePayment?.();
+        releasePayment = null;
+      }
+      expect(await paymentStatuses(world.scope)).toEqual(["failed"]);
+      expect(await counts(world.scope)).toEqual({
+        persons: 0,
+        memberships: 0,
+        requests: 1,
+        payments: 1,
+      });
     });
 
     it("takes a later monthly payment, in the community's own day", async () => {

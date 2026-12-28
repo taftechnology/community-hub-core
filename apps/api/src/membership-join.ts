@@ -161,7 +161,8 @@ export async function joinParish(
     deps.checkout("app", (sql) =>
       withAppTransaction(sql as never, scope, async (tx: AppTransaction) => {
         if (refused !== undefined && !(await forgetRefusedRequestIn(tx, scope, refused))) {
-          return;
+          // Never answer "saved" when nothing was.
+          throw new Error("the refused request could not be cleared");
         }
         await joinWithoutPaymentIn(
           tx,

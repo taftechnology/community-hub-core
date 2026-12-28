@@ -385,7 +385,8 @@ async function stubRequest(tx: AppTransaction, id: string): Promise<boolean> {
 /**
  * For a request whose payment page the provider refused to open: erases the payer from it, so the
  * same transaction can save the person without payment and keep no second copy. The payment is
- * locked first. False, with nothing changed, when the payment isn't an unpaid one.
+ * locked first. False, with nothing changed, when the payment isn't an unpaid one, something else
+ * holds its row, or no waiting request has this id.
  */
 export async function forgetRefusedRequestIn(
   tx: AppTransaction,
