@@ -519,6 +519,13 @@
       "when": 1798429902766,
       "tag": "0074_membership",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1798430828096,
+      "tag": "0075_membership_contact_erasure",
+      "breakpoints": true
     }
   ]
 }
