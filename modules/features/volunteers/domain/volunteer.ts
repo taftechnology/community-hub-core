@@ -15,6 +15,8 @@ import {
 } from "./values.js";
 
 export const VOLUNTEER_LIMIT = 1000;
+/** The zone of a community that has not saved one. */
+export const DEFAULT_VOLUNTEERS_ZONE = "Australia/Sydney";
 export const ADULT_AGE = 18;
 /** A current check with this many days left or fewer is expiring soon. */
 export const EXPIRING_DAYS = 30;

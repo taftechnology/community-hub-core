@@ -47,6 +47,7 @@
     "@community-hub/policy": "workspace:*",
     "@community-hub/support": "workspace:*",
     "@community-hub/tenancy": "workspace:*",
+    "@community-hub/volunteers": "workspace:*",
     "stripe": "23.0.0"
   },
   "devDependencies": {

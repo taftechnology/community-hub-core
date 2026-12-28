@@ -18,6 +18,7 @@ export {
 } from "../domain/error.js";
 export {
   ADULT_AGE,
+  DEFAULT_VOLUNTEERS_ZONE,
   CHECK_STATUSES,
   CHILD_CHECK_KINDS,
   EXPIRING_DAYS,

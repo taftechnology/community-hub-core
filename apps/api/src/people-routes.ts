@@ -72,6 +72,7 @@ const DELETE = "people.delete";
 const RESTRICTED = "people.restricted.read";
 const ADULT_VIEW_PURPOSE = "people.person.view";
 const ENQUIRIES_VIEW = "enquiries.view";
+const VOLUNTEERS_MANAGE = "volunteers.manage";
 const DIRECTORY_ENTITLEMENT: EntitlementKey = "people.directory";
 const GROUPS_BASIC_ENTITLEMENT: EntitlementKey = "groups.basic";
 const HOUSEHOLDS_ENTITLEMENT: EntitlementKey = "people.households";
@@ -580,9 +581,16 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
           if (rows === null) {
             return finish(request, noStore(empty(404)));
           }
+          // Volunteer lines are only for staff who manage volunteers; for others they are left out.
+          const seesVolunteers =
+            rows.some((row) => row.kind.startsWith("volunteer_")) &&
+            (await holdsPermission(tx, actor.userId, VOLUNTEERS_MANAGE));
           // Guardian links are written on the child's row and never shown on an adult's.
           const shown = rows.filter(
-            (row) => row.kind !== "guardian_linked" && row.kind !== "guardian_unlinked",
+            (row) =>
+              row.kind !== "guardian_linked" &&
+              row.kind !== "guardian_unlinked" &&
+              (seesVolunteers || !row.kind.startsWith("volunteer_")),
           );
 
           const actorIds = [

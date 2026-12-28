@@ -221,6 +221,9 @@ importers:
       '@community-hub/tenancy':
         specifier: workspace:*
         version: link:../../modules/core/tenancy
+      '@community-hub/volunteers':
+        specifier: workspace:*
+        version: link:../../modules/features/volunteers
       stripe:
         specifier: 23.0.0
         version: 23.0.0(@types/node@22.20.3)

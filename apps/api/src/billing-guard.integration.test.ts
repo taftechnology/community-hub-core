@@ -77,6 +77,8 @@ import { bulletinRoutes } from "./bulletin-routes.js";
 import { certificationsRoutes } from "./certifications-routes.js";
 import { recordsRoutes } from "./records-routes.js";
 import { createRecordsSealer } from "./records-sealer.js";
+import { volunteersRoutes } from "./volunteers-routes.js";
+import { createVolunteersSealer } from "./volunteers-sealer.js";
 import { communityInfoRoutes } from "./community-info-routes.js";
 import { mobileHomeRoutes } from "./mobile-home-routes.js";
 import { filesRoutes } from "./files-routes.js";
@@ -165,6 +167,20 @@ const RECORDS_WRITE_ROUTE_KEYS = [
   "POST /v1/records/delete",
   "POST /v1/records/documents/add",
   "POST /v1/records/documents/remove",
+];
+
+// The volunteers write routes are exercised up to the guard here and end to end in
+// volunteers-routes.integration.test.ts.
+const VOLUNTEERS_WRITE_ROUTE_KEYS = [
+  "POST /v1/volunteers/create",
+  "POST /v1/volunteers/update",
+  "POST /v1/volunteers/status",
+  "POST /v1/volunteers/delete",
+  "POST /v1/volunteers/identity-checked",
+  "POST /v1/volunteers/checks/add",
+  "POST /v1/volunteers/checks/remove",
+  "POST /v1/volunteers/documents/add",
+  "POST /v1/volunteers/documents/remove",
 ];
 
 // The two settings routes below call GivingJar after the guard, and no test here may reach it.
@@ -330,6 +346,7 @@ describe("billing guard against a real database", () => {
         { key: "module.giving", limit: null },
         { key: "module.forms", limit: null },
         { key: "module.records", limit: null },
+        { key: "module.volunteers", limit: null },
         { key: "mobile.listing", limit: null },
         { key: "communications.email", limit: null },
       ],
@@ -3241,6 +3258,19 @@ describe("billing guard against a real database", () => {
           throw new Error("no S3 in this test");
         },
       }),
+      ...volunteersRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        sealer: createVolunteersSealer({ kms: () => kms, keyArn: KEY_ARN }),
+        files: () => {
+          throw new Error("no S3 in this test");
+        },
+      }),
       ...communityInfoRoutes({
         checkout,
         kms,
@@ -3466,6 +3496,7 @@ describe("billing guard against a real database", () => {
         .filter((key) => !BULLETIN_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !CERTIFICATION_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !RECORDS_WRITE_ROUTE_KEYS.includes(key))
+        .filter((key) => !VOLUNTEERS_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !COMMUNITY_INFO_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !MOBILE_HOME_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !GIVING_PROVIDER_WRITE_ROUTE_KEYS.includes(key))
@@ -3756,6 +3787,59 @@ describe("billing guard against a real database", () => {
       },
       "/v1/records/documents/remove": { communitySlug: setup.slug, id },
     };
+    for (const [route, body] of Object.entries(bodies)) {
+      const response = await post(route, body, setup.token);
+      expect(response.status, route).toBe(402);
+      expect(await response.text()).toBe("");
+    }
+  }, 30_000);
+
+  it("refuses the nine volunteers write routes with 402 and an empty body in the read_only state", async () => {
+    const routes = productionRoutes(envFor(PORT), pem);
+    const present = routes
+      .filter((r) => (r as { billing?: string }).billing === "write")
+      .map((r) => `${r.method} ${r.pattern}`);
+    for (const key of VOLUNTEERS_WRITE_ROUTE_KEYS) {
+      expect(present).toContain(key);
+    }
+    const setup = await createFreshSetup("read_only");
+    const communitySlug = setup.slug;
+    const id = newId();
+    const fields = {
+      birthDate: "1990-05-01",
+      ministryAreas: ["hospitality"],
+      roleTitle: "Morning tea",
+      worksWithChildren: false,
+    };
+    const bodies: Record<string, unknown> = {
+      "/v1/volunteers/create": {
+        communitySlug,
+        ...fields,
+        fullName: "Alex Sample",
+        email: "alex@example.com",
+      },
+      "/v1/volunteers/update": { communitySlug, ...fields, id, version: 1 },
+      "/v1/volunteers/status": { communitySlug, id, status: "rejected" },
+      "/v1/volunteers/delete": { communitySlug, id },
+      "/v1/volunteers/identity-checked": { communitySlug, id, checked: true },
+      "/v1/volunteers/checks/add": {
+        communitySlug,
+        volunteerId: id,
+        kind: "police",
+        result: "cleared",
+        checkedOn: "2026-01-01",
+        confirmed: true,
+      },
+      "/v1/volunteers/checks/remove": { communitySlug, id },
+      "/v1/volunteers/documents/add": {
+        communitySlug,
+        volunteerId: id,
+        files: [{ fileId: newId(), name: "a.pdf" }],
+        noChildDetails: true,
+      },
+      "/v1/volunteers/documents/remove": { communitySlug, id },
+    };
+    expect(Object.keys(bodies)).toHaveLength(VOLUNTEERS_WRITE_ROUTE_KEYS.length);
     for (const [route, body] of Object.entries(bodies)) {
       const response = await post(route, body, setup.token);
       expect(response.status, route).toBe(402);
