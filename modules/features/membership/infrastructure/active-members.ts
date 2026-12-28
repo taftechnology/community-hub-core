@@ -1,6 +1,6 @@
 import type { AppTransaction } from "@community-hub/db";
 
-import { shownMemberships } from "./held.js";
+import { activeUntilSql, shownMemberships } from "./held.js";
 
 /**
  * The contacts with an Active membership on `today`, the community's own day, each once: what
@@ -17,7 +17,7 @@ export async function activeMemberIds(
     where m.org_id = current_setting('app.org_id')::uuid
       and m.community_id = current_setting('app.community_id')::uuid
       and m.status = 'active'
-      and t.ends_on >= ${input.today}::date
+      and ${activeUntilSql(tx)} >= ${input.today}::date
       ${input.personId === undefined ? tx`` : tx`and m.person_id = ${input.personId}::uuid`}
   `;
   return rows.map((row) => row.person_id);

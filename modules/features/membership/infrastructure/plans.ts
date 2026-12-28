@@ -5,7 +5,7 @@ import { PLAN_LIMIT, type PlanInput } from "../domain/plan.js";
 import type { PlanStatus, PlanType } from "../domain/values.js";
 import { MEMBERSHIP_AUDIT } from "./audit.js";
 import { lockSettings } from "./counters.js";
-import { shownMemberships } from "./held.js";
+import { activeUntilSql, shownMemberships } from "./held.js";
 import { isUuid } from "./ids.js";
 import { audit } from "./record.js";
 
@@ -52,7 +52,8 @@ export async function listPlansIn(
         select count(*)::int
         ${shownMemberships(tx)}
         where m.org_id = plan.org_id and m.community_id = plan.community_id
-          and m.status = 'active' and t.plan_id = plan.id and t.ends_on >= ${input.today}::date
+          and m.status = 'active' and t.plan_id = plan.id
+          and ${activeUntilSql(tx)} >= ${input.today}::date
       ) as active_members
     from app.membership_plans plan
     where plan.org_id = current_setting('app.org_id')::uuid

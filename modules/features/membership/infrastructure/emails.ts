@@ -15,7 +15,7 @@ import { fillValues, type FillIn } from "../domain/fill-ins.js";
 import type { EmailKind, EmailReason, EmailStatus, MembershipStatus } from "../domain/values.js";
 import { MEMBERSHIP_AUDIT } from "./audit.js";
 import { queueEmail } from "./email-queue.js";
-import { shownMemberships } from "./held.js";
+import { activeUntilSql, liveRepeat, shownMemberships } from "./held.js";
 import { isUuid } from "./ids.js";
 import { opener, parseCursor } from "./memberships.js";
 import type { MembershipSealer } from "./ports.js";
@@ -57,6 +57,7 @@ export async function findDueEmailsIn(
         and m.community_id = current_setting('app.community_id')::uuid
         and m.status = 'active'
         and m.emails_enabled
+        and not ${liveRepeat(tx)}
         and t.ends_on between ${today}::date and ${addDays(today, RENEWAL_DAYS)}::date
         and not exists (
           select 1 from app.membership_emails e
@@ -91,6 +92,7 @@ export async function findDueEmailsIn(
       and m.community_id = current_setting('app.community_id')::uuid
       and m.status = 'active'
       and t.ends_on between ${addDays(today, -EXPIRED_DAYS)}::date and ${addDays(today, -1)}::date
+      and ${activeUntilSql(tx)} < ${today}::date
       and t.expired_noted_at is null
     order by m.id
   `;
@@ -235,6 +237,8 @@ interface DueRow {
   last_term_id: string;
   starts_on: string;
   ends_on: string;
+  live_repeat: boolean;
+  still_active: boolean;
 }
 
 /**
@@ -251,7 +255,9 @@ export async function prepareEmailIn(
     select e.kind, e.term_id::text as term_id, e.created_at, m.number, m.status,
       m.emails_enabled, m.person_id::text as person_id, p.given_name, p.family_name,
       (p.deleted_at is null and not p.is_minor and p.status = 'active') as available,
-      t.id::text as last_term_id, t.starts_on::text as starts_on, t.ends_on::text as ends_on
+      t.id::text as last_term_id, t.starts_on::text as starts_on, t.ends_on::text as ends_on,
+      ${liveRepeat(tx)} as live_repeat,
+      ${activeUntilSql(tx)} >= ${today}::date as still_active
     from app.membership_emails e
     join app.memberships m
       on m.org_id = e.org_id and m.community_id = e.community_id and m.id = e.membership_id
@@ -276,15 +282,18 @@ export async function prepareEmailIn(
   const sameTerm = row.term_id === row.last_term_id;
   const early =
     sameTerm &&
-    ((row.kind === "renewal" && left > renewalLead(row.starts_on, row.ends_on)) ||
-      (row.kind === "expired" && left >= 0));
+    ((row.kind === "renewal" &&
+      (row.live_repeat || left > renewalLead(row.starts_on, row.ends_on))) ||
+      (row.kind === "expired" && row.still_active));
   if (early) {
     await tx`delete from app.membership_emails where ${claimed(tx, claim)}`;
     return null;
   }
   const template = await readTemplateIn(tx, row.kind);
   const late = {
-    welcome: input.now.getTime() - row.created_at.getTime() > WELCOME_HOURS * 3_600_000 || left < 0,
+    welcome:
+      input.now.getTime() - row.created_at.getTime() > WELCOME_HOURS * 3_600_000 ||
+      !row.still_active,
     renewal: !sameTerm || left < 0,
     expired: !sameTerm || left < -EXPIRED_DAYS,
   }[row.kind];

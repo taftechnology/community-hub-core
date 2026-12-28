@@ -17,7 +17,7 @@ import type { MembershipStatus, PlanType } from "../domain/values.js";
 import { MEMBERSHIP_AUDIT } from "./audit.js";
 import { lockSettings, takeInvoiceNumber, takeNumber } from "./counters.js";
 import { queueEmail } from "./email-queue.js";
-import { shownMemberships } from "./held.js";
+import { activeUntilSql, liveRepeat, shownMemberships } from "./held.js";
 import { isUuid } from "./ids.js";
 import type { MembershipSealer } from "./ports.js";
 import {
@@ -116,6 +116,7 @@ interface DbMembership {
   starts_on: string;
   ends_on: string;
   invoice_number: number;
+  live_repeat: boolean;
 }
 
 function shownColumns(tx: AppTransaction) {
@@ -123,7 +124,8 @@ function shownColumns(tx: AppTransaction) {
     m.id::text as id, m.version, m.number, m.person_id::text as person_id, m.status,
     m.emails_enabled, m.notes, m.created_at, m.created_at::text as created_at_text,
     p.given_name, p.family_name, p.email, p.phone, t.plan_id::text as plan_id, t.plan_name,
-    t.plan_type, t.starts_on::text as starts_on, t.ends_on::text as ends_on, t.invoice_number
+    t.plan_type, t.starts_on::text as starts_on, t.ends_on::text as ends_on, t.invoice_number,
+    ${liveRepeat(tx)} as live_repeat
   `;
 }
 
@@ -162,7 +164,7 @@ async function toRow(
     endsOn: row.ends_on,
     renewalDate: addDays(row.ends_on, 1),
     invoiceNumber: row.invoice_number,
-    status: statusOf(row.status, { endsOn: row.ends_on }, today),
+    status: statusOf(row.status, { endsOn: row.ends_on }, today, row.live_repeat),
     emailsEnabled: row.emails_enabled,
     createdAt: new Date(row.created_at),
   };
@@ -206,9 +208,9 @@ async function searchClause(tx: AppTransaction, sealer: MembershipSealer, term: 
 function statusClause(tx: AppTransaction, status: MembershipState, today: string) {
   switch (status) {
     case "active":
-      return tx`and m.status = 'active' and t.ends_on >= ${today}::date`;
+      return tx`and m.status = 'active' and ${activeUntilSql(tx)} >= ${today}::date`;
     case "expired":
-      return tx`and m.status = 'active' and t.ends_on < ${today}::date`;
+      return tx`and m.status = 'active' and ${activeUntilSql(tx)} < ${today}::date`;
     default:
       return tx`and m.status = ${status}`;
   }
@@ -271,10 +273,11 @@ export async function membershipCardsIn(
           ${input.today.slice(0, 7)}
       )::int as joined,
       count(*) filter (
-        where m.status = 'active' and t.ends_on >= ${input.today}::date
+        where m.status = 'active' and ${activeUntilSql(tx)} >= ${input.today}::date
       )::int as active,
       coalesce(sum(t.amount_cents) filter (
-        where m.status = 'active' and t.ends_on >= ${input.today}::date and t.plan_type = 'monthly'
+        where m.status = 'active' and ${activeUntilSql(tx)} >= ${input.today}::date
+          and t.plan_type = 'monthly'
       ), 0)::text as monthly_fees
     ${shownMemberships(tx)}
     where m.org_id = current_setting('app.org_id')::uuid
@@ -368,10 +371,10 @@ function plansHeld(
 }
 
 /**
- * `already_member` when another Pending, Active or Expired membership of the person holds one of
- * the plans. The settings row must be locked.
+ * The person's memberships, of any status, that hold one of the plans: by their last term, or by a
+ * term that has not ended. The settings row must be locked.
  */
-async function ensureNotHeld(
+export async function membershipsHolding(
   tx: AppTransaction,
   input: {
     readonly personId: string;
@@ -379,35 +382,47 @@ async function ensureNotHeld(
     readonly exceptId: string | null;
     readonly today: string;
   },
-): Promise<void> {
-  const held = await tx`
-    select 1
+): Promise<{ id: string; status: MembershipStatus }[]> {
+  return tx<{ id: string; status: MembershipStatus }[]>`
+    select m.id::text as id, m.status
     from app.memberships m
-    join app.membership_terms t
-      on t.org_id = m.org_id and t.community_id = m.community_id and t.membership_id = m.id
     where m.org_id = current_setting('app.org_id')::uuid
       and m.community_id = current_setting('app.community_id')::uuid
       and m.person_id = ${input.personId}::uuid
-      and m.status in ('pending', 'active')
       and (${input.exceptId}::uuid is null or m.id <> ${input.exceptId}::uuid)
-      and t.plan_id = any(${input.planIds}::uuid[])
-      and (
-        t.ends_on >= ${input.today}::date
-        or t.starts_on = (
-          select max(other.starts_on) from app.membership_terms other
-          where other.org_id = m.org_id and other.community_id = m.community_id
-            and other.membership_id = m.id
-        )
+      and exists (
+        select 1 from app.membership_terms t
+        where t.org_id = m.org_id and t.community_id = m.community_id and t.membership_id = m.id
+          and t.plan_id = any(${input.planIds}::uuid[])
+          and (
+            t.ends_on >= ${input.today}::date
+            or t.starts_on = (
+              select max(other.starts_on) from app.membership_terms other
+              where other.org_id = m.org_id and other.community_id = m.community_id
+                and other.membership_id = m.id
+            )
+          )
       )
-    limit 1
+    order by m.number
   `;
-  if (held.length > 0) {
+}
+
+/**
+ * `already_member` when another Pending, Active or Expired membership of the person holds one of
+ * the plans. The settings row must be locked.
+ */
+export async function ensureNotHeld(
+  tx: AppTransaction,
+  input: Parameters<typeof membershipsHolding>[1],
+): Promise<void> {
+  const held = await membershipsHolding(tx, input);
+  if (held.some((membership) => membership.status !== "inactive")) {
     throw new MembershipError("already_member");
   }
 }
 
 /** A term that has ended when it is added is marked, so no "Membership expired" line follows. */
-async function insertTerm(
+export async function insertTerm(
   tx: AppTransaction,
   input: {
     readonly membershipId: string;
@@ -484,6 +499,28 @@ export async function createMembershipIn(
     exceptId: null,
     today: input.today,
   });
+  return insertMembershipIn(tx, deps, { ...input, notes, term });
+}
+
+/**
+ * Writes a membership with its first term. The settings row must be locked, and the contact and
+ * the one-of-a-plan rule checked. `term` is the price and dates, however they were made.
+ */
+export async function insertMembershipIn(
+  tx: AppTransaction,
+  deps: { readonly sealer: MembershipSealer },
+  input: {
+    readonly actorUserId: string | null;
+    readonly now: Date;
+    readonly today: string;
+    readonly personId: string;
+    readonly status: "active" | "pending";
+    readonly notes: string | null;
+    readonly sendWelcome?: boolean | undefined;
+    readonly term: PricedTerm;
+  },
+): Promise<{ id: string; termId: string }> {
+  const { term, notes } = input;
   const id = newId();
   await tx`
     insert into app.memberships
@@ -494,7 +531,7 @@ export async function createMembershipIn(
       ${await sealNotes(tx, deps.sealer, id, notes)}, ${input.actorUserId}::uuid, ${input.now},
       ${input.now})
   `;
-  const termId = await insertTerm(tx, { ...input, membershipId: id, term });
+  const termId = await insertTerm(tx, { ...input, membershipId: id });
   if (input.sendWelcome === true && input.status === "active" && term.endsOn >= input.today) {
     await queueEmail(tx, { membershipId: id, termId, kind: "welcome", now: input.now });
   }
@@ -645,21 +682,40 @@ export async function renewMembershipIn(
     exceptId: row.id,
     today: input.today,
   });
-  const termId = await insertTerm(tx, { ...input, membershipId: row.id, term });
+  return addRenewalIn(tx, { ...input, membershipId: row.id, personId: row.personId, term });
+}
+
+/**
+ * Adds a later term, makes the membership Active and writes "Renewed membership". The settings row,
+ * the contact and the membership must be locked.
+ */
+export async function addRenewalIn(
+  tx: AppTransaction,
+  input: {
+    readonly actorUserId: string | null;
+    readonly now: Date;
+    readonly today: string;
+    readonly membershipId: string;
+    readonly personId: string;
+    readonly term: PricedTerm;
+  },
+): Promise<{ termId: string }> {
+  const { term } = input;
+  const termId = await insertTerm(tx, input);
   await tx`
     update app.memberships
     set version = version + 1, status = 'active', updated_at = ${input.now}
     where org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
-      and id = ${row.id}::uuid
+      and id = ${input.membershipId}::uuid
   `;
-  await audit(tx, input.actorUserId, MEMBERSHIP_AUDIT.renewed, [row.id, termId]);
+  await audit(tx, input.actorUserId, MEMBERSHIP_AUDIT.renewed, [input.membershipId, termId]);
   await recordPersonActivity(tx, {
-    personId: row.personId,
+    personId: input.personId,
     kind: "membership_renewed",
     actorUserId: input.actorUserId,
     now: input.now,
-    detail: { membershipId: row.id, planName: term.planName },
+    detail: { membershipId: input.membershipId, planName: term.planName },
   });
   return { termId };
 }

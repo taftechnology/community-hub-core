@@ -35,6 +35,8 @@ export {
   MAX_SEARCH,
   MEMBERSHIPS_PAGE,
   MEMBERSHIP_STATES,
+  REPEAT_GRACE_DAYS,
+  activeUntil,
   canSetStatus,
   formatInvoiceNumber,
   formatMembershipNumber,
@@ -93,3 +95,25 @@ export {
   type EmailTemplate,
 } from "../infrastructure/templates.js";
 export { activeMemberIds } from "../infrastructure/active-members.js";
+export {
+  parseJoinDetails,
+  splitName,
+  type JoinDetails,
+  type RawJoinDetails,
+} from "../domain/join.js";
+export {
+  eraseUnpaidRequestsIn,
+  joinWithoutPaymentIn,
+  openJoinRequestIn,
+  publishedPlansIn,
+  quoteJoinIn,
+  type JoinPlanInput,
+  type JoinQuote,
+  type PublicPlan,
+  type ResolveMemberContact,
+} from "../infrastructure/join.js";
+export {
+  createMembershipPayments,
+  type MembershipPaymentsDeps,
+} from "../infrastructure/payments.js";
+export { linkRepeatIn, markRepeatForCancelIn } from "../infrastructure/repeats.js";

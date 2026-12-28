@@ -84,6 +84,7 @@ defineAuditAction("people.family.member_removed");
 defineAuditPurpose("people.family.member_removed");
 
 export { PeopleError } from "../domain/error.js";
+export { normaliseEmail, normaliseName, normalisePhone } from "../domain/person.js";
 export type { ChildView } from "../domain/child-view.js";
 export { ensureCommunityKey, ensureOrganisationKey } from "../infrastructure/keys.js";
 export {

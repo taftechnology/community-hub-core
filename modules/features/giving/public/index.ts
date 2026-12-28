@@ -107,6 +107,7 @@ export {
 export {
   checkGiftIn,
   createPaymentsRepository,
+  lockUnpaidPaymentsIn,
   openMembershipPaymentIn,
   paymentsReadyIn,
   type CheckGiftInput,

@@ -257,6 +257,29 @@ export async function openMembershipPaymentIn(
   return { paymentId, reference, providerAccountId: account };
 }
 
+/**
+ * Of these payments, the ones that took no money: pending, failed or expired. It locks them until
+ * the transaction ends, so none is paid meanwhile, and leaves out one that an event holds now.
+ */
+export async function lockUnpaidPaymentsIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  paymentIds: readonly string[],
+): Promise<string[]> {
+  assertScope(scope);
+  if (!paymentIds.every((id) => UUID_RE.test(id))) {
+    throw new GivingError("invalid_input");
+  }
+  const rows = await tx<{ id: string }[]>`
+    select id::text as id from app.payments
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+      and id = any(${[...paymentIds]}::uuid[])
+      and status in ('pending', 'failed', 'expired')
+    for update skip locked
+  `;
+  return rows.map((row) => row.id);
+}
+
 export function createPaymentsRepository(deps: PaymentsRepositoryDeps): PaymentsRepository {
   const now = deps.now ?? (() => new Date());
   const newReference = deps.newReference ?? defaultReference;

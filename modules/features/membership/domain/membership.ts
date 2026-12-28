@@ -1,4 +1,4 @@
-import { addMonths, isDateOnly } from "./dates.js";
+import { addDays, addMonths, isDateOnly } from "./dates.js";
 import { MembershipError } from "./error.js";
 import { paragraph } from "./text.js";
 import type { MembershipStatus } from "./values.js";
@@ -11,12 +11,26 @@ export const MAX_SEARCH = 100;
 export const MEMBERSHIP_STATES = ["pending", "active", "expired", "inactive"] as const;
 export type MembershipState = (typeof MEMBERSHIP_STATES)[number];
 
+/** A repeating payment is taken some hours into its month, so it gives this many days more. */
+export const REPEAT_GRACE_DAYS = 3;
+
+/**
+ * The last day a membership counts as Active. `liveRepeat`: a repeating payment that is neither
+ * marked for cancelling nor cancelled. held.ts writes the same rule in SQL.
+ */
+export function activeUntil(endsOn: string, liveRepeat: boolean): string {
+  return liveRepeat ? addDays(endsOn, REPEAT_GRACE_DAYS) : endsOn;
+}
+
 export function statusOf(
   status: MembershipStatus,
   lastTerm: { readonly endsOn: string },
   today: string,
+  liveRepeat = false,
 ): MembershipState {
-  return status === "active" && lastTerm.endsOn < today ? "expired" : status;
+  return status === "active" && activeUntil(lastTerm.endsOn, liveRepeat) < today
+    ? "expired"
+    : status;
 }
 
 /**
