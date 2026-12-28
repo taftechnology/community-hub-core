@@ -127,6 +127,7 @@ function errorsOf(draft: Draft): Errors {
 export function PlanFormDialog({
   slug,
   plan,
+  gstIncluded,
   onClose,
   onSaved,
   onStale,
@@ -134,6 +135,8 @@ export function PlanFormDialog({
   readonly slug: string;
   /** Null to add a plan. */
   readonly plan: Plan | null;
+  /** The community's prices include GST. */
+  readonly gstIncluded: boolean;
   readonly onClose: () => void;
   readonly onSaved: () => void;
   readonly onStale: () => void;
@@ -328,7 +331,10 @@ export function PlanFormDialog({
             <option value="monthly">Monthly</option>
           </Select>
         </Field>
-        <Field label="Price in A$" {...error("price")}>
+        <Field
+          label={gstIncluded ? "Price in A$, including GST" : "Price in A$"}
+          {...error("price")}
+        >
           <Input
             ref={priceInput}
             value={draft.price}

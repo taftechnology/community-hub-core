@@ -6,6 +6,7 @@ import { BillingStatusContext } from "../billing-status";
 import { CommunityProvider } from "../community";
 import { MembershipPage } from "../membership";
 import type {
+  AttentionRequest,
   EmailLine,
   MemberDetail,
   MemberRow,
@@ -15,10 +16,16 @@ import type {
 } from "../membership-api";
 import { defaultAccess, PeopleAccessContext, type PeopleAccess } from "../people-access";
 import { installCommunitiesList } from "./communities-list";
-import { OTHER_SLUG, SLUG } from "./events-harness";
+import {
+  installApi as installAnyApi,
+  json,
+  OTHER_SLUG,
+  SLUG,
+  type Handler,
+} from "./events-harness";
 import { ChooseCommunityControls } from "./test-shell";
 
-export { cleanup, deferred, installApi, json, OTHER_SLUG, SLUG } from "./events-harness";
+export { cleanup, deferred, json, OTHER_SLUG, SLUG } from "./events-harness";
 export type { Handler } from "./events-harness";
 
 export function accessFor({
@@ -29,6 +36,9 @@ export function accessFor({
   create = true,
   send = true,
   email = true,
+  refund = true,
+  givingSettings = true,
+  giving = true,
 } = {}): PeopleAccess {
   return {
     ...defaultAccess,
@@ -38,11 +48,14 @@ export function accessFor({
       "people.view": view,
       "people.manage": create,
       "broadcasts.send": send,
+      "giving.refund": refund,
+      "giving.settings": givingSettings,
     },
     entitlements: {
       ...defaultAccess.entitlements,
       "module.membership": entitled,
       "communications.email": email,
+      "module.giving": giving,
     },
     suspended,
   };
@@ -66,11 +79,57 @@ export const EMAILS_REMOVE = `${BASE}/emails/remove`;
 export const TEMPLATES = `${BASE}/templates/list`;
 export const TEMPLATE_SAVE = `${BASE}/templates/save`;
 export const TEMPLATE_TEST = `${BASE}/templates/test`;
+export const ATTENTION = `${BASE}/attention/list`;
+export const RESOLVE = `${BASE}/attention/resolve`;
+export const REMOVE = `${BASE}/attention/remove`;
+export const REFUND = `${BASE}/payments/refund`;
+export const CANCEL_REPEAT = `${BASE}/payments/cancel-repeat`;
+export const RESEND = `${BASE}/payments/resend-receipt`;
+export const SETTINGS_SAVE = `${BASE}/settings/save`;
+export const FACTORS = "/v1/auth/second-factor";
+export const FRESH = "/v1/auth/second-factor/fresh";
 export const PEOPLE = "/v1/people/list";
 export const PEOPLE_CREATE = "/v1/people/create";
 
 let counter = 0;
 export const uuid = () => `00000000-0000-4000-8000-${String(++counter).padStart(12, "0")}`;
+
+export const attentionBody = (
+  requests: readonly AttentionRequest[],
+  more: { nextCursor?: string | null; total?: number } = {},
+) => ({
+  requests: [...requests],
+  nextCursor: more.nextCursor ?? null,
+  total: more.total ?? requests.length,
+});
+
+/** The Members tab asks what needs attention; nothing does, unless a test says so. */
+export function installApi(handlers: Record<string, Handler>) {
+  return installAnyApi({ [ATTENTION]: () => json(200, attentionBody([])), ...handlers });
+}
+
+export function makeRequest(over: Partial<AttentionRequest> = {}): AttentionRequest {
+  return {
+    id: uuid(),
+    name: "Pat Payer",
+    email: "pat@example.com",
+    phone: "0400000001",
+    planName: "Family",
+    planType: "annual",
+    startsOn: "2026-07-01",
+    endsOn: "2027-06-30",
+    amountCents: 12000,
+    takenCents: 12000,
+    paidAt: "2026-07-01T01:00:00.000Z",
+    refundedCents: 0,
+    reason: "no_single_contact",
+    repeats: false,
+    canRefund: true,
+    canFinish: true,
+    canRemove: false,
+    ...over,
+  };
+}
 
 export function makePlan(over: Partial<Plan> = {}): Plan {
   return {

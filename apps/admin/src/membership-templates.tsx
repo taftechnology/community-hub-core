@@ -55,17 +55,17 @@ const EMAILS: Readonly<
   welcome: {
     title: "Welcome email",
     label: "Welcome",
-    when: "Goes when a membership is added as Active or activated, if the welcome box is ticked.",
+    when: "Goes when a membership is added as Active or activated, if the welcome box is ticked, and when somebody joins online.",
   },
   renewal: {
     title: "Renewal email",
     label: "Renewal",
-    when: "Goes 30 days before the end, or 5 days before for a term of 60 days or less.",
+    when: "Goes 30 days before the end, or 5 days before for a term of 60 days or less. A member who pays every month doesn't get it.",
   },
   expired: {
     title: "Expired email",
     label: "Expired",
-    when: "Goes the day after a membership ends.",
+    when: "Goes the day after a membership ends. For a member who pays every month, it goes on the 4th day.",
   },
 };
 

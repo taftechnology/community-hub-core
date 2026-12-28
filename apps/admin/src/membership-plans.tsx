@@ -12,6 +12,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import {
   deletePlan,
   listPlans,
+  type MembershipSettings,
   MESSAGES,
   type Plan,
   PLAN_LIMIT,
@@ -19,6 +20,7 @@ import {
   priceText,
   TYPE_LABELS,
 } from "./membership-api";
+import { GstSwitch } from "./membership-gst";
 import { PlanFormDialog } from "./membership-plan-form";
 import { useMembershipWrites } from "./membership-writes";
 import { focusSoon, wrap } from "./record-documents";
@@ -34,7 +36,11 @@ const TEXT = {
 type Load =
   | { readonly kind: "loading" }
   | { readonly kind: "error"; readonly message: string }
-  | { readonly kind: "ready"; readonly plans: readonly Plan[] };
+  | {
+      readonly kind: "ready";
+      readonly plans: readonly Plan[];
+      readonly settings: MembershipSettings;
+    };
 
 const members = (count: number) =>
   count === 1 ? "1 active member" : `${String(count)} active members`;
@@ -82,7 +88,7 @@ export function PlansTab({
       }
       setLoad(
         outcome.kind === "ok"
-          ? { kind: "ready", plans: outcome.data.plans }
+          ? { kind: "ready", plans: outcome.data.plans, settings: outcome.data.settings }
           : {
               kind: "error",
               message: outcome.kind === "unavailable" ? MESSAGES.offline : TEXT.listFailed,
@@ -165,6 +171,9 @@ export function PlansTab({
           </Button>
         </div>
       ) : null}
+      {load.kind === "ready" ? (
+        <GstSwitch slug={slug} settings={load.settings} onSaved={reload} />
+      ) : null}
       {load.kind === "ready" && plans.length === 0 ? <EmptyState message={TEXT.empty} /> : null}
       {plans.length > 0 ? (
         <ul
@@ -238,6 +247,7 @@ export function PlansTab({
         <PlanFormDialog
           slug={slug}
           plan={form.plan}
+          gstIncluded={load.kind === "ready" && load.settings.pricesIncludeGst}
           onClose={() => {
             setForm(null);
           }}

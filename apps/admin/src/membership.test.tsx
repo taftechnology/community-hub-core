@@ -837,6 +837,7 @@ describe("Membership screen", () => {
       renderMembership();
       await screen.findByRole("button", { name: label });
       await menu(label, "Make inactive");
+      press(await dialog("Make membership inactive?"), "Make inactive");
       expect(await screen.findByText("Membership made inactive.")).toBeTruthy();
       expect(bodiesOf(api, STATUS)).toEqual([
         { communitySlug: SLUG, id: detail.id, status: "inactive" },

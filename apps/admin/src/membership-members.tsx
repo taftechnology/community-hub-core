@@ -19,6 +19,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { AddMemberDialog } from "./membership-add";
+import { AttentionSection } from "./membership-attention";
 import {
   formatMoney,
   listMembers,
@@ -95,12 +96,11 @@ export function MembersTab({ slug, title, onZone, onOpenChange }: MembersTabProp
       setMessage(done);
       reload();
       // The row, or the menu item that was used, is gone or different.
-      if (action === "delete") {
+      if (action === "delete" || action === "deactivate") {
         focusSoon(title);
       }
     },
     onStale: reload,
-    onProblem: setProblem,
   });
 
   useEffect(() => {
@@ -332,6 +332,14 @@ export function MembersTab({ slug, title, onZone, onOpenChange }: MembersTabProp
           ) : null}
         </div>
       ) : null}
+      <AttentionSection
+        slug={slug}
+        timeZone={zone ?? "Australia/Sydney"}
+        title={title}
+        onMessage={setMessage}
+        onProblem={setProblem}
+        onChanged={reload}
+      />
       <Panel>
         <FilterBar
           label="Search by name, membership number or email"

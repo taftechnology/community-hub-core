@@ -13,9 +13,11 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 import {
   deleteMember,
+  formatMoney,
   listPlans,
   MAX_NOTES,
   type MemberDetail,
+  MESSAGES,
   type Plan,
   readMember,
   renewMember,
@@ -34,6 +36,7 @@ const TEXT = {
   editFailed: "The membership could not be saved. Try again.",
   renewFailed: "The membership could not be renewed. Try again.",
   statusFailed: "That could not be saved. Try again.",
+  anyStopped: "Any monthly payments are stopped too.",
   deleteFailed: "The membership could not be deleted. Try again.",
   loaded: "The newer version is loaded. What you changed is still here. Check it, then save.",
   plan: "Choose a plan.",
@@ -45,6 +48,37 @@ const TEXT = {
 export interface MemberTarget {
   readonly id: string;
   readonly name: string;
+  /**
+   * The monthly payment that making inactive or deleting stops: its amount, or null when there is
+   * none. "cancelling" is one already asked to stop, which neither asks the provider about again.
+   * Absent where it isn't known, as in the list.
+   */
+  readonly monthly?: number | "cancelling" | null;
+}
+
+function inactiveText(target: MemberTarget): string {
+  const ask = `Make the membership of ${target.name} inactive?`;
+  if (target.monthly === undefined) {
+    return `${ask} Any monthly payments are stopped too, and Activate doesn't start them again.`;
+  }
+  if (target.monthly === null) {
+    return `${ask} You can activate it again while its term hasn't ended.`;
+  }
+  return target.monthly === "cancelling"
+    ? `${ask} Their monthly payment is already being cancelled, and Activate doesn't start it again.`
+    : `${ask} Their monthly payment of ${formatMoney(target.monthly)} stops too, and Activate doesn't start it again.`;
+}
+
+function deleteText(target: MemberTarget): string {
+  const stops =
+    target.monthly === undefined
+      ? ` ${TEXT.anyStopped}`
+      : target.monthly === null
+        ? ""
+        : target.monthly === "cancelling"
+          ? " Their monthly payment is already being cancelled."
+          : ` Their monthly payment of ${formatMoney(target.monthly)} stops too.`;
+  return `Delete the membership of ${target.name}? The membership, all its terms and its lines in the email log are removed for good. The contact stays in All Contacts, and so does the record of any payment made online.${stops} This cannot be undone.`;
 }
 export type MemberAction = "edit" | "renew" | "activate" | "deactivate" | "delete";
 
@@ -624,8 +658,6 @@ interface Actions {
   readonly onDone: (action: MemberAction, message: string) => void;
   /** The membership changed or went while something was open. */
   readonly onStale: () => void;
-  /** A change made without a dialog was refused. */
-  readonly onProblem: (message: string) => void;
 }
 
 const DONE: Readonly<Record<MemberAction, string>> = {
@@ -642,6 +674,7 @@ export function useMemberActions(slug: string, actions: Actions) {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [stopError, setStopError] = useState<string | undefined>(undefined);
   const inFlight = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -656,13 +689,13 @@ export function useMemberActions(slug: string, actions: Actions) {
     actions.onDone(action, DONE[action]);
   };
 
-  /** Make inactive needs no dialog: Activate brings the membership back. */
   async function deactivate(target: MemberTarget) {
     if (inFlight.current) {
       return;
     }
     inFlight.current = true;
     setBusy(true);
+    setStopError(undefined);
     const outcome = await setMemberStatus(
       { communitySlug: slug, id: target.id, status: "inactive" },
       () => alive.current,
@@ -673,11 +706,18 @@ export function useMemberActions(slug: string, actions: Actions) {
     inFlight.current = false;
     setBusy(false);
     if (outcome.kind === "ok") {
-      actions.onDone("deactivate", DONE.deactivate);
+      finish("deactivate");
       return;
     }
-    actions.onProblem(writes.explain(outcome, TEXT.statusFailed));
+    setStopError(stopWords(outcome, TEXT.statusFailed));
     actions.onStale();
+  }
+
+  /** A 502 means the provider didn't confirm that the payments stopped. */
+  function stopWords(outcome: Parameters<typeof writes.explain>[0], fallback: string): string {
+    return outcome.kind === "failed" && outcome.status === 502
+      ? MESSAGES.stopUnconfirmed
+      : writes.explain(outcome, fallback);
   }
 
   async function remove(target: MemberTarget) {
@@ -694,7 +734,7 @@ export function useMemberActions(slug: string, actions: Actions) {
     inFlight.current = false;
     setDeleting(false);
     if (outcome.kind !== "ok" && !(outcome.kind === "failed" && outcome.status === 404)) {
-      setDeleteError(writes.explain(outcome, TEXT.deleteFailed));
+      setDeleteError(stopWords(outcome, TEXT.deleteFailed));
       return;
     }
     finish("delete");
@@ -702,10 +742,7 @@ export function useMemberActions(slug: string, actions: Actions) {
 
   function start(action: MemberAction, target: MemberTarget) {
     setDeleteError(undefined);
-    if (action === "deactivate") {
-      void deactivate(target);
-      return;
-    }
+    setStopError(undefined);
     setOpen({ action, target });
   }
 
@@ -742,6 +779,26 @@ export function useMemberActions(slug: string, actions: Actions) {
         />
       ) : null}
       <ConfirmDialog
+        open={open?.action === "deactivate"}
+        onOpenChange={(next) => {
+          if (!next && !busy) {
+            close();
+          }
+        }}
+        title="Make membership inactive?"
+        description={open === null ? "" : inactiveText(open.target)}
+        confirmLabel="Make inactive"
+        cancelLabel="Cancel"
+        tone="danger"
+        pending={busy}
+        {...(stopError !== undefined ? { error: stopError } : {})}
+        onConfirm={() => {
+          if (open !== null) {
+            void deactivate(open.target);
+          }
+        }}
+      />
+      <ConfirmDialog
         open={open?.action === "delete"}
         onOpenChange={(next) => {
           if (!next && !deleting) {
@@ -749,11 +806,7 @@ export function useMemberActions(slug: string, actions: Actions) {
           }
         }}
         title="Delete membership?"
-        description={
-          open === null
-            ? ""
-            : `Delete the membership of ${open.target.name}? The membership, all its terms and its lines in the email log are removed for good. The contact stays in All Contacts, and so does the record of any payment made online. This cannot be undone.`
-        }
+        description={open === null ? "" : deleteText(open.target)}
         confirmLabel="Delete"
         cancelLabel="Cancel"
         tone="danger"

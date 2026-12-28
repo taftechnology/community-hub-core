@@ -1,9 +1,15 @@
 import {
+  membershipsAttentionListResponse,
+  membershipsAttentionRemoveResponse,
+  membershipsAttentionResolveResponse,
   membershipsCreateResponse,
   membershipsDeleteResponse,
   membershipsEmailsListResponse,
   membershipsEmailsRemoveResponse,
   membershipsListResponse,
+  membershipsPaymentsCancelRepeatResponse,
+  membershipsPaymentsRefundResponse,
+  membershipsPaymentsResendReceiptResponse,
   membershipsPlansCreateResponse,
   membershipsPlansDeleteResponse,
   membershipsPlansListResponse,
@@ -11,10 +17,12 @@ import {
   membershipsQuoteResponse,
   membershipsReadResponse,
   membershipsRenewResponse,
+  membershipsSettingsSaveResponse,
   membershipsTemplatesListResponse,
   membershipsTemplatesSaveResponse,
   membershipsTemplatesTestResponse,
   membershipsUpdateResponse,
+  type MembershipsAttentionListResponse,
   type MembershipsCreateBody,
   type MembershipsEmailsListResponse,
   type MembershipsListBody,
@@ -33,6 +41,7 @@ import {
 
 import { post } from "./api";
 import type { Failure, IsCurrent, Outcome } from "./events-api";
+import type { Outcome as PaymentOutcome } from "./giving/api";
 import { accepting, send } from "./records-api";
 
 export type MembershipList = MembershipsListResponse;
@@ -40,6 +49,7 @@ export type MemberRow = MembershipsListResponse["memberships"][number];
 export type MemberDetail = MembershipsReadResponse["membership"];
 export type MemberTerm = MemberDetail["terms"][number];
 export type Plan = MembershipsPlansListResponse["plans"][number];
+export type MembershipSettings = MembershipsPlansListResponse["settings"];
 export type Quote = MembershipsQuoteResponse;
 export type MemberState = MemberRow["status"];
 export type PlanType = Plan["type"];
@@ -47,6 +57,9 @@ export type EmailLog = MembershipsEmailsListResponse;
 export type EmailLine = EmailLog["emails"][number];
 export type Template = MembershipsTemplatesListResponse["templates"][number];
 export type EmailKind = Template["kind"];
+export type AttentionRequest = MembershipsAttentionListResponse["requests"][number];
+export type TermPayment = NonNullable<MemberTerm["payment"]>;
+export type Repeat = NonNullable<MemberDetail["repeat"]>;
 
 export const PLAN_LIMIT = 50;
 /** A$100,000. */
@@ -129,6 +142,9 @@ export const MESSAGES = {
   overlaps: "The start date is inside an earlier term. Choose a later date.",
   tooFarAhead: "Choose a start date no more than a year ahead.",
   suspended: "This community is suspended, so nothing was changed.",
+  stopUnconfirmed:
+    "We couldn't confirm that the payments have stopped, so nothing was changed. Try again in a few minutes.",
+  requestChanged: "This request has changed. The list has been loaded again.",
 } as const;
 
 const CODE_WORDS: Readonly<Record<string, string>> = {
@@ -294,3 +310,89 @@ export async function saveTemplate(
 
 export const sendTestEmail = (communitySlug: string, kind: EmailKind, isCurrent: IsCurrent) =>
   call("templates/test", { communitySlug, kind }, membershipsTemplatesTestResponse, isCurrent);
+
+export const listAttention = (
+  communitySlug: string,
+  cursor: string | undefined,
+  isCurrent: IsCurrent,
+) =>
+  call(
+    "attention/list",
+    { communitySlug, ...(cursor === undefined ? {} : { cursor }) },
+    membershipsAttentionListResponse,
+    isCurrent,
+  );
+
+export const resolveRequest = (
+  communitySlug: string,
+  id: string,
+  personId: string,
+  isCurrent: IsCurrent,
+) =>
+  call(
+    "attention/resolve",
+    { communitySlug, id, personId },
+    membershipsAttentionResolveResponse,
+    isCurrent,
+  );
+
+export const removeRequest = (communitySlug: string, id: string, isCurrent: IsCurrent) =>
+  call("attention/remove", { communitySlug, id }, membershipsAttentionRemoveResponse, isCurrent);
+
+export const savePricesIncludeGst = (
+  communitySlug: string,
+  pricesIncludeGst: boolean,
+  isCurrent: IsCurrent,
+) =>
+  call(
+    "settings/save",
+    { communitySlug, pricesIncludeGst },
+    membershipsSettingsSaveResponse,
+    isCurrent,
+  );
+
+// The payment routes refuse as Giving's do, with `error`, and membership's own refusals say
+// `code`. Both are read, so that no reason is lost.
+async function paymentCall<T>(
+  path: string,
+  body: Record<string, unknown>,
+  schema: { safeParse(data: unknown): { success: true; data: T } | { success: false } },
+): Promise<PaymentOutcome<T>> {
+  const response = await post(`/v1/memberships/payments/${path}`, body);
+  if (response === "unavailable") {
+    return { kind: "unavailable" };
+  }
+  let answer: unknown = null;
+  try {
+    answer = await response.json();
+  } catch {
+    // An empty refusal: the status says it.
+  }
+  if (response.status !== 200) {
+    const { error, code } = (answer ?? {}) as { error?: unknown; code?: unknown };
+    const reason = typeof error === "string" ? error : typeof code === "string" ? code : null;
+    return { kind: "failed", status: response.status, error: reason };
+  }
+  const parsed = schema.safeParse(answer);
+  return parsed.success
+    ? { kind: "ok", data: parsed.data }
+    : { kind: "failed", status: 200, error: "unexpected_response" };
+}
+
+export const refundPayment = (communitySlug: string, id: string, amountCents: number | null) =>
+  paymentCall(
+    "refund",
+    // No amount: all that is left.
+    { communitySlug, id, ...(amountCents === null ? {} : { amountCents }) },
+    membershipsPaymentsRefundResponse,
+  );
+
+export const cancelRepeating = (communitySlug: string, membershipId: string) =>
+  paymentCall(
+    "cancel-repeat",
+    { communitySlug, id: membershipId },
+    membershipsPaymentsCancelRepeatResponse,
+  );
+
+export const resendReceipt = (communitySlug: string, id: string) =>
+  paymentCall("resend-receipt", { communitySlug, id }, membershipsPaymentsResendReceiptResponse);
