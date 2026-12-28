@@ -29,7 +29,7 @@ Each task is one commit, test first. Existing code to follow: Volunteers for the
 
 ### 4. Routes
 
-- Contracts in `packages/contracts/src/memberships.ts` and `apps/api/src/memberships-routes.ts`: the seventeen routes, entitlement first, then permission. `create` also checks `people.view`, and answers one 409 for a contact that is a child, deleted or of another community.
+- Contracts in `packages/contracts/src/memberships.ts` and `apps/api/src/memberships-routes.ts`: twelve of the seventeen routes (members and plans), entitlement first, then permission. The five for the email log and templates come with task 5. `create` also checks `people.view`, and answers one 409 for a contact that is a child, deleted or of another community.
 - Every list that names routes: the snapshot, the billing table and count, the second-factor gate and the write routes of the billing guard.
 - Tests: each route without the entitlement, the permission, in a read-only community and from another community; no support session; an amount in the body is refused; a start more than a year ahead is refused; `/update` sets the member's own email switch; `no-store`.
 
@@ -37,6 +37,8 @@ Each task is one commit, test first. Existing code to follow: Volunteers for the
 
 - `modules/features/membership`: queueing a welcome in the same transaction as create and activate; finding the due renewal and expired emails; claim, finish, fail and skip; noting an expiry with its activity line, also for a member who gets no email.
 - `apps/api/src/membership-email-timer.ts` and `mail/ses-membership.ts`: 15 minutes and 5 tries as for Volunteers; the 8:00 rule for renewal and expired only, never for the community as a whole; the keys asked are `module.membership` alone; while the brake holds, an email waits and no try is counted; the pace (`BULK_MAIL_PER_SECOND`) and the shared `SendBrake` of Broadcast Messages; `readMailableAddress` just before each send; the community's name, reply address and postal address as in Broadcast Messages; the closing line from the spec in both forms, with and without a general email, on test emails too.
+- The five routes `/emails/list`, `/emails/remove`, `/templates/list`, `/templates/save` and `/templates/test`, with the same rules, lists and tests as task 4, and "Send the welcome email" on `/create` and `/status`.
+- An expiry is noted and its email queued in one transaction, from 8:00. `expired_noted_at` means "dealt with", and a term already ended when added has it from the start, so it gets neither the line nor the email.
 - `/templates/test` sends through the same mailer to the caller's own address, and answers 503 while emails are off or the brake holds.
 - `MEMBERSHIP_EMAILS_ENABLED` and `membership_emails_enabled` in `infra/`, with the asserts run in a scratch probe first.
 - Tests: each window on its edge days (31, 30 and 0 days left, 6 and 5 for a short term, 1, 7 and 8 days after); one row a term and kind over two passes and two timers; renewed, Pending, Inactive, hidden, inactive contact, no address; a template switched off; the closing line in both forms; the edited text is used, and a fill-in is never read twice; a welcome queued at 21:00 goes at once; a welcome older than 48 hours; the member's own switch; a pass at 21:00 UTC, when Sydney is already on the next day; an address inside a mail service's error is neither stored nor logged; the read-only, suspended and missing-plan communities, and one that comes back; the brake holds; one community's failure doesn't stop the others; no name, address or number in a log.
