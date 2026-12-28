@@ -10,7 +10,8 @@ export type GivingErrorCode =
   | "refund_pending"
   | "not_refundable"
   | "not_cancellable"
-  | "export_too_large";
+  | "export_too_large"
+  | "membership_unplaced";
 
 /** A refusal of a Giving operation. Carries a code only, never a title, name, email or amount. */
 export class GivingError extends Error {

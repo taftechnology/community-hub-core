@@ -4,7 +4,12 @@ import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
-import { GIVING_TIME_ZONE, todayInZone } from "../domain/campaign.js";
+import {
+  GIFT_MAX_CENTS,
+  GIFT_MIN_CENTS,
+  GIVING_TIME_ZONE,
+  todayInZone,
+} from "../domain/campaign.js";
 import {
   checkCheckout,
   CheckoutRefusal,
@@ -196,6 +201,60 @@ export async function paymentsReadyIn(
 ): Promise<boolean> {
   assertScope(scope);
   return (await readyAccount(tx, scope, stripeEmailsOff)) !== null;
+}
+
+export interface OpenMembershipPaymentInput {
+  /** The membership module's request id, kept as the payment's `purpose_id`. */
+  readonly requestId: string;
+  readonly amountCents: number;
+  /** As for a gift. */
+  readonly stripeEmailsOff: boolean;
+}
+
+export interface PendingMembershipPayment {
+  readonly paymentId: string;
+  readonly reference: string;
+  readonly providerAccountId: string;
+}
+
+/**
+ * Writes one pending membership payment inside a transaction the caller has already scoped to the
+ * community. `attachSession` and `markFailed` work on it as on a gift's.
+ */
+export async function openMembershipPaymentIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  input: OpenMembershipPaymentInput,
+  now: Date,
+): Promise<PendingMembershipPayment> {
+  assertScope(scope);
+  if (!UUID_RE.test(input.requestId)) {
+    throw new GivingError("invalid_input");
+  }
+  if (
+    !Number.isInteger(input.amountCents) ||
+    input.amountCents < GIFT_MIN_CENTS ||
+    input.amountCents > GIFT_MAX_CENTS
+  ) {
+    throw new CheckoutRefusal("amount_out_of_range");
+  }
+  const account = await readyAccount(tx, scope, input.stripeEmailsOff);
+  if (account === null) {
+    throw new CheckoutRefusal("payments_not_ready");
+  }
+  const paymentId = newId();
+  const reference = defaultReference();
+  await tx`
+    insert into app.payments (
+      org_id, community_id, id, reference, purpose, purpose_id, amount_cents, currency,
+      provider, provider_account_id, status, created_at
+    ) values (
+      ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${paymentId}::uuid, ${reference},
+      'membership', ${input.requestId}::uuid, ${input.amountCents}, 'aud', 'givingjar',
+      ${account}, 'pending', ${now}
+    )
+  `;
+  return { paymentId, reference, providerAccountId: account };
 }
 
 export function createPaymentsRepository(deps: PaymentsRepositoryDeps): PaymentsRepository {

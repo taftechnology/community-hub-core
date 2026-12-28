@@ -107,11 +107,14 @@ export {
 export {
   checkGiftIn,
   createPaymentsRepository,
+  openMembershipPaymentIn,
   paymentsReadyIn,
   type CheckGiftInput,
   type GiftCheck,
   type GiftStatus,
   type OpenCheckoutInput,
+  type OpenMembershipPaymentInput,
+  type PendingMembershipPayment,
   type PaymentScope,
   type PaymentsRepository,
   type PaymentsRepositoryDeps,
@@ -141,6 +144,11 @@ export {
   type LedgerRepository,
   type LedgerRepositoryDeps,
   type LedgerScope,
+  type MembershipPaid,
+  type MembershipPaidAgain,
+  type MembershipPayments,
+  type MembershipRepeat,
+  type MembershipRepeatStatus,
   type PaidPayment,
 } from "../infrastructure/ledger.js";
 export {
