@@ -113,6 +113,8 @@ export {
   type ListHouseholdsResult,
 } from "../infrastructure/household-list.js";
 export { createPerson, readPerson } from "../infrastructure/person.js";
+// All Contacts' name search as a where clause, for a module's own list that joins app.persons.
+export { nameSearchClause as personNameSearch } from "../infrastructure/list-persons.js";
 export {
   updateMinor,
   type MinorClearableField,

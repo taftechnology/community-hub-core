@@ -98,6 +98,7 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   listDeletedHouseholds: ["checked", "label and adult count only; no child field"],
   listHouseholds: ["checked", "label and adult count only; no child field"],
   createPerson: ["writer", "returns an id and whether it is a minor"],
+  personNameSearch: ["type-or-constant", "builds a where clause from a term; reads no person"],
   readPerson: ["minor-refused", "a minor reads as null"],
   setPersonStatus: ["minor-refused", "a minor is not found"],
   summarisePersons: ["checked", "counts adults only"],
