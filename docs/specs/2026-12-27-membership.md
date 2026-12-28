@@ -181,7 +181,7 @@ The Plans tab has a switch, "Our prices include GST", off at first. On, the rece
 
 - A request that was never paid loses its name, email, phone and notes 7 days after it was made. What is left names nobody: the plan, dates, amount and the payment's reference. It stays so that a payment confirmed later than that is still listed under "Needs attention", where staff find the payer in Stripe, and a repeating one can be stopped. A Pending member saved without online payment stays until staff activate or delete it, as on the old site. So does such a request that waits in "Needs attention": clearing it by itself would lose somebody who asked to join.
 - The phone and notes are erased when a request is finished, refunded or removed.
-- A payment's record is kept for 7 years, as a gift's is, with the payer's name and email, also after the membership is deleted or the contact erased (O4). It is then linked to nobody.
+- A payment's record is kept for 7 years, as a gift's is, with the payer's name and email, also after the membership is deleted or the contact erased (O4). It is then linked to nobody. The account-closed email says so: "Donation and membership payment records are kept for 7 years for tax and audit purposes." (project owner, 2026-12-28).
 
 ### Data
 
