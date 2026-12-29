@@ -160,3 +160,31 @@ describe("mail sink, list and account mail", () => {
     expect(sink.givingReceipts("b@example.test")).toEqual([]);
   });
 });
+
+describe("mail sink, the parish office's email", () => {
+  it("counts the reminders and the membership emails, each under its own kind", async () => {
+    const sink = createMailSink();
+    await sink.recordReminder.send({
+      to: "a@example.test",
+      title: "Insurance",
+      dueDate: "2026-12-29",
+      autoRenewal: false,
+    });
+    await sink.volunteerReminder.send({ to: "a@example.test", count: 1 });
+    await sink.membership.send({
+      to: "a@example.test",
+      fromName: "Synthetic",
+      replyTo: null,
+      subject: "Welcome",
+      text: "Text",
+    });
+    expect(sink.counts()).toEqual({
+      record_reminder: 1,
+      volunteer_reminder: 1,
+      membership_email: 1,
+    });
+    expect(sink.total()).toBe(3);
+    // Kept apart from the records the proof tool reads.
+    expect(sink.records()).toEqual([]);
+  });
+});

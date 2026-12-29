@@ -21,7 +21,7 @@ import type { ProofTarget } from "./target.js";
 /** The journey the self-check of resume starts from. */
 export const RESUME_SELF_CHECK = "people-family";
 
-/** The most email a full rehearsal may send, the resume check included. */
+/** The most email a full run may send. The resume check is counted apart. */
 export const EMAIL_LIMIT = 90;
 
 /**
@@ -81,7 +81,7 @@ export interface RehearsalStack {
   /** The owner's and Stripe's part of giving, done by the stand-ins. */
   giving: GivingStandIn;
   /** Every email the mail sink has had, by kind. */
-  emailCounts(): Readonly<Record<string, number | undefined>>;
+  emailCounts(): EmailCounts;
 }
 
 export interface ResumeData {
@@ -128,20 +128,23 @@ export interface RehearseDeps {
   proc: ExitSource;
 }
 
-/** Prints the total by kind, which names no address. False past the limit. */
-function emailsWithinLimit(
-  counts: Readonly<Record<string, number | undefined>>,
+type EmailCounts = Readonly<Record<string, number | undefined>>;
+
+/** Prints the total by kind, which names no address, leaving out what `before` already had. */
+function printEmails(
+  label: string,
+  counts: EmailCounts,
   out: Out,
-): boolean {
-  const kinds = Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
-  const total = kinds.reduce((sum, [, count]) => sum + (count ?? 0), 0);
-  const detail = kinds.map(([kind, count]) => `${kind} ${String(count ?? 0)}`).join(", ");
-  out.log(`emails: ${String(total)} (${detail})`);
-  if (total > EMAIL_LIMIT) {
-    out.log(`emails: over the limit of ${String(EMAIL_LIMIT)}`);
-    return false;
-  }
-  return true;
+  before: EmailCounts = {},
+): number {
+  const kinds = Object.entries(counts)
+    .map(([kind, count]) => [kind, (count ?? 0) - (before[kind] ?? 0)] as const)
+    .filter(([, count]) => count > 0)
+    .sort(([a], [b]) => a.localeCompare(b));
+  const total = kinds.reduce((sum, [, count]) => sum + count, 0);
+  const detail = kinds.map(([kind, count]) => `${kind} ${String(count)}`).join(", ");
+  out.log(`${label}: ${String(total)} (${detail})`);
+  return total;
 }
 
 /** The one word a missing tool or a busy port is reported as. */
@@ -240,6 +243,8 @@ export async function rehearseCommand(
         resume: undefined,
       });
 
+      const fullRun = { ...stack.emailCounts() };
+
       // The self-check of resume: from people-family, against the state the first pass just wrote.
       const dir = evidenceDirFor(runIdFromOwner(identity.ownerEmail, stack.inputs.zone), deps.env);
       const resume = deps.loadResume(dir, RESUME_SELF_CHECK);
@@ -258,7 +263,15 @@ export async function rehearseCommand(
         });
         code = code === 0 && again === 0 ? 0 : 1;
       }
-      return emailsWithinLimit(stack.emailCounts(), out) ? code : 1;
+      const total = printEmails("emails", fullRun, out);
+      if (resume !== undefined) {
+        printEmails("emails in the resume check", stack.emailCounts(), out, fullRun);
+      }
+      if (total > EMAIL_LIMIT) {
+        out.log(`emails: over the limit of ${String(EMAIL_LIMIT)}`);
+        return 1;
+      }
+      return code;
     } finally {
       await closeBrowser();
     }

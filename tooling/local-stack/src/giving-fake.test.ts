@@ -147,6 +147,31 @@ const checkout = (over: Partial<CheckoutInput> = {}): CheckoutInput => ({
   ...over,
 });
 
+/** A checkout as core's client sends it, with a `kind` it may or may not take. */
+function kindCheckout(
+  fake: Awaited<ReturnType<typeof start>>["fake"],
+  accountRef: string,
+  kind: unknown,
+  mode: string,
+) {
+  return fake.fetch("https://giving.localhost/v1/checkouts", {
+    method: "POST",
+    headers: { authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      account_id: accountRef,
+      reference: "ref-1",
+      amount_minor: 2500,
+      currency: "aud",
+      mode,
+      ...(mode === "recurring" ? { interval: "month" } : {}),
+      kind,
+      description: "St Test",
+      success_url: "https://api.localhost/done",
+      cancel_url: "https://api.localhost/cancelled",
+    }),
+  });
+}
+
 describe("GivingJar stand-in", () => {
   it("answers core's own client from account to onboarding", async () => {
     const { fake, core, port } = await start();
@@ -232,6 +257,29 @@ describe("GivingJar stand-in", () => {
     // A second press pays nothing more.
     await visit(port, made.url, { name: "Ada Donor", email: "ada@example.test" });
     expect(received).toHaveLength(2);
+    await fake.close();
+  });
+
+  it.each([
+    ["membership", "one_off"],
+    ["membership", "recurring"],
+    ["order", "one_off"],
+  ])("takes a %s checkout in %s mode", async (kind, mode) => {
+    const { fake, accountRef } = await onboarded();
+    const answer = await kindCheckout(fake, accountRef, kind, mode);
+    expect(answer.status).toBe(200);
+    await fake.close();
+  });
+
+  it.each([
+    ["order", "recurring"],
+    ["donation", "one_off"],
+    ["pledge", "one_off"],
+    [null, "one_off"],
+  ])("refuses a %s checkout in %s mode", async (kind, mode) => {
+    const { fake, accountRef } = await onboarded();
+    const answer = await kindCheckout(fake, accountRef, kind, mode);
+    expect(answer.status).toBe(400);
     await fake.close();
   });
 

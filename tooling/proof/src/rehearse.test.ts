@@ -53,6 +53,7 @@ function world(
     resumeCode?: number;
     hasState?: boolean;
     emails?: number;
+    resumeEmails?: number;
   } = {},
 ) {
   const calls: string[] = [];
@@ -83,7 +84,12 @@ function world(
       recordStripeEmailsOff: async () => undefined,
       refundInStripe: async () => undefined,
     },
-    emailCounts: () => ({ otp: script.emails ?? 20, giving_receipt: 4 }),
+    emailCounts: () => ({
+      otp:
+        (script.emails ?? 20) +
+        (runs.some((run) => run.resume !== undefined) ? (script.resumeEmails ?? 0) : 0),
+      giving_receipt: 4,
+    }),
   };
   const browser: BrowserHandle = {
     close: async () => void calls.push("browser-closed"),
@@ -214,6 +220,14 @@ describe("rehearse: a full run", () => {
     const { out, lines } = recordingOut();
     expect(await rehearseCommand({ keep: false }, world({ emails: 87 }).deps, out)).toBe(1);
     expect(lines).toContain("emails: over the limit of 90");
+  });
+
+  it("counts the full run and the resume apart, and limits the full run only", async () => {
+    const { out, lines } = recordingOut();
+    const w = world({ emails: 80, resumeEmails: 30 });
+    expect(await rehearseCommand({ keep: false }, w.deps, out)).toBe(0);
+    expect(lines).toContain("emails: 84 (giving_receipt 4, otp 80)");
+    expect(lines).toContain("emails in the resume check: 30 (otp 30)");
   });
 
   it("never prints the set-up code, the owner address or a slug", async () => {

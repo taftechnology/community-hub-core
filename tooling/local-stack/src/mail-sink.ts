@@ -22,7 +22,10 @@ type ListRecord =
   | { kind: "newsletter_confirmation"; to: string; link: string | undefined }
   | { kind: "member_account"; to: string }
   | { kind: "giving_receipt"; to: string; subject: string; text: string }
-  | { kind: "support_receipt"; to: string };
+  | { kind: "support_receipt"; to: string }
+  | { kind: "record_reminder"; to: string }
+  | { kind: "volunteer_reminder"; to: string }
+  | { kind: "membership_email"; to: string };
 
 export type MailKind = MailRecord["kind"] | ListRecord["kind"];
 
@@ -54,6 +57,10 @@ export type MailSink = {
   memberAccount: Port<"memberAccountMail">;
   givingReceipt: Port<"givingReceiptMail">;
   supportReceipt: Port<"supportReceiptMail">;
+  recordReminder: Port<"recordReminderMail">;
+  volunteerReminder: Port<"volunteerReminderMail">;
+  /** The welcome, renewal and expired emails. A receipt arrives as a giving receipt. */
+  membership: Port<"membershipMail">;
   /**
    * A copy of the sign-in, invitation, notice and form mail captured, oldest first. The others are
    * read with the `newest...` methods below.
@@ -199,6 +206,15 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
     },
     supportReceipt: {
       send: (input) => keepOther({ kind: "support_receipt", to: input.to }),
+    },
+    recordReminder: {
+      send: (input) => keepOther({ kind: "record_reminder", to: input.to }),
+    },
+    volunteerReminder: {
+      send: (input) => keepOther({ kind: "volunteer_reminder", to: input.to }),
+    },
+    membership: {
+      send: (input) => keepOther({ kind: "membership_email", to: input.to }),
     },
     records: () => items.map((item) => ({ ...item })),
     newestListEmail: (to) => {

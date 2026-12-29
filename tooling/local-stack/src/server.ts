@@ -18,7 +18,9 @@ import {
   buildRoutes,
   loadOpsStatic,
   startServer,
+  type BoundServices,
   type ServiceEnv,
+  type ServiceOverrides,
 } from "@community-hub/api/local-seams";
 import { givingJarProvider } from "@community-hub/payments";
 
@@ -162,15 +164,15 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     // Cloudflare's published test site key, as on staging. Without one the app's guest RSVP is off.
     TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
     PUBLIC_RATE_LIMIT_KEY: new Uint8Array(randomBytes(32)),
-    // Both on: every email goes to the mail sink, and nothing leaves a local run.
+    // All on: every email goes to the mail sink, payments to the GivingJar stand-in, and nothing
+    // leaves a local run.
     FORM_MAIL_ENABLED: true,
-    // Off: the reminder has no mail sink adapter.
-    RECORD_REMINDERS_ENABLED: false,
-    VOLUNTEER_REMINDERS_ENABLED: false,
-    MEMBERSHIP_EMAILS_ENABLED: false,
-    MEMBERSHIP_PAYMENTS_ENABLED: false,
-    SHOP_PAYMENTS_ENABLED: false,
-    SHOP_EMAILS_ENABLED: false,
+    RECORD_REMINDERS_ENABLED: true,
+    VOLUNTEER_REMINDERS_ENABLED: true,
+    MEMBERSHIP_EMAILS_ENABLED: true,
+    MEMBERSHIP_PAYMENTS_ENABLED: true,
+    SHOP_PAYMENTS_ENABLED: true,
+    SHOP_EMAILS_ENABLED: true,
     BROADCAST_MAIL_ENABLED: true,
     BULK_MAIL_PER_SECOND: 1,
     // Uploads are on locally so that the stand-in is reached (Gate B). The bucket names and the
@@ -184,6 +186,53 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     },
   };
   return { env, hostnames };
+}
+
+/** Every mail port of the API, each sent to the sink. */
+export function sinkMail(sink: MailSink): ServiceOverrides {
+  return {
+    otpMail: sink.otp,
+    secondFactorNotice: sink.notices,
+    invitationMail: sink.invitations,
+    formNoticeMail: sink.formNotice,
+    formConfirmationMail: sink.formConfirmation,
+    memberAccountMail: sink.memberAccount,
+    givingReceiptMail: sink.givingReceipt,
+    supportReceiptMail: sink.supportReceipt,
+    bulkMail: sink.bulk,
+    newsletterMail: sink.newsletter,
+    recordReminderMail: sink.recordReminder,
+    volunteerReminderMail: sink.volunteerReminder,
+    membershipMail: sink.membership,
+  };
+}
+
+type LocalTimers = Pick<
+  BoundServices,
+  | "broadcasts"
+  | "recordReminderTimer"
+  | "volunteerReminderTimer"
+  | "membershipEmailTimer"
+  | "membershipPaymentsTimer"
+  | "shopTimer"
+>;
+
+/**
+ * Starts the list sender and the parish office's timers, which the image's own entry starts once
+ * it listens. Returns their stop.
+ */
+export function startLocalTimers(bound: LocalTimers): () => Promise<void> {
+  const timers = [
+    bound.broadcasts.startTimer,
+    bound.recordReminderTimer,
+    bound.volunteerReminderTimer,
+    bound.membershipEmailTimer,
+    bound.membershipPaymentsTimer,
+    bound.shopTimer,
+  ].flatMap((start) => (start === undefined ? [] : [start()]));
+  return async () => {
+    await Promise.all(timers.map((timer) => timer.stop()));
+  };
 }
 
 export type LocalStackOptions = {
@@ -358,16 +407,7 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
     const bound = bindServices(env, options.certs.caCertPem, undefined, {
       kms,
       objectStore: bucket.store,
-      otpMail: sink.otp,
-      secondFactorNotice: sink.notices,
-      invitationMail: sink.invitations,
-      formNoticeMail: sink.formNotice,
-      formConfirmationMail: sink.formConfirmation,
-      memberAccountMail: sink.memberAccount,
-      givingReceiptMail: sink.givingReceipt,
-      supportReceiptMail: sink.supportReceipt,
-      bulkMail: sink.bulk,
-      newsletterMail: sink.newsletter,
+      ...sinkMail(sink),
       // No daily limit: the sink takes everything.
       sendBrake: { holds: () => Promise.resolve(false), sent: () => undefined },
       stripeBilling: stripe.port,
@@ -428,9 +468,7 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
     );
     await once(server, "listening");
     const address = server.address() as AddressInfo;
-    // The list email sender, which the image's own entry starts once it listens.
-    const sender = bound.broadcasts.startTimer?.();
-    closers.push(async () => sender?.stop());
+    closers.push(startLocalTimers(bound));
 
     const stripePage = await stripe.listen();
     closers.push(() => stripe.close());
