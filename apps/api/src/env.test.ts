@@ -1030,3 +1030,16 @@ describe("MEMBERSHIP_PAYMENTS_ENABLED", () => {
     expect(on.ok && on.env.MEMBERSHIP_PAYMENTS_ENABLED).toBe(true);
   });
 });
+
+describe("SHOP_PAYMENTS_ENABLED", () => {
+  it("is off when it is not set, and on only for the exact text true", () => {
+    const unset = readServiceEnv(complete(), pem);
+    expect(unset.ok && unset.env.SHOP_PAYMENTS_ENABLED).toBe(false);
+    for (const value of ["", "false", "TRUE", "1", "yes", " true", "true "]) {
+      const read = readServiceEnv({ ...complete(), SHOP_PAYMENTS_ENABLED: value }, pem);
+      expect(read.ok && read.env.SHOP_PAYMENTS_ENABLED, JSON.stringify(value)).toBe(false);
+    }
+    const on = readServiceEnv({ ...complete(), SHOP_PAYMENTS_ENABLED: "true" }, pem);
+    expect(on.ok && on.env.SHOP_PAYMENTS_ENABLED).toBe(true);
+  });
+});

@@ -366,6 +366,10 @@ POST /v1/shop/settings/save tenant write
 GET /v1/public/memberships/plans tenant exempt
 POST /v1/public/memberships/join tenant exempt
 GET /v1/public/memberships/join/{session_id} tenant exempt
+GET /v1/public/shop/products tenant exempt
+GET /v1/public/shop/products/{id} tenant exempt
+POST /v1/public/shop/checkout tenant exempt
+GET /v1/public/shop/orders/{session_id} tenant exempt
 POST /v1/support/requests/create tenant write
 POST /v1/support/requests/list tenant read
 POST /v1/support/requests/get tenant read

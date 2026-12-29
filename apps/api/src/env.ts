@@ -126,6 +126,11 @@ export type ServiceEnv = {
    */
   MEMBERSHIP_PAYMENTS_ENABLED: boolean;
   /**
+   * Paying online in the parish shop. Only the exact text `true` takes orders; off, the products
+   * still show. A payment already made is honoured either way.
+   */
+  SHOP_PAYMENTS_ENABLED: boolean;
+  /**
    * Sending broadcasts. Only the exact text `true` turns it on, and then the mail settings must be
    * set too. Off, nothing is claimed or sent.
    */
@@ -470,6 +475,7 @@ export function readServiceEnv(
     VOLUNTEER_REMINDERS_ENABLED: text(source, "VOLUNTEER_REMINDERS_ENABLED") === "true",
     MEMBERSHIP_EMAILS_ENABLED: text(source, "MEMBERSHIP_EMAILS_ENABLED") === "true",
     MEMBERSHIP_PAYMENTS_ENABLED: text(source, "MEMBERSHIP_PAYMENTS_ENABLED") === "true",
+    SHOP_PAYMENTS_ENABLED: text(source, "SHOP_PAYMENTS_ENABLED") === "true",
     FORM_UPLOADS_ENABLED: text(source, "FORM_UPLOADS_ENABLED") === "true",
     BROADCAST_MAIL_ENABLED: broadcastMail,
     BULK_MAIL_PER_SECOND: bulkRate,

@@ -151,6 +151,9 @@ import {
 } from "./memberships-public-routes.js";
 import { createMembershipsSealer } from "./memberships-sealer.js";
 import { shopRoutes, type ShopRouteDeps } from "./shop-routes.js";
+import { createOrderPayments } from "@community-hub/commerce";
+import { createBuyerContactResolver } from "./shop-checkout.js";
+import { shopPublicRoutes, type ShopPublicDeps } from "./shop-public-routes.js";
 import { startMembershipEmailTimer, type MembershipEmailTimer } from "./membership-email-timer.js";
 import { createSesMembershipMail, type MembershipMail } from "./mail/ses-membership.js";
 import {
@@ -478,6 +481,7 @@ export type BoundServices = {
   memberships: MembershipsRouteDeps;
   shop: ShopRouteDeps;
   membershipsPublic: MembershipsPublicDeps;
+  shopPublic: ShopPublicDeps;
 };
 
 export function bindServices(
@@ -861,6 +865,14 @@ export function bindServices(
     keyArn: shared.keyArn,
     now: shared.now,
   });
+
+  // The same for a paid order of the parish shop.
+  const buyerContact = createBuyerContactResolver({
+    kms: () => shared.kms,
+    keyArn: shared.keyArn,
+    now: shared.now,
+  });
+  const shopSealer = createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn });
 
   const billing: BillingDeps = {
     checkout,
@@ -1707,6 +1719,33 @@ export function bindServices(
           now: shared.now,
         }),
     },
+    shopPublic: {
+      checkout: shared.checkout,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+      // Ships off: the products show and no order is taken until the switch is set.
+      paymentsEnabled: env.SHOP_PAYMENTS_ENABLED,
+      sealer: shopSealer,
+      publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
+      provider: givingProvider,
+      returnOrigin: givingSecret.returnOrigin,
+      limiter: (sql) =>
+        createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      payments: (sql) =>
+        createPaymentsRepository({
+          sql: sql as Parameters<typeof createPaymentsRepository>[0]["sql"],
+          now: shared.now,
+        }),
+    },
     shop: {
       files:
         buildFilesService === undefined
@@ -1983,6 +2022,8 @@ export function bindServices(
             resolveContact: memberContact,
             timeZone: storedZoneIn,
           }),
+          // Always too: a paid order is taken whatever the shop's switches say now.
+          order: createOrderPayments({ sealer: shopSealer, resolveContact: buyerContact }),
         }),
       afterProcessed: async (sql, scope) => {
         await createReceiptsRepository({
@@ -2222,6 +2263,7 @@ export function buildRoutes(
     ...membershipsRoutes(bound.memberships),
     ...shopRoutes(bound.shop),
     ...membershipsPublicRoutes(bound.membershipsPublic),
+    ...shopPublicRoutes(bound.shopPublic),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

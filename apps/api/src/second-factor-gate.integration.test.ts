@@ -208,6 +208,11 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /v1/public/memberships/plans",
   "POST /v1/public/memberships/join",
   "GET /v1/public/memberships/join/{session_id}",
+  // Buying from the parish shop on its website (spec 2026-12-28-commerce): no sign-in.
+  "GET /v1/public/shop/products",
+  "GET /v1/public/shop/products/{id}",
+  "POST /v1/public/shop/checkout",
+  "GET /v1/public/shop/orders/{session_id}",
   "POST /v1/public/events/rsvps",
   // The App Registry's public directory: no sign-in, no personal data (spec 2026-12-16-app-registry).
   "GET /v1/apps/info",

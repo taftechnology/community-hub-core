@@ -478,6 +478,28 @@ describe("bindServices joining online", () => {
   });
 });
 
+describe("bindServices buying from the parish shop", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    spies.ledger.mockReturnValue({});
+  });
+
+  it("takes orders only with the switch on", () => {
+    expect(bindServices(fullEnv(), pem).shopPublic.paymentsEnabled).toBe(false);
+    const on = { ...fullEnv(), SHOP_PAYMENTS_ENABLED: true };
+    expect(bindServices(on, pem).shopPublic.paymentsEnabled).toBe(true);
+  });
+
+  it("gives the webhook's ledger the commerce module with the switch off too", () => {
+    bindServices(fullEnv(), pem).givingWebhook.ledger({} as never);
+    expect(spies.ledger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        order: expect.objectContaining({ paid: expect.any(Function) }),
+      }),
+    );
+  });
+});
+
 // The three list email ports. With none given, the service is built exactly as production builds it.
 describe("bindServices list email", () => {
   const listEnv = (env: ServiceEnv): ServiceEnv => ({ ...env, BROADCAST_MAIL_ENABLED: true });

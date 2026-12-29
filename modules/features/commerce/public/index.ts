@@ -70,3 +70,35 @@ export {
   type ProductListEntry,
   type ProductWithPictures,
 } from "../infrastructure/product-saves.js";
+export {
+  ORDER_LABELS,
+  ORDER_MAX_CENTS,
+  parseBuyer,
+  returnState,
+  type BuyerDetails,
+  type RawBuyerDetails,
+  type ReturnState,
+} from "../domain/checkout.js";
+export {
+  openShopOrderIn,
+  readReturnOrderIn,
+  type BasketLine,
+  type ChangedLine,
+  type OpenShopOrderResult,
+  type PendingShopPayment,
+  type ReturnOrder,
+  type ShopSealSession,
+  type ShopSealer,
+} from "../infrastructure/checkout.js";
+export {
+  createOrderPayments,
+  type OrderPaymentsDeps,
+  type ResolveBuyerContact,
+} from "../infrastructure/payments.js";
+export {
+  readPublicShopIn,
+  type PublicCatalogue,
+  type PublicCategory,
+  type PublicPicture,
+  type PublicProduct,
+} from "../infrastructure/public-shop.js";
