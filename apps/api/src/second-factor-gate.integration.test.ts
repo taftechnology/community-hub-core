@@ -1561,6 +1561,69 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/volunteers/documents/remove",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
+  ["POST /v1/shop/products/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/shop/products/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/shop/products/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        name: "Candle",
+        priceCents: 1500,
+        featured: false,
+        gstFree: false,
+        status: "active",
+      },
+    },
+  ],
+  [
+    "POST /v1/shop/products/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        id: ZERO_UUID,
+        version: 1,
+        name: "Candle",
+        priceCents: 1500,
+        featured: false,
+        gstFree: false,
+        status: "active",
+      },
+    },
+  ],
+  [
+    "POST /v1/shop/products/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/shop/categories/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/shop/categories/create",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, name: "Books", colour: "blue" } },
+  ],
+  [
+    "POST /v1/shop/categories/update",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, version: 1, name: "Books", colour: "blue" },
+    },
+  ],
+  [
+    "POST /v1/shop/categories/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/shop/settings/read", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/shop/settings/save",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, pickupText: null, pricesIncludeGst: false },
+    },
+  ],
   ["POST /v1/memberships/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/memberships/read",

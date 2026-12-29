@@ -119,6 +119,7 @@ export {
   openMembershipPaymentIn,
   paymentsReadyIn,
   readMembershipPaymentBySessionIn,
+  reversedOrderPaymentsIn,
   type MembershipPaymentStatus,
   type CheckGiftInput,
   type GiftCheck,

@@ -150,6 +150,7 @@ import {
   type MembershipsPublicDeps,
 } from "./memberships-public-routes.js";
 import { createMembershipsSealer } from "./memberships-sealer.js";
+import { shopRoutes, type ShopRouteDeps } from "./shop-routes.js";
 import { startMembershipEmailTimer, type MembershipEmailTimer } from "./membership-email-timer.js";
 import { createSesMembershipMail, type MembershipMail } from "./mail/ses-membership.js";
 import {
@@ -475,6 +476,7 @@ export type BoundServices = {
   records: RecordsRouteDeps;
   volunteers: VolunteersRouteDeps;
   memberships: MembershipsRouteDeps;
+  shop: ShopRouteDeps;
   membershipsPublic: MembershipsPublicDeps;
 };
 
@@ -1705,6 +1707,19 @@ export function bindServices(
           now: shared.now,
         }),
     },
+    shop: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+    },
     memberships: {
       checkout: shared.checkout,
       get kms() {
@@ -2201,6 +2216,7 @@ export function buildRoutes(
     ...recordsRoutes(bound.records),
     ...volunteersRoutes(bound.volunteers),
     ...membershipsRoutes(bound.memberships),
+    ...shopRoutes(bound.shop),
     ...membershipsPublicRoutes(bound.membershipsPublic),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),

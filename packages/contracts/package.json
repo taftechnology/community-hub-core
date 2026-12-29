@@ -79,6 +79,10 @@
       "types": "./dist/records.d.ts",
       "import": "./dist/records.js"
     },
+    "./shop": {
+      "types": "./dist/shop.d.ts",
+      "import": "./dist/shop.js"
+    },
     "./memberships": {
       "types": "./dist/memberships.d.ts",
       "import": "./dist/memberships.js"

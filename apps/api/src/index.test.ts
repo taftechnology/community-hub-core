@@ -1001,7 +1001,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(461);
+    expect(routes).toHaveLength(472);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1385,6 +1385,17 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/memberships/payments/cancel-repeat", "write"],
         ["POST /v1/memberships/settings/save", "write"],
         ["POST /v1/memberships/payments/resend-receipt", "write"],
+        ["POST /v1/shop/products/list", "read"],
+        ["POST /v1/shop/products/read", "read"],
+        ["POST /v1/shop/products/create", "write"],
+        ["POST /v1/shop/products/update", "write"],
+        ["POST /v1/shop/products/delete", "write"],
+        ["POST /v1/shop/categories/list", "read"],
+        ["POST /v1/shop/categories/create", "write"],
+        ["POST /v1/shop/categories/update", "write"],
+        ["POST /v1/shop/categories/delete", "write"],
+        ["POST /v1/shop/settings/read", "read"],
+        ["POST /v1/shop/settings/save", "write"],
         ["GET /v1/public/memberships/plans", "exempt"],
         ["POST /v1/public/memberships/join", "exempt"],
         ["GET /v1/public/memberships/join/{session_id}", "exempt"],

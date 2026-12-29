@@ -310,6 +310,38 @@ export async function lockUnpaidPaymentsIn(
   return rows.map((row) => row.id);
 }
 
+/**
+ * Of these order payments, the ones whose money went back: wholly refunded, or lost in a dispute.
+ * A refund that is done counts before the provider's event says so.
+ */
+export async function reversedOrderPaymentsIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  paymentIds: readonly string[],
+): Promise<Set<string>> {
+  assertScope(scope);
+  if (!paymentIds.every((id) => UUID_RE.test(id))) {
+    throw new GivingError("invalid_input");
+  }
+  if (paymentIds.length === 0) {
+    return new Set();
+  }
+  const rows = await tx<{ id: string }[]>`
+    select p.id::text as id from app.payments p
+    where p.org_id = ${scope.orgId}::uuid and p.community_id = ${scope.communityId}::uuid
+      and p.purpose = 'order' and p.id = any(${[...paymentIds]}::uuid[])
+      and (
+        p.status = 'dispute_lost'
+        or greatest(p.refunded_cents, coalesce((
+          select sum(r.amount_cents) from app.payment_refunds r
+          where r.org_id = p.org_id and r.community_id = p.community_id
+            and r.payment_id = p.id and r.status = 'done'
+        ), 0)) >= p.amount_cents
+      )
+  `;
+  return new Set(rows.map((row) => row.id));
+}
+
 export function createPaymentsRepository(deps: PaymentsRepositoryDeps): PaymentsRepository {
   const now = deps.now ?? (() => new Date());
   const newReference = deps.newReference ?? defaultReference;

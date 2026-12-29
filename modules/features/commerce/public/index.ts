@@ -15,3 +15,40 @@ export {
   type ProductStatus,
   type SendStatus,
 } from "../domain/values.js";
+export { COMMERCE_ERROR_CODES, CommerceError, type CommerceErrorCode } from "../domain/error.js";
+export {
+  CATEGORY_LIMIT,
+  PRODUCT_LIMIT,
+  parseCategory,
+  parsePickupText,
+  parseProduct,
+  type CategoryInput,
+  type ProductInput,
+  type RawCategoryInput,
+  type RawProductInput,
+} from "../domain/product.js";
+export { gstOfCents, orderTotals, type OrderTotals, type TotalsLine } from "../domain/totals.js";
+export { COMMERCE_AUDIT } from "../infrastructure/audit.js";
+export {
+  createCategoryIn,
+  deleteCategoryIn,
+  listCategoriesIn,
+  updateCategoryIn,
+  type CategoryRow,
+} from "../infrastructure/categories.js";
+export {
+  PRODUCT_PAGE,
+  createProductIn,
+  deleteProductIn,
+  listProductsIn,
+  readProductIn,
+  updateProductIn,
+  type ProductDetail,
+  type ProductListRow,
+  type ProductPage,
+} from "../infrastructure/products.js";
+export {
+  readShopSettingsIn,
+  saveShopSettingsIn,
+  type ShopSettings,
+} from "../infrastructure/settings.js";
