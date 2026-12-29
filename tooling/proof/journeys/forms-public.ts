@@ -76,7 +76,7 @@ const REFUSED = [{ path: CHILD_VIEW_PATH, status: 403, method: "POST" }];
  */
 export const formsPublic: Journey = {
   name: "forms-public",
-  order: 13,
+  order: 14,
   needs: "billing-checkout",
   identity: "forms",
   role: "community_admin",

@@ -16,7 +16,7 @@ const CHECKOUT_MS = 120_000;
  */
 export const billingCheckout: Journey = {
   name: "billing-checkout",
-  order: 5,
+  order: 6,
   identity: "owner-checkout",
   role: "owner",
   needsSelfServe: true,

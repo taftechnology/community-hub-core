@@ -3,6 +3,7 @@ import { appMember } from "./app-member.js";
 import { authBackup } from "./auth-backup.js";
 import { authInvitePasskey } from "./auth-invite-passkey.js";
 import { authOwner } from "./auth-owner.js";
+import { authReset } from "./auth-reset.js";
 import { billingReadonly } from "./billing.js";
 import { billingCheckout } from "./billing-checkout.js";
 import { engagementMassTimes } from "./engagement-mass-times.js";
@@ -24,6 +25,7 @@ export const JOURNEYS: readonly Journey[] = [
   authOwner,
   authInvitePasskey,
   authBackup,
+  authReset,
   billingReadonly,
   billingCheckout,
   listEmail,

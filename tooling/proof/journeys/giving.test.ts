@@ -362,7 +362,7 @@ describe("giving", () => {
   it("runs last, after the plan is assigned, with one email code for staff and one for the donor", () => {
     expect(giving).toMatchObject({
       name: "giving",
-      order: 15,
+      order: 16,
       needs: "billing-checkout",
       role: "community_admin",
       emailCodeBudget: 2,

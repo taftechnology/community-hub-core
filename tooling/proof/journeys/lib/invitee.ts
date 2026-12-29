@@ -53,7 +53,14 @@ function watchUsersScreen(page: Page): () => Promise<void> {
 export async function startAsInvitee(
   page: Page,
   ctx: JourneyContext,
-  options: { usersLoaded?: boolean } = {},
+  options: {
+    usersLoaded?: boolean;
+    /**
+     * Runs on the accept screen before the code is accepted. Answers true if it found the
+     * invitation already accepted, by the run being resumed.
+     */
+    beforeAccept?: (resumed: boolean) => Promise<boolean>;
+  } = {},
 ): Promise<void> {
   const setUp = ctx.store.getSecret(ctx.email, "totpSecret") !== undefined;
   if (setUp && ctx.store.getSecret(ctx.email, "inviteLink") === undefined) {
@@ -77,7 +84,14 @@ export async function startAsInvitee(
     await setUpAuthenticator(page, ctx);
   }
   const loaded = options.usersLoaded === true ? watchUsersScreen(page) : undefined;
-  if (await acceptInvitation(page, ctx, setUp)) {
+  let acceptedBefore = (await options.beforeAccept?.(setUp)) === true;
+  if (acceptedBefore) {
+    ctx.store.forgetSecret(ctx.email, "inviteLink");
+    ctx.store.forgetSecret(ctx.email, "inviteCode");
+  } else {
+    acceptedBefore = await acceptInvitation(page, ctx, setUp);
+  }
+  if (acceptedBefore) {
     // The admin stays on the accept screen, saying the invitation is no longer valid.
     await openSettingsScreen(page, "Users & Roles");
   }

@@ -11,6 +11,7 @@ describe("the registered journeys", () => {
       "auth-owner",
       "auth-invite-passkey",
       "auth-backup",
+      "auth-reset",
       "billing-readonly",
       "billing-checkout",
       "list-email",
@@ -53,11 +54,13 @@ describe("the registered journeys", () => {
   it("use staff for the sign-in invitees and the owner for the first journey", () => {
     expect(JOURNEYS[0]?.role).toBe("owner");
     expect(JOURNEYS.slice(1, 3).every((journey) => journey.role === "staff")).toBe(true);
+    // Only an owner or an Organisation Admin may reset another person's second step (ADR 0023).
+    expect(JOURNEYS[3]?.role).toBe("org_admin");
   });
 
   it("order the journeys by their order number, starting at 1 with no gaps", () => {
     expect(JOURNEYS.map((journey) => journey.order)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
     ]);
   });
 
@@ -121,7 +124,7 @@ describe("the registered journeys", () => {
     expect(flagged).toEqual(["billing-readonly", "billing-checkout"]);
     // Invitations and acceptances are writes, so the steps before the first flagged journey must
     // all run while the organisation can still write.
-    expect(JOURNEYS[3]?.name).toBe("billing-readonly");
+    expect(JOURNEYS[4]?.name).toBe("billing-readonly");
   });
 
   it("keep the owner at exactly the four email-code starts the server allows in an hour", () => {
@@ -167,7 +170,7 @@ describe("the registered journeys", () => {
     }
   });
 
-  it("allow only the one View 403, by status and method, and the sign-out journeys allow nothing", () => {
+  it("allow only the refusals each journey asks for, by status and method", () => {
     const family = JOURNEYS.find((journey) => journey.name === "people-family")?.allow;
     expect(family?.requests).toEqual([
       { path: "/v1/people/minors/view", status: 403, method: "POST" },
@@ -194,8 +197,20 @@ describe("the registered journeys", () => {
         "/v1/giving/donations/export",
       ]),
     );
+    expect(byName("auth-invite-passkey")?.allow).toEqual(refusals(["/v1/invitations/accept"]));
+    const reset = [
+      { path: "/v1/auth/second-factor/totp/remove", status: 409 },
+      { path: "/v1/auth/second-factor/verify", status: 401 },
+      { path: "/v1/access/second-factor/reset", status: 403 },
+    ];
+    expect(byName("auth-reset")?.allow).toEqual({
+      console: reset,
+      requests: reset.map((refusal) => ({ ...refusal, method: "POST" })),
+    });
     // No other journey allows anything.
     const allowing = [
+      "auth-invite-passkey",
+      "auth-reset",
       "people-family",
       "people-children",
       "billing-checkout",

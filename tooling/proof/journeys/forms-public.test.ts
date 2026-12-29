@@ -232,7 +232,7 @@ describe("forms-public", () => {
   it("is a Community Admin journey that needs the plan, with a code for each of its two users", () => {
     expect(formsPublic).toMatchObject({
       name: "forms-public",
-      order: 13,
+      order: 14,
       needs: "billing-checkout",
       role: "community_admin",
       emailCodeBudget: 2,

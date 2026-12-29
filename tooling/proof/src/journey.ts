@@ -11,7 +11,7 @@ import { checkAxe, checkNoSidewaysScroll, screenOf, type Allow } from "./screens
 import type { SecretStore } from "./secrets.js";
 import type { TotpSource } from "./totp.js";
 
-export type JourneyRole = "owner" | "staff" | "community_admin";
+export type JourneyRole = "owner" | "staff" | "community_admin" | "org_admin";
 export type InviteeRole = Exclude<JourneyRole, "owner">;
 
 /** A journey is data plus a function. The data is checked in tests without a browser. */

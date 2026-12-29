@@ -99,7 +99,7 @@ async function steps(page: Page, ctx: JourneyContext): Promise<void> {
  */
 export const peopleChildren: Journey = {
   name: "people-children",
-  order: 10,
+  order: 11,
   needs: "billing-checkout",
   identity: "children",
   role: "community_admin",

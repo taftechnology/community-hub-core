@@ -22,7 +22,7 @@ async function chooseStatus(page: Page, label: string): Promise<void> {
 /** Journey 8: All Contacts. Add an adult, delete, see it under Deleted, restore. */
 export const peopleContacts: Journey = {
   name: "people-contacts",
-  order: 8,
+  order: 9,
   needs: "billing-checkout",
   identity: "contacts",
   role: "community_admin",

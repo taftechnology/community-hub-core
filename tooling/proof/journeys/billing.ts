@@ -21,7 +21,7 @@ async function openBilling(page: Page): Promise<void> {
  */
 export const billingReadonly: Journey = {
   name: "billing-readonly",
-  order: 4,
+  order: 5,
   identity: "owner-readonly",
   role: "owner",
   needsSelfServe: true,

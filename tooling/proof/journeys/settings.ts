@@ -268,7 +268,7 @@ const REFUSED = [
  */
 export const settings: Journey = {
   name: "settings",
-  order: 7,
+  order: 8,
   needs: "billing-checkout",
   identity: "settings",
   role: "community_admin",

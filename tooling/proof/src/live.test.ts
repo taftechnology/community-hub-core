@@ -56,6 +56,7 @@ describe("planInvitees", () => {
     expect(invitees.map((i) => i.journey)).toEqual([
       "auth-invite-passkey",
       "auth-backup",
+      "auth-reset",
       "list-email",
       "settings",
       "people-contacts",
@@ -70,9 +71,10 @@ describe("planInvitees", () => {
     expect(invitees.map((i) => i.role)).toEqual([
       "staff",
       "staff",
+      "org_admin",
       ...Array.from({ length: 10 }, () => "community_admin"),
     ]);
-    expect(new Set(invitees.map((i) => i.email)).size).toBe(12);
+    expect(new Set(invitees.map((i) => i.email)).size).toBe(13);
     expect(invitees.every((i) => i.email.endsWith(`@inbox.${ZONE}`))).toBe(true);
   });
 

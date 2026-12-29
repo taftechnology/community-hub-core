@@ -199,7 +199,7 @@ async function mustNotHave(
  */
 export const listEmail: Journey = {
   name: "list-email",
-  order: 6,
+  order: 7,
   needs: "billing-checkout",
   identity: "list",
   role: "community_admin",

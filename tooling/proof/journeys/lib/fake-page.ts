@@ -22,6 +22,29 @@ export interface FakeOptions {
   onClick?: Record<string, () => void>;
   /** Makes `waitForResponse` answer only once `release()` is called, as a request still in flight. */
   holdResponses?: boolean;
+  /**
+   * What `waitForResponse` answers, by API path, for a POST. A list is answered in turn, and its
+   * last answer stays.
+   */
+  answers?: Record<string, FakeAnswer | readonly FakeAnswer[]>;
+  /** The API paths a click on a target sends a request to, told to `page.on("request")`. */
+  requestsOnClick?: Record<string, readonly string[]>;
+}
+
+export interface FakeAnswer {
+  status?: number;
+  body?: unknown;
+}
+
+function apiResponse(path: string, answer: FakeAnswer) {
+  const status = answer.status ?? 200;
+  return {
+    url: () => `https://api.example.test${path}`,
+    ok: () => status >= 200 && status < 300,
+    status: () => status,
+    json: async () => answer.body ?? {},
+    request: () => ({ method: () => "POST" }),
+  };
 }
 
 interface LocatorOptions {
@@ -50,6 +73,9 @@ function describeText(kind: string, value: string | RegExp, options?: LocatorOpt
 const ABSENT_BY_DEFAULT = new Set([
   'css([data-slot="switcher"])',
   'role(heading,"Your communities",exact)',
+  // An account waiting for a set-up code is offered no way to set up.
+  'role(button,"Use an authenticator app",exact)',
+  'role(heading,"Set up two-step sign-in",exact)',
 ]);
 
 // The code a working admin shows after an invitation is sent. Made of parts, so no whole code is
@@ -82,6 +108,13 @@ export function fakePage(options: FakeOptions = {}): FakePage {
   const log: string[] = [];
   let currentUrl = "about:blank";
   const waiting: Array<() => void> = [];
+  const listeners: Array<(request: unknown) => void> = [];
+  const given = new Map<string, FakeAnswer[]>(
+    Object.entries(options.answers ?? {}).map(([path, answer]) => [
+      path,
+      [answer].flat() as FakeAnswer[],
+    ]),
+  );
 
   function locator(target: string): Record<string, unknown> {
     const child = (suffix: string) => locator(target === "" ? suffix : `${target} > ${suffix}`);
@@ -90,6 +123,10 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       and: (other: { target?: string }) => child(`and(${other.target ?? "?"})`),
       click: async () => {
         log.push(`click ${target}`);
+        for (const path of options.requestsOnClick?.[target] ?? []) {
+          const sent = { url: () => `https://api.example.test${path}`, method: () => "POST" };
+          for (const listener of listeners) listener(sent);
+        }
         options.onClick?.[target]?.();
       },
       fill: async () => void log.push(`fill ${target}`),
@@ -135,8 +172,17 @@ export function fakePage(options: FakeOptions = {}): FakePage {
     reload: async () => void log.push("reload"),
     route: async (pattern: string) => void log.push(`route ${pattern}`),
     evaluate: async () => void log.push("evaluate"),
-    // A wait for the accept request is answered with success, and is neither logged nor held.
+    // A wait for a path in `answers`, or for the accept request, which is answered with success,
+    // is neither logged nor held.
     waitForResponse: async (matches?: (response: unknown) => boolean) => {
+      for (const [path, queue] of given) {
+        const answer = queue[0] ?? {};
+        const response = apiResponse(path, answer);
+        if (matches?.(response) === true) {
+          if (queue.length > 1) queue.shift();
+          return response;
+        }
+      }
       const accepted = acceptAnswer();
       if (matches?.(accepted) === true) {
         return accepted;
@@ -155,7 +201,10 @@ export function fakePage(options: FakeOptions = {}): FakePage {
         throw new Error("the page never reached the awaited address");
       }
     },
-    on: () => undefined,
+    on: (event: string, listener: (request: unknown) => void) => {
+      if (event === "request") listeners.push(listener);
+    },
+    off: () => undefined,
     context: () => ({
       browser: () => ({
         newContext: async () => ({
