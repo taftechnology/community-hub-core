@@ -21,6 +21,7 @@ import { createFilesService, uploadKey } from "@community-hub/files";
 import { FakeObjectStore, FakePublicFileCdn, jpeg } from "@community-hub/files/test-support";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { createFormSealer } from "./forms-sealer.js";
 import { shopRoutes } from "./shop-routes.js";
 import { SUPPORT_SESSION_ROUTES } from "./support-actor.js";
 import {
@@ -130,6 +131,9 @@ describe("the shop routes", { timeout: 300_000 }, () => {
       shopRoutes({
         ...staffDeps,
         checkout: staffDeps.checkout as never,
+        // The order routes have their own tests.
+        sealer: createFormSealer({ kms: () => staffDeps.kms, keyArn: staffDeps.keyArn }),
+        provider: {} as never,
         files: (sql) => createFilesService({ sql, store, cdn, now: () => CLOCK }),
       }),
     );

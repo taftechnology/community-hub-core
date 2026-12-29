@@ -363,6 +363,15 @@ POST /v1/shop/categories/update tenant write
 POST /v1/shop/categories/delete tenant write
 POST /v1/shop/settings/read tenant read
 POST /v1/shop/settings/save tenant write
+POST /v1/shop/orders/list tenant read
+POST /v1/shop/orders/read tenant read
+POST /v1/shop/orders/status tenant write
+POST /v1/shop/orders/refund tenant write
+POST /v1/shop/orders/accept tenant write
+POST /v1/shop/orders/delete tenant write
+POST /v1/shop/orders/resend-receipt tenant write
+POST /v1/shop/orders/alert/read tenant read
+POST /v1/shop/orders/alert/save tenant write
 GET /v1/public/memberships/plans tenant exempt
 POST /v1/public/memberships/join tenant exempt
 GET /v1/public/memberships/join/{session_id} tenant exempt

@@ -11,6 +11,17 @@ export const COMMERCE_ERROR_CODES = [
   "picture_invalid",
   "confirm_no_children",
   "pictures_failed",
+  // What staff may do with an order, and why not.
+  "needs_checking",
+  "not_held",
+  "amount_unknown",
+  "refunded",
+  "disputed",
+  "refund_pending",
+  "not_finished",
+  "no_receipt",
+  "no_buyer_email",
+  "receipt_pending",
   "unavailable",
 ] as const;
 

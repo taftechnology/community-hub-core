@@ -239,7 +239,7 @@ describe("buying from the parish shop", { timeout: 180_000 }, () => {
                 refundPlatformFee: unused,
                 getAccountStatus: unused,
               },
-              order: createOrderPayments({ sealer, resolveContact }),
+              order: createOrderPayments({ sealer, resolveContact, now }),
             }),
         }),
       ],
@@ -1150,7 +1150,7 @@ describe("buying from the parish shop", { timeout: 180_000 }, () => {
       expect((await orders(world.scope))[0]).toMatchObject({
         state: "attention",
         receipt_status: null,
-        alert_status: null,
+        alert_status: "pending",
       });
       const page = JSON.parse((await orderOf(world.scope.communityId, made.session)).text) as {
         state: string;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { gstOfCents, orderTotals } from "./totals.js";
+import { gstOfCents, orderTotals, scaledGstCents } from "./totals.js";
 
 const line = (priceCents: number, quantity = 1, gstFree = false) => ({
   priceCents,
@@ -37,5 +37,26 @@ describe("an order's totals", () => {
   it("rounds the whole taxable total once, not each line", () => {
     // Each line alone would give 1 cent: 3 lines of 6 cents are 18 cents, 2 cents of GST.
     expect(orderTotals([line(6), line(6), line(6)], true).gstCents).toBe(2);
+  });
+});
+
+describe("the GST of an order accepted for another amount", () => {
+  it.each([
+    // [gst, total, taken, scaled]
+    [273, 3000, 3000, 273],
+    [273, 3000, 1000, 91],
+    [273, 3000, 500, 46],
+    // Exactly a half goes up.
+    [1, 2, 1, 1],
+    [5, 100, 50, 3],
+    // Just under a half goes down.
+    [1, 3, 1, 0],
+    // No GST stays none; more taken than asked scales up.
+    [0, 3000, 1234, 0],
+    [273, 3000, 6000, 546],
+    // The largest order and payment stay exact.
+    [909_091, 10_000_000, 99_999_999, 9_090_910],
+  ])("%i of %i, %i taken", (gst, total, taken, scaled) => {
+    expect(scaledGstCents(gst, total, taken)).toBe(scaled);
   });
 });

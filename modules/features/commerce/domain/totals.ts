@@ -18,6 +18,14 @@ export function gstOfCents(taxableCents: number): number {
   return Math.floor((2 * taxableCents + 11) / 22);
 }
 
+/**
+ * The GST of an order accepted for another amount than its own: in proportion, to the nearest
+ * cent, a half up. Integers only; never more than the amount.
+ */
+export function scaledGstCents(gstCents: number, totalCents: number, takenCents: number): number {
+  return Math.floor((2 * gstCents * takenCents + totalCents) / (2 * totalCents));
+}
+
 /** Amounts in cents. GST is taken once, from the total of the lines that carry it. */
 export function orderTotals(lines: readonly TotalsLine[], pricesIncludeGst: boolean): OrderTotals {
   let totalCents = 0;

@@ -1629,6 +1629,39 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       body: { communitySlug: slug, pickupText: null, pricesIncludeGst: false },
     },
   ],
+  ["POST /v1/shop/orders/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/shop/orders/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/shop/orders/status",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, version: 1, status: "ready", emailBuyer: true },
+    },
+  ],
+  [
+    "POST /v1/shop/orders/refund",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/shop/orders/accept",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/shop/orders/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/shop/orders/resend-receipt",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/shop/orders/alert/read", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/shop/orders/alert/save",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, on: true } },
+  ],
   ["POST /v1/memberships/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/memberships/read",

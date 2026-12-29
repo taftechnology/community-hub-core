@@ -156,7 +156,7 @@ describe("buying", () => {
     `;
   const deliver = (paid: OrderPaid, resolve: ResolveBuyerContact, at: Scope = scope) =>
     inScope(app, at, (tx) =>
-      createOrderPayments({ sealer, resolveContact: resolve }).paid(tx, at, paid),
+      createOrderPayments({ sealer, resolveContact: resolve, now: () => NOW }).paid(tx, at, paid),
     );
 
   beforeAll(async () => {
@@ -195,7 +195,7 @@ describe("buying", () => {
     expect(await activity(personId)).toEqual([{ kind: "order_placed" }]);
   });
 
-  it("holds a payment of another amount: linked, with no receipt or alert", async () => {
+  it("holds a payment of another amount: linked, staff alerted, with no receipt", async () => {
     const order = await placeOrder();
     const personId = await person(scope);
     await deliver({ ...order.paid, held: true }, async () => personId);
@@ -203,7 +203,7 @@ describe("buying", () => {
       state: "attention",
       person_id: personId,
       receipt_status: null,
-      alert_status: null,
+      alert_status: "pending",
     });
   });
 
@@ -220,7 +220,7 @@ describe("buying", () => {
       state: "attention",
       person_id: null,
       receipt_status: null,
-      alert_status: null,
+      alert_status: "pending",
     });
   });
 
@@ -264,7 +264,11 @@ describe("buying", () => {
     );
     await expect(
       inScopeWithoutRls(owner, other, (tx) =>
-        createOrderPayments({ sealer, resolveContact: resolve }).paid(tx, other, order.paid),
+        createOrderPayments({ sealer, resolveContact: resolve, now: () => NOW }).paid(
+          tx,
+          other,
+          order.paid,
+        ),
       ),
     ).rejects.toThrow("not_found");
     expect((await row(order.orderId)).state).toBe("waiting");

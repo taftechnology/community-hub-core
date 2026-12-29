@@ -1747,6 +1747,8 @@ export function bindServices(
         }),
     },
     shop: {
+      sealer: shopSealer,
+      provider: givingProvider,
       files:
         buildFilesService === undefined
           ? undefined
@@ -2023,7 +2025,11 @@ export function bindServices(
             timeZone: storedZoneIn,
           }),
           // Always too: a paid order is taken whatever the shop's switches say now.
-          order: createOrderPayments({ sealer: shopSealer, resolveContact: buyerContact }),
+          order: createOrderPayments({
+            sealer: shopSealer,
+            resolveContact: buyerContact,
+            now: shared.now,
+          }),
         }),
       afterProcessed: async (sql, scope) => {
         await createReceiptsRepository({

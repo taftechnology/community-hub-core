@@ -197,6 +197,183 @@ export type ShopCategoriesDeleteResponse = z.infer<typeof shopCategoriesDeleteRe
 export type ShopSettingsReadResponse = z.infer<typeof shopSettingsReadResponse>;
 export type ShopSettingsSaveResponse = z.infer<typeof shopSettingsSaveResponse>;
 
+// ---- Orders ---------------------------------------------------------------------------------
+
+export const SHOP_ORDER_STATUSES = ["new", "ready", "completed", "cancelled"] as const;
+
+/** Why something could not be done with an order (409). A refund's refusals are `error`. */
+export const SHOP_ORDER_CONFLICT_CODES = [
+  "conflict",
+  "needs_checking",
+  "not_held",
+  "amount_unknown",
+  "refunded",
+  "disputed",
+  "refund_pending",
+  "not_finished",
+  "no_receipt",
+  "no_buyer_email",
+  "receipt_pending",
+] as const;
+
+const orderStatus = z.enum(SHOP_ORDER_STATUSES);
+const sendStatus = z.enum(["pending", "sent", "failed"]);
+const at = z.string().datetime();
+
+export const shopOrdersListBody = z
+  .object({
+    communitySlug,
+    /** An order number, with or without "#", or a whole email. */
+    search: z.string().max(300).optional(),
+    status: orderStatus.optional(),
+    cursor: z.string().max(200).optional(),
+  })
+  .strict();
+export const shopOrdersReadBody = byId;
+export const shopOrdersStatusBody = z
+  .object({ communitySlug, id: uuid, version, status: orderStatus, emailBuyer: z.boolean() })
+  .strict();
+export const shopOrdersRefundBody = z
+  .object({
+    communitySlug,
+    id: uuid,
+    /** Left out, the whole of what is left. */
+    amountCents: cents.min(1).max(10_000_000).optional(),
+  })
+  .strict();
+export const shopOrdersAcceptBody = byId;
+export const shopOrdersDeleteBody = byId;
+export const shopOrdersResendReceiptBody = byId;
+export const shopOrdersAlertReadBody = bare;
+/** For the caller only: no body can name another user. */
+export const shopOrdersAlertSaveBody = z.object({ communitySlug, on: z.boolean() }).strict();
+
+const count = z.number().int().min(0);
+
+export const shopOrdersListResponse = z
+  .object({
+    orders: z.array(
+      z
+        .object({
+          id: uuid,
+          number: z.number().int(),
+          name: z.string().nullable(),
+          paidAt: at,
+          itemCount: count,
+          totalCents: cents,
+          status: orderStatus,
+          needsCheck: z.boolean(),
+          refunded: z.boolean(),
+          disputed: z.boolean(),
+        })
+        .strict(),
+    ),
+    nextCursor: z.string().nullable(),
+    cards: z
+      .object({
+        new: count,
+        ready: count,
+        completed: count,
+        cancelled: count,
+        needsCheck: count,
+      })
+      .strict(),
+  })
+  .strict();
+export const shopOrdersReadResponse = z
+  .object({
+    order: z
+      .object({
+        id: uuid,
+        version,
+        number: z.number().int(),
+        status: orderStatus,
+        needsCheck: z.boolean(),
+        name: z.string().nullable(),
+        email: z.string().nullable(),
+        phone: z.string().nullable(),
+        note: z.string().nullable(),
+        /** Only for a caller who may see people. */
+        personId: uuid.nullable(),
+        paidAt: at,
+        items: z.array(
+          z
+            .object({
+              name: z.string(),
+              sku: z.string().nullable(),
+              priceCents: cents,
+              quantity: z.number().int(),
+              gstFree: z.boolean(),
+            })
+            .strict(),
+        ),
+        totalCents: cents,
+        gstCents: cents,
+        gstIncluded: z.boolean(),
+        payment: z
+          .object({
+            /** Null when core doesn't know what was taken. */
+            takenCents: cents.nullable(),
+            refundedCents: cents,
+            refundableCents: cents,
+            pendingRefundCents: cents.nullable(),
+            dispute: z.enum(["none", "open", "lost"]),
+          })
+          .strict()
+          .nullable(),
+        receipt: z.object({ status: sendStatus.nullable(), sentAt: at.nullable() }).strict(),
+        changes: z.array(
+          z
+            .object({
+              status: orderStatus,
+              at,
+              /** "system" when Stripe's event made it. */
+              by: z.enum(["staff", "system"]),
+              /** Null when the staff member has no contact here. */
+              byName: z.string().nullable(),
+              emailRequested: z.boolean(),
+            })
+            .strict(),
+        ),
+        actions: z
+          .object({
+            changeStatus: z.boolean(),
+            accept: z.boolean(),
+            refund: z.boolean(),
+            delete: z.boolean(),
+            resendReceipt: z.boolean(),
+          })
+          .strict(),
+      })
+      .strict(),
+  })
+  .strict();
+export const shopOrdersStatusResponse = z
+  .object({
+    changed: z.boolean(),
+    version,
+    email: z.enum(["queued", "no_address", "none"]),
+  })
+  .strict();
+export const shopOrdersRefundResponse = z
+  .object({ refundedCents: cents, status: z.enum(["refunded", "partly_refunded"]) })
+  .strict();
+export const shopOrdersAcceptResponse = z.object({ accepted: z.literal(true) }).strict();
+export const shopOrdersDeleteResponse = z.object({ deleted: z.literal(true) }).strict();
+export const shopOrdersResendReceiptResponse = z.object({ queued: z.literal(true) }).strict();
+export const shopOrdersAlertReadResponse = z.object({ on: z.boolean() }).strict();
+export const shopOrdersAlertSaveResponse = z.object({ saved: z.literal(true) }).strict();
+
+export type ShopOrdersListResponse = z.infer<typeof shopOrdersListResponse>;
+export type ShopOrdersReadResponse = z.infer<typeof shopOrdersReadResponse>;
+export type ShopOrdersStatusResponse = z.infer<typeof shopOrdersStatusResponse>;
+export type ShopOrdersRefundResponse = z.infer<typeof shopOrdersRefundResponse>;
+export type ShopOrdersAcceptResponse = z.infer<typeof shopOrdersAcceptResponse>;
+export type ShopOrdersDeleteResponse = z.infer<typeof shopOrdersDeleteResponse>;
+export type ShopOrdersResendReceiptResponse = z.infer<typeof shopOrdersResendReceiptResponse>;
+export type ShopOrdersAlertReadResponse = z.infer<typeof shopOrdersAlertReadResponse>;
+export type ShopOrdersAlertSaveResponse = z.infer<typeof shopOrdersAlertSaveResponse>;
+
 // ---- Buying on the parish's website (no session) -------------------------------------------
 
 /** The most one order may come to: A$10,000.00. The server refuses more. */

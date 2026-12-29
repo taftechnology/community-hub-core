@@ -27,7 +27,13 @@ export {
   type RawCategoryInput,
   type RawProductInput,
 } from "../domain/product.js";
-export { gstOfCents, orderTotals, type OrderTotals, type TotalsLine } from "../domain/totals.js";
+export {
+  gstOfCents,
+  orderTotals,
+  scaledGstCents,
+  type OrderTotals,
+  type TotalsLine,
+} from "../domain/totals.js";
 export { COMMERCE_AUDIT } from "../infrastructure/audit.js";
 export {
   createCategoryIn,
@@ -95,6 +101,23 @@ export {
   type OrderPaymentsDeps,
   type ResolveBuyerContact,
 } from "../infrastructure/payments.js";
+export {
+  ORDER_PAGE,
+  acceptOrderIn,
+  changeOrderStatusIn,
+  deleteOrderIn,
+  listOrdersIn,
+  orderPaymentIdIn,
+  readOrderAlertIn,
+  readOrderIn,
+  resendOrderReceiptIn,
+  saveOrderAlertIn,
+  type OrderDetail,
+  type OrderListRow,
+  type OrderPage,
+  type StatusChange,
+} from "../infrastructure/orders.js";
+export { cancelRefundedHeldIn } from "../infrastructure/order-money.js";
 export {
   readPublicShopIn,
   type PublicCatalogue,

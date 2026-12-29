@@ -218,6 +218,12 @@ const SHOP_WRITE_ROUTE_KEYS = [
   "POST /v1/shop/categories/update",
   "POST /v1/shop/categories/delete",
   "POST /v1/shop/settings/save",
+  "POST /v1/shop/orders/status",
+  "POST /v1/shop/orders/refund",
+  "POST /v1/shop/orders/accept",
+  "POST /v1/shop/orders/delete",
+  "POST /v1/shop/orders/resend-receipt",
+  "POST /v1/shop/orders/alert/save",
 ];
 
 // The two settings routes below call GivingJar after the guard, and no test here may reach it.
@@ -3328,6 +3334,8 @@ describe("billing guard against a real database", () => {
         },
       }),
       ...shopRoutes({
+        sealer: createFormSealer({ kms: () => kms, keyArn: KEY_ARN }),
+        provider: {} as never,
         checkout,
         kms,
         keyArn: KEY_ARN,
@@ -3973,7 +3981,7 @@ describe("billing guard against a real database", () => {
     }
   }, 30_000);
 
-  it("refuses the seven shop write routes with 402 and an empty body in the read_only state", async () => {
+  it("refuses the thirteen shop write routes with 402 and an empty body in the read_only state", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
       .filter((r) => (r as { billing?: string }).billing === "write")
@@ -4000,6 +4008,18 @@ describe("billing guard against a real database", () => {
       "/v1/shop/categories/update": { communitySlug, ...category, id, version: 1 },
       "/v1/shop/categories/delete": { communitySlug, id },
       "/v1/shop/settings/save": { communitySlug, pickupText: null, pricesIncludeGst: false },
+      "/v1/shop/orders/status": {
+        communitySlug,
+        id,
+        version: 1,
+        status: "ready",
+        emailBuyer: true,
+      },
+      "/v1/shop/orders/refund": { communitySlug, id },
+      "/v1/shop/orders/accept": { communitySlug, id },
+      "/v1/shop/orders/delete": { communitySlug, id },
+      "/v1/shop/orders/resend-receipt": { communitySlug, id },
+      "/v1/shop/orders/alert/save": { communitySlug, on: true },
     };
     expect(Object.keys(bodies)).toHaveLength(SHOP_WRITE_ROUTE_KEYS.length);
     for (const [route, body] of Object.entries(bodies)) {

@@ -4,7 +4,7 @@
 // unlinked; any other failure (the database, a key) aborts, so that the next delivery can do it
 // properly. No error here carries a name, an email, a phone or an amount.
 //
-// Locks, in this order: the order, then the contact (FOR SHARE).
+// Locks, in this order: the payment (held by the ledger), the order, then the contact (FOR SHARE).
 
 import type { AppTransaction } from "@community-hub/db";
 import type { OrderPaid, OrderPayments } from "@community-hub/giving";
@@ -15,6 +15,7 @@ import { CommerceError } from "../domain/error.js";
 import type { OrderState } from "../domain/values.js";
 import { COMMERCE_AUDIT } from "./audit.js";
 import type { ShopSealer } from "./checkout.js";
+import { cancelRefundedHeldIn } from "./order-money.js";
 import { audit } from "./record.js";
 
 /** The contact of a buyer, found or made as the other public forms do. Null leaves them unlinked. */
@@ -34,6 +35,7 @@ export type ResolveBuyerContact = (
 export interface OrderPaymentsDeps {
   readonly sealer: ShopSealer;
   readonly resolveContact: ResolveBuyerContact;
+  readonly now: () => Date;
 }
 
 /** What the people rules say of a typed detail, the same way every time. */
@@ -138,14 +140,14 @@ async function paid(
       ? null
       : await buyerIn(tx, deps, scope, event.orderId, { name, email, phone });
   const placed = name !== null && !event.held;
-  const send = placed ? "pending" : null;
-  const at = placed ? event.paidAt : null;
+  // Staff hear of every paid order; the buyer's receipt waits until the order is placed.
+  const receipt = placed ? "pending" : null;
   await tx`
     update app.shop_orders
     set version = version + 1, state = ${placed ? "placed" : "attention"},
       paid_at = ${event.paidAt}, updated_at = ${event.paidAt}, person_id = ${personId},
-      receipt_status = ${send}, receipt_next_at = ${at},
-      alert_status = ${send}, alert_next_at = ${at}
+      receipt_status = ${receipt}, receipt_next_at = ${placed ? event.paidAt : null},
+      alert_status = 'pending', alert_next_at = ${event.paidAt}
     where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
       and id = ${event.orderId}::uuid
   `;
@@ -168,8 +170,18 @@ async function paid(
 export function createOrderPayments(deps: OrderPaymentsDeps): OrderPayments {
   return {
     paid: (tx, scope, event) => paid(tx, deps, scope, event),
-    // Refunds and disputes are the ledger's own record: staff read them from there.
-    moneyChanged: async () => {},
+    // Refunds and disputes are the ledger's own record: staff read them from there. Only a held
+    // order whose money is wholly gone changes, also when the refund was made in Stripe.
+    moneyChanged: async (tx, scope, change) => {
+      if (change.change === "refunded" || change.change === "dispute_lost") {
+        await cancelRefundedHeldIn(tx, scope, {
+          orderId: change.orderId,
+          paymentId: change.paymentId,
+          actorUserId: null,
+          now: deps.now(),
+        });
+      }
+    },
     // An order nobody paid stays as it is until the 7 days that erase its buyer.
     ended: async () => {},
   };
