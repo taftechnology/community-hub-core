@@ -36,13 +36,22 @@ export const broadcastsReadBody = oneBroadcastBody;
 export const broadcastsDeleteBody = oneBroadcastBody;
 export type BroadcastsOneBody = z.infer<typeof oneBroadcastBody>;
 
+/**
+ * For the contacts with an Active membership. It takes no ids, and can't be given with an event.
+ */
+const membersAudience = z.literal("members").optional();
+const oneAudience = (body: { eventId?: string | undefined; audience?: "members" | undefined }) =>
+  body.eventId === undefined || body.audience === undefined;
+
 export const broadcastsAudienceCountBody = z
   .object({
     communitySlug: slug,
-    /** For the people who RSVP'd to this event. Left out, for everyone. */
+    /** For the people who RSVP'd to this event. With neither, for everyone. */
     eventId: uuid.optional(),
+    audience: membersAudience,
   })
-  .strict();
+  .strict()
+  .refine(oneAudience);
 export type BroadcastsAudienceCountBody = z.infer<typeof broadcastsAudienceCountBody>;
 
 /** A day that is on the calendar, and a time on the community's clock. */
@@ -72,16 +81,19 @@ export const broadcastsCreateBody = z
     body: z.string(),
     /** Null to send now. */
     schedule: schedule.nullable(),
-    /** For the people who RSVP'd to this event. Left out, for everyone. */
+    /** For the people who RSVP'd to this event. With neither, for everyone. */
     eventId: uuid.optional(),
+    audience: membersAudience,
   })
-  .strict();
+  .strict()
+  .refine(oneAudience);
 export type BroadcastsCreateBody = z.infer<typeof broadcastsCreateBody>;
 
 /** Who a message was for. `eventTitle` is null once the event is gone. */
 export const broadcastAudience = z.discriminatedUnion("audience", [
   z.object({ audience: z.literal("everyone") }).strict(),
   z.object({ audience: z.literal("event_rsvps"), eventTitle: z.string().nullable() }).strict(),
+  z.object({ audience: z.literal("members") }).strict(),
 ]);
 export type BroadcastAudienceState = z.infer<typeof broadcastAudience>;
 

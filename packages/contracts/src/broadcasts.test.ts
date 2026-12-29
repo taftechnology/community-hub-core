@@ -93,12 +93,27 @@ describe("broadcast bodies", () => {
     }
   });
 
+  it("take the active members instead of an event, on create and count", () => {
+    for (const [schema, body] of [
+      [broadcastsCreateBody, create],
+      [broadcastsAudienceCountBody, { communitySlug: slug }],
+    ] as const) {
+      const members = { ...body, audience: "members" };
+      expect(schema.parse(members)).toEqual(members);
+      expect(schema.safeParse({ ...members, eventId: id }).success).toBe(false);
+      for (const audience of ["everyone", "event_rsvps", null]) {
+        expect(schema.safeParse({ ...body, audience }).success).toBe(false);
+      }
+    }
+  });
+
   it("say who a message was for", () => {
     const audience = broadcastDetail.shape.audience;
     for (const value of [
       { audience: "everyone" },
       { audience: "event_rsvps", eventTitle: "Synthetic event" },
       { audience: "event_rsvps", eventTitle: null },
+      { audience: "members" },
     ]) {
       expect(audience.safeParse(value).success).toBe(true);
     }

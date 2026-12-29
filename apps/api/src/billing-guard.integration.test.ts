@@ -78,6 +78,8 @@ import { certificationsRoutes } from "./certifications-routes.js";
 import { recordsRoutes } from "./records-routes.js";
 import { createRecordsSealer } from "./records-sealer.js";
 import { volunteersRoutes } from "./volunteers-routes.js";
+import { membershipsRoutes } from "./memberships-routes.js";
+import { createMembershipsSealer } from "./memberships-sealer.js";
 import { createVolunteersSealer } from "./volunteers-sealer.js";
 import { communityInfoRoutes } from "./community-info-routes.js";
 import { mobileHomeRoutes } from "./mobile-home-routes.js";
@@ -181,6 +183,28 @@ const VOLUNTEERS_WRITE_ROUTE_KEYS = [
   "POST /v1/volunteers/checks/remove",
   "POST /v1/volunteers/documents/add",
   "POST /v1/volunteers/documents/remove",
+];
+
+// The membership write routes are exercised up to the guard here and end to end in
+// memberships-routes.integration.test.ts.
+const MEMBERSHIP_WRITE_ROUTE_KEYS = [
+  "POST /v1/memberships/create",
+  "POST /v1/memberships/update",
+  "POST /v1/memberships/renew",
+  "POST /v1/memberships/status",
+  "POST /v1/memberships/delete",
+  "POST /v1/memberships/plans/create",
+  "POST /v1/memberships/plans/update",
+  "POST /v1/memberships/plans/delete",
+  "POST /v1/memberships/emails/remove",
+  "POST /v1/memberships/templates/save",
+  "POST /v1/memberships/templates/test",
+  "POST /v1/memberships/attention/resolve",
+  "POST /v1/memberships/attention/remove",
+  "POST /v1/memberships/payments/refund",
+  "POST /v1/memberships/payments/cancel-repeat",
+  "POST /v1/memberships/settings/save",
+  "POST /v1/memberships/payments/resend-receipt",
 ];
 
 // The two settings routes below call GivingJar after the guard, and no test here may reach it.
@@ -347,6 +371,7 @@ describe("billing guard against a real database", () => {
         { key: "module.forms", limit: null },
         { key: "module.records", limit: null },
         { key: "module.volunteers", limit: null },
+        { key: "module.membership", limit: null },
         { key: "mobile.listing", limit: null },
         { key: "communications.email", limit: null },
       ],
@@ -3271,6 +3296,23 @@ describe("billing guard against a real database", () => {
           throw new Error("no S3 in this test");
         },
       }),
+      ...membershipsRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        sealer: createMembershipsSealer({ kms: () => kms, keyArn: KEY_ARN }),
+        provider: {} as never,
+        testEmail: {
+          mail: undefined,
+          brake: { holds: async () => false, sent: () => {} },
+          readEmails: async () => new Map(),
+          limiter: () => ({ hit: async () => true }),
+        },
+      }),
       ...communityInfoRoutes({
         checkout,
         kms,
@@ -3497,6 +3539,7 @@ describe("billing guard against a real database", () => {
         .filter((key) => !CERTIFICATION_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !RECORDS_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !VOLUNTEERS_WRITE_ROUTE_KEYS.includes(key))
+        .filter((key) => !MEMBERSHIP_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !COMMUNITY_INFO_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !MOBILE_HOME_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !GIVING_PROVIDER_WRITE_ROUTE_KEYS.includes(key))
@@ -3840,6 +3883,65 @@ describe("billing guard against a real database", () => {
       "/v1/volunteers/documents/remove": { communitySlug, id },
     };
     expect(Object.keys(bodies)).toHaveLength(VOLUNTEERS_WRITE_ROUTE_KEYS.length);
+    for (const [route, body] of Object.entries(bodies)) {
+      const response = await post(route, body, setup.token);
+      expect(response.status, route).toBe(402);
+      expect(await response.text()).toBe("");
+    }
+  }, 30_000);
+
+  it("refuses the fifteen membership write routes with 402 and an empty body in the read_only state", async () => {
+    const routes = productionRoutes(envFor(PORT), pem);
+    const present = routes
+      .filter((r) => (r as { billing?: string }).billing === "write")
+      .map((r) => `${r.method} ${r.pattern}`);
+    for (const key of MEMBERSHIP_WRITE_ROUTE_KEYS) {
+      expect(present).toContain(key);
+    }
+    const setup = await createFreshSetup("read_only");
+    const communitySlug = setup.slug;
+    const id = newId();
+    const term = { planId: id, startsOn: "2026-01-01" };
+    const plan = {
+      name: "Family",
+      type: "annual",
+      priceCents: 12000,
+      partYearPrice: false,
+      status: "published",
+    };
+    const bodies: Record<string, unknown> = {
+      "/v1/memberships/create": { communitySlug, ...term, personId: id, status: "active" },
+      "/v1/memberships/update": {
+        communitySlug,
+        ...term,
+        id,
+        version: 1,
+        notes: null,
+        emailsEnabled: true,
+      },
+      "/v1/memberships/renew": { communitySlug, id, version: 1, planId: id },
+      "/v1/memberships/status": { communitySlug, id, status: "inactive" },
+      "/v1/memberships/delete": { communitySlug, id },
+      "/v1/memberships/plans/create": { communitySlug, ...plan },
+      "/v1/memberships/plans/update": { communitySlug, ...plan, id, version: 1 },
+      "/v1/memberships/plans/delete": { communitySlug, id },
+      "/v1/memberships/emails/remove": { communitySlug, ids: [id] },
+      "/v1/memberships/templates/save": {
+        communitySlug,
+        kind: "welcome",
+        enabled: true,
+        subject: "Subject",
+        body: "Text",
+      },
+      "/v1/memberships/templates/test": { communitySlug, kind: "welcome" },
+      "/v1/memberships/attention/resolve": { communitySlug, id, personId: id },
+      "/v1/memberships/attention/remove": { communitySlug, id },
+      "/v1/memberships/payments/refund": { communitySlug, id },
+      "/v1/memberships/payments/cancel-repeat": { communitySlug, id },
+      "/v1/memberships/settings/save": { communitySlug, pricesIncludeGst: false },
+      "/v1/memberships/payments/resend-receipt": { communitySlug, id },
+    };
+    expect(Object.keys(bodies)).toHaveLength(MEMBERSHIP_WRITE_ROUTE_KEYS.length);
     for (const [route, body] of Object.entries(bodies)) {
       const response = await post(route, body, setup.token);
       expect(response.status, route).toBe(402);

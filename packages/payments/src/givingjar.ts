@@ -211,6 +211,9 @@ export function givingJarProvider(options: GivingJarOptions): PaymentProvider {
       if (input.collectBillingAddress !== undefined) {
         body.collect_billing_address = input.collectBillingAddress;
       }
+      if (input.kind !== undefined) {
+        body.kind = input.kind;
+      }
       const made = await call(
         {
           method: "POST",

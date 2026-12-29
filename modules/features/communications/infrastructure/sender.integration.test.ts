@@ -175,6 +175,7 @@ function fakeItems() {
 function fakeMembers() {
   const groups = new Map<string, string[]>();
   const events = new Map<string, string[]>();
+  const memberships = new Set<string>();
   const narrow = (ids: string[], personId?: string) =>
     personId === undefined ? ids : ids.filter((id) => id === personId);
   const port: AudienceMembers = {
@@ -191,8 +192,11 @@ function fakeMembers() {
     async eventExists(_tx, _scope, { eventId }) {
       return events.has(eventId);
     },
+    async activeMemberIds(_tx, _scope, { personId }) {
+      return narrow([...memberships], personId);
+    },
   };
-  return { groups, events, port };
+  return { groups, events, memberships, port };
 }
 
 // A brake that holds when told to, and counts what was handed to the mail port.
@@ -1204,6 +1208,69 @@ describe("a chosen audience", () => {
       return "sent";
     };
     await sender(mail, { items: items.port, members: members.port }).pass();
+    expect(mail.to()).toEqual([address(1), address(3)]);
+    expect(await statuses(id)).toEqual(["sent", "skipped", "sent"]);
+  });
+});
+
+describe("a message to the active members", () => {
+  async function toMembers(scope: Scope) {
+    const made = await h.inScope(scope, (tx) =>
+      createBroadcast(
+        tx,
+        { ...scope, userId: actorUserId, kms: h.kms, keyArn: KEY_ARN, now: now() },
+        {
+          clientKey: newId(),
+          subject: "Synthetic subject",
+          body: "Synthetic body",
+          scheduledAt: null,
+          audience: { audience: "members", ids: [] },
+        },
+      ),
+    );
+    return made.id;
+  }
+
+  it("asks for the membership plan, and not for one member who unsubscribed", async () => {
+    const { scope, people } = await community(3);
+    const members = fakeMembers();
+    members.memberships.add(people[0]!).add(people[2]!);
+    await h.directSql`
+      insert into app.email_unsubscribes
+        (org_id, community_id, email_bidx, person_id, created_at, source)
+      select org_id, community_id, email_bidx, id, now(), 'link'
+      from app.persons where id = ${people[0]!}::uuid
+    `;
+    await toMembers(scope);
+    const mail = mailbox();
+    const asked: unknown[] = [];
+    await sender(mail, {
+      members: members.port,
+      blocked: async (_scope, needs) => {
+        asked.push(needs);
+        return null;
+      },
+    }).pass();
+    expect(mail.to()).toEqual([address(3)]);
+    expect(asked).toEqual([
+      { engagement: false, membership: true },
+      { engagement: false, membership: true },
+    ]);
+  });
+
+  it("checks each person again just before their email", async () => {
+    const { scope, people } = await community(3);
+    const members = fakeMembers();
+    for (const personId of people) {
+      members.memberships.add(personId);
+    }
+    const id = await toMembers(scope);
+    const mail = mailbox();
+    mail.onSend = async () => {
+      members.memberships.delete(people[1]!);
+      return "sent";
+    };
+    await sender(mail, { members: members.port }).pass();
     expect(mail.to()).toEqual([address(1), address(3)]);
     expect(await statuses(id)).toEqual(["sent", "skipped", "sent"]);
   });

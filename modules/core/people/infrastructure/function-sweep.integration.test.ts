@@ -89,6 +89,9 @@ type Entry = readonly [ExportClass, string];
 
 const PEOPLE_EXPORTS: Record<string, Entry> = {
   PeopleError: ["type-or-constant", "the error class; it carries a code and nothing else"],
+  normaliseName: ["type-or-constant", "a pure function of what was sent; reads no person"],
+  normaliseEmail: ["type-or-constant", "a pure function of what was sent; reads no person"],
+  normalisePhone: ["type-or-constant", "a pure function of what was sent; reads no person"],
   ensureCommunityKey: ["writer", "key setup; returns a key id, no person data"],
   ensureOrganisationKey: ["writer", "key setup; returns a key id, no person data"],
   createHousehold: ["writer", "creates a household; returns an id and a version"],
@@ -98,6 +101,7 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   listDeletedHouseholds: ["checked", "label and adult count only; no child field"],
   listHouseholds: ["checked", "label and adult count only; no child field"],
   createPerson: ["writer", "returns an id and whether it is a minor"],
+  personNameSearch: ["type-or-constant", "builds a where clause from a term; reads no person"],
   readPerson: ["minor-refused", "a minor reads as null"],
   setPersonStatus: ["minor-refused", "a minor is not found"],
   summarisePersons: ["checked", "counts adults only"],

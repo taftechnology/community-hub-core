@@ -29,6 +29,12 @@ export interface AudienceMembers {
     scope: AudienceScope,
     input: { eventId: string },
   ): Promise<boolean>;
+  // Contacts with an Active membership on the community's own day, as it is when this is asked.
+  activeMemberIds(
+    tx: AppTransaction,
+    scope: AudienceScope,
+    input: { personId?: string },
+  ): Promise<string[]>;
 }
 
 // An audience with its members looked up, ready to query.
@@ -69,6 +75,9 @@ export async function resolveAudience(
       newsletter: false,
       only: await members.rsvpPersonIds(tx, scope, { eventId, ...one }),
     };
+  }
+  if (choice.audience === "members") {
+    return { newsletter: false, only: await members.activeMemberIds(tx, scope, one) };
   }
   const groupIds = choice.audience === "all_groups" ? null : choice.ids;
   return { newsletter: false, only: await members.groupMemberIds(tx, scope, { groupIds, ...one }) };

@@ -123,6 +123,7 @@ describe("person domain", () => {
       "mobile_app",
       "mobile_app_family",
       "newsletter",
+      "membership",
       "auto",
     ]);
   });

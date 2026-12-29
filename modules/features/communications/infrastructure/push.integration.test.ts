@@ -305,6 +305,7 @@ describe("email and push", () => {
       { on: "yes" },
       { on: true, audience: "contacts", ids: [] },
       { on: true, audience: "event_rsvps", ids: [newId()] },
+      { on: true, audience: "members", ids: [] },
     ]) {
       await expect(
         apply(scope, id, { setting: { email: true, push: push as { on: unknown } } }),
@@ -654,6 +655,7 @@ describe("a notification's audience", () => {
         (groupIds ?? Object.keys(active)).flatMap((id) => active[id] ?? []),
       rsvpPersonIds: async () => [],
       eventExists: async () => false,
+      activeMemberIds: async () => [],
     };
     expect(await reached(scope, { audience: "all_groups", ids: [] }, members)).toEqual(["listed"]);
     expect(await reached(scope, { audience: "groups", ids: [archived] }, members)).toEqual([]);

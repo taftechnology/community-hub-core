@@ -15,6 +15,9 @@ import { post } from "./api";
 
 export const SUBJECT_MAX = 150;
 export const BODY_MAX = 10_000;
+/** Said wherever staff write words that are emailed. */
+export const PRIVATE_HINT =
+  "Don't include private details, such as a child's name or anything about someone's health. Each person's mail provider may store email outside Australia.";
 
 export const STATUS_LABELS: Readonly<Record<BroadcastStatus, string>> = {
   scheduled: "Scheduled",
@@ -192,11 +195,22 @@ export const listBroadcasts = (communitySlug: string, status: string, cursor: st
 export const readBroadcast = (communitySlug: string, id: string) =>
   call("read", { communitySlug, id }, isDetail);
 
-export const countAudience = (communitySlug: string, eventId?: string) =>
-  call("audience-count", { communitySlug, ...(eventId === undefined ? {} : { eventId }) }, isCount);
+export const countAudience = (communitySlug: string, eventId?: string, audience?: "members") =>
+  call(
+    "audience-count",
+    {
+      communitySlug,
+      ...(eventId === undefined ? {} : { eventId }),
+      ...(audience === undefined ? {} : { audience }),
+    },
+    isCount,
+  );
 
 /** Who a message was for. A row without it went to everyone. */
 export function audienceText(audience: BroadcastRow["audience"]): string {
+  if (audience?.audience === "members") {
+    return "Active members";
+  }
   if (audience?.audience !== "event_rsvps") {
     return "Everyone";
   }

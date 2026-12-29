@@ -34,8 +34,8 @@ describe("permission lists", () => {
     expect(CATALOGUE_PERMISSIONS).toEqual(catalogue());
   });
 
-  it("ends with the Notice Board and Events permissions, the five Giving permissions, then the three Forms permissions, settings.manage, certifications.manage, broadcasts.send, records.manage and volunteers.manage, the same sequence as the policy catalogue", () => {
-    expect(CATALOGUE_PERMISSIONS.slice(-16)).toEqual([
+  it("ends with the Notice Board and Events permissions, the five Giving permissions, then the three Forms permissions, settings.manage, certifications.manage, broadcasts.send, records.manage, volunteers.manage and membership.manage, the same sequence as the policy catalogue", () => {
+    expect(CATALOGUE_PERMISSIONS.slice(-17)).toEqual([
       "notices.manage",
       "notices.approve",
       "events.manage",
@@ -52,8 +52,9 @@ describe("permission lists", () => {
       "broadcasts.send",
       "records.manage",
       "volunteers.manage",
+      "membership.manage",
     ]);
-    expect(CATALOGUE_PERMISSIONS).toHaveLength(30);
+    expect(CATALOGUE_PERMISSIONS).toHaveLength(31);
   });
 
   it("a custom role may hold any subset of the three forms permissions", () => {
@@ -67,6 +68,10 @@ describe("permission lists", () => {
 
   it("a custom role may hold certifications.manage", () => {
     expect(parsePermissionList(["certifications.manage"])).toEqual(["certifications.manage"]);
+  });
+
+  it("a custom role may hold membership.manage", () => {
+    expect(parsePermissionList(["membership.manage"])).toEqual(["membership.manage"]);
   });
 
   it("a custom role may hold volunteers.manage", () => {

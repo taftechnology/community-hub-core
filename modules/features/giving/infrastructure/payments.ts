@@ -4,7 +4,12 @@ import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
-import { GIVING_TIME_ZONE, todayInZone } from "../domain/campaign.js";
+import {
+  GIFT_MAX_CENTS,
+  GIFT_MIN_CENTS,
+  GIVING_TIME_ZONE,
+  todayInZone,
+} from "../domain/campaign.js";
 import {
   checkCheckout,
   CheckoutRefusal,
@@ -196,6 +201,113 @@ export async function paymentsReadyIn(
 ): Promise<boolean> {
   assertScope(scope);
   return (await readyAccount(tx, scope, stripeEmailsOff)) !== null;
+}
+
+export interface OpenMembershipPaymentInput {
+  /** The membership module's request id, kept as the payment's `purpose_id`. */
+  readonly requestId: string;
+  readonly amountCents: number;
+  /** As for a gift. */
+  readonly stripeEmailsOff: boolean;
+}
+
+export interface PendingMembershipPayment {
+  readonly paymentId: string;
+  readonly reference: string;
+  readonly providerAccountId: string;
+}
+
+/**
+ * Writes one pending membership payment inside a transaction the caller has already scoped to the
+ * community. `attachSession` and `markFailed` work on it as on a gift's.
+ */
+export async function openMembershipPaymentIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  input: OpenMembershipPaymentInput,
+  now: Date,
+): Promise<PendingMembershipPayment> {
+  assertScope(scope);
+  if (!UUID_RE.test(input.requestId)) {
+    throw new GivingError("invalid_input");
+  }
+  if (
+    !Number.isInteger(input.amountCents) ||
+    input.amountCents < GIFT_MIN_CENTS ||
+    input.amountCents > GIFT_MAX_CENTS
+  ) {
+    throw new CheckoutRefusal("amount_out_of_range");
+  }
+  const account = await readyAccount(tx, scope, input.stripeEmailsOff);
+  if (account === null) {
+    throw new CheckoutRefusal("payments_not_ready");
+  }
+  const paymentId = newId();
+  const reference = defaultReference();
+  await tx`
+    insert into app.payments (
+      org_id, community_id, id, reference, purpose, purpose_id, amount_cents, currency,
+      provider, provider_account_id, status, created_at
+    ) values (
+      ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${paymentId}::uuid, ${reference},
+      'membership', ${input.requestId}::uuid, ${input.amountCents}, 'aud', 'givingjar',
+      ${account}, 'pending', ${now}
+    )
+  `;
+  return { paymentId, reference, providerAccountId: account };
+}
+
+export interface MembershipPaymentStatus {
+  readonly status: GiftStatus["status"];
+  readonly amountCents: number;
+  /** The membership module's request. */
+  readonly requestId: string;
+}
+
+/**
+ * The membership payment of one checkout session in this community, for the return page. A gift's
+ * session answers null.
+ */
+export async function readMembershipPaymentBySessionIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  sessionId: string,
+): Promise<MembershipPaymentStatus | null> {
+  assertScope(scope);
+  if (!SESSION_RE.test(sessionId)) {
+    return null;
+  }
+  const [row] = await tx<{ status: string; amount_cents: number; purpose_id: string }[]>`
+    select status, amount_cents, purpose_id::text as purpose_id from app.payments
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+      and checkout_session_id = ${sessionId} and purpose = 'membership'
+  `;
+  return row === undefined
+    ? null
+    : { status: toStatus(row.status), amountCents: row.amount_cents, requestId: row.purpose_id };
+}
+
+/**
+ * Of these payments, the ones that took no money: pending, failed or expired. It locks them until
+ * the transaction ends, so none is paid meanwhile, and leaves out one that an event holds now.
+ */
+export async function lockUnpaidPaymentsIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  paymentIds: readonly string[],
+): Promise<string[]> {
+  assertScope(scope);
+  if (!paymentIds.every((id) => UUID_RE.test(id))) {
+    throw new GivingError("invalid_input");
+  }
+  const rows = await tx<{ id: string }[]>`
+    select id::text as id from app.payments
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+      and id = any(${[...paymentIds]}::uuid[])
+      and status in ('pending', 'failed', 'expired')
+    for update skip locked
+  `;
+  return rows.map((row) => row.id);
 }
 
 export function createPaymentsRepository(deps: PaymentsRepositoryDeps): PaymentsRepository {

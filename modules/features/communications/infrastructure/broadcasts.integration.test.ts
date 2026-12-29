@@ -388,11 +388,23 @@ describe("a message to the people who RSVP'd", () => {
     expect((await list(scope)).broadcasts.map((row) => row.eventId)).toEqual([eventId]);
   });
 
+  it("is stored without ids when it is for the active members", async () => {
+    const scope = await h.newScope();
+    const clientKey = newId();
+    const audience = { audience: "members", ids: [] };
+    const made = await create(scope, { clientKey, audience });
+    expect(await create(scope, { clientKey, audience })).toEqual({ id: made.id, created: false });
+    await expect(create(scope, { clientKey })).rejects.toMatchObject({ code: "key_reused" });
+    expect(await read(scope, made.id)).toMatchObject({ audience: "members", eventId: null });
+    expect((await list(scope)).broadcasts.map((row) => row.audience)).toEqual(["members"]);
+  });
+
   it("is refused for an audience a message can't have", async () => {
     const scope = await h.newScope();
     for (const audience of [
       { audience: "contacts", ids: [newId()] },
       { audience: "event_rsvps", ids: [] },
+      { audience: "members", ids: [newId()] },
     ]) {
       await expect(create(scope, { audience })).rejects.toMatchObject({ code: "invalid_input" });
     }

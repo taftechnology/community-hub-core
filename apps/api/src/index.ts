@@ -137,6 +137,21 @@ import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js"
 import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
 import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
 import { volunteersRoutes, type VolunteersRouteDeps } from "./volunteers-routes.js";
+import { storedZoneIn } from "./community-zone.js";
+import { createMembershipPayments } from "@community-hub/membership";
+import {
+  startMembershipPaymentsTimer,
+  type MembershipPaymentsTimer,
+} from "./membership-payments-timer.js";
+import { membershipsRoutes, type MembershipsRouteDeps } from "./memberships-routes.js";
+import { createMemberContactResolver } from "./membership-join.js";
+import {
+  membershipsPublicRoutes,
+  type MembershipsPublicDeps,
+} from "./memberships-public-routes.js";
+import { createMembershipsSealer } from "./memberships-sealer.js";
+import { startMembershipEmailTimer, type MembershipEmailTimer } from "./membership-email-timer.js";
+import { createSesMembershipMail, type MembershipMail } from "./mail/ses-membership.js";
 import {
   certificationsChildViewRoutes,
   type CertificationsChildViewRouteDeps,
@@ -288,6 +303,8 @@ function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) |
     bound.pushTimer,
     bound.recordReminderTimer,
     bound.volunteerReminderTimer,
+    bound.membershipEmailTimer,
+    bound.membershipPaymentsTimer,
   ].filter((start): start is () => BroadcastTimer => start !== undefined);
   if (starts.length === 0) {
     return undefined;
@@ -403,6 +420,9 @@ export type BoundServices = {
   /** Emails staff before a record is due. Absent with its switch off or without mail. */
   recordReminderTimer: (() => RecordReminderTimer) | undefined;
   volunteerReminderTimer: (() => VolunteerReminderTimer) | undefined;
+  /** The emails to members, and the note of each expiry, which goes with them or without. */
+  membershipEmailTimer: (() => MembershipEmailTimer) | undefined;
+  membershipPaymentsTimer: () => MembershipPaymentsTimer;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -454,6 +474,8 @@ export type BoundServices = {
   certificationsChildView: CertificationsChildViewRouteDeps;
   records: RecordsRouteDeps;
   volunteers: VolunteersRouteDeps;
+  memberships: MembershipsRouteDeps;
+  membershipsPublic: MembershipsPublicDeps;
 };
 
 export function bindServices(
@@ -831,6 +853,13 @@ export function bindServices(
   const givingProvider = overrides?.givingProvider ?? lazyGivingProvider(givingSecretOptions);
   const givingSecret = lazyGivingSecret(givingSecretOptions);
 
+  // Turns a payment, or a joining without one, into a contact.
+  const memberContact = createMemberContactResolver({
+    kms: () => shared.kms,
+    keyArn: shared.keyArn,
+    now: shared.now,
+  });
+
   const billing: BillingDeps = {
     checkout,
     get kms() {
@@ -1152,12 +1181,70 @@ export function bindServices(
             },
           });
 
+  const sesMembershipMail: MembershipMail | undefined =
+    MAIL_FROM_ADDRESS !== undefined && SES_CONFIGURATION_SET !== undefined
+      ? createSesMembershipMail({
+          from: MAIL_FROM_ADDRESS,
+          configurationSet: SES_CONFIGURATION_SET,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : undefined;
+  // The welcome, renewal and expired emails, and "Send me a test", wait for their switch.
+  const membershipMail = env.MEMBERSHIP_EMAILS_ENABLED ? sesMembershipMail : undefined;
+  // A receipt waits for no switch, and can go wherever a gift's can: a rehearsal's mail stand-in
+  // for gift receipts takes these too.
+  const giftStandIn = overrides?.givingReceiptMail;
+  const membershipReceiptMail: MembershipMail | undefined =
+    giftStandIn === undefined
+      ? sesMembershipMail
+      : { send: ({ to, subject, text }) => giftStandIn.send({ to, subject, text }) };
+  // Without mail it still runs wherever another timer does, so that an expiry is noted.
+  const membershipEmailTimer =
+    membershipMail === undefined && pushTimer === undefined
+      ? undefined
+      : () =>
+          startMembershipEmailTimer({
+            checkout: shared.checkout,
+            get kms() {
+              return shared.kms;
+            },
+            keyArn: shared.keyArn,
+            now: shared.now,
+            mail: membershipMail,
+            brake: sendBrake,
+            mailPerSecond: env.BULK_MAIL_PER_SECOND,
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          });
+
+  // It waits for no switch: money has been taken or must stop, and unpaid details must go. A part
+  // with no provider or no mail to use is skipped.
+  const membershipPaymentsTimer = () =>
+    startMembershipPaymentsTimer({
+      checkout: shared.checkout,
+      now: shared.now,
+      provider:
+        env.GIVING_SECRET_ARN === undefined && overrides?.givingProvider === undefined
+          ? undefined
+          : givingProvider,
+      mail: membershipReceiptMail,
+      sealer: createMembershipsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      log: (message, fields) => {
+        logger.info(message, fields);
+      },
+    });
+
   return {
     broadcasts,
     bulletinTimer,
     pushTimer,
     recordReminderTimer,
     volunteerReminderTimer,
+    membershipEmailTimer,
+    membershipPaymentsTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,
@@ -1591,6 +1678,66 @@ export function bindServices(
           ? undefined
           : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
     },
+    membershipsPublic: {
+      checkout: shared.checkout,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+      // Ships off: a join is saved as Pending until the switch is set.
+      paymentsEnabled: env.MEMBERSHIP_PAYMENTS_ENABLED,
+      sealer: createMembershipsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      resolveContact: memberContact,
+      provider: givingProvider,
+      returnOrigin: givingSecret.returnOrigin,
+      limiter: (sql) =>
+        createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      payments: (sql) =>
+        createPaymentsRepository({
+          sql: sql as Parameters<typeof createPaymentsRepository>[0]["sql"],
+          now: shared.now,
+        }),
+    },
+    memberships: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      sealer: createMembershipsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      provider: givingProvider,
+      testEmail: {
+        mail: membershipMail,
+        brake: sendBrake,
+        readEmails: (userIds) =>
+          shared.checkout("identity", (sql) =>
+            readUserEmails(
+              sql as Parameters<typeof readUserEmails>[0],
+              shared.kms,
+              shared.keyArn,
+              userIds,
+            ),
+          ),
+        limiter: (sql) =>
+          createFormsRateLimiter({
+            sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+            now: shared.now,
+          }),
+      },
+    },
     certificationsChildView: {
       checkout: shared.checkout,
       get kms() {
@@ -1810,6 +1957,13 @@ export function bindServices(
           hooks: {
             onPaid: (tx, scope, paid) => writeReceipt(tx, scope, paid).then(() => undefined),
           },
+          // Always, whatever the switch, the package or read-only say: the money was taken.
+          membership: createMembershipPayments({
+            sealer: createMembershipsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+            now: shared.now,
+            resolveContact: memberContact,
+            timeZone: storedZoneIn,
+          }),
         }),
       afterProcessed: async (sql, scope) => {
         await createReceiptsRepository({
@@ -2046,6 +2200,8 @@ export function buildRoutes(
     ...certificationsChildViewRoutes(bound.certificationsChildView),
     ...recordsRoutes(bound.records),
     ...volunteersRoutes(bound.volunteers),
+    ...membershipsRoutes(bound.memberships),
+    ...membershipsPublicRoutes(bound.membershipsPublic),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

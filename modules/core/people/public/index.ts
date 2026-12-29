@@ -84,6 +84,7 @@ defineAuditAction("people.family.member_removed");
 defineAuditPurpose("people.family.member_removed");
 
 export { PeopleError } from "../domain/error.js";
+export { normaliseEmail, normaliseName, normalisePhone } from "../domain/person.js";
 export type { ChildView } from "../domain/child-view.js";
 export { ensureCommunityKey, ensureOrganisationKey } from "../infrastructure/keys.js";
 export {
@@ -113,6 +114,8 @@ export {
   type ListHouseholdsResult,
 } from "../infrastructure/household-list.js";
 export { createPerson, readPerson } from "../infrastructure/person.js";
+// All Contacts' name search as a where clause, for a module's own list that joins app.persons.
+export { nameSearchClause as personNameSearch } from "../infrastructure/list-persons.js";
 export {
   updateMinor,
   type MinorClearableField,

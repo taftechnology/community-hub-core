@@ -168,11 +168,13 @@ function escapeLike(text: string): string {
   return text.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
 }
 
-// The name rule of both adult lists: a prefix of the given name or of the family name. A term with
+// The name rule of both adult lists, and of any list that joins a contact: a prefix of the given name or of the family name. A term with
 // a space or a comma also matches a prefix of "given family" or of "family given", where a comma
 // may follow the family name. Stored names are trimmed but not space-collapsed, so both joined
 // forms are collapsed here. A null name makes its joined form null, which matches nothing.
-function nameSearchClause(tx: AppTransaction, term: string) {
+// The columns are written without a table name, so app.persons must be the only table of the query
+// that has given_name and family_name.
+export function nameSearchClause(tx: AppTransaction, term: string) {
   const collapsed = term.replace(/\s+/g, " ");
   const pattern = `${escapeLike(collapsed)}%`;
   if (!/[ ,]/.test(collapsed)) {

@@ -46,6 +46,8 @@ export type CheckoutInput = {
   readonly cancelUrl: string;
   /** Asks Stripe to require a billing address, for tax receipts. */
   readonly collectBillingAddress?: boolean;
+  /** Says the payment is a membership fee. Absent for a gift, and then not sent at all. */
+  readonly kind?: "membership";
 };
 
 export type CheckoutResult = {

@@ -55,6 +55,7 @@ export const PERSON_SOURCES = [
   "mobile_app",
   "mobile_app_family",
   "newsletter",
+  "membership",
   "auto",
 ] as const;
 
@@ -72,6 +73,7 @@ export const PERSON_SOURCE_LABELS: Record<string, string> = {
   mobile_app: "Mobile App",
   mobile_app_family: "Mobile App Family",
   newsletter: "Newsletter",
+  membership: "Membership",
   auto: "Auto",
 };
 
@@ -712,6 +714,13 @@ type ActivityRow = {
   who: string;
 };
 
+/** ": Family" after a membership line, or nothing when the plan's name did not come. */
+function planOf(detail: Record<string, unknown> | null): string {
+  return detail !== null && typeof detail.planName === "string" && detail.planName !== ""
+    ? `: ${detail.planName}`
+    : "";
+}
+
 function activityLabels(
   kind: string,
   detail: Record<string, unknown> | null,
@@ -798,6 +807,33 @@ function activityLabels(
       return { type: "Volunteer", action: "Rejected", title: "Volunteer rejected" };
     case "volunteer_archived":
       return { type: "Volunteer", action: "Archived", title: "Volunteer archived" };
+    case "membership_added":
+      return { type: "Membership", action: "Joined", title: `Joined membership${planOf(detail)}` };
+    case "membership_renewed":
+      return {
+        type: "Membership",
+        action: "Renewed",
+        title: `Renewed membership${planOf(detail)}`,
+      };
+    case "membership_expired":
+      return {
+        type: "Membership",
+        action: "Expired",
+        title: `Membership expired${planOf(detail)}`,
+      };
+    case "membership_status_changed": {
+      const now =
+        detail?.status === "active"
+          ? " to Active"
+          : detail?.status === "inactive"
+            ? " to Inactive"
+            : "";
+      return {
+        type: "Membership",
+        action: "Updated",
+        title: `Membership status changed${now}${planOf(detail)}`,
+      };
+    }
     case "life_event_added":
       return { type: "Life Event", action: "Added", title: "Life event added" };
     case "life_event_updated":

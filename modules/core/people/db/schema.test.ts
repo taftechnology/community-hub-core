@@ -353,6 +353,10 @@ describe("people app tables", () => {
       "volunteer_approved",
       "volunteer_rejected",
       "volunteer_archived",
+      "membership_added",
+      "membership_renewed",
+      "membership_expired",
+      "membership_status_changed",
     ]);
   });
 });

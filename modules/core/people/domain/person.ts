@@ -227,6 +227,7 @@ export const PERSON_SOURCES = [
   "mobile_app",
   "mobile_app_family",
   "newsletter",
+  "membership",
   "auto",
 ] as const;
 

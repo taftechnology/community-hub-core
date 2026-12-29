@@ -271,6 +271,8 @@ module "ingress" {
   form_mail_enabled           = var.form_mail_enabled
   record_reminders_enabled    = var.record_reminders_enabled
   volunteer_reminders_enabled = var.volunteer_reminders_enabled
+  membership_emails_enabled   = var.membership_emails_enabled
+  membership_payments_enabled = var.membership_payments_enabled
   form_uploads_enabled        = var.form_uploads_enabled
   ses_configuration_set       = local.ses_enabled ? aws_sesv2_configuration_set.mail[0].configuration_set_name : null
   broadcast_mail_enabled      = var.broadcast_mail_enabled

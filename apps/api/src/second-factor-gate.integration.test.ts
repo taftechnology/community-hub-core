@@ -204,6 +204,10 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /v1/public/forms/schema",
   "POST /v1/public/forms/submissions",
   "POST /v1/public/forms/uploads",
+  // Joining a parish on its website (spec 2026-12-27-membership): no sign-in.
+  "GET /v1/public/memberships/plans",
+  "POST /v1/public/memberships/join",
+  "GET /v1/public/memberships/join/{session_id}",
   "POST /v1/public/events/rsvps",
   // The App Registry's public directory: no sign-in, no personal data (spec 2026-12-16-app-registry).
   "GET /v1/apps/info",
@@ -1555,6 +1559,144 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ],
   [
     "POST /v1/volunteers/documents/remove",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/memberships/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/memberships/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/memberships/quote",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, kind: "join", planId: ZERO_UUID, startsOn: "2026-01-01" },
+    },
+  ],
+  [
+    "POST /v1/memberships/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        personId: ZERO_UUID,
+        planId: ZERO_UUID,
+        startsOn: "2026-01-01",
+        status: "active",
+      },
+    },
+  ],
+  [
+    "POST /v1/memberships/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        id: ZERO_UUID,
+        version: 1,
+        planId: ZERO_UUID,
+        startsOn: "2026-01-01",
+        notes: null,
+        emailsEnabled: true,
+      },
+    },
+  ],
+  [
+    "POST /v1/memberships/renew",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, version: 1, planId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/memberships/status",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID, status: "inactive" } },
+  ],
+  [
+    "POST /v1/memberships/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/memberships/plans/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/memberships/plans/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        name: "Family",
+        type: "annual",
+        priceCents: 12000,
+        partYearPrice: false,
+        status: "published",
+      },
+    },
+  ],
+  [
+    "POST /v1/memberships/plans/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        name: "Family",
+        type: "annual",
+        priceCents: 12000,
+        partYearPrice: false,
+        status: "published",
+        id: ZERO_UUID,
+        version: 1,
+      },
+    },
+  ],
+  [
+    "POST /v1/memberships/plans/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/memberships/emails/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/memberships/emails/remove",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, ids: [ZERO_UUID] } },
+  ],
+  [
+    "POST /v1/memberships/templates/list",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  [
+    "POST /v1/memberships/templates/save",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, kind: "welcome", enabled: true, subject: "S", body: "B" },
+    },
+  ],
+  [
+    "POST /v1/memberships/templates/test",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, kind: "welcome" } },
+  ],
+  [
+    "POST /v1/memberships/attention/list",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  [
+    "POST /v1/memberships/attention/resolve",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID, personId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/memberships/attention/remove",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/memberships/payments/refund",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/memberships/payments/cancel-repeat",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/memberships/settings/save",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, pricesIncludeGst: false } },
+  ],
+  [
+    "POST /v1/memberships/payments/resend-receipt",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
   [

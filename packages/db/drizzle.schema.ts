@@ -15,6 +15,7 @@ import { engagementTables } from "../../modules/features/engagement/db/schema.js
 import { formsTables } from "../../modules/features/forms/db/schema.js";
 import { givingTables } from "../../modules/features/giving/db/schema.js";
 import { groupsTables } from "../../modules/features/groups/db/schema.js";
+import { membershipTables } from "../../modules/features/membership/db/schema.js";
 import { mobileHomeTables } from "../../modules/features/mobile-home/db/schema.js";
 import { recordsTables } from "../../modules/features/records/db/schema.js";
 import { supportTables } from "../../modules/features/support/db/schema.js";
@@ -185,6 +186,16 @@ const volunteersRows = volunteersTables(appNamespace, { persons, files });
 export const volunteers = volunteersRows.volunteers;
 export const volunteerChecks = volunteersRows.volunteerChecks;
 export const volunteerDocuments = volunteersRows.volunteerDocuments;
+
+const membershipRows = membershipTables(appNamespace, { persons, payments, encryptedColumn });
+
+export const membershipPlans = membershipRows.membershipPlans;
+export const memberships = membershipRows.memberships;
+export const membershipTerms = membershipRows.membershipTerms;
+export const membershipEmails = membershipRows.membershipEmails;
+export const membershipSettings = membershipRows.membershipSettings;
+export const membershipSubscriptions = membershipRows.membershipSubscriptions;
+export const membershipPayments = membershipRows.membershipPayments;
 
 const communicationsRows = communicationsTables(appNamespace, {
   encryptedColumn,

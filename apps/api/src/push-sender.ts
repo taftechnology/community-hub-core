@@ -11,6 +11,7 @@ import { readItemForPush } from "@community-hub/engagement";
 import { activeGroupMemberIds } from "@community-hub/groups";
 import { readCommunitySlug } from "@community-hub/tenancy";
 
+import { activeMembersPort } from "./audience-members.js";
 import type { Checkout } from "./checkout.js";
 import { blockedReason, recordedCommunityName } from "./community-gate.js";
 import { savedZoneIn } from "./item-announcer.js";
@@ -47,7 +48,8 @@ export function createApiPushSender(options: {
   readonly now: () => Date;
   /** `COMMUNITY_HOST_ZONE`. Unset, a push would have no community address: none is sent. */
   readonly communityHostZone: string | undefined;
-  // Engagement's half of the member ports, which no push audience asks. Groups' half is wired here.
+  // Engagement's half of the member ports, which no push audience asks. Groups' and
+  // Membership's are wired here.
   readonly events: Pick<AudienceMembers, "rsvpPersonIds" | "eventExists">;
   readonly keyRefused: PushSenderOptions["keyRefused"];
   /** For tests, to stand-ins for Apple and Google. Never set from the environment or the keys. */
@@ -80,6 +82,8 @@ export function createApiPushSender(options: {
     members: {
       ...options.events,
       groupMemberIds: (tx, _scope, input) => activeGroupMemberIds(tx, input),
+      // No push goes to members: only the port's shape asks for it.
+      activeMemberIds: activeMembersPort(now),
     },
     async routes(scope) {
       const apps = await settings.apps(scope.communityId);

@@ -7,6 +7,7 @@ import {
 import { getProfile } from "@community-hub/community-info";
 import { activeGroupMemberIds } from "@community-hub/groups";
 
+import { activeMembersPort } from "./audience-members.js";
 import type { Checkout } from "./checkout.js";
 import { blockedReason, recordedCommunityName } from "./community-gate.js";
 import { startSenderTimer, type SenderTimer } from "./sender-timer.js";
@@ -21,7 +22,7 @@ export function createApiBroadcastSender(
     "app" | "blocked" | "community" | "communityName" | "members"
   > & {
     readonly checkout: Checkout<unknown>;
-    // Engagement's half of the member ports. Groups' half is wired here.
+    // Engagement's half of the member ports. Groups' and Membership's are wired here.
     readonly events: Pick<AudienceMembers, "rsvpPersonIds" | "eventExists">;
   },
 ): BroadcastSender {
@@ -33,11 +34,13 @@ export function createApiBroadcastSender(
       blockedReason(checkout, deps.now, scope, [
         "communications.email",
         ...(needs.engagement ? ["module.engagement"] : []),
+        ...(needs.membership ? ["module.membership"] : []),
       ]),
     members: {
       ...events,
       // The transaction is already in the scope, so row security does the rest.
       groupMemberIds: (tx, _scope, input) => activeGroupMemberIds(tx, input),
+      activeMemberIds: activeMembersPort(deps.now),
     },
     async community(tx, scope) {
       const profile = await getProfile(tx, scope);

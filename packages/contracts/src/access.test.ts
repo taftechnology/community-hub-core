@@ -141,6 +141,7 @@ describe("access bodies", () => {
         "broadcasts.send": false,
         "records.manage": false,
         "volunteers.manage": false,
+        "membership.manage": false,
       };
       const entitlements = {
         "people.directory": true,
@@ -151,6 +152,7 @@ describe("access bodies", () => {
         "module.forms": false,
         "module.records": false,
         "module.volunteers": false,
+        "module.membership": false,
         "communications.email": false,
         "communications.push": false,
       };
@@ -220,6 +222,7 @@ describe("access bodies", () => {
           "broadcasts.send": false,
           "records.manage": false,
           "volunteers.manage": false,
+          "membership.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -230,6 +233,7 @@ describe("access bodies", () => {
           "module.forms": false,
           "module.records": false,
           "module.volunteers": false,
+          "module.membership": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -279,6 +283,7 @@ describe("access bodies", () => {
           "broadcasts.send": false,
           "records.manage": false,
           "volunteers.manage": false,
+          "membership.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -289,6 +294,7 @@ describe("access bodies", () => {
           "module.forms": false,
           "module.records": false,
           "module.volunteers": false,
+          "module.membership": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -359,6 +365,7 @@ describe("access bodies", () => {
           "broadcasts.send": false,
           "records.manage": false,
           "volunteers.manage": false,
+          "membership.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -369,6 +376,7 @@ describe("access bodies", () => {
           "module.forms": false,
           "module.records": false,
           "module.volunteers": false,
+          "module.membership": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -407,6 +415,7 @@ describe("access bodies", () => {
           "broadcasts.send",
           "records.manage",
           "volunteers.manage",
+          "membership.manage",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
@@ -419,6 +428,7 @@ describe("access bodies", () => {
           "module.forms",
           "module.records",
           "module.volunteers",
+          "module.membership",
           "communications.email",
           "communications.push",
         ]),
@@ -448,6 +458,7 @@ describe("access bodies", () => {
         "broadcasts.send",
         "records.manage",
         "volunteers.manage",
+        "membership.manage",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
@@ -458,6 +469,7 @@ describe("access bodies", () => {
         "module.forms",
         "module.records",
         "module.volunteers",
+        "module.membership",
         "communications.email",
         "communications.push",
       ]);
@@ -685,6 +697,7 @@ describe("access bodies", () => {
             "broadcasts.send",
             "records.manage",
             "volunteers.manage",
+            "membership.manage",
             ...keys,
           ].map((key) => [key, key === "giving.refund"]),
         ),
@@ -697,6 +710,7 @@ describe("access bodies", () => {
           "module.forms": false,
           "module.records": false,
           "module.volunteers": false,
+          "module.membership": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -751,6 +765,7 @@ describe("access bodies", () => {
             "broadcasts.send",
             "records.manage",
             "volunteers.manage",
+            "membership.manage",
             ...keys,
           ].map((key) => [key, key === "enquiries.view"]),
         ),
@@ -763,6 +778,7 @@ describe("access bodies", () => {
           "module.forms": true,
           "module.records": true,
           "module.volunteers": true,
+          "module.membership": true,
           "communications.email": false,
           "communications.push": false,
         },
@@ -818,6 +834,7 @@ describe("access bodies", () => {
           "broadcasts.send": false,
           "records.manage": false,
           "volunteers.manage": false,
+          "membership.manage": false,
         },
         entitlements: {
           "people.directory": false,
@@ -828,6 +845,7 @@ describe("access bodies", () => {
           "module.forms": false,
           "module.records": false,
           "module.volunteers": false,
+          "module.membership": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -886,6 +904,7 @@ describe("access bodies", () => {
           "broadcasts.send": false,
           "records.manage": false,
           "volunteers.manage": false,
+          "membership.manage": false,
         },
         entitlements: {
           "people.directory": false,
@@ -896,6 +915,7 @@ describe("access bodies", () => {
           "module.forms": false,
           "module.records": false,
           "module.volunteers": false,
+          "module.membership": false,
           "communications.email": false,
           "communications.push": false,
         },
@@ -959,6 +979,7 @@ describe("access bodies", () => {
           "broadcasts.send": false,
           "records.manage": false,
           "volunteers.manage": false,
+          "membership.manage": false,
         },
         entitlements: {
           "people.directory": false,
@@ -969,6 +990,7 @@ describe("access bodies", () => {
           "module.forms": false,
           "module.records": false,
           "module.volunteers": false,
+          "module.membership": false,
           "communications.email": false,
           "communications.push": false,
         },

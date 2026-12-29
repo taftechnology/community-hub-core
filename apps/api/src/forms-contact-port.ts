@@ -88,8 +88,8 @@ export type ResolveContactInput = {
   readonly address: string | null;
   readonly emailBidx: Uint8Array | null;
   readonly phoneBidx: Uint8Array | null;
-  /** Where a new contact came from: the public form, an event RSVP, the newsletter or a volunteer. */
-  readonly source: "form" | "event_rsvp" | "newsletter" | "volunteer_application";
+  /** Where a new contact came from: a public form or RSVP, the newsletter, a volunteer or a member. */
+  readonly source: "form" | "event_rsvp" | "newsletter" | "volunteer_application" | "membership";
   /** Handed to the `beforeCreate` test hook. */
   readonly submissionId: string;
 };

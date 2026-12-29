@@ -107,6 +107,9 @@ const members: AudienceMembers = {
   async eventExists() {
     return false;
   },
+  async activeMemberIds() {
+    return [];
+  },
 };
 
 // Counts open transactions, and can fail one of them.

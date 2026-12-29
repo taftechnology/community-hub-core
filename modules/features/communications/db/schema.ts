@@ -34,9 +34,9 @@ export const ANNOUNCEMENT_ITEM_TYPES = ["bulletin", "notice", "event"] as const;
 export const ANNOUNCEMENT_CHANNELS = ["email", "push"] as const;
 export const PUSH_PLATFORMS = ["ios", "android"] as const;
 export const ANNOUNCEMENT_AUDIENCES = ["everyone", "contacts", "all_groups", "groups"] as const;
-// A message goes to everyone or to the people who RSVP'd to one event, whose id is then the only
-// entry of audience_ids.
-export const BROADCAST_AUDIENCES = [...ANNOUNCEMENT_AUDIENCES, "event_rsvps"] as const;
+// A message goes to everyone, to the community's active members, or to the people who RSVP'd to
+// one event, whose id is then the only entry of audience_ids. The last two are for messages only.
+export const BROADCAST_AUDIENCES = [...ANNOUNCEMENT_AUDIENCES, "event_rsvps", "members"] as const;
 export const ANNOUNCEMENT_OUTCOMES = ["queued", "skipped"] as const;
 export const MAX_AUDIENCE_CONTACTS = 500;
 export const MAX_AUDIENCE_GROUPS = 100;
@@ -66,8 +66,8 @@ const audienceIdList = () =>
 
 // The ids an audience names: the chosen contacts or groups, or the one event. The limits are
 // MAX_AUDIENCE_CONTACTS and MAX_AUDIENCE_GROUPS, written out because a check takes no parameter.
-function audienceIdsShape(audience: PgColumn, ids: PgColumn): SQL {
-  return sql`array_position(${ids}, null) is null and case ${audience} when 'contacts' then cardinality(${ids}) between 1 and 500 when 'groups' then cardinality(${ids}) between 1 and 100 when 'event_rsvps' then cardinality(${ids}) = 1 else cardinality(${ids}) = 0 end`;
+function audienceIdsShape(audience: PgColumn, ids: PgColumn, more: SQL = sql``): SQL {
+  return sql`array_position(${ids}, null) is null and case ${audience} when 'contacts' then cardinality(${ids}) between 1 and 500 when 'groups' then cardinality(${ids}) between 1 and 100 when 'event_rsvps' then cardinality(${ids}) = 1${more} else cardinality(${ids}) = 0 end`;
 }
 
 export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRefs) {
@@ -127,9 +127,16 @@ export function communicationsTables(app: PgSchema, refs: CommunicationsSchemaRe
         ),
         check(
           "broadcasts_audience",
-          sql`${t.audience} in ('everyone', 'contacts', 'all_groups', 'groups', 'event_rsvps') and (${t.kind} = 'message' or ${t.audience} <> 'event_rsvps')`,
+          sql`${t.audience} in ('everyone', 'contacts', 'all_groups', 'groups', 'event_rsvps', 'members') and (${t.kind} = 'message' or ${t.audience} not in ('event_rsvps', 'members'))`,
         ),
-        check("broadcasts_audience_ids", audienceIdsShape(t.audience, t.audienceIds)),
+        check(
+          "broadcasts_audience_ids",
+          audienceIdsShape(
+            t.audience,
+            t.audienceIds,
+            sql` when 'members' then cardinality(${t.audienceIds}) = 0`,
+          ),
+        ),
         check(
           "broadcasts_channel",
           sql`${t.channel} in ('email', 'push') and (${t.channel} = 'email' or ${t.kind} = 'announcement')`,

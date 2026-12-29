@@ -21,6 +21,7 @@ export const PERSON_SOURCES = [
   "mobile_app",
   "mobile_app_family",
   "newsletter",
+  "membership",
   "auto",
 ] as const;
 
@@ -38,6 +39,7 @@ export const PERSON_SOURCE_LABELS: Record<PersonSource, string> = {
   mobile_app: "Mobile App",
   mobile_app_family: "Mobile App Family",
   newsletter: "Newsletter",
+  membership: "Membership",
   auto: "Auto",
 };
 
@@ -198,6 +200,10 @@ export const PERSON_ACTIVITY_KINDS = [
   "volunteer_approved",
   "volunteer_rejected",
   "volunteer_archived",
+  "membership_added",
+  "membership_renewed",
+  "membership_expired",
+  "membership_status_changed",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -213,6 +219,8 @@ const personActivityDetail = z
     submissionId: uuid.optional(),
     signUpId: uuid.optional(),
     volunteerId: uuid.optional(),
+    membershipId: uuid.optional(),
+    planName: z.string().min(1).max(120).optional(),
     status: personStatus.optional(),
     eventId: uuid.optional(),
     action: z.enum(["added", "removed", "changed"]).optional(),

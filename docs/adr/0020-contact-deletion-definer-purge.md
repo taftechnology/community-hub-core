@@ -37,6 +37,10 @@ Approved by the project owner (O2) for `Family Records: children` (spec `docs/sp
 
 Migration `0073` redefines `app.purge_deleted_persons` for `Volunteers` ([ADR 0051](0051-volunteer-check-record-outlives-the-contact.md)). The purge erases the contact's volunteer with its documents, but when the volunteer has a check, the check record stays without a link to the contact.
 
+## Status note (2026-12-28): memberships go with the contact
+
+Migration `0075` redefines `app.purge_deleted_persons` for `Membership`. The purge erases the contact's memberships with their terms and their lines in the email log. The record of an online payment stays for 7 years, linked to nobody.
+
 ## Alternatives considered
 
 - **`DELETE` grants to the `app` role.** Simpler, but any code path could hard-delete any contact of the tenant, visible or not. Rejected.

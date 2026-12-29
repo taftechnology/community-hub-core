@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { BroadcastCompose } from "./broadcasts-compose";
 import {
   COUNT,
   CREATE,
@@ -364,5 +365,81 @@ describe("Broadcast Messages: compose", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await screen.findByText("No messages yet")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Broadcast Messages: compose for active members", () => {
+  async function openForMembers(count: Handler, create: Handler = made) {
+    const api = installApi({
+      [LIST]: () => json(200, listBody([])),
+      [COUNT]: count,
+      [CREATE]: create,
+    });
+    const view = renderBroadcasts(undefined, { audience: "members" });
+    await screen.findByLabelText("Subject");
+    return { api, ...view };
+  }
+
+  const five = () => json(200, { recipients: 5, unsubscribed: 0 });
+
+  it("says who it is for, counts them and sends the audience with no event", async () => {
+    const { api, router } = await openForMembers(five);
+    expect(screen.getByText("To: Active members")).toBeTruthy();
+    expect(await screen.findByText(/5 people will get this/)).toBeTruthy();
+    expect(api.bodies(COUNT)).toEqual([{ communitySlug: SLUG, audience: "members" }]);
+    // The state is used once.
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    fill();
+    await send();
+    expect(api.bodies(CREATE)).toEqual([
+      {
+        communitySlug: SLUG,
+        clientKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        subject: "Fete",
+        body: "Come along",
+        schedule: null,
+        audience: "members",
+      },
+    ]);
+  });
+
+  it("writes to everyone again after the members message", async () => {
+    const { api } = await openForMembers(five);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Write a message" }));
+    await screen.findByLabelText("Subject");
+    expect(screen.queryByText("To: Active members")).toBeNull();
+    await screen.findByText(/5 people will get this/);
+    expect(api.bodies(COUNT).at(-1)).toEqual({ communitySlug: SLUG });
+  });
+
+  it.each([
+    [0, "Nobody can get this message: no adult with an active membership has an email address."],
+    [2, "Nobody can get this message: everyone who could get it has unsubscribed."],
+  ])("has its own words when nobody can get it (%i unsubscribed)", async (unsubscribed, words) => {
+    await openForMembers(() => json(200, { recipients: 0, unsubscribed }));
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+  });
+
+  it("makes a new key when the audience of the same text changes", async () => {
+    const api = installApi({ [COUNT]: five, [CREATE]: () => json(409, {}) });
+    sessionStorage.setItem("community-hub.access-token", "test-token");
+    const props = {
+      communitySlug: SLUG,
+      timeZone: ZONE,
+      sendingEnabled: true,
+      onSendingOff: () => {},
+      onQueued: () => {},
+      onCancel: () => {},
+    };
+    const view = render(<BroadcastCompose {...props} />);
+    fill();
+    await send();
+    view.rerender(<BroadcastCompose {...props} members />);
+    await screen.findByText(/5 people will get this/);
+    await send();
+    const [first, second] = keys(api);
+    expect(second).not.toBe(first);
   });
 });

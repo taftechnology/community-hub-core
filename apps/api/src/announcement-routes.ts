@@ -172,7 +172,7 @@ export function announcementRoutes(deps: AnnouncementRouteDeps): GateRoute[] {
             { headers },
           );
         }
-        const count = await countAudience(tx, scope, choice, audienceMembers);
+        const count = await countAudience(tx, scope, choice, audienceMembers(deps.now));
         return Response.json(
           { ...count, sendingEnabled: deps.enabled() } satisfies AnnouncementsAudienceCountResponse,
           { headers },

@@ -486,6 +486,7 @@ describe("people contract schemas (pin 2)", () => {
       "mobile_app",
       "mobile_app_family",
       "newsletter",
+      "membership",
       "auto",
       "other",
     ]) {
@@ -509,7 +510,7 @@ describe("people contract schemas (pin 2)", () => {
     }
   });
 
-  it("PERSON_SOURCES lists the twelve keys in order", () => {
+  it("PERSON_SOURCES lists the thirteen keys in order", () => {
     expect(PERSON_SOURCES).toEqual([
       "manual",
       "family_records",
@@ -522,6 +523,7 @@ describe("people contract schemas (pin 2)", () => {
       "mobile_app",
       "mobile_app_family",
       "newsletter",
+      "membership",
       "auto",
     ]);
   });
@@ -1108,6 +1110,24 @@ describe("the activity contracts", () => {
       expect(parse({ volunteerId: "x" }), kind).toBe(false);
       expect(parse({ volunteerId: VALID_UUID, roleTitle: "Reader" }), kind).toBe(false);
     }
+  });
+
+  it("the response accepts the four membership lines, with no amount", () => {
+    const named = { membershipId: VALID_UUID, planName: "Family plan" };
+    const parse = (kind: string, detail: unknown) =>
+      personActivityResponse.safeParse({ items: [{ ...entry, kind, detail }] }).success;
+    for (const kind of [
+      "membership_added",
+      "membership_renewed",
+      "membership_expired",
+      "membership_status_changed",
+    ]) {
+      expect(parse(kind, named), kind).toBe(true);
+      expect(parse(kind, { ...named, membershipId: "x" }), kind).toBe(false);
+      expect(parse(kind, { ...named, planName: "" }), kind).toBe(false);
+      expect(parse(kind, { ...named, amountCents: 100 }), kind).toBe(false);
+    }
+    expect(parse("membership_status_changed", { ...named, status: "inactive" })).toBe(true);
   });
 
   it("the response accepts a form_submission line with the response-only title, and a sign-up line", () => {

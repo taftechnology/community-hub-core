@@ -43,6 +43,7 @@ export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   "broadcasts.send": "Send email to the community (Broadcast Messages)",
   "records.manage": "Keep parish records and their documents",
   "volunteers.manage": "Keep volunteers, their checks and documents",
+  "membership.manage": "Keep members, membership plans and their emails",
 };
 
 export function roleDescription(key: string): string | undefined {

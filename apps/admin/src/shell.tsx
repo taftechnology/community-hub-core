@@ -22,6 +22,7 @@ import { ShellLayout } from "./shell-layout";
 import { AllContactsPage } from "./all-contacts";
 import { CertificationsPage } from "./certifications";
 import { FamilyRecordsPage } from "./family-records";
+import { MembershipPage } from "./membership";
 import { RecordsPage } from "./records";
 import { VolunteersPage } from "./volunteers";
 import { GroupPage, GroupsPage } from "./groups";
@@ -121,6 +122,7 @@ const SHELL_ELEMENTS: Record<ShellPath, ReactNode> = {
   "/groups": <GroupsPage />,
   "/groups/:id": <GroupPage />,
   "/family-records": <FamilyRecordsPage />,
+  "/membership": <MembershipPage />,
   "/records": <RecordsPage />,
   "/volunteers": <VolunteersPage />,
   "/certifications": <CertificationsPage />,

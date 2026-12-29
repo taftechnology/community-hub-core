@@ -135,6 +135,19 @@ describe("Broadcast Messages: history", () => {
     await expectNoViolations();
   });
 
+  it("shows a message to the active members as that", async () => {
+    installApi({
+      [LIST]: () =>
+        json(
+          200,
+          listBody([makeRow({ subject: "To members", audience: { audience: "members" } })]),
+        ),
+    });
+    renderBroadcasts();
+    await screen.findByText("To members");
+    expect(within(rowOf("To members")).getByText("Active members")).toBeTruthy();
+  });
+
   it("says why a message stopped in plain words", async () => {
     installApi({
       [LIST]: () =>

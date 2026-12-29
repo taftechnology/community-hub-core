@@ -6163,6 +6163,7 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         "mobile_app",
         "mobile_app_family",
         "newsletter",
+        "membership",
         "auto",
       ];
       expect(PERSON_SOURCES).toEqual(expectedKeys);
@@ -7921,6 +7922,35 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       expect(typeAndAction(rows[16] as HTMLElement)).toBe("Life Event/Updated");
       expect(typeAndAction(rows[17] as HTMLElement)).toBe("Life Event/Deleted");
       expect(typeAndAction(rows[18] as HTMLElement)).toBe("Life Event/Restored");
+    });
+
+    it("shows the four membership lines with the plan's name and the new status", async () => {
+      const at = (kind: string, detail: Record<string, unknown>, n: number) => ({
+        id: `00000000-0000-4000-8000-0000000004a${String(n)}`,
+        kind,
+        detail: { membershipId: EVENT_ID, ...detail },
+        actorName: "Grace Hopper",
+        actorKind: "staff",
+        occurredAt: localIso(2026, 5, 6, 10, 0),
+      });
+      const items = [
+        at("membership_added", { planName: "Family" }, 1),
+        at("membership_renewed", { planName: "Family" }, 2),
+        at("membership_expired", { planName: "Family" }, 3),
+        at("membership_status_changed", { planName: "Family", status: "inactive" }, 4),
+        at("membership_status_changed", { planName: "Family", status: "active" }, 5),
+      ];
+      await openContact({ activity: () => json(200, { items }) });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      const rows = await within(feed).findAllByRole("listitem");
+      expect(rows.map((row) => row.querySelector("p")?.textContent)).toEqual([
+        "Joined membership: Family",
+        "Renewed membership: Family",
+        "Membership expired: Family",
+        "Membership status changed to Inactive: Family",
+        "Membership status changed to Active: Family",
+      ]);
+      expect(rows[0]?.textContent).toContain("MembershipJoined");
     });
 
     it("pin u10: an updated entry with the field phone reads Phone number updated and nothing else from the entry", async () => {

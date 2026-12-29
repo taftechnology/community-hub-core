@@ -9,10 +9,11 @@ export const MEMBER_DELETED_SUBJECT = "Your Parish Hub account has been deleted"
 
 /**
  * The wording the project owner confirmed on 2026-12-17, plus the volunteer sentence of spec
- * 2026-12-27-volunteers, which everyone gets. Plain text, no link.
+ * 2026-12-27-volunteers, which everyone gets. The records sentence names membership payments too:
+ * approved 2026-12-28, spec 2026-12-27-membership. Plain text, no link.
  */
 export function memberDeletedBody(siteTitle: string): string {
-  return `Your Parish Hub account for ${siteTitle} has been deleted. Your contact record and the details held with it have been removed.\n\nDonation records are kept for 7 years for tax and audit purposes. If you volunteered, your parish may keep the record of your volunteer checks.\n\nIf you didn't ask for this, contact your parish office.`;
+  return `Your Parish Hub account for ${siteTitle} has been deleted. Your contact record and the details held with it have been removed.\n\nDonation and membership payment records are kept for 7 years for tax and audit purposes. If you volunteered, your parish may keep the record of your volunteer checks.\n\nIf you didn't ask for this, contact your parish office.`;
 }
 
 // The two passkey notices, word for word from the spec. No child, parish or device is named.

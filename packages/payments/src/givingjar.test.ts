@@ -567,3 +567,54 @@ describe("timeout and outage", () => {
     });
   });
 });
+
+describe("the kind of a checkout", () => {
+  const sent: { body: unknown; headers: unknown }[] = [];
+  const provider = givingJarProvider({
+    credentials: async () => ({ baseUrl: "https://givingjar.example.test", apiKey: API_KEY }),
+    fetch: (async (_url: unknown, init: RequestInit) => {
+      sent.push({ body: init.body, headers: init.headers });
+      return new Response(
+        JSON.stringify({
+          checkout_url: "https://checkout.example.test/c/1",
+          session_id: "cs_synthetic1",
+          expires_at: "2026-12-14T02:30:00Z",
+        }),
+        { status: 201 },
+      );
+    }) as typeof fetch,
+  });
+  const input = {
+    reference: "gift_synthetic7",
+    amountMinor: 5000,
+    frequency: "month",
+    description: "Roof fund",
+    successUrl: "https://parish.example.test/thanks",
+    cancelUrl: "https://parish.example.test/give",
+  } as const;
+  const gift =
+    `{"account_id":"${ACCOUNT}","reference":"gift_synthetic7","amount_minor":5000,` +
+    `"currency":"aud","mode":"recurring","interval":"month","description":"Roof fund",` +
+    `"success_url":"https://parish.example.test/thanks",` +
+    `"cancel_url":"https://parish.example.test/give"}`;
+
+  beforeEach(() => {
+    sent.length = 0;
+  });
+
+  it("is not in a gift's request at all", async () => {
+    await provider.createCheckout(ACCOUNT, input);
+    expect(sent[0]?.body).toBe(gift);
+    expect((sent[0]?.headers as Record<string, string>)["idempotency-key"]).toBe(
+      idempotencyKey("checkout", "gift_synthetic7"),
+    );
+  });
+
+  it("is sent for a membership, under the same key", async () => {
+    await provider.createCheckout(ACCOUNT, { ...input, kind: "membership" });
+    expect(sent[0]?.body).toBe(`${gift.slice(0, -1)},"kind":"membership"}`);
+    expect((sent[0]?.headers as Record<string, string>)["idempotency-key"]).toBe(
+      idempotencyKey("checkout", "gift_synthetic7"),
+    );
+  });
+});

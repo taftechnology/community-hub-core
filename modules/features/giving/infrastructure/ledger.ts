@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
+import { GIFT_MAX_CENTS, GIFT_MIN_CENTS } from "../domain/campaign.js";
 import { GivingError } from "../domain/error.js";
 import { mapAccountStatus, type AccountState, type Capability } from "../domain/settings.js";
 
@@ -67,6 +68,65 @@ export interface LedgerHooks {
    * payment of a recurring gift, or a later one). A throw rolls the whole event back.
    */
   readonly onPaid?: (tx: AppTransaction, scope: LedgerScope, paid: PaidPayment) => Promise<void>;
+}
+
+export type MembershipRepeatStatus = "active" | "past_due" | "cancelled" | "pending";
+
+export interface MembershipPaid {
+  readonly paymentId: string;
+  /** The `purpose_id` of the payment: the request the membership module opened it for. */
+  readonly requestId: string;
+  /** What the provider took. It differs from what was asked only in `amountDiffers`. */
+  readonly amountCents: number;
+  readonly paidAt: Date;
+  readonly providerAccountId: string;
+  readonly subscriptionId: string | null;
+}
+
+export interface MembershipPaidAgain extends MembershipPaid {
+  /** A new id the ledger made for this later payment. `firstRequestId` is the repeat's own. */
+  readonly requestId: string;
+  readonly firstRequestId: string;
+  readonly subscriptionId: string;
+}
+
+export interface MembershipRepeat {
+  readonly subscriptionId: string;
+  readonly providerAccountId: string;
+  /** The first payment's request id, when known. */
+  readonly requestId: string | null;
+  /**
+   * Null when the event says nothing of the status: a repeat not yet seen is active, a known one
+   * keeps its own. A cancelled repeat is never revived, whatever a late event says.
+   */
+  readonly status: MembershipRepeatStatus | null;
+  /** Undefined when the event says nothing of it, null when there is none. */
+  readonly nextPaymentAt: Date | null | undefined;
+}
+
+/**
+ * What the membership module does with its payments. The ledger records the money; every call runs
+ * in the event's own transaction, so a throw keeps neither the event nor the payment's change and
+ * the provider sends the event again. Events arrive in any order. Each event is told once.
+ */
+export interface MembershipPayments {
+  /** A payment became paid: a one-off, or the first of a repeat. */
+  paid(tx: AppTransaction, scope: LedgerScope, paid: MembershipPaid): Promise<void>;
+  /** The provider took another amount than was asked: the ledger holds the payment for review. */
+  amountDiffers(tx: AppTransaction, scope: LedgerScope, paid: MembershipPaid): Promise<void>;
+  /** A later payment of a repeat, on a new paid row the ledger has just written. */
+  paidAgain(tx: AppTransaction, scope: LedgerScope, paid: MembershipPaidAgain): Promise<void>;
+  /** A repeat started or changed. */
+  repeatChanged(tx: AppTransaction, scope: LedgerScope, repeat: MembershipRepeat): Promise<void>;
+  /**
+   * Asked only about a subscription that Giving does not know and whose event names no payment the
+   * ledger holds. Null unless it is this community's, on this account.
+   */
+  findRepeat(
+    tx: AppTransaction,
+    scope: LedgerScope,
+    repeat: { readonly subscriptionId: string; readonly providerAccountId: string },
+  ): Promise<{ readonly requestId: string | null } | null>;
 }
 
 export interface Donor {
@@ -153,6 +213,8 @@ export interface LedgerRepositoryDeps {
   readonly sealer: DonorSealer;
   readonly provider: LedgerProvider;
   readonly hooks?: LedgerHooks;
+  /** Without it, an event that must tell the membership module something fails. */
+  readonly membership?: MembershipPayments;
 }
 
 type PaymentRow = {
@@ -161,6 +223,7 @@ type PaymentRow = {
   amount_cents: number;
   payment_intent_id: string | null;
   reference: string;
+  purpose: "donation" | "membership";
   purpose_id: string;
 };
 
@@ -224,7 +287,7 @@ async function paymentByReference(ctx: Ctx, reference: string): Promise<PaymentR
   // The scope is the RLS scope, so a reference another community holds finds nothing here. The
   // account check is the second line: a reference must belong to the account the event came from.
   const rows = await ctx.tx<PaymentRow[]>`
-    select id, status, amount_cents, payment_intent_id, reference, purpose_id
+    select id, status, amount_cents, payment_intent_id, reference, purpose, purpose_id
     from app.payments
     where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
       and reference = ${reference} and provider_account_id = ${ctx.accountId}
@@ -238,13 +301,80 @@ async function paymentByIntent(ctx: Ctx, intentId: string): Promise<PaymentRow |
     return null;
   }
   const rows = await ctx.tx<PaymentRow[]>`
-    select id, status, amount_cents, payment_intent_id, reference, purpose_id
+    select id, status, amount_cents, payment_intent_id, reference, purpose, purpose_id
     from app.payments
     where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
       and payment_intent_id = ${intentId} and provider_account_id = ${ctx.accountId}
     for update
   `;
   return rows[0] ?? null;
+}
+
+/** The first payment of a membership request, on the account the event came from. */
+async function paymentByRequest(ctx: Ctx, requestId: string): Promise<PaymentRow | null> {
+  if (!UUID_RE.test(requestId)) {
+    return null;
+  }
+  const rows = await ctx.tx<PaymentRow[]>`
+    select id, status, amount_cents, payment_intent_id, reference, purpose, purpose_id
+    from app.payments
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and purpose = 'membership' and purpose_id = ${requestId}::uuid
+      and provider_account_id = ${ctx.accountId}
+    order by created_at, id
+    limit 1
+    for update
+  `;
+  return rows[0] ?? null;
+}
+
+/**
+ * Calls the membership module. Whatever goes wrong leaves the event unrecorded, so the provider
+ * sends it again. The error carries a code only: what the module threw may name a person.
+ */
+async function askMembership<T>(
+  ctx: Ctx,
+  call: (port: MembershipPayments) => Promise<T>,
+): Promise<T> {
+  const port = ctx.deps.membership;
+  if (port === undefined) {
+    throw new GivingError("membership_unplaced");
+  }
+  try {
+    return await call(port);
+  } catch {
+    throw new GivingError("membership_unplaced");
+  }
+}
+
+/** The membership's repeat for a subscription Giving does not know, or null when none holds it. */
+async function findMembershipRepeat(
+  ctx: Ctx,
+  subscriptionId: string,
+): Promise<{ readonly requestId: string | null } | null> {
+  if (ctx.deps.membership === undefined || !STRIPE_ID_RE.test(subscriptionId)) {
+    return null;
+  }
+  return askMembership(ctx, (port) =>
+    port.findRepeat(ctx.tx, ctx.scope, { subscriptionId, providerAccountId: ctx.accountId }),
+  );
+}
+
+async function tellRepeat(
+  ctx: Ctx,
+  subscriptionId: string | null,
+  repeat: Pick<MembershipRepeat, "requestId" | "status" | "nextPaymentAt">,
+): Promise<void> {
+  if (subscriptionId === null || !STRIPE_ID_RE.test(subscriptionId)) {
+    return;
+  }
+  await askMembership(ctx, (port) =>
+    port.repeatChanged(ctx.tx, ctx.scope, {
+      subscriptionId,
+      providerAccountId: ctx.accountId,
+      ...repeat,
+    }),
+  );
 }
 
 async function donationById(ctx: Ctx, donationId: string): Promise<DonationRow | null> {
@@ -279,23 +409,46 @@ function isSettleable(status: string): boolean {
 
 /**
  * Moves a pending (or declined) payment to paid, unless the amount Stripe took differs from the amount core
- * asked for: then it is held for review and is not counted (spec "Webhook").
+ * asked for: then it is held for review and is not counted (spec "Webhook"). A held membership
+ * payment's amount becomes what was taken.
  */
 async function settle(
   ctx: Ctx,
   payment: PaymentRow,
   intentId: string | null,
   paidAmountCents: number,
+  subscriptionId: string | null = null,
 ): Promise<void> {
   const intent = intentId !== null && STRIPE_ID_RE.test(intentId) ? intentId : null;
+  const told: MembershipPaid = {
+    paymentId: payment.id,
+    requestId: payment.purpose_id,
+    amountCents: paidAmountCents,
+    paidAt: ctx.now,
+    providerAccountId: ctx.accountId,
+    subscriptionId:
+      subscriptionId !== null && STRIPE_ID_RE.test(subscriptionId) ? subscriptionId : null,
+  };
   if (paidAmountCents !== payment.amount_cents) {
+    // A membership's held payment records what was taken, so staff can finish or refund it: its
+    // amount then, with `settled_at` set. An amount the column can't hold leaves the asked amount
+    // and `settled_at` null, which is how the two are told apart: what was taken is unknown to
+    // core, and staff use Stripe. A gift's row keeps the asked amount and no settled time.
+    const known =
+      payment.purpose === "membership" &&
+      paidAmountCents >= GIFT_MIN_CENTS &&
+      paidAmountCents <= GIFT_MAX_CENTS;
     await ctx.tx`
       update app.payments
       set status = 'review', review_reason = 'amount_mismatch',
+          ${known ? ctx.tx`amount_cents = ${paidAmountCents}, settled_at = ${ctx.now},` : ctx.tx``}
           payment_intent_id = coalesce(payment_intent_id, ${intent})
       where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
         and id = ${payment.id}::uuid and status in ('pending', 'failed')
     `;
+    if (payment.purpose === "membership") {
+      await askMembership(ctx, (port) => port.amountDiffers(ctx.tx, ctx.scope, told));
+    }
     return;
   }
   await ctx.tx`
@@ -305,6 +458,10 @@ async function settle(
     where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
       and id = ${payment.id}::uuid and status in ('pending', 'failed')
   `;
+  if (payment.purpose === "membership") {
+    await askMembership(ctx, (port) => port.paid(ctx.tx, ctx.scope, told));
+    return;
+  }
   await ctx.deps.hooks?.onPaid?.(ctx.tx, ctx.scope, {
     paymentId: payment.id,
     donationId: payment.purpose_id,
@@ -507,11 +664,8 @@ async function locateRecurring(
   if (existing !== null) {
     return { recurringId: existing.id, paymentId: null, made: async () => existing.id };
   }
-  if (reference === null) {
-    return null;
-  }
-  const payment = await paymentByReference(ctx, reference);
-  if (payment === null) {
+  const payment = reference === null ? null : await paymentByReference(ctx, reference);
+  if (payment === null || payment.purpose === "membership") {
     return null;
   }
   const donation = await donationById(ctx, payment.purpose_id);
@@ -525,11 +679,61 @@ async function locateRecurring(
   };
 }
 
+/**
+ * The plan for a subscription event about a membership's repeat, or null when it is not one. A
+ * gift's subscription is found first, so the membership module is never asked about it.
+ */
+async function membershipSubscription(
+  ctx: Ctx,
+  subscriptionId: string,
+  reference: string | null,
+  change: Pick<MembershipRepeat, "status" | "nextPaymentAt">,
+): Promise<Plan | null> {
+  if ((await recurringBySubscription(ctx, subscriptionId)) !== null) {
+    return null;
+  }
+  const payment = reference === null ? null : await paymentByReference(ctx, reference);
+  if (payment !== null) {
+    return payment.purpose === "membership"
+      ? {
+          paymentId: payment.id,
+          run: () => tellRepeat(ctx, subscriptionId, { requestId: payment.purpose_id, ...change }),
+        }
+      : null;
+  }
+  const found = await findMembershipRepeat(ctx, subscriptionId);
+  return found === null
+    ? null
+    : {
+        paymentId: null,
+        run: () => tellRepeat(ctx, subscriptionId, { requestId: found.requestId, ...change }),
+      };
+}
+
 const handlers = {
   async session_completed(ctx: Ctx, e: Extract<LedgerEvent, { kind: "session_completed" }>) {
     const payment = await paymentByReference(ctx, e.reference);
     if (payment === null) {
       return null;
+    }
+    if (payment.purpose === "membership") {
+      // The donor the event names is never read: the membership module has its own details.
+      return {
+        paymentId: payment.id,
+        run: async () => {
+          if (e.mode === "subscription") {
+            await tellRepeat(ctx, e.subscriptionId, {
+              requestId: payment.purpose_id,
+              status: null,
+              nextPaymentAt: undefined,
+            });
+          } else if (isSettleable(payment.status) && e.paid) {
+            await settle(ctx, payment, e.paymentIntentId, e.amountCents);
+          } else {
+            await setIntent(ctx, payment, e.paymentIntentId);
+          }
+        },
+      };
     }
     const donation = await donationById(ctx, payment.purpose_id);
     if (donation === null) {
@@ -592,9 +796,18 @@ const handlers = {
   },
 
   async invoice_failed(ctx: Ctx, e: Extract<LedgerEvent, { kind: "invoice_failed" }>) {
+    const failed = { status: "past_due", nextPaymentAt: undefined } as const;
     const payment = await paymentByReference(ctx, e.reference);
     if (payment === null) {
-      return null;
+      return e.subscriptionId === null
+        ? null
+        : membershipSubscription(ctx, e.subscriptionId, null, failed);
+    }
+    if (payment.purpose === "membership") {
+      return {
+        paymentId: payment.id,
+        run: () => tellRepeat(ctx, e.subscriptionId, { requestId: payment.purpose_id, ...failed }),
+      };
     }
     const donation = await donationById(ctx, payment.purpose_id);
     if (donation === null) {
@@ -612,6 +825,13 @@ const handlers = {
   },
 
   async subscription_updated(ctx: Ctx, e: Extract<LedgerEvent, { kind: "subscription_updated" }>) {
+    const membership = await membershipSubscription(ctx, e.subscriptionId, e.reference, {
+      status: RECURRING_STATUS[e.status] ?? null,
+      nextPaymentAt: e.nextPaymentAt,
+    });
+    if (membership !== null) {
+      return membership;
+    }
     const located = await locateRecurring(ctx, e.subscriptionId, e.reference);
     if (located === null) {
       return null;
@@ -629,6 +849,13 @@ const handlers = {
   },
 
   async subscription_deleted(ctx: Ctx, e: Extract<LedgerEvent, { kind: "subscription_deleted" }>) {
+    const membership = await membershipSubscription(ctx, e.subscriptionId, e.reference, {
+      status: "cancelled",
+      nextPaymentAt: null,
+    });
+    if (membership !== null) {
+      return membership;
+    }
     const located = await locateRecurring(ctx, e.subscriptionId, e.reference);
     if (located === null) {
       return null;
@@ -734,12 +961,14 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
     e: Extract<LedgerEvent, { kind: "payment_succeeded" }>,
     read: LedgerPaymentRead | null,
   ): Promise<Plan | null> {
-    if (
-      read === null ||
-      read.status !== "succeeded" ||
-      read.reference === null ||
-      read.subscriptionId === null
-    ) {
+    if (read === null || read.status !== "succeeded" || read.subscriptionId === null) {
+      return null;
+    }
+    const subscriptionId = read.subscriptionId;
+    // Without a reference, only a repeat the membership module holds can be placed.
+    let handedOver =
+      read.reference === null ? await findMembershipRepeat(ctx, subscriptionId) : null;
+    if (read.reference === null && handedOver === null) {
       return null;
     }
     const existing = await paymentByIntent(ctx, e.paymentIntentId);
@@ -747,15 +976,25 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
       // Recorded already, under another event id. Nothing to add.
       return { paymentId: existing.id, run: async () => undefined };
     }
-    const base = await paymentByReference(ctx, read.reference);
+    let base = read.reference === null ? null : await paymentByReference(ctx, read.reference);
     if (base === null) {
-      return null;
+      handedOver ??= await findMembershipRepeat(ctx, subscriptionId);
+      if (handedOver === null) {
+        return null;
+      }
+      base =
+        handedOver.requestId === null ? null : await paymentByRequest(ctx, handedOver.requestId);
+      if (base === null) {
+        throw new GivingError("membership_unplaced");
+      }
+    }
+    if (base.purpose === "membership") {
+      return membershipPayment(ctx, base, e.paymentIntentId, subscriptionId, read.amountMinor);
     }
     const baseDonation = await donationById(ctx, base.purpose_id);
     if (baseDonation === null) {
       return null;
     }
-    const subscriptionId = read.subscriptionId;
     if (base.status === "pending" && base.payment_intent_id === null) {
       // The first payment completes the gift's pending row.
       return {
@@ -815,6 +1054,56 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
           donor,
         );
         await deps.hooks?.onPaid?.(ctx.tx, ctx.scope, { paymentId, donationId, reference });
+      },
+    };
+  }
+
+  /** A repeat's payment for a membership. No donation, gift receipt or donor is touched. */
+  function membershipPayment(
+    ctx: Ctx,
+    base: PaymentRow,
+    intentId: string,
+    subscriptionId: string,
+    amountCents: number,
+  ): Plan {
+    // The first payment settles the request's own row. Only after that is a payment a later one.
+    if (isSettleable(base.status)) {
+      return {
+        paymentId: base.id,
+        run: () => settle(ctx, base, intentId, amountCents, subscriptionId),
+      };
+    }
+    // An expired request was never paid, so there is no first payment to follow.
+    if (base.status === "expired" || amountCents < 100 || amountCents > 10_000_000) {
+      throw new GivingError("membership_unplaced");
+    }
+    return {
+      paymentId: null,
+      run: async () => {
+        const paymentId = newId();
+        const requestId = newId();
+        const reference = `${base.reference}.${intentId}`.slice(0, 64);
+        await ctx.tx`
+          insert into app.payments (
+            org_id, community_id, id, reference, purpose, purpose_id, amount_cents, currency,
+            provider, provider_account_id, payment_intent_id, status, created_at, settled_at
+          ) values (
+            ${ctx.scope.orgId}::uuid, ${ctx.scope.communityId}::uuid, ${paymentId}::uuid,
+            ${reference}, 'membership', ${requestId}::uuid, ${amountCents}, 'aud',
+            'givingjar', ${ctx.accountId}, ${intentId}, 'paid', ${ctx.now}, ${ctx.now}
+          )
+        `;
+        await askMembership(ctx, (port) =>
+          port.paidAgain(ctx.tx, ctx.scope, {
+            paymentId,
+            requestId,
+            firstRequestId: base.purpose_id,
+            amountCents,
+            paidAt: ctx.now,
+            providerAccountId: ctx.accountId,
+            subscriptionId,
+          }),
+        );
       },
     };
   }

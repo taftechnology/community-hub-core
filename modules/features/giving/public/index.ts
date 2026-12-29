@@ -88,6 +88,7 @@ export {
 } from "../domain/settings.js";
 export {
   createSettingsRepository,
+  readReceiptIdentityIn,
   type SettingsRecord,
   type SettingsRepository,
   type SettingsRepositoryDeps,
@@ -105,13 +106,26 @@ export {
   type CheckoutSplitInput,
 } from "../domain/checkout.js";
 export {
+  lockMembershipPaymentIn,
+  readMembershipPaymentsIn,
+  refundMembershipPayment,
+  settleReviewedMembershipPaymentIn,
+  type MembershipPaymentMoney,
+} from "../infrastructure/membership-payments.js";
+export {
   checkGiftIn,
   createPaymentsRepository,
+  lockUnpaidPaymentsIn,
+  openMembershipPaymentIn,
   paymentsReadyIn,
+  readMembershipPaymentBySessionIn,
+  type MembershipPaymentStatus,
   type CheckGiftInput,
   type GiftCheck,
   type GiftStatus,
   type OpenCheckoutInput,
+  type OpenMembershipPaymentInput,
+  type PendingMembershipPayment,
   type PaymentScope,
   type PaymentsRepository,
   type PaymentsRepositoryDeps,
@@ -141,6 +155,11 @@ export {
   type LedgerRepository,
   type LedgerRepositoryDeps,
   type LedgerScope,
+  type MembershipPaid,
+  type MembershipPaidAgain,
+  type MembershipPayments,
+  type MembershipRepeat,
+  type MembershipRepeatStatus,
   type PaidPayment,
 } from "../infrastructure/ledger.js";
 export {

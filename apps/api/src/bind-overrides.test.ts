@@ -14,6 +14,9 @@ const spies = vi.hoisted(() => ({
   sesSupport: vi.fn(),
   sesBillingNotice: vi.fn(),
   sesGiving: vi.fn(),
+  sesMembership: vi.fn(),
+  memberEmailTimer: vi.fn<(options: unknown) => object>(),
+  paymentsTimer: vi.fn<(options: unknown) => object>(),
   stripe: vi.fn(),
   s3Store: vi.fn(),
   cdn: vi.fn(),
@@ -23,6 +26,7 @@ const spies = vi.hoisted(() => ({
   sesBrake: vi.fn(),
   sender: vi.fn<(options: unknown) => object>(),
   timer: vi.fn<(options: unknown) => object>(),
+  ledger: vi.fn<(options: unknown) => object>(),
 }));
 
 vi.mock("@aws-sdk/client-secrets-manager", async () => {
@@ -52,6 +56,19 @@ vi.mock("./mail/ses-billing-notice-mail.js", () => ({
   createSesBillingNoticeMail: spies.sesBillingNotice,
 }));
 vi.mock("./mail/ses-giving-receipt.js", () => ({ createSesGivingReceipt: spies.sesGiving }));
+vi.mock("./mail/ses-membership.js", async () => ({
+  ...(await vi.importActual<typeof import("./mail/ses-membership.js")>("./mail/ses-membership.js")),
+  createSesMembershipMail: spies.sesMembership,
+}));
+vi.mock("./membership-email-timer.js", async () => ({
+  ...(await vi.importActual<typeof import("./membership-email-timer.js")>(
+    "./membership-email-timer.js",
+  )),
+  startMembershipEmailTimer: spies.memberEmailTimer,
+}));
+vi.mock("./membership-payments-timer.js", () => ({
+  startMembershipPaymentsTimer: spies.paymentsTimer,
+}));
 vi.mock("./mail/ses-bulk-mail.js", async () => ({
   ...(await vi.importActual<typeof import("./mail/ses-bulk-mail.js")>("./mail/ses-bulk-mail.js")),
   createSesBulkMail: spies.sesBulk,
@@ -64,6 +81,10 @@ vi.mock("./broadcast-sender.js", async () => ({
   ...(await vi.importActual<typeof import("./broadcast-sender.js")>("./broadcast-sender.js")),
   createApiBroadcastSender: spies.sender,
   startBroadcastTimer: spies.timer,
+}));
+vi.mock("@community-hub/giving", async () => ({
+  ...(await vi.importActual<typeof import("@community-hub/giving")>("@community-hub/giving")),
+  createLedgerRepository: spies.ledger,
 }));
 vi.mock("./billing/stripe-adapter.js", async () => {
   const actual = await vi.importActual<typeof import("./billing/stripe-adapter.js")>(
@@ -366,6 +387,94 @@ describe("bindServices volunteer reminders", () => {
     expect(bindServices(on(fullEnv()), pem).volunteerReminderTimer).toBeTypeOf("function");
     expect(bindServices(fullEnv(), pem).volunteerReminderTimer).toBeUndefined();
     expect(bindServices(on(baseEnv()), pem).volunteerReminderTimer).toBeUndefined();
+  });
+});
+
+describe("bindServices membership emails", () => {
+  const on = (env: ServiceEnv): ServiceEnv => ({ ...env, MEMBERSHIP_EMAILS_ENABLED: true });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const listEmail = () => ({ ...fullEnv(), BROADCAST_MAIL_ENABLED: true });
+
+  /** The mail each of the three was given. */
+  function mailsOf(env: ServiceEnv, overrides?: ServiceOverrides) {
+    vi.clearAllMocks();
+    const bound = bindServices(env, pem, undefined, overrides);
+    bound.membershipEmailTimer?.();
+    bound.membershipPaymentsTimer();
+    const given = (spy: typeof spies.paymentsTimer) =>
+      (spy.mock.calls[0]?.[0] as { mail?: { send(message: object): Promise<void> } } | undefined)
+        ?.mail;
+    return {
+      timer: given(spies.memberEmailTimer),
+      test: bound.memberships.testEmail.mail,
+      receipt: given(spies.paymentsTimer),
+    };
+  }
+
+  it("gives the member emails their mail only with the switch on, and receipts theirs without", () => {
+    const mail = { send: vi.fn() };
+    spies.sesMembership.mockReturnValue(mail);
+    expect(mailsOf(listEmail())).toEqual({ timer: undefined, test: undefined, receipt: mail });
+    expect(spies.memberEmailTimer).toHaveBeenCalledTimes(1);
+    expect(mailsOf(on(listEmail()))).toEqual({ timer: mail, test: mail, receipt: mail });
+    // Nothing to send through: nobody gets one, and the payments timer is built all the same.
+    expect(mailsOf(on(baseEnv()))).toEqual({
+      timer: undefined,
+      test: undefined,
+      receipt: undefined,
+    });
+    expect(spies.paymentsTimer).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends receipts to a stand-in for gift receipts, and leaves the member emails off", async () => {
+    const send = vi.fn(async () => undefined);
+    const mails = mailsOf(listEmail(), { givingReceiptMail: { send } });
+    expect([mails.timer, mails.test]).toEqual([undefined, undefined]);
+    await mails.receipt!.send({
+      to: "payer.synth@example.org",
+      fromName: "Synthetic",
+      replyTo: null,
+      subject: "Receipt",
+      text: "Text",
+    });
+    expect(send).toHaveBeenCalledWith({
+      to: "payer.synth@example.org",
+      subject: "Receipt",
+      text: "Text",
+    });
+  });
+
+  it("has a timer with the switch off only where another timer runs, to note expiries", () => {
+    expect(bindServices(baseEnv(), pem).membershipEmailTimer).toBeUndefined();
+    expect(bindServices(on(baseEnv()), pem).membershipEmailTimer).toBeUndefined();
+    const listEmail = { ...fullEnv(), BROADCAST_MAIL_ENABLED: true };
+    expect(bindServices(listEmail, pem).membershipEmailTimer).toBeTypeOf("function");
+  });
+});
+
+describe("bindServices joining online", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    spies.ledger.mockReturnValue({});
+  });
+
+  it("offers payment only with the switch on", () => {
+    expect(bindServices(fullEnv(), pem).membershipsPublic.paymentsEnabled).toBe(false);
+    const on = { ...fullEnv(), MEMBERSHIP_PAYMENTS_ENABLED: true };
+    expect(bindServices(on, pem).membershipsPublic.paymentsEnabled).toBe(true);
+  });
+
+  it("gives the webhook's ledger the membership module with the switch off too", () => {
+    bindServices(fullEnv(), pem).givingWebhook.ledger({} as never);
+    expect(spies.ledger).toHaveBeenCalledWith(
+      expect.objectContaining({
+        membership: expect.objectContaining({ findRepeat: expect.any(Function) }),
+      }),
+    );
   });
 });
 

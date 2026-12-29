@@ -11,6 +11,7 @@ const entitlementMap: Readonly<Record<string, string>> = {
   Engagement: "module.engagement",
   "Contacts & Members": "people.directory",
   "Family Records": "people.households",
+  Membership: "module.membership",
   Records: "module.records",
   Certifications: "people.households",
   Volunteers: "module.volunteers",
@@ -128,6 +129,14 @@ export function useSidebarItems(): {
     entitledKeys.push("module.volunteers");
   }
 
+  // Membership needs the plan key and its permission.
+  const showMembership =
+    access.entitlements["module.membership"] === true &&
+    access.permissions["membership.manage"] === true;
+  if (showMembership) {
+    entitledKeys.push("module.membership");
+  }
+
   const shown = visibleLabels(labels, entitledKeys, entitlementMap);
 
   const items: SidebarItem[] = [];
@@ -236,6 +245,10 @@ export function useSidebarItems(): {
           heading: "People",
           href: "/family-records",
         });
+      }
+    } else if (label === "Membership") {
+      if (showMembership) {
+        items.push({ id: "membership", label: "Membership", href: "/membership" });
       }
     } else if (label === "Records") {
       if (showRecords) {

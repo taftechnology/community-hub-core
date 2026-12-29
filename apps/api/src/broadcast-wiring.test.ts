@@ -13,6 +13,7 @@ const made = vi.hoisted(() => ({
   server: vi.fn<(options: unknown) => object>(() => ({})),
   publisher: vi.fn<(options: unknown) => object>(() => ({})),
   newsletter: vi.fn<(deps: unknown) => []>(() => []),
+  payments: vi.fn<(options: unknown) => object>(() => ({})),
 }));
 
 vi.mock("./mail/ses-bulk-mail.js", () => ({ createSesBulkMail: made.mail }));
@@ -21,6 +22,9 @@ vi.mock("./broadcast-sender.js", () => ({
   startBroadcastTimer: made.timer,
 }));
 vi.mock("./newsletter-routes.js", () => ({ newsletterRoutes: made.newsletter }));
+vi.mock("./membership-payments-timer.js", () => ({
+  startMembershipPaymentsTimer: made.payments,
+}));
 vi.mock("./bulletin-timer.js", () => ({ startBulletinTimer: made.publisher }));
 vi.mock("./server.js", async () => ({
   ...(await vi.importActual<typeof import("./server.js")>("./server.js")),
@@ -84,7 +88,9 @@ afterEach(() => {
 describe("the switch off", () => {
   it("builds no mail adapter, sender or timer, and tells the routes", () => {
     expect(run(source(), pem, [])).toBe(0);
-    expect(background()).toBeUndefined();
+    // Only the membership payments timer, which waits for no switch, has anything to run.
+    background()?.();
+    expect(made.payments).toHaveBeenCalledTimes(1);
     expect(bindServices(env(), pem).broadcasts.enabled()).toBe(false);
     expect(made.mail).not.toHaveBeenCalled();
     expect(made.sender).not.toHaveBeenCalled();
