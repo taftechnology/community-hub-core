@@ -128,7 +128,12 @@ export function ProductFormDialog({
   const [base, setBase] = useState<ProductDetail | null>(null);
   const [draft, setDraft] = useState(() => draftOf(null));
   const [errors, setErrors] = useState<Errors>({});
-  const [problem, setProblem] = useState<string | null>(null);
+  // A new object for each message, so that the same words said twice are moved to twice.
+  const [problem, setMessage] = useState<{ readonly words: string } | null>(null);
+  const setProblem = (words: string | null) => {
+    setMessage(words === null ? null : { words });
+  };
+  const problemBox = useRef<HTMLDivElement>(null);
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
   /** The control to focus once it is drawn: a field's name, or `box`. */
@@ -189,6 +194,11 @@ export function ProductFormDialog({
       document.getElementById(`${formId}-${focusOn.on}`)?.focus();
     }
   }, [focusOn, formId]);
+
+  // The message is at the top of a long form: focus brings it into view and reads it.
+  useEffect(() => {
+    problemBox.current?.focus();
+  }, [problem]);
 
   const change = (part: Partial<Draft>) => {
     setDraft((current) => ({ ...current, ...part }));
@@ -359,10 +369,17 @@ export function ProductFormDialog({
         {notice}
       </div>
       {problem !== null ? (
-        <Alert variant="destructive" role="alert">
+        // A group, not an alert: it has the focus, and an alert would be said a second time.
+        <Alert
+          ref={problemBox}
+          variant="destructive"
+          role="group"
+          tabIndex={-1}
+          aria-labelledby={`${formId}-problem`}
+        >
           <div className="grid justify-items-start gap-2">
-            <span>{problem}</span>
-            {problem === MESSAGES.productConflict ? (
+            <span id={`${formId}-problem`}>{problem.words}</span>
+            {problem.words === MESSAGES.productConflict ? (
               <Button type="button" variant="outline" onClick={() => void loadNewer()}>
                 Load the newer version
               </Button>

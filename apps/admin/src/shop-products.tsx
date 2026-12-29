@@ -156,6 +156,13 @@ export function ProductsTab({
       if (outcome.kind === "stale") {
         return;
       }
+      // Nothing is left on a later page, as after deleting its last product: the page before it.
+      // Each step shortens the list of cursors, so this ends at the first page.
+      if (outcome.kind === "ok" && outcome.data.products.length === 0 && cursor !== undefined) {
+        setLoad({ kind: "loading" });
+        setCursors((passed) => passed.slice(0, -1));
+        return;
+      }
       setLoad(
         outcome.kind === "ok"
           ? { kind: "ready", data: outcome.data }
@@ -246,7 +253,7 @@ export function ProductsTab({
       header: "Actions",
       srHeader: true,
       render: (row) => (
-        <span className="flex flex-wrap justify-end gap-2">
+        <span className="flex flex-wrap justify-end gap-2 xl:flex-nowrap">
           <Button
             type="button"
             variant="outline"

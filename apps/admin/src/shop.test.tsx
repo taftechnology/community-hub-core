@@ -253,6 +253,49 @@ describe("Shop products screen", () => {
       });
     });
 
+    it("goes back a page when the last product of a later page is deleted", async () => {
+      const first = makeProduct({ name: "First page candle" });
+      const last = makeProduct({ name: "Last candle", sku: null });
+      let gone = false;
+      const service = api({
+        [LIST]: (body) =>
+          json(
+            200,
+            body.cursor === undefined
+              ? listBody([first], { nextCursor: gone ? null : "page-2" })
+              : listBody(gone ? [] : [last], { total: gone ? 1 : 2 }),
+          ),
+        [DELETE]: () => {
+          gone = true;
+          return json(200, { deleted: true });
+        },
+      });
+      renderShop();
+      await screen.findByText("First page candle");
+      click("Next page");
+      await screen.findByText("Last candle");
+      click("Delete Last candle");
+      press(await screen.findByRole("dialog", { name: "Delete product?" }), "Delete");
+      expect(await screen.findByText("First page candle")).toBeTruthy();
+      expect(screen.getByText("Product deleted.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Previous page" })).toBeNull();
+      expect(service.count(LIST)).toBe(4);
+    });
+
+    it("stops at the first page when every page comes back empty", async () => {
+      let calls = 0;
+      const service = api({
+        [LIST]: () =>
+          json(200, ++calls === 1 ? listBody([makeProduct()], { nextCursor: "p2" }) : listBody([])),
+      });
+      renderShop();
+      await screen.findByRole("table", { name: "Products" });
+      click("Next page");
+      expect(await screen.findByText("No products yet")).toBeTruthy();
+      await settle();
+      expect(service.count(LIST)).toBe(3);
+    });
+
     it("says when nothing matches, and offers Retry after a failure", async () => {
       let calls = 0;
       api({ [LIST]: () => (++calls === 1 ? json(500) : json(200, listBody([]))) });
@@ -427,6 +470,37 @@ describe("Shop products screen", () => {
       press(form, "Save");
       expect(await within(form).findByText(words)).toBeTruthy();
       expect(valueOf("Name")).toBe("Typed name");
+    });
+
+    it("moves to the message of a refused save, again when it is the same one", async () => {
+      const { service } = await openEdit({}, { [UPDATE]: () => json(500) });
+      const form = screen.getByRole("dialog", { name: "Edit product" });
+      type("Name", "Typed name");
+      for (const times of [1, 2]) {
+        screen.getByLabelText("Name").focus();
+        press(form, "Save");
+        await waitFor(() => expect(service.count(UPDATE)).toBe(times));
+        const message = await within(form).findByRole("group", {
+          name: "The product could not be saved. Try again.",
+        });
+        await waitFor(() => expect(document.activeElement).toBe(message));
+        // Focus reads it: as an alert too it would be said twice.
+        expect(within(form).queryByRole("alert")).toBeNull();
+      }
+      expect(valueOf("Name")).toBe("Typed name");
+    });
+
+    it("moves to the message about a picture that did not upload, each time", async () => {
+      const { form } = await openAdd({ [UPLOADS]: () => json(500) });
+      type("Name", "Candle");
+      type("Price in A$", "5");
+      await choose("Main picture file");
+      for (let times = 0; times < 2; times += 1) {
+        screen.getByLabelText("Name").focus();
+        press(form, "Save");
+        const message = within(form).getByRole("group", { name: /A picture did not upload/ });
+        await waitFor(() => expect(document.activeElement).toBe(message));
+      }
     });
 
     it("keeps what was typed when offline", async () => {
