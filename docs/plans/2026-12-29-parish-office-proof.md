@@ -28,8 +28,8 @@ Order: `auth-reset` after `auth-backup`; `membership` and `shop` right after `li
 
 ### 2. `auth-reset`, and the refusal in `auth-invite-passkey`
 
-- An authenticator app and a software passkey first, so that one can be removed. New backup codes. Then the admin's reset, the code read from its window, and set-up again with it. Every code is registered with the output filter when it is read.
-- **Must see refused:** set-up without the code; a backup code from before the new ones; removing the last factor; an invitation without its code.
+- An authenticator app and a software passkey first, so that one can be removed. New backup codes. Then the reset by an Organisation Admin (ADR 0023: a Community Admin can't), the code read from its window, and set-up again with it. Every code is registered with the output filter when it is read.
+- **Must see refused:** set-up without the code; a backup code from before the new ones; removing the last factor; an invitation without its code, and with a wrong one. Where the screen only withholds a step, the journey also asks the service and sees its refusal.
 
 ### 3. `pictures`, and the additions to `forms-public` and `people-contacts`
 
