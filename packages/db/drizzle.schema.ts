@@ -10,6 +10,7 @@ import { lifeEventPhotoTables, peopleTables } from "../../modules/core/people/db
 import { platformTables } from "../../modules/core/tenancy/db/schema.js";
 import { usageTables } from "../../modules/core/usage/db/schema.js";
 import { communicationsTables } from "../../modules/features/communications/db/schema.js";
+import { commerceTables } from "../../modules/features/commerce/db/schema.js";
 import { communityInfoTables } from "../../modules/features/community-info/db/schema.js";
 import { engagementTables } from "../../modules/features/engagement/db/schema.js";
 import { formsTables } from "../../modules/features/forms/db/schema.js";
@@ -196,6 +197,23 @@ export const membershipEmails = membershipRows.membershipEmails;
 export const membershipSettings = membershipRows.membershipSettings;
 export const membershipSubscriptions = membershipRows.membershipSubscriptions;
 export const membershipPayments = membershipRows.membershipPayments;
+
+const commerceRows = commerceTables(appNamespace, {
+  persons,
+  files,
+  payments,
+  encryptedColumn,
+  blindIndexColumn,
+});
+
+export const shopCategories = commerceRows.shopCategories;
+export const shopProducts = commerceRows.shopProducts;
+export const shopProductPictures = commerceRows.shopProductPictures;
+export const shopSettings = commerceRows.shopSettings;
+export const shopOrders = commerceRows.shopOrders;
+export const shopOrderItems = commerceRows.shopOrderItems;
+export const shopOrderChanges = commerceRows.shopOrderChanges;
+export const shopOrderAlerts = commerceRows.shopOrderAlerts;
 
 const communicationsRows = communicationsTables(appNamespace, {
   encryptedColumn,

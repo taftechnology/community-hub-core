@@ -610,6 +610,15 @@ describe("the kind of a checkout", () => {
     );
   });
 
+  it("is sent for an order, a one-off payment, under the same key", async () => {
+    await provider.createCheckout(ACCOUNT, { ...input, frequency: "once", kind: "order" });
+    const oneOff = gift.replace('"mode":"recurring","interval":"month"', '"mode":"one_off"');
+    expect(sent[0]?.body).toBe(`${oneOff.slice(0, -1)},"kind":"order"}`);
+    expect((sent[0]?.headers as Record<string, string>)["idempotency-key"]).toBe(
+      idempotencyKey("checkout", "gift_synthetic7"),
+    );
+  });
+
   it("is sent for a membership, under the same key", async () => {
     await provider.createCheckout(ACCOUNT, { ...input, kind: "membership" });
     expect(sent[0]?.body).toBe(`${gift.slice(0, -1)},"kind":"membership"}`);

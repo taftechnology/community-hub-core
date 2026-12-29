@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { EmptyState } from "./empty-state.js";
 import { Skeleton } from "./skeleton.js";
 import { cn } from "./lib/utils.js";
@@ -6,7 +8,7 @@ export interface ActivityEntry {
   id: string;
   type: string;
   action: string;
-  title: string;
+  title: ReactNode;
   occurredAt: Date | string;
   who: string;
 }

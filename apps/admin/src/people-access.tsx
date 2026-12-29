@@ -48,6 +48,7 @@ export type PeopleAccess = {
     "records.manage"?: boolean;
     "volunteers.manage"?: boolean;
     "membership.manage"?: boolean;
+    "commerce.manage"?: boolean;
   };
   entitlements: {
     "people.directory": boolean;
@@ -64,6 +65,7 @@ export type PeopleAccess = {
     "module.records"?: boolean;
     "module.volunteers"?: boolean;
     "module.membership"?: boolean;
+    "module.commerce"?: boolean;
   };
   // The caller's own user id, as the service answers it, so a list can tell which row is theirs.
   // Null when it is missing: whatever needs it then stays hidden. It is never written to the
@@ -115,6 +117,7 @@ export const defaultAccess: PeopleAccess = {
     "records.manage": false,
     "volunteers.manage": false,
     "membership.manage": false,
+    "commerce.manage": false,
   },
   entitlements: {
     "people.directory": false,
@@ -128,6 +131,7 @@ export const defaultAccess: PeopleAccess = {
     "module.records": false,
     "module.volunteers": false,
     "module.membership": false,
+    "module.commerce": false,
   },
   userId: null,
   roles: {
@@ -195,6 +199,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "records.manage": perms["records.manage"] === true,
       "volunteers.manage": perms["volunteers.manage"] === true,
       "membership.manage": perms["membership.manage"] === true,
+      "commerce.manage": perms["commerce.manage"] === true,
     },
     entitlements: {
       "people.directory": ents["people.directory"] === true,
@@ -208,6 +213,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "module.records": ents["module.records"] === true,
       "module.volunteers": ents["module.volunteers"] === true,
       "module.membership": ents["module.membership"] === true,
+      "module.commerce": ents["module.commerce"] === true,
     },
     roles: {
       communityAdmin: roles.communityAdmin === true,

@@ -577,6 +577,42 @@ describe("recordPersonActivity", () => {
     });
   });
 
+  it("an order line keeps the order and its number, never an amount; a minor gets no line", async () => {
+    const scope = await newScope();
+    await inScope(scope, async (tx) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: null,
+        actorUserId: null,
+      });
+      const adult = await adultIn(tx, household.householdId, null);
+      const child = await minorIn(tx, household.householdId, null);
+      const detail = { orderId: newId(), number: 12 };
+      const line = { kind: "order_placed" as const, actorUserId: null, now: NOW, detail };
+      expect(await recordPersonActivity(tx, { ...line, personId: adult })).toBe(true);
+      expect(await rowsOf(tx, adult, "order_placed")).toContainEqual({
+        kind: "order_placed",
+        detail,
+      });
+      expect(await recordPersonActivity(tx, { ...line, personId: child })).toBe(false);
+      expect(await rowsOf(tx, child, "order_placed")).toEqual([]);
+      for (const bad of [
+        { ...detail, amountCents: 1500 },
+        { orderId: detail.orderId },
+        { ...detail, orderId: "not-a-uuid" },
+        { ...detail, number: 0 },
+        { ...detail, number: 1.5 },
+        { ...detail, number: "12" },
+        null,
+      ]) {
+        const code = await refusal(() =>
+          recordPersonActivity(tx, { ...line, personId: adult, detail: bad as never }),
+        );
+        expect(code, JSON.stringify(bad)).toBe("invalid_input");
+      }
+    });
+  });
+
   it("pin 7: no row of a new kind is written for a minor", async () => {
     const scope = await newScope();
     await inScope(scope, async (tx) => {

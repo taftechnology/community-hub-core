@@ -44,6 +44,7 @@ export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   "records.manage": "Keep parish records and their documents",
   "volunteers.manage": "Keep volunteers, their checks and documents",
   "membership.manage": "Keep members, membership plans and their emails",
+  "commerce.manage": "Keep the parish shop: its products, categories, settings and orders",
 };
 
 export function roleDescription(key: string): string | undefined {

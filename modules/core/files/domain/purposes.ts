@@ -9,7 +9,11 @@ export interface PurposeRule {
   readonly permission: string | readonly [string, ...string[]] | null;
   /** The module a community must have switched on to upload for this purpose. */
   readonly module:
-    "module.engagement" | "people.households" | "module.records" | "module.volunteers";
+    | "module.engagement"
+    | "people.households"
+    | "module.records"
+    | "module.volunteers"
+    | "module.commerce";
   /**
    * False for a purpose whose file is never copied to the public bucket. `publishCopy` refuses it
    * before any store call. Absent means a public copy is allowed.
@@ -103,6 +107,15 @@ export const PURPOSES = {
     module: "module.volunteers",
     publicCopy: false,
     restricted: true,
+  },
+  // A picture of a shop product. Public copies are made when staff save an Active or Sold out
+  // product (spec 2026-12-28-commerce).
+  product_picture: {
+    contentTypes: ["image/jpeg"],
+    maxBytes: 2_097_152,
+    permission: "commerce.manage",
+    module: "module.commerce",
+    noLocation: true,
   },
   // A file a visitor attaches to a public form (spec, C. Uploads). No staff permission: only the
   // visitor actor creates it, and only the forms port attaches it. Restricted, so no public copy.

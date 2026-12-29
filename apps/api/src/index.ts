@@ -143,6 +143,8 @@ import {
   startMembershipPaymentsTimer,
   type MembershipPaymentsTimer,
 } from "./membership-payments-timer.js";
+import { createSesShopAlert } from "./mail/ses-shop-alert.js";
+import { startShopTimer, type ShopMail, type ShopTimer } from "./shop-timer.js";
 import { membershipsRoutes, type MembershipsRouteDeps } from "./memberships-routes.js";
 import { createMemberContactResolver } from "./membership-join.js";
 import {
@@ -150,6 +152,10 @@ import {
   type MembershipsPublicDeps,
 } from "./memberships-public-routes.js";
 import { createMembershipsSealer } from "./memberships-sealer.js";
+import { shopRoutes, type ShopRouteDeps } from "./shop-routes.js";
+import { createOrderPayments } from "@community-hub/commerce";
+import { createBuyerContactResolver } from "./shop-checkout.js";
+import { shopPublicRoutes, type ShopPublicDeps } from "./shop-public-routes.js";
 import { startMembershipEmailTimer, type MembershipEmailTimer } from "./membership-email-timer.js";
 import { createSesMembershipMail, type MembershipMail } from "./mail/ses-membership.js";
 import {
@@ -305,6 +311,7 @@ function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) |
     bound.volunteerReminderTimer,
     bound.membershipEmailTimer,
     bound.membershipPaymentsTimer,
+    bound.shopTimer,
   ].filter((start): start is () => BroadcastTimer => start !== undefined);
   if (starts.length === 0) {
     return undefined;
@@ -423,6 +430,8 @@ export type BoundServices = {
   /** The emails to members, and the note of each expiry, which goes with them or without. */
   membershipEmailTimer: (() => MembershipEmailTimer) | undefined;
   membershipPaymentsTimer: () => MembershipPaymentsTimer;
+  /** The parish shop's emails and cleaning up. */
+  shopTimer: () => ShopTimer;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -475,7 +484,9 @@ export type BoundServices = {
   records: RecordsRouteDeps;
   volunteers: VolunteersRouteDeps;
   memberships: MembershipsRouteDeps;
+  shop: ShopRouteDeps;
   membershipsPublic: MembershipsPublicDeps;
+  shopPublic: ShopPublicDeps;
 };
 
 export function bindServices(
@@ -860,6 +871,14 @@ export function bindServices(
     now: shared.now,
   });
 
+  // The same for a paid order of the parish shop.
+  const buyerContact = createBuyerContactResolver({
+    kms: () => shared.kms,
+    keyArn: shared.keyArn,
+    now: shared.now,
+  });
+  const shopSealer = createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn });
+
   const billing: BillingDeps = {
     checkout,
     get kms() {
@@ -1237,6 +1256,62 @@ export function bindServices(
       },
     });
 
+  // The parish shop's emails wait for their switch, and go wherever a gift's receipt can. The
+  // timer itself runs either way: what an order no longer needs must still be erased.
+  const shopMailNow = (): ShopMail | undefined => {
+    if (!env.SHOP_EMAILS_ENABLED) {
+      return undefined;
+    }
+    if (giftStandIn !== undefined) {
+      const send: ShopMail["staff"]["send"] = ({ to, subject, text }) =>
+        giftStandIn.send({ to, subject, text });
+      return { buyer: { send }, staff: { send } };
+    }
+    if (
+      sesMembershipMail === undefined ||
+      MAIL_FROM_ADDRESS === undefined ||
+      SES_CONFIGURATION_SET === undefined
+    ) {
+      return undefined;
+    }
+    return {
+      buyer: sesMembershipMail,
+      staff: createSesShopAlert({
+        from: MAIL_FROM_ADDRESS,
+        configurationSet: SES_CONFIGURATION_SET,
+        client: () => {
+          sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+          return sesClient;
+        },
+        info: (fields) => {
+          logger.info("mail", fields);
+        },
+      }),
+    };
+  };
+  const shopTimer = () =>
+    startShopTimer({
+      checkout: shared.checkout,
+      sealer: shopSealer,
+      now: shared.now,
+      mail: shopMailNow(),
+      brake: sendBrake,
+      mailPerSecond: env.BULK_MAIL_PER_SECOND,
+      readEmails: (userIds) =>
+        shared.checkout("identity", (sql) =>
+          readUserEmails(
+            sql as Parameters<typeof readUserEmails>[0],
+            shared.kms,
+            shared.keyArn,
+            userIds,
+          ),
+        ),
+      adminOrigin: env.ADMIN_ORIGIN,
+      log: (message, fields) => {
+        logger.info(message, fields);
+      },
+    });
+
   return {
     broadcasts,
     bulletinTimer,
@@ -1245,6 +1320,7 @@ export function bindServices(
     volunteerReminderTimer,
     membershipEmailTimer,
     membershipPaymentsTimer,
+    shopTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,
@@ -1705,6 +1781,52 @@ export function bindServices(
           now: shared.now,
         }),
     },
+    shopPublic: {
+      checkout: shared.checkout,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+      // Ships off: the products show and no order is taken until the switch is set.
+      paymentsEnabled: env.SHOP_PAYMENTS_ENABLED,
+      sealer: shopSealer,
+      publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
+      provider: givingProvider,
+      returnOrigin: givingSecret.returnOrigin,
+      limiter: (sql) =>
+        createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      payments: (sql) =>
+        createPaymentsRepository({
+          sql: sql as Parameters<typeof createPaymentsRepository>[0]["sql"],
+          now: shared.now,
+        }),
+    },
+    shop: {
+      sealer: shopSealer,
+      provider: givingProvider,
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+    },
     memberships: {
       checkout: shared.checkout,
       get kms() {
@@ -1964,6 +2086,12 @@ export function bindServices(
             resolveContact: memberContact,
             timeZone: storedZoneIn,
           }),
+          // Always too: a paid order is taken whatever the shop's switches say now.
+          order: createOrderPayments({
+            sealer: shopSealer,
+            resolveContact: buyerContact,
+            now: shared.now,
+          }),
         }),
       afterProcessed: async (sql, scope) => {
         await createReceiptsRepository({
@@ -2201,7 +2329,9 @@ export function buildRoutes(
     ...recordsRoutes(bound.records),
     ...volunteersRoutes(bound.volunteers),
     ...membershipsRoutes(bound.memberships),
+    ...shopRoutes(bound.shop),
     ...membershipsPublicRoutes(bound.membershipsPublic),
+    ...shopPublicRoutes(bound.shopPublic),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

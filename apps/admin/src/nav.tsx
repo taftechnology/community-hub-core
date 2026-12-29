@@ -16,6 +16,7 @@ const entitlementMap: Readonly<Record<string, string>> = {
   Certifications: "people.households",
   Volunteers: "module.volunteers",
   Donations: "module.giving",
+  "E-commerce": "module.commerce",
   Enquiries: "module.forms",
   Forms: "module.forms",
   Communication: "communications.email",
@@ -137,6 +138,14 @@ export function useSidebarItems(): {
     entitledKeys.push("module.membership");
   }
 
+  // The shop needs the plan key and its permission.
+  const showShop =
+    access.entitlements["module.commerce"] === true &&
+    access.permissions["commerce.manage"] === true;
+  if (showShop) {
+    entitledKeys.push("module.commerce");
+  }
+
   const shown = visibleLabels(labels, entitledKeys, entitlementMap);
 
   const items: SidebarItem[] = [];
@@ -237,6 +246,17 @@ export function useSidebarItems(): {
             : []),
         ],
       });
+    } else if (label === "E-commerce") {
+      if (showShop) {
+        items.push({
+          id: "e-commerce",
+          label: "E-commerce",
+          children: [
+            { id: "shop-orders", label: "Orders", href: "/shop/orders" },
+            { id: "shop-products", label: "Products", href: "/shop/products" },
+          ],
+        });
+      }
     } else if (label === "Family Records") {
       if (access.entitlements["people.households"] && access.permissions["people.view"]) {
         items.push({

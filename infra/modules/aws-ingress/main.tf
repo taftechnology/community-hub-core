@@ -533,6 +533,8 @@ resource "aws_ecs_task_definition" "this" {
         [{ name = "VOLUNTEER_REMINDERS_ENABLED", value = var.volunteer_reminders_enabled ? "true" : "false" }],
         [{ name = "MEMBERSHIP_EMAILS_ENABLED", value = var.membership_emails_enabled ? "true" : "false" }],
         [{ name = "MEMBERSHIP_PAYMENTS_ENABLED", value = var.membership_payments_enabled ? "true" : "false" }],
+        [{ name = "SHOP_EMAILS_ENABLED", value = var.shop_emails_enabled ? "true" : "false" }],
+        [{ name = "SHOP_PAYMENTS_ENABLED", value = var.shop_payments_enabled ? "true" : "false" }],
         [{ name = "FORM_UPLOADS_ENABLED", value = var.form_uploads_enabled ? "true" : "false" }],
         [{ name = "BROADCAST_MAIL_ENABLED", value = var.broadcast_mail_enabled ? "true" : "false" }],
         [{ name = "BULK_MAIL_PER_SECOND", value = tostring(var.bulk_mail_per_second) }],

@@ -71,6 +71,11 @@ export const PUBLIC_NEWSLETTER_SIGN_UP = "/v1/public/newsletter/sign-ups";
 export const PUBLIC_MEMBERSHIPS_PLANS = "/v1/public/memberships/plans";
 export const PUBLIC_MEMBERSHIPS_JOIN = "/v1/public/memberships/join";
 export const PUBLIC_MEMBERSHIPS_JOIN_READ = "/v1/public/memberships/join/{session_id}";
+// Buying from the parish shop on the parish's website (spec 2026-12-28-commerce), with no session.
+export const PUBLIC_SHOP_PRODUCTS = "/v1/public/shop/products";
+export const PUBLIC_SHOP_PRODUCT = "/v1/public/shop/products/{id}";
+export const PUBLIC_SHOP_CHECKOUT = "/v1/public/shop/checkout";
+export const PUBLIC_SHOP_ORDER = "/v1/public/shop/orders/{session_id}";
 
 // The Parish Hub app's two reads of a community's home (spec 2026-12-17-mobile-home). Fixed GET
 // paths; the community is a query parameter, not a path part. They are not called from a browser
@@ -97,6 +102,7 @@ const PUBLIC_SUBMIT_PATHS: ReadonlySet<string> = new Set([
   PUBLIC_EVENT_RSVP,
   PUBLIC_NEWSLETTER_SIGN_UP,
   PUBLIC_MEMBERSHIPS_JOIN,
+  PUBLIC_SHOP_CHECKOUT,
 ]);
 
 /** How long a browser may keep a preflight answer. */
@@ -132,6 +138,8 @@ const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const PARAM_PATTERNS: ReadonlyMap<string, RegExp> = new Map([
   [PUBLIC_CHECKOUT_READ, /^[^/]+$/],
   [PUBLIC_MEMBERSHIPS_JOIN_READ, /^[^/]+$/],
+  [PUBLIC_SHOP_PRODUCT, /^[^/]+$/],
+  [PUBLIC_SHOP_ORDER, /^[^/]+$/],
   [PUBLIC_GIVING_APP_DONE, UUID_SEGMENT],
   [PUBLIC_GIVING_APP_CANCELLED, UUID_SEGMENT],
 ]);
@@ -247,6 +255,7 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
           route.method === "POST" &&
           (route.pattern === PUBLIC_FORMS_SUBMIT ||
             route.pattern === PUBLIC_MEMBERSHIPS_JOIN ||
+            route.pattern === PUBLIC_SHOP_CHECKOUT ||
             (route.surface === "tenant" &&
               (route.pattern === "/v1/forms/create" ||
                 route.pattern === "/v1/forms/save-draft")))) ||

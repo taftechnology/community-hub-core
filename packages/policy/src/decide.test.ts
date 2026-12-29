@@ -66,6 +66,7 @@ describe("catalogue", () => {
       "records.manage",
       "volunteers.manage",
       "membership.manage",
+      "commerce.manage",
     ]);
   });
 
@@ -280,6 +281,25 @@ describe("bundle", () => {
       "member",
     ]) {
       expect(bundle(role) ?? [], role).not.toContain("membership.manage");
+    }
+  });
+
+  // commerce.manage (Shop): the three admin roles, and no other built-in role.
+  it("grants commerce.manage to org_owner, org_admin and community_admin only", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      expect(bundle(role) ?? [], role).toContain("commerce.manage");
+    }
+    for (const role of [
+      "org_billing",
+      "org_auditor",
+      "staff",
+      "finance",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+      "content_editor",
+      "member",
+    ]) {
+      expect(bundle(role) ?? [], role).not.toContain("commerce.manage");
     }
   });
 

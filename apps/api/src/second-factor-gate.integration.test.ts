@@ -208,6 +208,11 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /v1/public/memberships/plans",
   "POST /v1/public/memberships/join",
   "GET /v1/public/memberships/join/{session_id}",
+  // Buying from the parish shop on its website (spec 2026-12-28-commerce): no sign-in.
+  "GET /v1/public/shop/products",
+  "GET /v1/public/shop/products/{id}",
+  "POST /v1/public/shop/checkout",
+  "GET /v1/public/shop/orders/{session_id}",
   "POST /v1/public/events/rsvps",
   // The App Registry's public directory: no sign-in, no personal data (spec 2026-12-16-app-registry).
   "GET /v1/apps/info",
@@ -1560,6 +1565,102 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   [
     "POST /v1/volunteers/documents/remove",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/shop/products/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/shop/products/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/shop/products/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        name: "Candle",
+        priceCents: 1500,
+        featured: false,
+        gstFree: false,
+        status: "active",
+      },
+    },
+  ],
+  [
+    "POST /v1/shop/products/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        id: ZERO_UUID,
+        version: 1,
+        name: "Candle",
+        priceCents: 1500,
+        featured: false,
+        gstFree: false,
+        status: "active",
+      },
+    },
+  ],
+  [
+    "POST /v1/shop/products/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/shop/categories/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/shop/categories/create",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, name: "Books", colour: "blue" } },
+  ],
+  [
+    "POST /v1/shop/categories/update",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, version: 1, name: "Books", colour: "blue" },
+    },
+  ],
+  [
+    "POST /v1/shop/categories/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/shop/settings/read", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/shop/settings/save",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, pickupText: null, pricesIncludeGst: false },
+    },
+  ],
+  ["POST /v1/shop/orders/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/shop/orders/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/shop/orders/status",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, version: 1, status: "ready", emailBuyer: true },
+    },
+  ],
+  [
+    "POST /v1/shop/orders/refund",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/shop/orders/accept",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/shop/orders/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/shop/orders/resend-receipt",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/shop/orders/alert/read", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/shop/orders/alert/save",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, on: true } },
   ],
   ["POST /v1/memberships/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [

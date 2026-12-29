@@ -79,6 +79,7 @@ import { recordsRoutes } from "./records-routes.js";
 import { createRecordsSealer } from "./records-sealer.js";
 import { volunteersRoutes } from "./volunteers-routes.js";
 import { membershipsRoutes } from "./memberships-routes.js";
+import { shopRoutes } from "./shop-routes.js";
 import { createMembershipsSealer } from "./memberships-sealer.js";
 import { createVolunteersSealer } from "./volunteers-sealer.js";
 import { communityInfoRoutes } from "./community-info-routes.js";
@@ -205,6 +206,24 @@ const MEMBERSHIP_WRITE_ROUTE_KEYS = [
   "POST /v1/memberships/payments/cancel-repeat",
   "POST /v1/memberships/settings/save",
   "POST /v1/memberships/payments/resend-receipt",
+];
+
+// The shop write routes are exercised up to the guard here and end to end in
+// shop-routes.integration.test.ts.
+const SHOP_WRITE_ROUTE_KEYS = [
+  "POST /v1/shop/products/create",
+  "POST /v1/shop/products/update",
+  "POST /v1/shop/products/delete",
+  "POST /v1/shop/categories/create",
+  "POST /v1/shop/categories/update",
+  "POST /v1/shop/categories/delete",
+  "POST /v1/shop/settings/save",
+  "POST /v1/shop/orders/status",
+  "POST /v1/shop/orders/refund",
+  "POST /v1/shop/orders/accept",
+  "POST /v1/shop/orders/delete",
+  "POST /v1/shop/orders/resend-receipt",
+  "POST /v1/shop/orders/alert/save",
 ];
 
 // The two settings routes below call GivingJar after the guard, and no test here may reach it.
@@ -372,6 +391,7 @@ describe("billing guard against a real database", () => {
         { key: "module.records", limit: null },
         { key: "module.volunteers", limit: null },
         { key: "module.membership", limit: null },
+        { key: "module.commerce", limit: null },
         { key: "mobile.listing", limit: null },
         { key: "communications.email", limit: null },
       ],
@@ -3313,6 +3333,17 @@ describe("billing guard against a real database", () => {
           limiter: () => ({ hit: async () => true }),
         },
       }),
+      ...shopRoutes({
+        sealer: createFormSealer({ kms: () => kms, keyArn: KEY_ARN }),
+        provider: {} as never,
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+      }),
       ...communityInfoRoutes({
         checkout,
         kms,
@@ -3540,6 +3571,7 @@ describe("billing guard against a real database", () => {
         .filter((key) => !RECORDS_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !VOLUNTEERS_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !MEMBERSHIP_WRITE_ROUTE_KEYS.includes(key))
+        .filter((key) => !SHOP_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !COMMUNITY_INFO_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !MOBILE_HOME_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !GIVING_PROVIDER_WRITE_ROUTE_KEYS.includes(key))
@@ -3942,6 +3974,54 @@ describe("billing guard against a real database", () => {
       "/v1/memberships/payments/resend-receipt": { communitySlug, id },
     };
     expect(Object.keys(bodies)).toHaveLength(MEMBERSHIP_WRITE_ROUTE_KEYS.length);
+    for (const [route, body] of Object.entries(bodies)) {
+      const response = await post(route, body, setup.token);
+      expect(response.status, route).toBe(402);
+      expect(await response.text()).toBe("");
+    }
+  }, 30_000);
+
+  it("refuses the thirteen shop write routes with 402 and an empty body in the read_only state", async () => {
+    const routes = productionRoutes(envFor(PORT), pem);
+    const present = routes
+      .filter((r) => (r as { billing?: string }).billing === "write")
+      .map((r) => `${r.method} ${r.pattern}`);
+    for (const key of SHOP_WRITE_ROUTE_KEYS) {
+      expect(present).toContain(key);
+    }
+    const setup = await createFreshSetup("read_only");
+    const communitySlug = setup.slug;
+    const id = newId();
+    const product = {
+      name: "Candle",
+      priceCents: 1500,
+      featured: false,
+      gstFree: false,
+      status: "active",
+    };
+    const category = { name: "Books", colour: "blue" };
+    const bodies: Record<string, unknown> = {
+      "/v1/shop/products/create": { communitySlug, ...product },
+      "/v1/shop/products/update": { communitySlug, ...product, id, version: 1 },
+      "/v1/shop/products/delete": { communitySlug, id },
+      "/v1/shop/categories/create": { communitySlug, ...category },
+      "/v1/shop/categories/update": { communitySlug, ...category, id, version: 1 },
+      "/v1/shop/categories/delete": { communitySlug, id },
+      "/v1/shop/settings/save": { communitySlug, pickupText: null, pricesIncludeGst: false },
+      "/v1/shop/orders/status": {
+        communitySlug,
+        id,
+        version: 1,
+        status: "ready",
+        emailBuyer: true,
+      },
+      "/v1/shop/orders/refund": { communitySlug, id },
+      "/v1/shop/orders/accept": { communitySlug, id },
+      "/v1/shop/orders/delete": { communitySlug, id },
+      "/v1/shop/orders/resend-receipt": { communitySlug, id },
+      "/v1/shop/orders/alert/save": { communitySlug, on: true },
+    };
+    expect(Object.keys(bodies)).toHaveLength(SHOP_WRITE_ROUTE_KEYS.length);
     for (const [route, body] of Object.entries(bodies)) {
       const response = await post(route, body, setup.token);
       expect(response.status, route).toBe(402);

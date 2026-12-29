@@ -110,6 +110,30 @@ describe("AdminNav", () => {
     expect(el.getAttribute("href")).toBe("/family-records");
   });
 
+  it("shows Products under E-commerce only with commerce.manage and module.commerce", () => {
+    const both = renderNav({
+      permissions: { "commerce.manage": true },
+      entitlements: { "module.commerce": true },
+    });
+    expect(screen.getByRole("link", { name: "Products" }).getAttribute("href")).toBe(
+      "/shop/products",
+    );
+    const orders = screen.getByRole("link", { name: "Orders" });
+    expect(orders.getAttribute("href")).toBe("/shop/orders");
+    // Orders is above Products.
+    expect(
+      orders.compareDocumentPosition(screen.getByRole("link", { name: "Products" })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("E-commerce")).toBeTruthy();
+    both.unmount();
+    const noPlan = renderNav({ permissions: { "commerce.manage": true } });
+    expect(screen.queryByText("E-commerce")).toBeNull();
+    noPlan.unmount();
+    renderNav({ entitlements: { "module.commerce": true } });
+    expect(screen.queryByText("E-commerce")).toBeNull();
+  });
+
   it("shows Membership only with membership.manage and module.membership", () => {
     const both = renderNav({
       permissions: { "membership.manage": true },

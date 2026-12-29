@@ -10,6 +10,7 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@community-hub/commerce": "workspace:*",
     "@community-hub/contracts": "workspace:*",
     "@community-hub/faith-church": "workspace:*",
     "@community-hub/forms": "workspace:*",

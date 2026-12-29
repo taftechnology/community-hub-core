@@ -533,6 +533,20 @@
       "when": 1798436137417,
       "tag": "0076_membership_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798519396871,
+      "tag": "0077_commerce",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1798520228893,
+      "tag": "0078_commerce_contact_erasure",
+      "breakpoints": true
     }
   ]
 }

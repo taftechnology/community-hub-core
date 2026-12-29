@@ -395,6 +395,18 @@ variable "membership_payments_enabled" {
   description = "Sets MEMBERSHIP_PAYMENTS_ENABLED on the task: true lets a join be paid online. Off in every environment: GivingJar must be deployed with membership payments first."
 }
 
+variable "shop_emails_enabled" {
+  type        = bool
+  default     = false
+  description = "Sets SHOP_EMAILS_ENABLED on the task: true turns the parish shop's emails on. Staging only until the proof; production stays false."
+}
+
+variable "shop_payments_enabled" {
+  type        = bool
+  default     = false
+  description = "Sets SHOP_PAYMENTS_ENABLED on the task: true lets the parish shop take orders. Off in every environment: GivingJar must be deployed with shop payments first."
+}
+
 variable "form_uploads_enabled" {
   type        = bool
   default     = false

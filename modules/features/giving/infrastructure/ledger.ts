@@ -129,6 +129,38 @@ export interface MembershipPayments {
   ): Promise<{ readonly requestId: string | null } | null>;
 }
 
+export interface OrderPaymentRef {
+  readonly paymentId: string;
+  /** The `purpose_id` of the payment: the order the commerce module opened it for. */
+  readonly orderId: string;
+}
+
+export interface OrderPaid extends OrderPaymentRef {
+  /** What the provider took. */
+  readonly amountCents: number;
+  /** True when that is not what was asked: the ledger holds the payment for staff to check. */
+  readonly held: boolean;
+  readonly paidAt: Date;
+}
+
+export interface OrderMoneyChange extends OrderPaymentRef {
+  readonly change: "refunded" | "dispute_opened" | "dispute_won" | "dispute_lost";
+}
+
+/**
+ * What the commerce module does with its payments, on the terms of `MembershipPayments`: every call
+ * runs in the event's own transaction, so a throw keeps neither the event nor the payment's change.
+ * An order is paid once, so nothing here is about a repeat.
+ */
+export interface OrderPayments {
+  /** The payment page was paid. Told once. */
+  paid(tx: AppTransaction, scope: LedgerScope, paid: OrderPaid): Promise<void>;
+  /** Money of a payment went back, is disputed, or came out of a dispute. */
+  moneyChanged(tx: AppTransaction, scope: LedgerScope, change: OrderMoneyChange): Promise<void>;
+  /** The payment page ended and nothing was taken. */
+  ended(tx: AppTransaction, scope: LedgerScope, order: OrderPaymentRef): Promise<void>;
+}
+
 export interface Donor {
   readonly name: string | null;
   readonly email: string | null;
@@ -215,6 +247,8 @@ export interface LedgerRepositoryDeps {
   readonly hooks?: LedgerHooks;
   /** Without it, an event that must tell the membership module something fails. */
   readonly membership?: MembershipPayments;
+  /** The same for the commerce module and its orders. */
+  readonly order?: OrderPayments;
 }
 
 type PaymentRow = {
@@ -223,7 +257,7 @@ type PaymentRow = {
   amount_cents: number;
   payment_intent_id: string | null;
   reference: string;
-  purpose: "donation" | "membership";
+  purpose: "donation" | "membership" | "order";
   purpose_id: string;
 };
 
@@ -347,6 +381,49 @@ async function askMembership<T>(
   }
 }
 
+/** Calls the commerce module, on the terms of `askMembership`. */
+async function tellOrder(ctx: Ctx, call: (port: OrderPayments) => Promise<void>): Promise<void> {
+  const port = ctx.deps.order;
+  if (port === undefined) {
+    throw new GivingError("order_unplaced");
+  }
+  try {
+    await call(port);
+  } catch {
+    throw new GivingError("order_unplaced");
+  }
+}
+
+/** Tells the commerce module of a change to the money of a payment, when it is an order's. */
+async function tellMoneyChanged(
+  ctx: Ctx,
+  payment: PaymentRow,
+  change: OrderMoneyChange["change"],
+): Promise<void> {
+  if (payment.purpose === "order") {
+    await tellOrder(ctx, (port) =>
+      port.moneyChanged(ctx.tx, ctx.scope, {
+        paymentId: payment.id,
+        orderId: payment.purpose_id,
+        change,
+      }),
+    );
+  }
+}
+
+/** An order has one payment page and one payment. Anything more under its reference is refused. */
+function refuseSecondPayment(payment: PaymentRow, intentId: string | null): void {
+  if (
+    payment.purpose === "order" &&
+    !isSettleable(payment.status) &&
+    payment.payment_intent_id !== null &&
+    intentId !== null &&
+    payment.payment_intent_id !== intentId
+  ) {
+    throw new GivingError("order_unplaced");
+  }
+}
+
 /** The membership's repeat for a subscription Giving does not know, or null when none holds it. */
 async function findMembershipRepeat(
   ctx: Ctx,
@@ -409,8 +486,8 @@ function isSettleable(status: string): boolean {
 
 /**
  * Moves a pending (or declined) payment to paid, unless the amount Stripe took differs from the amount core
- * asked for: then it is held for review and is not counted (spec "Webhook"). A held membership
- * payment's amount becomes what was taken.
+ * asked for: then it is held for review and is not counted (spec "Webhook"). A held membership or
+ * order payment's amount becomes what was taken. Only a gift runs the paid hook.
  */
 async function settle(
   ctx: Ctx,
@@ -430,12 +507,13 @@ async function settle(
       subscriptionId !== null && STRIPE_ID_RE.test(subscriptionId) ? subscriptionId : null,
   };
   if (paidAmountCents !== payment.amount_cents) {
-    // A membership's held payment records what was taken, so staff can finish or refund it: its
-    // amount then, with `settled_at` set. An amount the column can't hold leaves the asked amount
-    // and `settled_at` null, which is how the two are told apart: what was taken is unknown to
-    // core, and staff use Stripe. A gift's row keeps the asked amount and no settled time.
+    // A membership's or an order's held payment records what was taken, so staff can finish or
+    // refund it: its amount then, with `settled_at` set. An amount the column can't hold leaves the
+    // asked amount and `settled_at` null, which is how the two are told apart: what was taken is
+    // unknown to core, and staff use Stripe. A gift's row keeps the asked amount and no settled
+    // time.
     const known =
-      payment.purpose === "membership" &&
+      payment.purpose !== "donation" &&
       paidAmountCents >= GIFT_MIN_CENTS &&
       paidAmountCents <= GIFT_MAX_CENTS;
     await ctx.tx`
@@ -448,6 +526,8 @@ async function settle(
     `;
     if (payment.purpose === "membership") {
       await askMembership(ctx, (port) => port.amountDiffers(ctx.tx, ctx.scope, told));
+    } else if (payment.purpose === "order") {
+      await tellOrderPaid(ctx, payment, paidAmountCents, true);
     }
     return;
   }
@@ -458,15 +538,37 @@ async function settle(
     where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
       and id = ${payment.id}::uuid and status in ('pending', 'failed')
   `;
-  if (payment.purpose === "membership") {
-    await askMembership(ctx, (port) => port.paid(ctx.tx, ctx.scope, told));
-    return;
+  switch (payment.purpose) {
+    case "membership":
+      await askMembership(ctx, (port) => port.paid(ctx.tx, ctx.scope, told));
+      return;
+    case "order":
+      await tellOrderPaid(ctx, payment, paidAmountCents, false);
+      return;
+    case "donation":
+      await ctx.deps.hooks?.onPaid?.(ctx.tx, ctx.scope, {
+        paymentId: payment.id,
+        donationId: payment.purpose_id,
+        reference: payment.reference,
+      });
   }
-  await ctx.deps.hooks?.onPaid?.(ctx.tx, ctx.scope, {
-    paymentId: payment.id,
-    donationId: payment.purpose_id,
-    reference: payment.reference,
-  });
+}
+
+function tellOrderPaid(
+  ctx: Ctx,
+  payment: PaymentRow,
+  amountCents: number,
+  held: boolean,
+): Promise<void> {
+  return tellOrder(ctx, (port) =>
+    port.paid(ctx.tx, ctx.scope, {
+      paymentId: payment.id,
+      orderId: payment.purpose_id,
+      amountCents,
+      held,
+      paidAt: ctx.now,
+    }),
+  );
 }
 
 /** The recurring row of a subscription, made if neither event made it yet. */
@@ -665,7 +767,7 @@ async function locateRecurring(
     return { recurringId: existing.id, paymentId: null, made: async () => existing.id };
   }
   const payment = reference === null ? null : await paymentByReference(ctx, reference);
-  if (payment === null || payment.purpose === "membership") {
+  if (payment === null || payment.purpose !== "donation") {
     return null;
   }
   const donation = await donationById(ctx, payment.purpose_id);
@@ -694,6 +796,9 @@ async function membershipSubscription(
   }
   const payment = reference === null ? null : await paymentByReference(ctx, reference);
   if (payment !== null) {
+    if (payment.purpose === "order") {
+      throw new GivingError("order_unplaced");
+    }
     return payment.purpose === "membership"
       ? {
           paymentId: payment.id,
@@ -730,6 +835,23 @@ const handlers = {
           } else if (isSettleable(payment.status) && e.paid) {
             await settle(ctx, payment, e.paymentIntentId, e.amountCents);
           } else {
+            await setIntent(ctx, payment, e.paymentIntentId);
+          }
+        },
+      };
+    }
+    if (payment.purpose === "order") {
+      // As for a membership, the donor the event names is never read.
+      if (e.mode === "subscription") {
+        throw new GivingError("order_unplaced");
+      }
+      return {
+        paymentId: payment.id,
+        run: async () => {
+          if (isSettleable(payment.status) && e.paid) {
+            await settle(ctx, payment, e.paymentIntentId, e.amountCents);
+          } else {
+            refuseSecondPayment(payment, e.paymentIntentId);
             await setIntent(ctx, payment, e.paymentIntentId);
           }
         },
@@ -774,6 +896,12 @@ const handlers = {
           where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
             and id = ${payment.id}::uuid and status = 'pending'
         `;
+        // A declined order stays failed, and its page has ended as much as an untouched one.
+        if (payment.purpose === "order" && isSettleable(payment.status)) {
+          await tellOrder(ctx, (port) =>
+            port.ended(ctx.tx, ctx.scope, { paymentId: payment.id, orderId: payment.purpose_id }),
+          );
+        }
       },
     };
   },
@@ -802,6 +930,9 @@ const handlers = {
       return e.subscriptionId === null
         ? null
         : membershipSubscription(ctx, e.subscriptionId, null, failed);
+    }
+    if (payment.purpose === "order") {
+      throw new GivingError("order_unplaced");
     }
     if (payment.purpose === "membership") {
       return {
@@ -875,7 +1006,7 @@ const handlers = {
     ctx: Ctx,
     e: Extract<LedgerEvent, { kind: "payment_succeeded" }> & { reference: string },
   ): Promise<Plan | null> {
-    // A one-off gift: the PaymentIntent carries the reference.
+    // A one-off payment, of any purpose: the PaymentIntent carries the reference.
     const payment = await paymentByReference(ctx, e.reference);
     if (payment === null) {
       return null;
@@ -886,6 +1017,7 @@ const handlers = {
         if (isSettleable(payment.status)) {
           await settle(ctx, payment, e.paymentIntentId, e.amountCents);
         } else {
+          refuseSecondPayment(payment, e.paymentIntentId);
           await setIntent(ctx, payment, e.paymentIntentId);
         }
       },
@@ -971,12 +1103,17 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
     if (read.reference === null && handedOver === null) {
       return null;
     }
+    const named = read.reference === null ? null : await paymentByReference(ctx, read.reference);
+    // An order is never a subscription's, even under a payment already recorded.
+    if (named?.purpose === "order") {
+      throw new GivingError("order_unplaced");
+    }
     const existing = await paymentByIntent(ctx, e.paymentIntentId);
     if (existing !== null) {
       // Recorded already, under another event id. Nothing to add.
       return { paymentId: existing.id, run: async () => undefined };
     }
-    let base = read.reference === null ? null : await paymentByReference(ctx, read.reference);
+    let base = named;
     if (base === null) {
       handedOver ??= await findMembershipRepeat(ctx, subscriptionId);
       if (handedOver === null) {
@@ -1151,6 +1288,7 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
                 and id = ${payment.id}::uuid
             `;
             await closePendingRefunds(ctx, payment.id, event);
+            await tellMoneyChanged(ctx, payment, "refunded");
           },
         };
       }
@@ -1162,12 +1300,16 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
         return {
           paymentId: payment.id,
           run: async () => {
-            await ctx.tx`
+            const changed = await ctx.tx`
               update app.payments set status = 'disputed'
               where org_id = ${ctx.scope.orgId}::uuid
                 and community_id = ${ctx.scope.communityId}::uuid
                 and id = ${payment.id}::uuid and status = 'paid'
+              returning id
             `;
+            if (changed.length > 0) {
+              await tellMoneyChanged(ctx, payment, "dispute_opened");
+            }
           },
         };
       }
@@ -1181,10 +1323,14 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
           run: async () => {
             const where = ctx.tx`org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid and id = ${payment.id}::uuid`;
             if (event.outcome === "won") {
-              await ctx.tx`
+              const changed = await ctx.tx`
                 update app.payments set status = 'paid'
                 where ${where} and status = 'disputed'
+                returning id
               `;
+              if (changed.length > 0) {
+                await tellMoneyChanged(ctx, payment, "dispute_won");
+              }
               return;
             }
             if (event.outcome === "lost" && payment.status !== "dispute_lost") {
@@ -1196,6 +1342,7 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
                 set status = 'dispute_lost', refunded_cents = amount_cents
                 where ${where}
               `;
+              await tellMoneyChanged(ctx, payment, "dispute_lost");
               await ctx.deps.provider.refundPlatformFee(ctx.accountId, event.paymentIntentId);
             }
           },

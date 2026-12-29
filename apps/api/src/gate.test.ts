@@ -29,6 +29,7 @@ import {
   PUBLIC_FORMS_SUBMIT,
   PUBLIC_FORMS_UPLOAD,
   PUBLIC_MEMBERSHIPS_JOIN,
+  PUBLIC_SHOP_CHECKOUT,
 } from "./gate.js";
 import { readServiceEnv } from "./env.js";
 import { productionRoutes } from "./index.js";
@@ -885,7 +886,12 @@ describe("assertRoutes", () => {
 
     it("pin 38: answers the two public paths on the api hostname with the echoed origin and no credentials", async () => {
       const { gate, handle } = formsGate();
-      for (const path of [PUBLIC_FORMS_SCHEMA, PUBLIC_FORMS_SUBMIT, PUBLIC_MEMBERSHIPS_JOIN]) {
+      for (const path of [
+        PUBLIC_FORMS_SCHEMA,
+        PUBLIC_FORMS_SUBMIT,
+        PUBLIC_MEMBERSHIPS_JOIN,
+        PUBLIC_SHOP_CHECKOUT,
+      ]) {
         const response = await preflight(gate, HOSTS.api, path, "https://parish.example.org");
         expect(response.status).toBe(204);
         expect(await response.text()).toBe("");

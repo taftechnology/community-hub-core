@@ -83,3 +83,14 @@ describe("the admin imports one evaluator (pin 19)", () => {
     expect(hits).toEqual([]);
   });
 });
+
+describe("the admin takes only the pure email words from the commerce module", () => {
+  it("imports @community-hub/commerce/emails and nothing else of it", () => {
+    const specifiers = sourceFiles(SRC)
+      .filter((file) => !isTest(file))
+      .flatMap((file) =>
+        [...read(file).matchAll(/["'](@community-hub\/commerce[^"'\n]*)["']/g)].map((m) => m[1]!),
+      );
+    expect([...new Set(specifiers)]).toEqual(["@community-hub/commerce/emails"]);
+  });
+});
