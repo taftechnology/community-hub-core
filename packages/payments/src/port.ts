@@ -39,16 +39,24 @@ export type CheckoutInput = {
   readonly reference: string;
   /** Integer cents. The donor pays exactly this. */
   readonly amountMinor: number;
-  readonly frequency: Frequency;
   /** Public text shown on Stripe's page. */
   readonly description: string;
   readonly successUrl: string;
   readonly cancelUrl: string;
   /** Asks Stripe to require a billing address, for tax receipts. */
   readonly collectBillingAddress?: boolean;
-  /** Says the payment is a membership fee. Absent for a gift, and then not sent at all. */
-  readonly kind?: "membership";
-};
+} & (
+  | {
+      readonly frequency: Frequency;
+      /** Says the payment is a membership fee. Absent for a gift, and then not sent at all. */
+      readonly kind?: "membership";
+    }
+  | {
+      /** A shop order is paid once, never by a repeat. */
+      readonly frequency: "once";
+      readonly kind: "order";
+    }
+);
 
 export type CheckoutResult = {
   /** Stripe's Checkout Session id. */

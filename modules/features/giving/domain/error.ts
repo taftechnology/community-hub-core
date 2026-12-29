@@ -11,7 +11,8 @@ export type GivingErrorCode =
   | "not_refundable"
   | "not_cancellable"
   | "export_too_large"
-  | "membership_unplaced";
+  | "membership_unplaced"
+  | "order_unplaced";
 
 /** A refusal of a Giving operation. Carries a code only, never a title, name, email or amount. */
 export class GivingError extends Error {

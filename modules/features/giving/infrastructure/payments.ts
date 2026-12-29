@@ -211,24 +211,37 @@ export interface OpenMembershipPaymentInput {
   readonly stripeEmailsOff: boolean;
 }
 
-export interface PendingMembershipPayment {
+export interface OpenOrderPaymentInput {
+  /** The commerce module's order id, kept as the payment's `purpose_id`. */
+  readonly orderId: string;
+  readonly amountCents: number;
+  /** As for a gift. */
+  readonly stripeEmailsOff: boolean;
+}
+
+export interface PendingPurposePayment {
   readonly paymentId: string;
   readonly reference: string;
   readonly providerAccountId: string;
 }
 
-/**
- * Writes one pending membership payment inside a transaction the caller has already scoped to the
- * community. `attachSession` and `markFailed` work on it as on a gift's.
- */
-export async function openMembershipPaymentIn(
+export type PendingMembershipPayment = PendingPurposePayment;
+export type PendingOrderPayment = PendingPurposePayment;
+
+/** A payment another module owns. The purpose is fixed by the function, never by a request. */
+async function openPurposePaymentIn(
   tx: AppTransaction,
   scope: PaymentScope,
-  input: OpenMembershipPaymentInput,
+  purpose: "membership" | "order",
+  input: {
+    readonly purposeId: string;
+    readonly amountCents: number;
+    readonly stripeEmailsOff: boolean;
+  },
   now: Date,
-): Promise<PendingMembershipPayment> {
+): Promise<PendingPurposePayment> {
   assertScope(scope);
-  if (!UUID_RE.test(input.requestId)) {
+  if (!UUID_RE.test(input.purposeId)) {
     throw new GivingError("invalid_input");
   }
   if (
@@ -250,11 +263,36 @@ export async function openMembershipPaymentIn(
       provider, provider_account_id, status, created_at
     ) values (
       ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${paymentId}::uuid, ${reference},
-      'membership', ${input.requestId}::uuid, ${input.amountCents}, 'aud', 'givingjar',
+      ${purpose}, ${input.purposeId}::uuid, ${input.amountCents}, 'aud', 'givingjar',
       ${account}, 'pending', ${now}
     )
   `;
   return { paymentId, reference, providerAccountId: account };
+}
+
+/**
+ * Writes one pending membership payment inside a transaction the caller has already scoped to the
+ * community. `attachSession` and `markFailed` work on it as on a gift's.
+ */
+export function openMembershipPaymentIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  input: OpenMembershipPaymentInput,
+  now: Date,
+): Promise<PendingMembershipPayment> {
+  const { requestId: purposeId, ...rest } = input;
+  return openPurposePaymentIn(tx, scope, "membership", { purposeId, ...rest }, now);
+}
+
+/** The same for an order, before the buyer is sent to the payment page. */
+export function openOrderPaymentIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  input: OpenOrderPaymentInput,
+  now: Date,
+): Promise<PendingOrderPayment> {
+  const { orderId: purposeId, ...rest } = input;
+  return openPurposePaymentIn(tx, scope, "order", { purposeId, ...rest }, now);
 }
 
 export interface MembershipPaymentStatus {
@@ -262,6 +300,32 @@ export interface MembershipPaymentStatus {
   readonly amountCents: number;
   /** The membership module's request. */
   readonly requestId: string;
+}
+
+export interface OrderPaymentStatus {
+  readonly status: GiftStatus["status"];
+  readonly amountCents: number;
+  readonly orderId: string;
+}
+
+async function readPurposePaymentBySessionIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  purpose: "membership" | "order",
+  sessionId: string,
+): Promise<{ status: GiftStatus["status"]; amountCents: number; purposeId: string } | null> {
+  assertScope(scope);
+  if (!SESSION_RE.test(sessionId)) {
+    return null;
+  }
+  const [row] = await tx<{ status: string; amount_cents: number; purpose_id: string }[]>`
+    select status, amount_cents, purpose_id::text as purpose_id from app.payments
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+      and checkout_session_id = ${sessionId} and purpose = ${purpose}
+  `;
+  return row === undefined
+    ? null
+    : { status: toStatus(row.status), amountCents: row.amount_cents, purposeId: row.purpose_id };
 }
 
 /**
@@ -273,18 +337,22 @@ export async function readMembershipPaymentBySessionIn(
   scope: PaymentScope,
   sessionId: string,
 ): Promise<MembershipPaymentStatus | null> {
-  assertScope(scope);
-  if (!SESSION_RE.test(sessionId)) {
-    return null;
-  }
-  const [row] = await tx<{ status: string; amount_cents: number; purpose_id: string }[]>`
-    select status, amount_cents, purpose_id::text as purpose_id from app.payments
-    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
-      and checkout_session_id = ${sessionId} and purpose = 'membership'
-  `;
-  return row === undefined
+  const found = await readPurposePaymentBySessionIn(tx, scope, "membership", sessionId);
+  return found === null
     ? null
-    : { status: toStatus(row.status), amountCents: row.amount_cents, requestId: row.purpose_id };
+    : { status: found.status, amountCents: found.amountCents, requestId: found.purposeId };
+}
+
+/** The same for an order. */
+export async function readOrderPaymentBySessionIn(
+  tx: AppTransaction,
+  scope: PaymentScope,
+  sessionId: string,
+): Promise<OrderPaymentStatus | null> {
+  const found = await readPurposePaymentBySessionIn(tx, scope, "order", sessionId);
+  return found === null
+    ? null
+    : { status: found.status, amountCents: found.amountCents, orderId: found.purposeId };
 }
 
 /**

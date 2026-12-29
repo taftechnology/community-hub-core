@@ -11,15 +11,19 @@ import {
 } from "./refunds.js";
 
 /**
- * What staff do with a membership's payment. Every function takes `purpose = 'membership'` rows
- * only, so a gift's payment can't be read, finished or refunded through here.
+ * What staff do with a payment another module owns: a membership's or an order's. Every function
+ * takes the rows of its own purpose only, so a gift's payment, or the other module's, can't be
+ * read, finished or refunded through it. The purpose is fixed by the function a module calls and
+ * never comes from a request.
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+type OwnedPurpose = "membership" | "order";
+
 /** The smallest part a refund can be, and the column's largest amount. */
 const REFUND_MAX_CENTS = 10_000_000;
 
-export interface MembershipPaymentMoney {
+export interface PurposePaymentMoney {
   readonly paymentId: string;
   readonly status: string;
   /** What was taken. `null` when core doesn't know it, and for a payment that took nothing. */
@@ -32,6 +36,9 @@ export interface MembershipPaymentMoney {
   readonly disputed: boolean;
   readonly paidAt: Date | null;
 }
+
+export type MembershipPaymentMoney = PurposePaymentMoney;
+export type OrderPaymentMoney = PurposePaymentMoney;
 
 interface Row {
   readonly id: string;
@@ -58,7 +65,7 @@ async function moneyOf(
   tx: AppTransaction,
   scope: LedgerScope,
   row: Row,
-): Promise<MembershipPaymentMoney> {
+): Promise<PurposePaymentMoney> {
   const refunds = await refundRecords(tx, scope, row.id);
   const taken = takenOf(row);
   const refunded = refundedSoFar(row.refunded_cents, refunds);
@@ -84,6 +91,7 @@ function assertIds(scope: LedgerScope, ids: readonly string[]): void {
 async function rowsOf(
   tx: AppTransaction,
   scope: LedgerScope,
+  purpose: OwnedPurpose,
   paymentIds: readonly string[],
   lock: boolean,
 ): Promise<Row[]> {
@@ -96,71 +104,123 @@ async function rowsOf(
       provider_account_id
     from app.payments
     where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
-      and purpose = 'membership' and id = any(${[...paymentIds]}::uuid[])
+      and purpose = ${purpose} and id = any(${[...paymentIds]}::uuid[])
     order by id
     ${lock ? tx`for update` : tx``}
   `;
 }
 
-export async function readMembershipPaymentsIn(
+async function readPaymentsIn(
   tx: AppTransaction,
   scope: LedgerScope,
+  purpose: OwnedPurpose,
   paymentIds: readonly string[],
-): Promise<Map<string, MembershipPaymentMoney>> {
-  const found = new Map<string, MembershipPaymentMoney>();
-  for (const row of await rowsOf(tx, scope, paymentIds, false)) {
+): Promise<Map<string, PurposePaymentMoney>> {
+  const found = new Map<string, PurposePaymentMoney>();
+  for (const row of await rowsOf(tx, scope, purpose, paymentIds, false)) {
     found.set(row.id, await moneyOf(tx, scope, row));
   }
   return found;
 }
 
+export function readMembershipPaymentsIn(
+  tx: AppTransaction,
+  scope: LedgerScope,
+  paymentIds: readonly string[],
+): Promise<Map<string, MembershipPaymentMoney>> {
+  return readPaymentsIn(tx, scope, "membership", paymentIds);
+}
+
+export function readOrderPaymentsIn(
+  tx: AppTransaction,
+  scope: LedgerScope,
+  paymentIds: readonly string[],
+): Promise<Map<string, OrderPaymentMoney>> {
+  return readPaymentsIn(tx, scope, "order", paymentIds);
+}
+
+async function lockPaymentIn(
+  tx: AppTransaction,
+  scope: LedgerScope,
+  purpose: OwnedPurpose,
+  paymentId: string,
+): Promise<PurposePaymentMoney | undefined> {
+  const [row] = await rowsOf(tx, scope, purpose, [paymentId], true);
+  return row === undefined ? undefined : moneyOf(tx, scope, row);
+}
+
 /** The same, with the payment's row locked until the caller's transaction ends. */
-export async function lockMembershipPaymentIn(
+export function lockMembershipPaymentIn(
   tx: AppTransaction,
   scope: LedgerScope,
   paymentId: string,
 ): Promise<MembershipPaymentMoney | undefined> {
-  const [row] = await rowsOf(tx, scope, [paymentId], true);
-  return row === undefined ? undefined : moneyOf(tx, scope, row);
+  return lockPaymentIn(tx, scope, "membership", paymentId);
 }
 
-/** A held payment that staff accepted as what it is: it becomes paid. */
-export async function settleReviewedMembershipPaymentIn(
+export function lockOrderPaymentIn(
   tx: AppTransaction,
   scope: LedgerScope,
+  paymentId: string,
+): Promise<OrderPaymentMoney | undefined> {
+  return lockPaymentIn(tx, scope, "order", paymentId);
+}
+
+async function settleReviewedPaymentIn(
+  tx: AppTransaction,
+  scope: LedgerScope,
+  purpose: OwnedPurpose,
   paymentId: string,
 ): Promise<void> {
   assertIds(scope, [paymentId]);
   await tx`
     update app.payments set status = 'paid', review_reason = null
     where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
-      and id = ${paymentId}::uuid and purpose = 'membership' and status = 'review'
+      and id = ${paymentId}::uuid and purpose = ${purpose} and status = 'review'
       and settled_at is not null
   `;
 }
 
-/**
- * Refunds a membership payment, whole (`amountCents` left out) or part, by the same steps as a
- * gift's. A paid payment, or one held for review whose taken amount is known.
- */
-export function refundMembershipPayment(
+/** A held payment that staff accepted as what it is: it becomes paid. */
+export function settleReviewedMembershipPaymentIn(
+  tx: AppTransaction,
+  scope: LedgerScope,
+  paymentId: string,
+): Promise<void> {
+  return settleReviewedPaymentIn(tx, scope, "membership", paymentId);
+}
+
+export function settleReviewedOrderPaymentIn(
+  tx: AppTransaction,
+  scope: LedgerScope,
+  paymentId: string,
+): Promise<void> {
+  return settleReviewedPaymentIn(tx, scope, "order", paymentId);
+}
+
+export interface PurposeRefundInput {
+  readonly paymentId: string;
+  readonly amountCents?: number;
+  readonly requestedBy: string;
+}
+
+export type PurposeRefundCommit = (
+  tx: AppTransaction,
+  done: {
+    readonly paymentId: string;
+    readonly refundId: string;
+    /** The refunds so far, and what the payment took. */
+    readonly refundedCents: number;
+    readonly takenCents: number;
+  },
+) => Promise<void>;
+
+function refundPayment(
   deps: RefundDeps,
   scope: LedgerScope,
-  input: {
-    readonly paymentId: string;
-    readonly amountCents?: number;
-    readonly requestedBy: string;
-  },
-  onCommitting?: (
-    tx: AppTransaction,
-    done: {
-      readonly paymentId: string;
-      readonly refundId: string;
-      /** The refunds so far, and what the payment took. */
-      readonly refundedCents: number;
-      readonly takenCents: number;
-    },
-  ) => Promise<void>,
+  purpose: OwnedPurpose,
+  input: PurposeRefundInput,
+  onCommitting?: PurposeRefundCommit,
 ): Promise<RefundResult> {
   assertIds(scope, [input.paymentId, input.requestedBy]);
   const amount = input.amountCents ?? null;
@@ -172,7 +232,7 @@ export function refundMembershipPayment(
     scope,
     { amountCents: amount, requestedBy: input.requestedBy },
     async (tx) => {
-      const [row] = await rowsOf(tx, scope, [input.paymentId], true);
+      const [row] = await rowsOf(tx, scope, purpose, [input.paymentId], true);
       if (row === undefined) {
         throw new GivingError("not_found");
       }
@@ -198,4 +258,27 @@ export function refundMembershipPayment(
             takenCents: done.amountCents,
           }),
   );
+}
+
+/**
+ * Refunds a membership payment, whole (`amountCents` left out) or part, by the same steps as a
+ * gift's. A paid payment, or one held for review whose taken amount is known.
+ */
+export function refundMembershipPayment(
+  deps: RefundDeps,
+  scope: LedgerScope,
+  input: PurposeRefundInput,
+  onCommitting?: PurposeRefundCommit,
+): Promise<RefundResult> {
+  return refundPayment(deps, scope, "membership", input, onCommitting);
+}
+
+/** The same for an order's payment. Who may refund is checked in the route. */
+export function refundOrderPayment(
+  deps: RefundDeps,
+  scope: LedgerScope,
+  input: PurposeRefundInput,
+  onCommitting?: PurposeRefundCommit,
+): Promise<RefundResult> {
+  return refundPayment(deps, scope, "order", input, onCommitting);
 }
