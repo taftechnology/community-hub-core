@@ -16,6 +16,7 @@ form_mail_enabled           = true
 record_reminders_enabled    = true
 volunteer_reminders_enabled = true
 membership_emails_enabled   = true
+shop_emails_enabled         = true
 form_uploads_enabled        = true
 # Cloudflare's published "always passes" test site key, not a secret.
 turnstile_site_key     = "1x00000000000000000000AA"

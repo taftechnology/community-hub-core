@@ -261,7 +261,7 @@ GRANT UPDATE (role, position, alt, public_object_key, no_children_confirmed_at, 
 --> statement-breakpoint
 GRANT UPDATE (next_number, pickup_text, prices_include_gst) ON app.shop_settings TO app;
 --> statement-breakpoint
-GRANT UPDATE (version, state, status, number, total_cents, gst_cents, person_id, phone, note, receipt_status, receipt_attempts, receipt_next_at, receipt_sent_at, email_kind, email_status, email_attempts, email_next_at, alert_status, alert_attempts, alert_next_at, paid_at, finished_at, updated_at, deleted_at) ON app.shop_orders TO app;
+GRANT UPDATE (version, state, status, total_cents, gst_cents, person_id, phone, note, receipt_status, receipt_attempts, receipt_next_at, receipt_sent_at, email_kind, email_status, email_attempts, email_next_at, alert_status, alert_attempts, alert_next_at, paid_at, finished_at, updated_at, deleted_at) ON app.shop_orders TO app;
 --> statement-breakpoint
 GRANT DELETE ON TABLE app.shop_product_pictures, app.shop_orders, app.shop_order_items, app.shop_order_alerts TO app;
 --> statement-breakpoint

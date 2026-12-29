@@ -162,6 +162,18 @@ variable "membership_payments_enabled" {
   description = "Turns paying for a membership online on for the service task (MEMBERSHIP_PAYMENTS_ENABLED). Set in neither staging.tfvars nor prod.tfvars: GivingJar must be deployed with membership payments first."
 }
 
+variable "shop_emails_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns the parish shop's receipts, status emails and staff alerts on for the service task (SHOP_EMAILS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
+}
+
+variable "shop_payments_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns paying online in the parish shop on for the service task (SHOP_PAYMENTS_ENABLED). Set in neither staging.tfvars nor prod.tfvars: GivingJar must be deployed with shop payments first."
+}
+
 variable "form_uploads_enabled" {
   type        = bool
   default     = false

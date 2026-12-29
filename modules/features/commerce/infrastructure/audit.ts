@@ -15,6 +15,7 @@ export const COMMERCE_AUDIT = {
   orderAccepted: "commerce.order.accepted",
   orderDeleted: "commerce.order.deleted",
   orderReceiptResent: "commerce.order.receipt_resent",
+  orderDetailsErased: "commerce.order.details_erased",
   denied: "commerce.permission.denied",
 } as const;
 
@@ -44,5 +45,7 @@ defineAuditAction("commerce.order.deleted");
 defineAuditPurpose("commerce.order.deleted");
 defineAuditAction("commerce.order.receipt_resent");
 defineAuditPurpose("commerce.order.receipt_resent");
+defineAuditAction("commerce.order.details_erased");
+defineAuditPurpose("commerce.order.details_erased");
 defineAuditAction("commerce.permission.denied");
 defineAuditPurpose("commerce.permission.denied");

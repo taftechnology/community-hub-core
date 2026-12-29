@@ -125,3 +125,27 @@ export {
   type PublicPicture,
   type PublicProduct,
 } from "../infrastructure/public-shop.js";
+export {
+  DEFAULT_SHOP_ZONE,
+  composeOrderAlert,
+  composeShopReceipt,
+  composeStatusEmail,
+  type ReceiptLine,
+  type ShopReceiptFacts,
+} from "../domain/emails.js";
+export {
+  claimShopEmailIn,
+  dropShopEmailIn,
+  failShopEmailIn,
+  finishShopEmailIn,
+  listOrderAlertUsersIn,
+  prepareShopEmailIn,
+  type PreparedShopEmail,
+  type ShopEmail,
+  type ShopEmailClaim,
+} from "../infrastructure/emails.js";
+export {
+  eraseOldOrderDetailsIn,
+  eraseUnpaidOrdersIn,
+  ERASE_LIMIT,
+} from "../infrastructure/erase.js";

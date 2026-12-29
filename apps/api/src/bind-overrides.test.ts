@@ -17,6 +17,7 @@ const spies = vi.hoisted(() => ({
   sesMembership: vi.fn(),
   memberEmailTimer: vi.fn<(options: unknown) => object>(),
   paymentsTimer: vi.fn<(options: unknown) => object>(),
+  shopTimer: vi.fn<(options: unknown) => object>(),
   stripe: vi.fn(),
   s3Store: vi.fn(),
   cdn: vi.fn(),
@@ -66,6 +67,7 @@ vi.mock("./membership-email-timer.js", async () => ({
   )),
   startMembershipEmailTimer: spies.memberEmailTimer,
 }));
+vi.mock("./shop-timer.js", () => ({ startShopTimer: spies.shopTimer }));
 vi.mock("./membership-payments-timer.js", () => ({
   startMembershipPaymentsTimer: spies.paymentsTimer,
 }));
@@ -497,6 +499,41 @@ describe("bindServices buying from the parish shop", () => {
         order: expect.objectContaining({ paid: expect.any(Function) }),
       }),
     );
+  });
+});
+
+describe("bindServices the shop's emails", () => {
+  const on = (env: ServiceEnv): ServiceEnv => ({ ...env, SHOP_EMAILS_ENABLED: true });
+
+  /** The mail the shop's timer was built with. */
+  function mailOf(env: ServiceEnv, overrides?: ServiceOverrides) {
+    vi.clearAllMocks();
+    bindServices(env, pem, undefined, overrides).shopTimer();
+    expect(spies.shopTimer).toHaveBeenCalledTimes(1);
+    return (
+      spies.shopTimer.mock.calls[0]?.[0] as {
+        mail?: {
+          buyer: { send(message: object): Promise<void> };
+          staff: { send(message: object): Promise<void> };
+        };
+      }
+    ).mail;
+  }
+
+  it("has its mail only with the switch on, and cleans up either way", () => {
+    expect(mailOf(fullEnv())).toBeUndefined();
+    expect(mailOf(on(fullEnv()))).toBeDefined();
+    expect(mailOf(on(baseEnv()))).toBeUndefined();
+  });
+
+  it("sends to a stand-in for gift receipts, with the switch on only", async () => {
+    const send = vi.fn(async () => undefined);
+    expect(mailOf(baseEnv(), { givingReceiptMail: { send } })).toBeUndefined();
+    const mail = mailOf(on(baseEnv()), { givingReceiptMail: { send } })!;
+    const message = { to: "buyer.synth@example.org", subject: "Order 1", text: "Text" };
+    await mail.buyer.send({ ...message, fromName: "Synthetic", replyTo: null });
+    await mail.staff.send(message);
+    expect(send.mock.calls).toEqual([[message], [message]]);
   });
 });
 

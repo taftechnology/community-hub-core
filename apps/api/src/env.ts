@@ -131,6 +131,11 @@ export type ServiceEnv = {
    */
   SHOP_PAYMENTS_ENABLED: boolean;
   /**
+   * The parish shop's receipts, status emails and staff alerts. Only the exact text `true` sends
+   * them; off, they wait, and what an order no longer needs is still erased.
+   */
+  SHOP_EMAILS_ENABLED: boolean;
+  /**
    * Sending broadcasts. Only the exact text `true` turns it on, and then the mail settings must be
    * set too. Off, nothing is claimed or sent.
    */
@@ -476,6 +481,7 @@ export function readServiceEnv(
     MEMBERSHIP_EMAILS_ENABLED: text(source, "MEMBERSHIP_EMAILS_ENABLED") === "true",
     MEMBERSHIP_PAYMENTS_ENABLED: text(source, "MEMBERSHIP_PAYMENTS_ENABLED") === "true",
     SHOP_PAYMENTS_ENABLED: text(source, "SHOP_PAYMENTS_ENABLED") === "true",
+    SHOP_EMAILS_ENABLED: text(source, "SHOP_EMAILS_ENABLED") === "true",
     FORM_UPLOADS_ENABLED: text(source, "FORM_UPLOADS_ENABLED") === "true",
     BROADCAST_MAIL_ENABLED: broadcastMail,
     BULK_MAIL_PER_SECOND: bulkRate,

@@ -481,6 +481,18 @@ describe("the shop's orders, what staff do", { timeout: 300_000 }, () => {
     ).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("never accepts a held payment under A$1: the ledger records its amount as unknown", async () => {
+    const order = await place({ taken: 99 });
+    expect((await read(order.id)).actions).toMatchObject({ accept: false });
+    await refused("/accept", { id: order.id }, 409, { code: "amount_unknown" });
+    expect(await row(order.id)).toMatchObject({ state: "attention", total_cents: order.total });
+    expect((await paymentRow(order.paymentId)).status).toBe("review");
+    // A$1 itself is accepted.
+    const least = await place({ taken: 100 });
+    await ok("/accept", { id: least.id });
+    expect(await row(least.id)).toMatchObject({ state: "placed", total_cents: 100 });
+  });
+
   // ---- The list and one order ---------------------------------------------------------------
 
   it("lists paid orders only, finds them by number or whole email, and counts them", async () => {

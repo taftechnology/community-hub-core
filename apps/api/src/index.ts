@@ -143,6 +143,8 @@ import {
   startMembershipPaymentsTimer,
   type MembershipPaymentsTimer,
 } from "./membership-payments-timer.js";
+import { createSesShopAlert } from "./mail/ses-shop-alert.js";
+import { startShopTimer, type ShopMail, type ShopTimer } from "./shop-timer.js";
 import { membershipsRoutes, type MembershipsRouteDeps } from "./memberships-routes.js";
 import { createMemberContactResolver } from "./membership-join.js";
 import {
@@ -309,6 +311,7 @@ function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) |
     bound.volunteerReminderTimer,
     bound.membershipEmailTimer,
     bound.membershipPaymentsTimer,
+    bound.shopTimer,
   ].filter((start): start is () => BroadcastTimer => start !== undefined);
   if (starts.length === 0) {
     return undefined;
@@ -427,6 +430,8 @@ export type BoundServices = {
   /** The emails to members, and the note of each expiry, which goes with them or without. */
   membershipEmailTimer: (() => MembershipEmailTimer) | undefined;
   membershipPaymentsTimer: () => MembershipPaymentsTimer;
+  /** The parish shop's emails and cleaning up. */
+  shopTimer: () => ShopTimer;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -1251,6 +1256,62 @@ export function bindServices(
       },
     });
 
+  // The parish shop's emails wait for their switch, and go wherever a gift's receipt can. The
+  // timer itself runs either way: what an order no longer needs must still be erased.
+  const shopMailNow = (): ShopMail | undefined => {
+    if (!env.SHOP_EMAILS_ENABLED) {
+      return undefined;
+    }
+    if (giftStandIn !== undefined) {
+      const send: ShopMail["staff"]["send"] = ({ to, subject, text }) =>
+        giftStandIn.send({ to, subject, text });
+      return { buyer: { send }, staff: { send } };
+    }
+    if (
+      sesMembershipMail === undefined ||
+      MAIL_FROM_ADDRESS === undefined ||
+      SES_CONFIGURATION_SET === undefined
+    ) {
+      return undefined;
+    }
+    return {
+      buyer: sesMembershipMail,
+      staff: createSesShopAlert({
+        from: MAIL_FROM_ADDRESS,
+        configurationSet: SES_CONFIGURATION_SET,
+        client: () => {
+          sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+          return sesClient;
+        },
+        info: (fields) => {
+          logger.info("mail", fields);
+        },
+      }),
+    };
+  };
+  const shopTimer = () =>
+    startShopTimer({
+      checkout: shared.checkout,
+      sealer: shopSealer,
+      now: shared.now,
+      mail: shopMailNow(),
+      brake: sendBrake,
+      mailPerSecond: env.BULK_MAIL_PER_SECOND,
+      readEmails: (userIds) =>
+        shared.checkout("identity", (sql) =>
+          readUserEmails(
+            sql as Parameters<typeof readUserEmails>[0],
+            shared.kms,
+            shared.keyArn,
+            userIds,
+          ),
+        ),
+      adminOrigin: env.ADMIN_ORIGIN,
+      log: (message, fields) => {
+        logger.info(message, fields);
+      },
+    });
+
   return {
     broadcasts,
     bulletinTimer,
@@ -1259,6 +1320,7 @@ export function bindServices(
     volunteerReminderTimer,
     membershipEmailTimer,
     membershipPaymentsTimer,
+    shopTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,

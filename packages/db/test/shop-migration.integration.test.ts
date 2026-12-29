@@ -606,6 +606,8 @@ describe("commerce migration 0077", () => {
         "update app.shop_orders set name = null",
         "update app.shop_orders set email = null",
         "update app.shop_orders set email_bidx = null",
+        // A number is given when the order is written, and never changes.
+        "update app.shop_orders set number = 99",
         "update app.shop_order_items set quantity = 2",
         "update app.shop_order_changes set status = 'ready'",
         "delete from app.shop_order_changes",
