@@ -117,6 +117,7 @@ import { failure, spendFreshFactor } from "./giving-route-kit.js";
 import type { BillingLogFields } from "./index.js";
 import { canReplyTo, type MembershipMail } from "./mail/ses-membership.js";
 import { readMembershipFrom } from "./membership-email-timer.js";
+import { providerLogFields } from "./provider-log.js";
 
 type MembershipsSql = Parameters<typeof readSession>[0];
 type Scope = { orgId: string; communityId: string };
@@ -185,12 +186,13 @@ function rowBody(row: MembershipRow) {
 // browser, and every price and end date from the plan.
 export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
   // Every answer leaves through here, the empty refusals and the guards' too.
-  function finish(request: Request, response: Response): Response {
+  function finish(request: Request, response: Response, error?: unknown): Response {
     response.headers.set("cache-control", "private, no-store");
     deps.log("request", {
       path: new URL(request.url).pathname,
       status: response.status,
       requestId: getRequestContext().requestId,
+      ...providerLogFields(error),
     });
     return response;
   }
@@ -226,7 +228,7 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
         case "not_refundable":
           return finish(request, failure(409, error.code));
         case "provider_unavailable":
-          return finish(request, failure(502, error.code));
+          return finish(request, failure(502, error.code), error);
         default:
           return finish(request, empty(500));
       }
@@ -238,6 +240,7 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
         error.code === "account_not_ready"
           ? failure(409, "payments_not_ready")
           : failure(502, "provider_unavailable"),
+        error,
       );
     }
     return finish(request, empty(500));

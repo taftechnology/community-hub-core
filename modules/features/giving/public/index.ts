@@ -22,7 +22,7 @@ defineAuditPurpose("giving.recurring.cancelled");
 defineAuditAction("giving.receipt.resent");
 defineAuditPurpose("giving.receipt.resent");
 
-export { GivingError, type GivingErrorCode } from "../domain/error.js";
+export { GivingError, PAYMENT_NOT_SUCCEEDED, type GivingErrorCode } from "../domain/error.js";
 export {
   CAMPAIGN_DESCRIPTION_MAX,
   CAMPAIGN_PAGE_SIZE,

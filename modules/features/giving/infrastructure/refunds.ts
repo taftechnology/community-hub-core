@@ -2,7 +2,7 @@ import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
-import { GivingError } from "../domain/error.js";
+import { GivingError, PAYMENT_NOT_SUCCEEDED } from "../domain/error.js";
 import type { RefundRecord } from "./donations.js";
 import type { LedgerScope } from "./ledger.js";
 
@@ -96,15 +96,23 @@ export function refundedSoFar(refundedCents: number, refunds: readonly RefundRec
   return Math.max(refundedCents, done);
 }
 
-/** The provider's total for a payment that succeeded. Any failure reads as "did not answer". */
+/**
+ * The provider's total for a payment that succeeded. Any failure reads as "did not answer", and
+ * travels as the cause so that the request's log line can name it.
+ */
 async function providerRefunded(
   provider: RefundProvider,
   accountRef: string,
   providerRef: string,
 ): Promise<number> {
-  const read = await provider.getPayment(accountRef, providerRef).catch(() => null);
-  if (read?.status !== "succeeded") {
-    throw new GivingError("provider_unavailable");
+  let read;
+  try {
+    read = await provider.getPayment(accountRef, providerRef);
+  } catch (cause) {
+    throw new GivingError("provider_unavailable", { cause });
+  }
+  if (read.status !== "succeeded") {
+    throw new GivingError("provider_unavailable", { cause: PAYMENT_NOT_SUCCEEDED });
   }
   return read.amountRefundedMinor;
 }

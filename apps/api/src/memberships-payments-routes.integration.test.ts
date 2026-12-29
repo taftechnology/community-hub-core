@@ -1011,6 +1011,12 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
       await refused("/payments/refund", { id: request.requestId }, 502, {
         error: "provider_unavailable",
       });
+      const lastLine = () =>
+        (t.log as { message: string; fields: Record<string, unknown> }[])
+          .filter((line) => line.message === "request")
+          .at(-1)!.fields;
+      // The refund call itself failed.
+      expect(lastLine()).toMatchObject({ status: 502, errorCode: "PROVIDER_UNAVAILABLE" });
       providerError = null;
       await t.direct`
         update app.payment_refunds set created_at = created_at - interval '23 hours'
@@ -1021,6 +1027,8 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
       await refused("/payments/refund", { id: request.requestId }, 502, {
         error: "provider_unavailable",
       });
+      expect(lastLine()).toMatchObject({ status: 502, errorCode: "ACCOUNT_NOT_READY" });
+      expect(JSON.stringify(lastLine())).not.toContain("payments account");
       lookupError = null;
       stripeRefunded = 12000;
       expect(await refund({ id: request.requestId })).toEqual({

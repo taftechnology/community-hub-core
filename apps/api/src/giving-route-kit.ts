@@ -12,6 +12,7 @@ import { guardEntitlement } from "./entitlement-guard.js";
 import type { RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { empty } from "./people-routes.js";
+import { providerLogFields } from "./provider-log.js";
 import {
   auditDenied,
   auditWrite,
@@ -126,11 +127,12 @@ export async function spendFreshFactor(
  * and the work.
  */
 export function givingKit<P>(deps: GivingRouteDeps<P>) {
-  function finish(request: Request, response: Response): Response {
+  function finish(request: Request, response: Response, error?: unknown): Response {
     deps.log("request", {
       path: new URL(request.url).pathname,
       status: response.status,
       requestId: getRequestContext().requestId,
+      ...providerLogFields(error),
     });
     return response;
   }
@@ -248,7 +250,7 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
         case "export_too_large":
           return finish(request, failure(413, "export_too_large"));
         case "provider_unavailable":
-          return finish(request, failure(502, "provider_unavailable"));
+          return finish(request, failure(502, "provider_unavailable"), error);
       }
     }
     if (error instanceof PaymentError) {
@@ -258,6 +260,7 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
         error.code === "account_not_ready"
           ? failure(409, "payments_not_ready")
           : failure(502, "provider_unavailable"),
+        error,
       );
     }
     return finish(request, empty(500));

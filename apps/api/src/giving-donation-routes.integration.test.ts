@@ -1317,9 +1317,49 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
     expect(await paymentRow(a.orgId, g.paymentId)).toMatchObject({ refunded_cents: 2000 });
   });
 
-  it.each(["network", "account_not_ready", "not_succeeded"] as const)(
+  it("closes a second refund that went through, counting the first one only once", async () => {
+    const { a, refunder } = world;
+    resetProvider();
+    const g = await gift(a);
+    expect((await askRefund(g, 1000)).status).toBe(200);
+    await unanswered(g, 1500, "lost");
+    laterMs = 48 * HOUR;
+    const retry = await askRefund(g, 1500);
+    expect(retry.status, retry.text).toBe(200);
+    expect(callsTo("/v1/refunds")).toHaveLength(2);
+    expect(madeRefunds).toHaveLength(2);
+    expect(json(retry)).toMatchObject({ refundedCents: 2500, status: "partly_refunded" });
+    const rows = await refundRows(a.orgId, g.paymentId);
+    expect(rows.map((r) => r.status)).toEqual(["done", "done"]);
+    expect(await paymentRow(a.orgId, g.paymentId)).toMatchObject({ refunded_cents: 2500 });
+    const audit = (await auditRows(a.orgId)).filter(
+      (r) => r.action === "giving.donation.refunded" && r.target_ids.includes(rows[1]!.id),
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.actor_id).toBe(refunder.userId);
+  });
+
+  /** The fields of the last request's one log line. */
+  const lastLine = () =>
+    (capturedLogs as { message: string; fields?: Record<string, unknown> }[])
+      .filter((line) => line.message === "request")
+      .at(-1)!.fields!;
+
+  it("names the provider's code when a refund itself goes unanswered", async () => {
+    resetProvider();
+    const g = await gift(world.a);
+    await unanswered(g, 2000, "dropped");
+    expect(lastLine()).toMatchObject({ status: 502, errorCode: "PROVIDER_UNAVAILABLE" });
+    expect(JSON.stringify(lastLine())).not.toContain("payments provider");
+  });
+
+  it.each([
+    ["network", "PROVIDER_UNAVAILABLE"],
+    ["account_not_ready", "ACCOUNT_NOT_READY"],
+    ["not_succeeded", "PAYMENT_NOT_SUCCEEDED"],
+  ] as const)(
     "sends nothing and leaves the refund waiting when the check answers %s",
-    async (mode) => {
+    async (mode, code) => {
       const { a } = world;
       resetProvider();
       const g = await gift(a);
@@ -1328,6 +1368,9 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
       lookupMode = mode;
       const retry = await askRefund(g, 2000);
       expect([retry.status, json(retry)]).toEqual([502, { error: "provider_unavailable" }]);
+      expect(Object.keys(lastLine()).sort()).toEqual(["errorCode", "path", "requestId", "status"]);
+      expect(lastLine()).toMatchObject({ errorCode: code });
+      expect(JSON.stringify(lastLine())).not.toMatch(/synthetic|payments provider/);
       expect(callsTo("/v1/refunds")).toHaveLength(1);
       expect((await refundRows(a.orgId, g.paymentId)).map((r) => r.status)).toEqual(["pending"]);
       expect(await paymentRow(a.orgId, g.paymentId)).toMatchObject({ refunded_cents: 0 });
