@@ -31,7 +31,7 @@ import {
 } from "@community-hub/giving";
 import { withRequest } from "@community-hub/kernel";
 import { PaymentError, type PaymentErrorCode } from "@community-hub/payments";
-import { createPerson } from "@community-hub/people";
+import { createHousehold, createPerson } from "@community-hub/people";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createFormSealer } from "./forms-sealer.js";
@@ -648,6 +648,49 @@ describe("the shop's orders, what staff do", { timeout: 300_000 }, () => {
     });
     const [listed] = (await list({ search: `${order.number}` })).orders;
     expect(listed).toMatchObject({ name: null, needsCheck: true });
+  });
+
+  it("names a change's staff by their linked adult contact, and nobody else", async () => {
+    const order = await place();
+    await status(order.id, "ready", false);
+    const person = (child: boolean) =>
+      t.inScope(w.scope, async (tx) => {
+        const household = child
+          ? await createHousehold(tx, t.kms, arn(), {
+              now: CLOCK,
+              label: "Synthetic Household",
+              actorUserId: manager.userId,
+            })
+          : null;
+        const made = await createPerson(tx, t.kms, arn(), {
+          now: CLOCK,
+          declaredAdult: !child,
+          householdId: household?.householdId ?? null,
+          dateOfBirth: child ? "2022-05-01" : null,
+          givenName: child ? "Testchild" : "Linked",
+          familyName: child ? "Minor" : "Sentinel",
+          email: null,
+          phone: null,
+          actorUserId: manager.userId,
+        });
+        return made.personId;
+      });
+    const linkId = newId();
+    const change = async () => (await read(order.id)).changes[0];
+    const adult = await person(false);
+    const child = await person(true);
+    await t.direct`
+      insert into app.user_links (id, org_id, community_id, user_id, person_id)
+      values (${linkId}, ${w.scope.orgId}, ${w.scope.communityId}, ${manager.userId}, ${adult})
+    `;
+    try {
+      expect(await change()).toMatchObject({ by: "staff", byName: "Linked Sentinel" });
+      await t.direct`update app.user_links set person_id = ${child} where id = ${linkId}`;
+      expect(await change()).toMatchObject({ by: "staff", byName: null });
+    } finally {
+      await t.direct`delete from app.user_links where id = ${linkId}`;
+    }
+    expect(await change()).toMatchObject({ by: "staff", byName: null });
   });
 
   // ---- Status -------------------------------------------------------------------------------

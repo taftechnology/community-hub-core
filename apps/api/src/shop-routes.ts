@@ -73,10 +73,10 @@ import { GivingError, refundOrderPayment } from "@community-hub/giving";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import { PaymentError, type PaymentProvider } from "@community-hub/payments";
-import { readLinkedContacts } from "@community-hub/people";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { bearer, empty, presentedHostname } from "./auth-routes.js";
+import { authorNames } from "./author-names.js";
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
 import { guardEntitlement } from "./entitlement-guard.js";
@@ -190,32 +190,9 @@ export function shopRoutes(deps: ShopRouteDeps): GateRoute[] {
     userId: string,
     order: OrderDetail,
   ): Promise<ShopOrdersReadResponse["order"]> {
-    const staff = [...new Set(order.changes.flatMap((c) => (c.changedBy ? [c.changedBy] : [])))];
+    const staff = order.changes.flatMap((c) => (c.changedBy ? [c.changedBy] : []));
     // Who made a change is named by their contact here, as on a contact's activity.
-    const links =
-      staff.length === 0
-        ? []
-        : await tx<{ user_id: string; person_id: string }[]>`
-            select user_id::text as user_id, person_id::text as person_id
-            from app.user_links
-            where org_id = current_setting('app.org_id')::uuid
-              and community_id = current_setting('app.community_id')::uuid
-              and user_id = any(${staff}::uuid[])
-          `;
-    const contacts = await readLinkedContacts(tx, deps.kms, deps.keyArn, {
-      personIds: links.map((link) => link.person_id),
-      includePhone: false,
-      actorUserId: userId,
-      childView: "presence",
-    });
-    const names = new Map(
-      links.flatMap((link) => {
-        const contact = contacts.get(link.person_id);
-        return contact === undefined || contact.minor
-          ? []
-          : [[link.user_id, `${contact.given} ${contact.family}`.trim()] as const];
-      }),
-    );
+    const names = await authorNames(tx, deps, userId, staff);
     const { payment, dispute, actions } = order;
     return {
       id: order.id,
