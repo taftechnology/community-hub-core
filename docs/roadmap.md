@@ -578,6 +578,8 @@ Across the admin, `packages/ui`'s `Field` links an error message to its input wi
 
 The local walk of 2026-12-09 (`pnpm dev:local`) found three screens to fix. They are recorded here and not fixed in `local-dev-stack`. First, the Operators and Audit screens show 8-character short IDs, and two records created close together can show the same one. Second, Module Toggles shows raw module keys instead of names. Third, the admin plan chooser shows no price and no setup fee.
 
+A refund that has waited 23 hours or more is checked with the payment provider before it is sent again (`old-refund-retry`, spec `docs/specs/2026-12-29-old-refund-retry.md`), for gifts, memberships and the shop. Still open: core doesn't notice a refund that Stripe accepts and that fails later, so it keeps counting that money as returned.
+
 The local walk of 2026-12-13 found the ops console showing dates in mixed formats and time zones: the browser's own on Audit and Operators, UTC on the organisation page and the billing and price screens, and Sydney on Support. The `ops-date-format` chunk fixed them.
 
 ---
