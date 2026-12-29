@@ -15755,7 +15755,7 @@
           "name": "number",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "total_cents": {
           "name": "total_cents",
@@ -15947,7 +15947,6 @@
             }
           ],
           "isUnique": true,
-          "where": "\"app\".\"shop_orders\".\"number\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -16157,10 +16156,6 @@
         "shop_orders_number": {
           "name": "shop_orders_number",
           "value": "\"app\".\"shop_orders\".\"number\" >= 1"
-        },
-        "shop_orders_number_paid": {
-          "name": "shop_orders_number_paid",
-          "value": "(\"app\".\"shop_orders\".\"number\" is null) = (\"app\".\"shop_orders\".\"state\" = 'waiting')"
         },
         "shop_orders_paid_at": {
           "name": "shop_orders_paid_at",

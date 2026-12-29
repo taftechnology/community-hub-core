@@ -153,7 +153,7 @@ export async function order(
        gst_included, item_count, payment_id, name, email, email_bidx, created_at, paid_at,
        updated_at, deleted_at)
     values (${scope.orgId}, ${scope.communityId}, ${id}, 1, ${state}, ${options.status ?? "new"},
-      ${state === "waiting" ? null : next!.n}, ${total}, 0, false,
+      ${next!.n}, ${total}, 0, false,
       ${lines.reduce((n, line) => n + line.quantity, 0)}, ${paymentId}, ${randomBytes(48)},
       ${randomBytes(48)}, ${randomBytes(32)}, ${now}, ${paid}, ${now},
       ${options.deleted === true ? now : null})

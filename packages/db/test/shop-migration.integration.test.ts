@@ -222,7 +222,7 @@ describe("commerce migration 0077", () => {
   async function order(scope: Scope, over: Order = {}, as: Scope = scope): Promise<string> {
     const id = newId();
     const state = over.state ?? "placed";
-    const number = over.number === undefined && state !== "waiting" ? (numbers += 1) : over.number;
+    const number = over.number === undefined ? (numbers += 1) : over.number;
     const name = over.name === undefined ? BLOB : over.name;
     await asApp(sql, as, async (tx) => {
       await tx`
@@ -460,9 +460,11 @@ describe("commerce migration 0077", () => {
       expect((await failureOf(() => order(scope, { number: 7 }))).constraint_name).toBe(
         "shop_orders_number_unique",
       );
-      // Unpaid orders have none.
-      await order(scope, { state: "waiting" });
-      await order(scope, { state: "waiting" });
+      // An unpaid order holds its number too.
+      await order(scope, { state: "waiting", number: 8 });
+      expect((await failureOf(() => order(scope, { number: 8 }))).constraint_name).toBe(
+        "shop_orders_number_unique",
+      );
     });
 
     it("keeps a SKU and a category name unique, whatever the capitals, among those not deleted", async () => {
@@ -518,8 +520,7 @@ describe("commerce migration 0077", () => {
         { state: "waiting", status: "ready" },
         "shop_orders_status_placed",
       ],
-      ["a number on an unpaid order", { state: "waiting", number: 999 }, "shop_orders_number_paid"],
-      ["a placed order with no number", { number: null }, "shop_orders_number_paid"],
+      ["a number below one", { number: 0 }, "shop_orders_number"],
       ["a total under A$1", { total: 99 }, "shop_orders_total"],
       ["a total over the ledger's limit", { total: 10_000_001 }, "shop_orders_total"],
       ["GST with no GST price", { gst: 10 }, "shop_orders_gst"],
@@ -531,6 +532,14 @@ describe("commerce migration 0077", () => {
     ])("refuses %s on an order", async (_name, over, constraint) => {
       const scope = await community();
       expect((await failureOf(() => order(scope, over))).constraint_name).toBe(constraint);
+    });
+
+    it("refuses an order with no number, paid or not", async () => {
+      const scope = await community();
+      for (const state of ["waiting", "placed"] as const) {
+        const failure = await failureOf(() => order(scope, { state, number: null }));
+        expect(failure).toMatchObject({ code: "23502", column_name: "number" });
+      }
     });
 
     it("links a contact to an order only once it is paid", async () => {

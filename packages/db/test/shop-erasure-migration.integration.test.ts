@@ -86,7 +86,7 @@ describe("shop orders and a deleted contact, migration 0078", () => {
            item_count, person_id, name, email, email_bidx, phone, note, created_at, paid_at,
            updated_at, deleted_at)
         values (${scope.orgId}, ${scope.communityId}, ${id}, 1, ${state},
-          ${waiting ? null : (numbers += 1)}, 1500, 0, false, 1, ${personId}, ${SEALED}, ${SEALED},
+          ${(numbers += 1)}, 1500, 0, false, 1, ${personId}, ${SEALED}, ${SEALED},
           ${SEALED}, ${deleted ? null : SEALED}, ${deleted ? null : SEALED}, now(),
           case when ${waiting} then null else now() end, now(),
           case when ${deleted} then now() end)

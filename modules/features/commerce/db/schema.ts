@@ -237,8 +237,9 @@ export function commerceTables(app: PgSchema, refs: CommerceSchemaRefs) {
         version: integer("version").notNull(),
         state: text("state").notNull(),
         status: text("status").notNull().default("new"),
-        // Given when the order is paid, from app.shop_settings.next_number.
-        number: integer("number"),
+        // Given when the order is written at checkout, from app.shop_settings.next_number. An
+        // order that is never paid leaves a gap.
+        number: integer("number").notNull(),
         totalCents: integer("total_cents").notNull(),
         gstCents: integer("gst_cents").notNull(),
         gstIncluded: boolean("gst_included").notNull(),
@@ -279,9 +280,7 @@ export function commerceTables(app: PgSchema, refs: CommerceSchemaRefs) {
         primaryKey({ columns: [t.orgId, t.id] }),
         // The target of a line's and a change's composite foreign key.
         unique("shop_orders_org_community_id_unique").on(t.orgId, t.communityId, t.id),
-        uniqueIndex("shop_orders_number_unique")
-          .on(t.orgId, t.communityId, t.number)
-          .where(sql`${t.number} is not null`),
+        uniqueIndex("shop_orders_number_unique").on(t.orgId, t.communityId, t.number),
         uniqueIndex("shop_orders_payment_unique")
           .on(t.orgId, t.communityId, t.paymentId)
           .where(sql`${t.paymentId} is not null`),
@@ -311,8 +310,6 @@ export function commerceTables(app: PgSchema, refs: CommerceSchemaRefs) {
         // A contact is linked only once the order is paid.
         check("shop_orders_person_paid", sql`${t.personId} is null or ${t.state} <> 'waiting'`),
         check("shop_orders_number", sql`${t.number} >= 1`),
-        // An unpaid order has no number and no payment day.
-        check("shop_orders_number_paid", sql`(${t.number} is null) = (${t.state} = 'waiting')`),
         check("shop_orders_paid_at", sql`(${t.paidAt} is null) = (${t.state} = 'waiting')`),
         check("shop_orders_total", sql`${t.totalCents} between 100 and 10000000`),
         check(

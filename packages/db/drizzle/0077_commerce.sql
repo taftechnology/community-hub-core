@@ -79,7 +79,7 @@ CREATE TABLE "app"."shop_orders" (
 	"version" integer NOT NULL,
 	"state" text NOT NULL,
 	"status" text DEFAULT 'new' NOT NULL,
-	"number" integer,
+	"number" integer NOT NULL,
 	"total_cents" integer NOT NULL,
 	"gst_cents" integer NOT NULL,
 	"gst_included" boolean NOT NULL,
@@ -115,7 +115,6 @@ CREATE TABLE "app"."shop_orders" (
 	CONSTRAINT "shop_orders_status_placed" CHECK ("app"."shop_orders"."state" = 'placed' or "app"."shop_orders"."status" = 'new'),
 	CONSTRAINT "shop_orders_person_paid" CHECK ("app"."shop_orders"."person_id" is null or "app"."shop_orders"."state" <> 'waiting'),
 	CONSTRAINT "shop_orders_number" CHECK ("app"."shop_orders"."number" >= 1),
-	CONSTRAINT "shop_orders_number_paid" CHECK (("app"."shop_orders"."number" is null) = ("app"."shop_orders"."state" = 'waiting')),
 	CONSTRAINT "shop_orders_paid_at" CHECK (("app"."shop_orders"."paid_at" is null) = ("app"."shop_orders"."state" = 'waiting')),
 	CONSTRAINT "shop_orders_total" CHECK ("app"."shop_orders"."total_cents" between 100 and 10000000),
 	CONSTRAINT "shop_orders_gst" CHECK ("app"."shop_orders"."gst_cents" between 0 and "app"."shop_orders"."total_cents" and ("app"."shop_orders"."gst_included" or "app"."shop_orders"."gst_cents" = 0)),
@@ -224,7 +223,7 @@ SELECT set_config('app.org_id', '', true), set_config('app.community_id', '', tr
 CREATE UNIQUE INDEX "shop_categories_name_unique" ON "app"."shop_categories" USING btree ("org_id","community_id",lower("name")) WHERE "app"."shop_categories"."deleted_at" is null;--> statement-breakpoint
 CREATE INDEX "shop_order_changes_order_idx" ON "app"."shop_order_changes" USING btree ("org_id","community_id","order_id","changed_at");--> statement-breakpoint
 CREATE INDEX "shop_order_items_product_idx" ON "app"."shop_order_items" USING btree ("org_id","community_id","product_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "shop_orders_number_unique" ON "app"."shop_orders" USING btree ("org_id","community_id","number") WHERE "app"."shop_orders"."number" is not null;--> statement-breakpoint
+CREATE UNIQUE INDEX "shop_orders_number_unique" ON "app"."shop_orders" USING btree ("org_id","community_id","number");--> statement-breakpoint
 CREATE UNIQUE INDEX "shop_orders_payment_unique" ON "app"."shop_orders" USING btree ("org_id","community_id","payment_id") WHERE "app"."shop_orders"."payment_id" is not null;--> statement-breakpoint
 CREATE INDEX "shop_orders_person_idx" ON "app"."shop_orders" USING btree ("org_id","community_id","person_id") WHERE "app"."shop_orders"."person_id" is not null;--> statement-breakpoint
 CREATE INDEX "shop_orders_email_idx" ON "app"."shop_orders" USING btree ("org_id","community_id","email_bidx");--> statement-breakpoint
