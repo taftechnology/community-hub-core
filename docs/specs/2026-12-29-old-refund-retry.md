@@ -30,13 +30,13 @@ Out: closing waiting refunds without staff; following a refund that Stripe accep
 
 "What core already knew" is the larger of Stripe's last reported total and the refunds core has marked done. A waiting refund is never part of it, because the message that would report it also closes it.
 
-Stripe's total counts a refund as soon as it is made, even while Stripe holds it as pending, and drops it if it fails later. Both were seen in Stripe's test mode on 29 December 2026.
+Stripe's total counts a refund as soon as it is made, even while Stripe holds it as pending, and drops it if it fails later. Both were seen in Stripe's test mode on 29 December 2026, and so was that a payment still reads as succeeded after a part or a whole refund.
 
 23 hours, counted from when the refund was first asked for, leaves an hour before the earliest moment a key can be forgotten.
 
 ## Data
 
-No new table or column, and no migration. A refund closed by the check keeps `checked:` and its own id in place of Stripe's refund id, which core isn't told. The payment's refunded total becomes Stripe's, if that is higher than what core had.
+No new table or column, and no migration. A refund closed by the check keeps `checked:` and its own id in place of Stripe's refund id, which core isn't told. When the check closes a refund, the payment's refunded total becomes Stripe's, if that is higher than what core had.
 
 ## Rules touched
 
