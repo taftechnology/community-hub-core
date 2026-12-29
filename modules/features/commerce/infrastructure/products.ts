@@ -30,6 +30,8 @@ export interface ProductListRow {
   readonly featured: boolean;
   readonly gstFree: boolean;
   readonly sold: number;
+  /** The main picture's file, or null. */
+  readonly pictureFileId: string | null;
 }
 
 export interface ProductDetail extends ProductInput {
@@ -87,13 +89,18 @@ export async function listProductsIn(
       featured: boolean;
       gst_free: boolean;
       created_at: Date;
+      picture_file_id: string | null;
     }[]
   >`
     select p.id::text as id, p.version, p.status, p.name, p.sku, p.category_id::text as category_id,
-      c.name as category_name, p.price_cents, p.featured, p.gst_free, p.created_at
+      c.name as category_name, p.price_cents, p.featured, p.gst_free, p.created_at,
+      pic.file_id::text as picture_file_id
     from app.shop_products p
     left join app.shop_categories c
       on c.org_id = p.org_id and c.community_id = p.community_id and c.id = p.category_id
+    left join app.shop_product_pictures pic
+      on pic.org_id = p.org_id and pic.community_id = p.community_id and pic.product_id = p.id
+        and pic.role = 'main'
     where p.org_id = current_setting('app.org_id')::uuid
       and p.community_id = current_setting('app.community_id')::uuid
       and p.deleted_at is null
@@ -130,6 +137,7 @@ export async function listProductsIn(
       featured: row.featured,
       gstFree: row.gst_free,
       sold: sold.get(row.id) ?? 0,
+      pictureFileId: row.picture_file_id,
     })),
     nextCursor:
       rows.length > PRODUCT_PAGE && last !== undefined

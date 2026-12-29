@@ -49,6 +49,28 @@ const productFields = {
   status: z.enum(SHOP_PRODUCT_STATUSES),
 };
 
+/** A picture as a save names it: an uploaded file of this community, and what it shows. */
+const pictureInput = z
+  .object({ fileId: uuid, alt: z.string().max(1000).nullable().optional() })
+  .strict();
+
+/** A key that is left out changes nothing. The server asks for the confirmation itself. */
+const pictureFields = {
+  main: pictureInput.nullable().optional(),
+  gallery: z.array(pictureInput).max(12).optional(),
+  noChildrenConfirmed: z.literal(true).optional(),
+};
+
+const picture = z
+  .object({
+    fileId: uuid,
+    alt: z.string().nullable(),
+    confirmed: z.boolean(),
+    /** A private link, good for five minutes. */
+    url: z.string().nullable(),
+  })
+  .strict();
+
 const categoryFields = {
   name: z.string().max(500),
   description: z.string().max(1000).nullable().optional(),
@@ -65,9 +87,11 @@ export const shopProductsListBody = z
   })
   .strict();
 export const shopProductsReadBody = byId;
-export const shopProductsCreateBody = z.object({ communitySlug, ...productFields }).strict();
+export const shopProductsCreateBody = z
+  .object({ communitySlug, ...productFields, ...pictureFields })
+  .strict();
 export const shopProductsUpdateBody = z
-  .object({ communitySlug, id: uuid, version, ...productFields })
+  .object({ communitySlug, id: uuid, version, ...productFields, ...pictureFields })
   .strict();
 export const shopProductsDeleteBody = byId;
 export const shopCategoriesListBody = bare;
@@ -101,6 +125,7 @@ export const shopProductsListResponse = z
           featured: z.boolean(),
           gstFree: z.boolean(),
           sold: z.number().int().min(0),
+          pictureUrl: z.string().nullable(),
         })
         .strict(),
     ),
@@ -123,6 +148,8 @@ export const shopProductsReadResponse = z
         costCents: cents.nullable(),
         featured: z.boolean(),
         gstFree: z.boolean(),
+        main: picture.nullable(),
+        gallery: z.array(picture),
       })
       .strict(),
   })

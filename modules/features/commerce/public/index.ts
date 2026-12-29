@@ -52,3 +52,21 @@ export {
   saveShopSettingsIn,
   type ShopSettings,
 } from "../infrastructure/settings.js";
+export {
+  GALLERY_MAX,
+  MAX_PICTURE_ALT,
+  isShown,
+  type PictureInput,
+  type PicturesInput,
+} from "../domain/pictures.js";
+export {
+  type PictureDetail,
+  type PictureSet,
+  type ShopPictureFiles,
+} from "../infrastructure/pictures.js";
+export {
+  createShopCatalogue,
+  type ProductList,
+  type ProductListEntry,
+  type ProductWithPictures,
+} from "../infrastructure/product-saves.js";

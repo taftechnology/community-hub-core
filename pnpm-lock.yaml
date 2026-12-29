@@ -543,6 +543,9 @@ importers:
       '@community-hub/db':
         specifier: workspace:*
         version: link:../../../packages/db
+      '@community-hub/files':
+        specifier: workspace:*
+        version: link:../../core/files
       '@community-hub/giving':
         specifier: workspace:*
         version: link:../giving

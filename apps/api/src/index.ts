@@ -1708,6 +1708,10 @@ export function bindServices(
         }),
     },
     shop: {
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
       checkout: shared.checkout,
       get kms() {
         return shared.kms;

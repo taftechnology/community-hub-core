@@ -17,6 +17,8 @@ import {
 } from "@community-hub/db/plaintext";
 import { newId } from "@community-hub/db";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { createFilesService, uploadKey } from "@community-hub/files";
+import { FakeObjectStore, FakePublicFileCdn, jpeg } from "@community-hub/files/test-support";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { shopRoutes } from "./shop-routes.js";
@@ -74,6 +76,8 @@ function bodies(): [string, Record<string, unknown>][] {
 }
 
 describe("the shop routes", { timeout: 300_000 }, () => {
+  const store = new FakeObjectStore();
+  const cdn = new FakePublicFileCdn();
   let t: EnquiriesHarness;
   let w: World;
   let bare: World;
@@ -123,7 +127,11 @@ describe("the shop routes", { timeout: 300_000 }, () => {
 
   beforeAll(async () => {
     t = await createEnquiriesHarness(PORT, lib, ({ staffDeps }) =>
-      shopRoutes({ ...staffDeps, checkout: staffDeps.checkout as never }),
+      shopRoutes({
+        ...staffDeps,
+        checkout: staffDeps.checkout as never,
+        files: (sql) => createFilesService({ sql, store, cdn, now: () => CLOCK }),
+      }),
     );
     await t.start();
     w = await t.h.newWorld("shop");
@@ -154,6 +162,55 @@ describe("the shop routes", { timeout: 300_000 }, () => {
 
   afterAll(async () => {
     await t?.stop();
+  });
+
+  /** An uploaded product picture, made as the admin's upload leaves it. */
+  async function picture(): Promise<string> {
+    const files = createFilesService({ sql: t.app, store, cdn, now: () => CLOCK });
+    const bytes = jpeg();
+    const editor = { userId: admin.userId, permissions: ["commerce.manage"] };
+    const created = await files.createUpload(w.scope, editor, {
+      purpose: "product_picture",
+      contentType: "image/jpeg",
+      size: bytes.length,
+    });
+    store.put(uploadKey(w.scope, created.uploadId), bytes);
+    return files.completeUpload(w.scope, editor, created.uploadId);
+  }
+
+  it("saves a product's pictures, asks for the confirmation and answers each refusal", async () => {
+    const main = { fileId: await picture(), alt: "A candle" };
+    const body = { ...product, name: "Productsentinel pictured" };
+    const answers = async (answer: { status: number; text: string }, status: number) => {
+      expect(answer.status, answer.text).toBe(status);
+      return json(answer);
+    };
+    expect(await answers(await call("/products/create", manager, { ...body, main }), 422)).toEqual({
+      code: "confirm_no_children",
+      field: "noChildrenConfirmed",
+    });
+    const other = { ...body, main: { fileId: newId() }, noChildrenConfirmed: true };
+    expect(await answers(await call("/products/create", manager, other), 422)).toEqual({
+      code: "picture_invalid",
+      field: "main",
+    });
+    store.failOn.add("putPublicCopy");
+    const confirmed = { ...body, main, noChildrenConfirmed: true };
+    await refused("/products/create", confirmed, 502, "pictures_failed");
+    store.failOn.delete("putPublicCopy");
+
+    const { id } = await ok("/products/create", confirmed);
+    const saved = await read(id);
+    expect(saved.main).toMatchObject({ fileId: main.fileId, alt: "A candle", confirmed: true });
+    expect(saved.main?.url).toContain("https://");
+    expect(store.publicObjects.size).toBe(1);
+    const listed = shopProductsListResponse.parse(
+      await ok("/products/list", { search: "pictured" }),
+    );
+    expect(listed.products[0]?.pictureUrl).toContain("https://");
+
+    await ok("/products/update", { ...body, id, version: 1, status: "draft" });
+    expect(store.publicObjects.size).toBe(0);
   });
 
   it("has the module's status words and colours in its contract", () => {

@@ -3,18 +3,15 @@ import {
   COMMERCE_AUDIT,
   CommerceError,
   createCategoryIn,
-  createProductIn,
+  createShopCatalogue,
   deleteCategoryIn,
-  deleteProductIn,
   listCategoriesIn,
-  listProductsIn,
   parseCategory,
   parseProduct,
-  readProductIn,
   readShopSettingsIn,
   saveShopSettingsIn,
   updateCategoryIn,
-  updateProductIn,
+  type ShopPictureFiles,
 } from "@community-hub/commerce";
 import {
   shopCategoriesCreateBody,
@@ -70,6 +67,8 @@ export type ShopRouteDeps = {
   apiHostname: string;
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
+  /** Absent where no bucket is set up: then no picture can be saved. */
+  files?: ((sql: ShopSql) => ShopPictureFiles) | undefined;
 };
 
 function jsonMediaType(request: Request): boolean {
@@ -106,11 +105,24 @@ export function shopRoutes(deps: ShopRouteDeps): GateRoute[] {
           return finish(request, empty(404));
         case "unavailable":
           return finish(request, empty(500));
+        case "confirm_no_children":
+        case "picture_invalid":
+          return finish(request, answer({ code: error.code, field: error.field }, 422));
+        case "pictures_failed":
+          return finish(request, answer({ code: error.code }, 502));
         default:
           return finish(request, answer({ code: error.code }, 409));
       }
     }
     return finish(request, empty(500));
+  }
+
+  function catalogue(sql: ShopSql) {
+    return createShopCatalogue(sql, {
+      files: deps.files?.(sql),
+      // Event names and the error's class only.
+      log: (event) => deps.log("shop", { ...event, requestId: getRequestContext().requestId }),
+    });
   }
 
   type Work<T> = (input: {
@@ -202,14 +214,12 @@ export function shopRoutes(deps: ShopRouteDeps): GateRoute[] {
 
   return [
     route("/products/list", "read", shopProductsListBody, async ({ body, scope, sql }) => {
-      const response: ShopProductsListResponse = await withAppTransaction(sql, scope, (tx) =>
-        listProductsIn(tx, scope, body).then((page) => ({ ...page, products: [...page.products] })),
-      );
+      const response: ShopProductsListResponse = await catalogue(sql).list(scope, body);
       return answer(response);
     }),
 
     route("/products/read", "read", shopProductsReadBody, async ({ body, scope, sql }) => {
-      const product = await withAppTransaction(sql, scope, (tx) => readProductIn(tx, body.id));
+      const product = await catalogue(sql).read(scope, body.id);
       if (product === null) {
         return empty(404);
       }
@@ -219,34 +229,32 @@ export function shopRoutes(deps: ShopRouteDeps): GateRoute[] {
 
     route("/products/create", "write", shopProductsCreateBody, async (input) => {
       const { body, userId, scope, sql } = input;
-      const fields = parseProduct(body);
-      const response: ShopProductsCreateResponse = await withAppTransaction(sql, scope, (tx) =>
-        createProductIn(tx, { actorUserId: userId, now: deps.now(), fields }),
-      );
+      const response: ShopProductsCreateResponse = await catalogue(sql).create(scope, {
+        actorUserId: userId,
+        now: deps.now(),
+        fields: parseProduct(body),
+        pictures: body,
+      });
       return answer(response);
     }),
 
     route("/products/update", "write", shopProductsUpdateBody, async (input) => {
       const { body, userId, scope, sql } = input;
-      const fields = parseProduct(body);
-      await withAppTransaction(sql, scope, (tx) =>
-        updateProductIn(tx, {
-          actorUserId: userId,
-          now: deps.now(),
-          id: body.id,
-          version: body.version,
-          fields,
-        }),
-      );
+      await catalogue(sql).update(scope, {
+        actorUserId: userId,
+        now: deps.now(),
+        id: body.id,
+        version: body.version,
+        fields: parseProduct(body),
+        pictures: body,
+      });
       const response: ShopProductsUpdateResponse = { updated: true };
       return answer(response);
     }),
 
     route("/products/delete", "write", shopProductsDeleteBody, async (input) => {
       const { body, userId, scope, sql } = input;
-      await withAppTransaction(sql, scope, (tx) =>
-        deleteProductIn(tx, { actorUserId: userId, now: deps.now(), id: body.id }),
-      );
+      await catalogue(sql).remove(scope, { actorUserId: userId, now: deps.now(), id: body.id });
       const response: ShopProductsDeleteResponse = { deleted: true };
       return answer(response);
     }),
