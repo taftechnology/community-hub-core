@@ -212,6 +212,7 @@ async function sendAlert(
   const words = composeOrderAlert({
     number: prepared.number,
     held: prepared.held,
+    communityName: (await community.from()).communityName,
     link:
       options.adminOrigin === undefined ? null : `${options.adminOrigin}/shop/orders/${claim.id}`,
   });

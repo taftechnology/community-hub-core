@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { shopProductsCreateBody, shopSettingsSaveBody } from "./shop.js";
+import { shopOrdersListBody, shopProductsCreateBody, shopSettingsSaveBody } from "./shop.js";
 
 const product = {
   communitySlug: "st-synthetic",
@@ -18,6 +18,17 @@ describe("the shop's contracts", () => {
       expect(shopProductsCreateBody.safeParse({ ...product, ...over }).success).toBe(false);
     }
     expect(shopSettingsSaveBody.safeParse({ communitySlug: "s", pickupText: null }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe("the orders list", () => {
+  it("takes a status, or check, and nothing else", () => {
+    for (const status of ["new", "ready", "completed", "cancelled", "check"]) {
+      expect(shopOrdersListBody.safeParse({ communitySlug: "s", status }).success).toBe(true);
+    }
+    expect(shopOrdersListBody.safeParse({ communitySlug: "s", status: "waiting" }).success).toBe(
       false,
     );
   });

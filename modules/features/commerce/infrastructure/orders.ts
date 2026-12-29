@@ -173,14 +173,17 @@ async function cardsIn(tx: AppTransaction, scope: Scope): Promise<OrderPage["car
   return cards;
 }
 
-/** Newest first by when they were paid, 25 to a page. A status filter shows placed orders only. */
+/**
+ * Newest first by when they were paid, 25 to a page. A status filter shows placed orders only, and
+ * `check` only the held ones.
+ */
 export async function listOrdersIn(
   tx: AppTransaction,
   deps: { readonly sealer: ShopSealer },
   scope: Scope,
   input: {
     readonly search?: string | undefined;
-    readonly status?: OrderStatus | undefined;
+    readonly status?: OrderStatus | "check" | undefined;
     readonly cursor?: string | undefined;
   },
 ): Promise<OrderPage> {
@@ -212,7 +215,9 @@ export async function listOrdersIn(
     from app.shop_orders
     where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
       and state <> 'waiting' and deleted_at is null
-      and (${status}::text is null or (state = 'placed' and status = ${status}))
+      and (${status}::text is null
+        or (${status}::text = 'check' and state = 'attention')
+        or (state = 'placed' and status = ${status}::text))
       and (${number}::int is null or number = ${number}::int)
       and (${emailBidx}::bytea is null or email_bidx = ${emailBidx}::bytea)
       and (${after?.at ?? null}::timestamptz is null

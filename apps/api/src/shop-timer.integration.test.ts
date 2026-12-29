@@ -399,8 +399,12 @@ describe("the shop's emails and cleaning up", { timeout: 300_000 }, () => {
     expect(toStaff).toEqual([
       {
         to: address(manager.userId),
-        subject: `Order ${order.number}`,
-        text: [`Order ${order.number}`, "", `${ADMIN}/shop/orders/${order.id}`].join("\n"),
+        subject: `New order ${order.number}, Sample Parish`,
+        text: [
+          `New order ${order.number}, Sample Parish`,
+          "",
+          `${ADMIN}/shop/orders/${order.id}`,
+        ].join("\n"),
       },
     ]);
     expect(await row(order.id)).toMatchObject({
@@ -638,7 +642,7 @@ describe("the shop's emails and cleaning up", { timeout: 300_000 }, () => {
     await pay(late);
     await pass();
     expect(toStaff.map((mail) => mail.subject).sort()).toEqual(
-      [short.number, late.number].map((n) => `Order ${n}: check the payment`).sort(),
+      [short.number, late.number].map((n) => `Order ${n}: check the payment, Sample Parish`).sort(),
     );
     expect(toStaff[0]!.text).not.toMatch(/Buyer|Secretcandle|\$|@/);
     expect(sent).toEqual([]);

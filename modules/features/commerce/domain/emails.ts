@@ -134,15 +134,22 @@ export function composeStatusEmail(facts: {
   };
 }
 
-/** The email to staff: the order's number and where to open it. No buyer, product or amount. */
+/**
+ * The email to staff: the parish, so that somebody on the staff of two can tell them apart, the
+ * order's number and where to open it. No buyer, product or amount.
+ */
 export function composeOrderAlert(facts: {
   readonly number: number;
   /** It waits on "Check the payment". */
   readonly held: boolean;
+  readonly communityName: string;
   /** The order's address in the admin, or null where the service knows none. */
   readonly link: string | null;
 }): Words {
-  const subject = `Order ${facts.number}${facts.held ? ": check the payment" : ""}`;
+  const what = facts.held
+    ? `Order ${facts.number}: check the payment`
+    : `New order ${facts.number}`;
+  const subject = `${what}, ${oneLine(facts.communityName)}`;
   return {
     subject,
     text: [subject, "", facts.link ?? "Sign in to Community Hub to see it."].join("\n"),

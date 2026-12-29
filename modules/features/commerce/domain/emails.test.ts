@@ -152,24 +152,36 @@ describe("the status emails", () => {
 
 describe("the staff alert", () => {
   const link = "https://admin.example.test/shop/orders/0190-synthetic";
+  const communityName = "St Synth's Parish";
 
-  it("gives the number and the link, and nothing else", () => {
-    expect(composeOrderAlert({ number: 12, held: false, link })).toEqual({
-      subject: "Order 12",
-      text: ["Order 12", "", link].join("\n"),
+  it("names the parish, gives the number and the link, and nothing else", () => {
+    expect(composeOrderAlert({ number: 12, held: false, communityName, link })).toEqual({
+      subject: "New order 12, St Synth's Parish",
+      text: ["New order 12, St Synth's Parish", "", link].join("\n"),
     });
   });
 
   it("says to check the payment of a held order", () => {
-    expect(composeOrderAlert({ number: 12, held: true, link })).toEqual({
-      subject: "Order 12: check the payment",
-      text: ["Order 12: check the payment", "", link].join("\n"),
+    expect(composeOrderAlert({ number: 12, held: true, communityName, link })).toEqual({
+      subject: "Order 12: check the payment, St Synth's Parish",
+      text: ["Order 12: check the payment, St Synth's Parish", "", link].join("\n"),
     });
   });
 
+  it("keeps a parish name with a line break on one line", () => {
+    const mail = composeOrderAlert({
+      number: 12,
+      held: false,
+      communityName: "St Synth's\r\nBcc: someone@example.com\u2028Parish",
+      link,
+    });
+    expect(mail.subject).toBe("New order 12, St Synth's Bcc: someone@example.com Parish");
+    expect(mail.text.split("\n")).toEqual([mail.subject, "", link]);
+  });
+
   it("says where to look when the service knows no admin address", () => {
-    expect(composeOrderAlert({ number: 12, held: false, link: null }).text).toBe(
-      ["Order 12", "", "Sign in to Community Hub to see it."].join("\n"),
+    expect(composeOrderAlert({ number: 12, held: false, communityName, link: null }).text).toBe(
+      ["New order 12, St Synth's Parish", "", "Sign in to Community Hub to see it."].join("\n"),
     );
   });
 });

@@ -548,6 +548,25 @@ describe("the shop's orders, what staff do", { timeout: 300_000 }, () => {
     }
   });
 
+  it("lists only the orders waiting on a check of their payment", async () => {
+    const paid = await place();
+    const held = await place({ taken: 500 });
+    const unpaid = await open();
+    const checking = await list({ status: "check" });
+    const ids = checking.orders.map((o) => o.id);
+    expect(ids).toContain(held.id);
+    expect(ids).not.toContain(paid.id);
+    expect(ids).not.toContain(unpaid.id);
+    expect(checking.orders.every((o) => o.needsCheck)).toBe(true);
+    expect((await list({ status: "check", search: paid.email })).orders).toEqual([]);
+    expect((await list({ status: "check", search: held.email })).orders).toHaveLength(1);
+    // Deleted, it is listed no more.
+    await t.direct`
+      update app.shop_orders set deleted_at = now(), phone = null, note = null where id = ${held.id}
+    `;
+    expect((await list({ status: "check" })).orders.map((o) => o.id)).not.toContain(held.id);
+  });
+
   it("pages 25 at a time, newest paid first", async () => {
     const before = await list({ status: "new" });
     for (let i = before.cards.new; i < ORDER_PAGE + 2; i += 1) {

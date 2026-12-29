@@ -225,7 +225,8 @@ export const shopOrdersListBody = z
     communitySlug,
     /** An order number, with or without "#", or a whole email. */
     search: z.string().max(300).optional(),
-    status: orderStatus.optional(),
+    /** `check` lists only the orders waiting on "Check the payment". */
+    status: z.enum([...SHOP_ORDER_STATUSES, "check"]).optional(),
     cursor: z.string().max(200).optional(),
   })
   .strict();
