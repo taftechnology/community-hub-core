@@ -304,6 +304,11 @@ describe("files routes", () => {
         USER,
         "volunteers.manage",
       );
+      expect(access.holdsPermission).toHaveBeenCalledWith(
+        expect.anything(),
+        USER,
+        "commerce.manage",
+      );
       expect(access.holdsPermission).toHaveBeenCalledWith(expect.anything(), USER, "events.manage");
       expect(access.holdsPermission).toHaveBeenCalledWith(expect.anything(), USER, "people.manage");
       expect(service.createUpload).toHaveBeenCalledWith(
@@ -319,6 +324,7 @@ describe("files routes", () => {
             "certifications.manage",
             "records.manage",
             "volunteers.manage",
+            "commerce.manage",
           ],
         },
         { purpose: "bulletin_pdf", contentType: "application/pdf", size: 2048 },
@@ -386,6 +392,7 @@ describe("files routes", () => {
             "certifications.manage",
             "records.manage",
             "volunteers.manage",
+            "commerce.manage",
           ],
         },
         UPLOAD,
@@ -448,7 +455,12 @@ describe("files routes", () => {
     const photoBody = { ...uploadBody, purpose: "life_event_photo", contentType: "image/jpeg" };
 
     function only(
-      key: "module.engagement" | "people.households" | "module.records" | "module.volunteers",
+      key:
+        | "module.engagement"
+        | "people.households"
+        | "module.records"
+        | "module.volunteers"
+        | "module.commerce",
     ): void {
       entitlements.readSnapshot.mockResolvedValue(
         snapshot({ planEntitlements: [{ key, limit: null }], allocations: [key] }),
@@ -525,12 +537,36 @@ describe("files routes", () => {
       });
     });
 
+    it("asks for Commerce for a product picture, and audits a refusal as Commerce", async () => {
+      only("module.commerce");
+      expect(await both("product_picture")).toEqual([200, 200]);
+      only("module.engagement");
+      service.createUpload.mockClear();
+      service.completeUpload.mockClear();
+      expect(await both("product_picture")).toEqual([403, 403]);
+      expect(service.createUpload).not.toHaveBeenCalled();
+      expect(service.completeUpload).not.toHaveBeenCalled();
+
+      only("module.commerce");
+      db.appendAuditEvent.mockClear();
+      service.createUpload.mockRejectedValue(new FilesError("forbidden"));
+      expect((await call(UPLOADS, { ...uploadBody, purpose: "product_picture" })).status).toBe(403);
+      expect(db.appendAuditEvent).toHaveBeenCalledWith(expect.anything(), {
+        actorKind: "user",
+        actorId: USER,
+        action: "commerce.permission.denied",
+        purpose: "commerce.permission.denied",
+        targetIds: [ORG, COMMUNITY],
+      });
+    });
+
     it.each(
       Object.keys(PURPOSES).filter(
         (purpose) =>
           purpose !== "life_event_photo" &&
           purpose !== "record_document" &&
-          purpose !== "volunteer_document",
+          purpose !== "volunteer_document" &&
+          purpose !== "product_picture",
       ),
     )("keeps the Engagement check for %s on both routes", async (purpose) => {
       only("people.households");

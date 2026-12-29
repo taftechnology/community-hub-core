@@ -6164,6 +6164,7 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         "mobile_app_family",
         "newsletter",
         "membership",
+        "shop",
         "auto",
       ];
       expect(PERSON_SOURCES).toEqual(expectedKeys);

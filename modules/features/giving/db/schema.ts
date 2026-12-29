@@ -171,7 +171,7 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
           t.id,
         ),
         check("payments_reference_len", sql`char_length(${t.reference}) between 8 and 64`),
-        check("payments_purpose", sql`${t.purpose} in ('donation', 'membership')`),
+        check("payments_purpose", sql`${t.purpose} in ('donation', 'membership', 'order')`),
         check("payments_amount", sql`${t.amountCents} between 100 and 10000000`),
         check("payments_currency", sql`${t.currency} = 'aud'`),
         check("payments_provider", sql`${t.provider} = 'givingjar'`),

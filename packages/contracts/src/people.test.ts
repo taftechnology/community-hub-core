@@ -487,6 +487,7 @@ describe("people contract schemas (pin 2)", () => {
       "mobile_app_family",
       "newsletter",
       "membership",
+      "shop",
       "auto",
       "other",
     ]) {
@@ -510,7 +511,7 @@ describe("people contract schemas (pin 2)", () => {
     }
   });
 
-  it("PERSON_SOURCES lists the thirteen keys in order", () => {
+  it("PERSON_SOURCES lists the fourteen keys in order", () => {
     expect(PERSON_SOURCES).toEqual([
       "manual",
       "family_records",
@@ -524,6 +525,7 @@ describe("people contract schemas (pin 2)", () => {
       "mobile_app_family",
       "newsletter",
       "membership",
+      "shop",
       "auto",
     ]);
   });
@@ -1128,6 +1130,16 @@ describe("the activity contracts", () => {
       expect(parse(kind, { ...named, amountCents: 100 }), kind).toBe(false);
     }
     expect(parse("membership_status_changed", { ...named, status: "inactive" })).toBe(true);
+  });
+
+  it("the response accepts an order line, with no amount", () => {
+    const parse = (detail: unknown) =>
+      personActivityResponse.safeParse({ items: [{ ...entry, kind: "order_placed", detail }] })
+        .success;
+    expect(parse({ orderId: VALID_UUID, number: 12 })).toBe(true);
+    expect(parse({ orderId: "x", number: 12 })).toBe(false);
+    expect(parse({ orderId: VALID_UUID, number: 0 })).toBe(false);
+    expect(parse({ orderId: VALID_UUID, number: 12, amountCents: 100 })).toBe(false);
   });
 
   it("the response accepts a form_submission line with the response-only title, and a sign-up line", () => {

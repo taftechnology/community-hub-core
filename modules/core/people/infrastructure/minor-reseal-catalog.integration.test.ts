@@ -31,6 +31,7 @@ const PURGE_HANDLED_FOREIGN_KEY_TABLES = [
   "memberships",
   "person_activity",
   "person_tag_links",
+  "shop_orders",
   "user_links",
   "volunteers",
 ] as const;

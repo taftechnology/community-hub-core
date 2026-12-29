@@ -111,6 +111,18 @@ describe("purposes", () => {
     expect(allowsPublicCopy("record_document")).toBe(false);
   });
 
+  it("pins the product picture rule: JPEG, 2 MB, commerce.manage, no location", () => {
+    expect(PURPOSES.product_picture).toEqual({
+      contentTypes: ["image/jpeg"],
+      maxBytes: 2_097_152,
+      permission: "commerce.manage",
+      module: "module.commerce",
+      noLocation: true,
+    });
+    expect(isPurpose("product_picture")).toBe(true);
+    expect(allowsPublicCopy("product_picture")).toBe(true);
+  });
+
   it("allows a public copy for every purpose except a certificate", () => {
     expect(allowsPublicCopy("bulletin_pdf")).toBe(true);
     expect(allowsPublicCopy("community_logo")).toBe(true);
@@ -129,11 +141,12 @@ describe("purposes", () => {
     expect(requiredPermissions(PURPOSES.form_attachment)).toBeNull();
   });
 
-  it("belongs to Engagement, except the life event photo and the record and volunteer documents", () => {
+  it("belongs to Engagement, except the life event photo, the record and volunteer documents and the product picture", () => {
     const other: Record<string, string> = {
       life_event_photo: "people.households",
       record_document: "module.records",
       volunteer_document: "module.volunteers",
+      product_picture: "module.commerce",
     };
     for (const [purpose, rule] of Object.entries(PURPOSES)) {
       expect(rule.module, purpose).toBe(other[purpose] ?? "module.engagement");

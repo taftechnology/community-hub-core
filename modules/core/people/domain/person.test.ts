@@ -110,7 +110,7 @@ describe("person domain", () => {
     throwsCode(() => normaliseTag("A_b"), "invalid_tag");
   });
 
-  it("PERSON_SOURCES lists the twelve keys in order", () => {
+  it("PERSON_SOURCES lists the thirteen keys in order", () => {
     expect(PERSON_SOURCES).toEqual([
       "manual",
       "family_records",
@@ -124,6 +124,7 @@ describe("person domain", () => {
       "mobile_app_family",
       "newsletter",
       "membership",
+      "shop",
       "auto",
     ]);
   });

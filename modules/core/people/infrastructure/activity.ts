@@ -9,7 +9,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // The most entries the reader returns.
 export const ACTIVITY_LIMIT = 100;
 
-// The kinds `app.person_activity.kind` accepts (migration 0074).
+// The kinds `app.person_activity.kind` accepts (migration 0077).
 export const PERSON_ACTIVITY_KINDS = [
   "created",
   "tagged",
@@ -38,6 +38,7 @@ export const PERSON_ACTIVITY_KINDS = [
   "membership_renewed",
   "membership_expired",
   "membership_status_changed",
+  "order_placed",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -79,6 +80,8 @@ export type PersonActivityDetail =
   // The plan's name as the term was made with. Never an amount.
   | { membershipId: string; planName: string }
   | { membershipId: string; planName: string; status: "active" | "inactive" }
+  // Never an amount or a product.
+  | { orderId: string; number: number }
   | {
       eventId: string;
       action: "added" | "removed" | "changed";
@@ -103,13 +106,18 @@ function isPlanName(value: unknown): value is string {
   return typeof value === "string" && value !== "" && [...value].length <= 120;
 }
 
+function isOrderNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 2147483647;
+}
+
 function isField(value: unknown): value is PersonActivityField {
   return typeof value === "string" && (PERSON_ACTIVITY_FIELDS as readonly string[]).includes(value);
 }
 
 // The detail a kind may carry, or null when the input is not exactly that shape: only the keys
 // the spec allows for the kind, each from a fixed list or an id. A value, a person's name or free
-// text is never accepted; a membership line keeps its plan's name.
+// text is never accepted; a membership line keeps its plan's name, an
+// order line its number.
 function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDetail | null | "bad" {
   if (LEGACY_KINDS.includes(kind)) {
     return input === undefined || input === null ? null : "bad";
@@ -183,6 +191,12 @@ function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDeta
         isPlanName(input.planName) &&
         (input.status === "active" || input.status === "inactive")
         ? { membershipId: input.membershipId, planName: input.planName, status: input.status }
+        : "bad";
+    case "order_placed":
+      return onlyKeys(input, ["orderId", "number"]) &&
+        isUuid(input.orderId) &&
+        isOrderNumber(input.number)
+        ? { orderId: input.orderId, number: input.number }
         : "bad";
     case "status_changed":
       return onlyKeys(input, ["status"]) &&
