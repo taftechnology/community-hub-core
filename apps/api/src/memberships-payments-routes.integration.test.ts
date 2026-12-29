@@ -145,7 +145,28 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
       throw new PaymentError(providerError);
     }
   };
+  /** What Stripe says is refunded, when a waiting refund is checked. */
+  let stripeRefunded = 0;
+  let lookupError: PaymentErrorCode | null = null;
   const provider = {
+    async getPayment() {
+      if (lookupError !== null) {
+        throw new PaymentError(lookupError);
+      }
+      return {
+        status: "succeeded",
+        amountMinor: stripeRefunded,
+        amountRefundedMinor: stripeRefunded,
+        currency: "aud",
+        feeMinor: 0,
+        stripeFeeMinor: null,
+        stripeGstMinor: null,
+        netMinor: null,
+        created: CLOCK.toISOString(),
+        reference: null,
+        subscriptionId: null,
+      };
+    },
     async cancelRecurring(account: string, subscription: string, id: string) {
       calls.push({ kind: "cancel", args: [account, subscription, id] });
       fail();
@@ -594,6 +615,8 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
   beforeEach(() => {
     calls.length = 0;
     providerError = null;
+    stripeRefunded = 0;
+    lookupError = null;
     matching = true;
     atContact = null;
     now = NOW;
@@ -979,6 +1002,34 @@ describe("membership payments, what staff do", { timeout: 300_000 }, () => {
         refunds()[0]!.args[2],
       ]);
       expect((await paymentRow(request.paymentId)).refunded_cents).toBe(12000);
+    });
+
+    it("closes a day-old refund that went through, without sending it again", async () => {
+      const request = await held();
+      providerError = "provider_unavailable";
+      await fresh(w.treasurer);
+      await refused("/payments/refund", { id: request.requestId }, 502, {
+        error: "provider_unavailable",
+      });
+      providerError = null;
+      await t.direct`
+        update app.payment_refunds set created_at = created_at - interval '23 hours'
+        where payment_id = ${request.paymentId}
+      `;
+      lookupError = "account_not_ready";
+      await fresh(w.treasurer);
+      await refused("/payments/refund", { id: request.requestId }, 502, {
+        error: "provider_unavailable",
+      });
+      lookupError = null;
+      stripeRefunded = 12000;
+      expect(await refund({ id: request.requestId })).toEqual({
+        refundedCents: 12000,
+        status: "refunded",
+      });
+      expect(refunds()).toHaveLength(1);
+      expect((await paymentRow(request.paymentId)).refunded_cents).toBe(12000);
+      expect((await requestRow(request.requestId)).state).toBe("done");
     });
 
     it("sends one refund of two asked at once, or the same one twice", async () => {

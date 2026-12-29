@@ -912,6 +912,9 @@ describe("a membership payment in the rest of Giving", () => {
         async cancelRecurring() {
           throw new Error("never called");
         },
+        async getPayment(): Promise<never> {
+          throw new Error("never called");
+        },
       },
       receipts: {
         async resend() {

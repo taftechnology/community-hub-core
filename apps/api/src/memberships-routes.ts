@@ -148,7 +148,7 @@ export type MembershipsRouteDeps = {
   guardLog: (message: string, fields: BillingLogFields) => void;
   sealer: MembershipSealer;
   /** Refunds and cancels of what was paid online. */
-  provider: Pick<PaymentProvider, "refund" | "cancelRecurring">;
+  provider: Pick<PaymentProvider, "refund" | "getPayment" | "cancelRecurring">;
   /** For "Send me a test". `mail` is absent while emails to members are off. */
   testEmail: {
     mail: MembershipMail | undefined;
@@ -225,6 +225,8 @@ export function membershipsRoutes(deps: MembershipsRouteDeps): GateRoute[] {
         case "refund_pending":
         case "not_refundable":
           return finish(request, failure(409, error.code));
+        case "provider_unavailable":
+          return finish(request, failure(502, error.code));
         default:
           return finish(request, empty(500));
       }

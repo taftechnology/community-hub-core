@@ -247,6 +247,8 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
           return finish(request, failure(409, error.code));
         case "export_too_large":
           return finish(request, failure(413, "export_too_large"));
+        case "provider_unavailable":
+          return finish(request, failure(502, "provider_unavailable"));
       }
     }
     if (error instanceof PaymentError) {

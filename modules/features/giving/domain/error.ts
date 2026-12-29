@@ -8,6 +8,7 @@ export type GivingErrorCode =
   | "amount_too_large"
   | "already_refunded"
   | "refund_pending"
+  | "provider_unavailable"
   | "not_refundable"
   | "not_cancellable"
   | "export_too_large"

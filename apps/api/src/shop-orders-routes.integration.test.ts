@@ -115,7 +115,28 @@ describe("the shop's orders, what staff do", { timeout: 300_000 }, () => {
 
   const refunds: unknown[][] = [];
   let providerError: PaymentErrorCode | null = null;
+  /** What Stripe says is refunded, when a waiting refund is checked. */
+  let stripeRefunded = 0;
+  let lookupError: PaymentErrorCode | null = null;
   const provider = {
+    async getPayment() {
+      if (lookupError !== null) {
+        throw new PaymentError(lookupError);
+      }
+      return {
+        status: "succeeded",
+        amountMinor: stripeRefunded,
+        amountRefundedMinor: stripeRefunded,
+        currency: "aud",
+        feeMinor: 0,
+        stripeFeeMinor: null,
+        stripeGstMinor: null,
+        netMinor: null,
+        created: CLOCK.toISOString(),
+        reference: null,
+        subscriptionId: null,
+      };
+    },
     async refund(account: string, intent: string, refundId: string, amount?: number) {
       refunds.push([account, intent, refundId, amount]);
       if (providerError !== null) {
@@ -409,6 +430,8 @@ describe("the shop's orders, what staff do", { timeout: 300_000 }, () => {
   beforeEach(() => {
     refunds.length = 0;
     providerError = null;
+    stripeRefunded = 0;
+    lookupError = null;
     atMoney = null;
   });
 
@@ -858,6 +881,26 @@ describe("the shop's orders, what staff do", { timeout: 300_000 }, () => {
     ]);
     await refused("/accept", { id: order.id }, 409, { code: "not_held" });
     await ok("/delete", { id: order.id });
+  });
+
+  it("cancels a held order whose day-old waiting refund the check closes", async () => {
+    const order = await place({ taken: 500 });
+    providerError = "provider_unavailable";
+    await t.setFresh(treasurer.userId, t.h.now());
+    await refused("/refund", { id: order.id }, 502, { error: "provider_unavailable" }, treasurer);
+    providerError = null;
+    await t.direct`
+      update app.payment_refunds set created_at = created_at - interval '23 hours'
+      where payment_id = (select payment_id from app.shop_orders where id = ${order.id})
+    `;
+    lookupError = "account_not_ready";
+    await t.setFresh(treasurer.userId, t.h.now());
+    await refused("/refund", { id: order.id }, 502, { error: "provider_unavailable" }, treasurer);
+    lookupError = null;
+    stripeRefunded = 500;
+    expect(await refund({ id: order.id })).toEqual({ refundedCents: 500, status: "refunded" });
+    expect(refunds).toHaveLength(1);
+    expect(await row(order.id)).toMatchObject({ status: "cancelled", finished: true });
   });
 
   it("does the same when the whole refund is made in Stripe", async () => {

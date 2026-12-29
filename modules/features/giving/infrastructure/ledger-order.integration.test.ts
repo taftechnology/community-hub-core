@@ -757,6 +757,9 @@ describe("what staff do with an order's payment", () => {
       async refund() {
         return { refundId: `re_synth${newId().replaceAll("-", "").slice(-16)}` };
       },
+      async getPayment(): Promise<never> {
+        throw new Error("a new refund is never checked");
+      },
     },
   });
 
@@ -868,6 +871,9 @@ describe("an order in the rest of Giving", () => {
           throw new Error("never called");
         },
         async cancelRecurring() {
+          throw new Error("never called");
+        },
+        async getPayment(): Promise<never> {
           throw new Error("never called");
         },
       },

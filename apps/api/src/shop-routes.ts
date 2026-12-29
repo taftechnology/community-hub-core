@@ -110,7 +110,7 @@ export type ShopRouteDeps = {
   /** Opens a buyer's details under the community key. */
   sealer: ShopSealer;
   /** Refunds of what was paid. */
-  provider: Pick<PaymentProvider, "refund">;
+  provider: Pick<PaymentProvider, "refund" | "getPayment">;
 };
 
 function jsonMediaType(request: Request): boolean {
@@ -168,6 +168,8 @@ export function shopRoutes(deps: ShopRouteDeps): GateRoute[] {
         case "refund_pending":
         case "not_refundable":
           return finish(request, failure(409, error.code));
+        case "provider_unavailable":
+          return finish(request, failure(502, error.code));
         default:
           return finish(request, empty(500));
       }
