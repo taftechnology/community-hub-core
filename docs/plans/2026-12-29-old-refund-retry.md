@@ -10,8 +10,9 @@ No migration. Every task starts with its failing test.
 ### 1. Check an old waiting refund before sending it again
 
 - `modules/features/giving/infrastructure/refunds.ts`: `RefundProvider` gains `getPayment`; `runRefund` checks a waiting refund that is 23 hours old or more, outside any transaction, and closes it through the same last step as an answered refund.
-- `modules/features/giving/public/index.ts`, `apps/api/src/shop-routes.ts` and `apps/api/src/memberships-routes.ts`: the provider type they pass, if they name its methods one by one. `apps/api/src/index.ts` already passes the whole provider.
-- Tests in `apps/api/src/giving-donation-routes.integration.test.ts`, with one case each in the shop's and the membership's route tests: just under 23 hours, no check and the same key; at 23 hours and covered, nothing sent, the row done, the total raised, the audit entry written; not covered, sent with the same key; covered by a total that already held an earlier refund; the check fails, nothing sent and the row still waiting; a whole refund and a part refund; a held shop order whose waiting refund is closed by the check becomes cancelled.
+- The provider types that name their methods gain `getPayment`: `DonationProvider` in `modules/features/giving/infrastructure/donations.ts`, and the `Pick`s in `apps/api/src/shop-routes.ts` and `apps/api/src/memberships-routes.ts`. `apps/api/src/index.ts` already passes the whole provider.
+- Tests in `apps/api/src/giving-donation-routes.integration.test.ts`, with one case each in the shop's and the membership's route tests: just under 23 hours, no check and the same key; at 23 hours and covered, nothing sent, the row done, the audit entry written; Stripe's total higher than core's sum, and the payment takes Stripe's; not covered, sent with the same key; covered by a total that already held an earlier refund; the check fails, or answers for a payment that didn't succeed, nothing sent and the row still waiting; a whole refund and a part refund; a held shop order whose waiting refund is closed by the check becomes cancelled.
+- The fake GivingJar in these tests must answer the payment lookup, and forget a key after 24 hours of the test's clock, so the first test shows the second refund being made before the fix.
 - Rule: no refund is sent for an old waiting row without an answer from the check.
 
 ### 2. Documents
@@ -28,6 +29,7 @@ The implementer makes each change once, sees the test fail, and restores the sou
 | The limit is 23 hours                           | Make it 25                                  |
 | Covered means what core knew plus this refund   | Compare with this refund alone              |
 | A failed check sends nothing                    | Carry on to the refund when the check fails |
+| The total becomes Stripe's when it is higher    | Use core's own sum                          |
 | The retry keeps its key                         | Give the retry a new refund id              |
 | A refund closed by the check is audited as made | Skip the last step's hook                   |
 
