@@ -28,7 +28,7 @@ None has met real S3, real email, real Stripe or the hosted admin's content poli
 | --- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | D1  | Are payments part of this proof?            | **Yes, if GivingJar's test service is ready before the unpark.** Gifts, memberships and the shop all wait on it. The assistant prepares each step and the owner does it (below). If it isn't ready, the proof runs without payments, and they move to the phone proof. | Leave payments to the phone proof from the start.              |
 | D2  | How are the new screens checked?            | **By six new automated journeys, rehearsed locally first,** as last time. Later proofs run them again.                                                                                                                                                                 | By hand: no code to write, but all of it again at every proof. |
-| D3  | What is checked by hand in the ops console? | **Only what changed: seven steps.** The other steps of the last sitting passed, and their code has changed little.                                                                                                                                                     | All ten steps again.                                           |
+| D3  | What is checked by hand in the ops console? | **Only what changed: eight steps.** The other steps passed last time, or failed on faults that are still open and listed under Out.                                                                                                                                    | All ten steps again, and the support reset.                    |
 | D4  | How long is staging up?                     | **Target 6 hours, hard stop 24.** At USD 0.0468 an hour that is about USD 0.28, and USD 1.12 at the hard stop.                                                                                                                                                         | A shorter hard stop, with more left open.                      |
 
 ## Scope
@@ -47,6 +47,8 @@ Out:
 - The shop, membership and donation pages of a parish website. Lane C builds them (C3, C5). Here a made-up website calls the same public routes from a real browser.
 - Any production apply, switch or value. Fixing the product: see "When a check fails".
 - The refund that waits a day (`old-refund-retry`). Its tests move the clock, and staging can't.
+- Emails that need days to pass: a membership that has expired and a volunteer check that has run out. Tests cover them.
+- Four faults from the last proof that nobody has fixed yet, so checking again would show nothing new: a special price for a client without a billing record, the menu of a client without a plan, save buttons while a community is suspended, and the parish's name on the Dashboard. They stay open in `docs/roadmap.md`.
 
 ## Behaviour
 
@@ -54,14 +56,14 @@ Out:
 
 Each signs in as its own made-up staff user, checks accessibility and sideways scroll at 1280 and 375 pixels, and must see at least one refusal.
 
-| Journey      | What it proves on staging                                                                                                                                                                                                                                                                    | Must be refused                                                                                                                       |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth-reset` | A Community Admin resets a colleague's two-factor. The colleague sets it up again with the code shown once. They then remove one factor in Settings, Security and make new backup codes.                                                                                                     | Set-up without the code; an old backup code                                                                                           |
-| `pictures`   | An event takes a banner and two pictures, through real uploads. The hosted admin shows them from the private bucket, and the public copies open from the files address. A life event takes a photo with the "no children" box ticked.                                                        | Saving without the box; the public copy after unpublishing; a life event photo without a sign-in                                      |
-| `office`     | A record with a document that comes due today, its status and its reminder email. A volunteer with a check that ends in 20 days, its document, approval, and the reminder email, which names nobody.                                                                                         | Approval without a current check; a child as a volunteer; both screens for staff without the role                                     |
-| `membership` | A plan, a member with a number, the welcome email with the community's own text, the log and Renew.                                                                                                                                                                                          | A child as a member; a second active membership of the same person                                                                    |
-| `shop`       | A category and a product with a picture. The parish website's product list shows it, and the picture opens from the files address.                                                                                                                                                           | The product once it is hidden; an order while the shop can't take payments                                                            |
-| `payments`   | From the parish website: join and pay by card, and buy two products. Each is paid on Stripe's test page. The membership becomes active and the order becomes New. Both receipts arrive, and staff get the order alert. Staff refund part of the order, then the rest, after a second factor. | An order from a website that isn't saved; a refund without a fresh second factor; the shop's payments page for staff without the role |
+| Journey      | What it proves on staging                                                                                                                                                                                                                                                                                                                 | Must be refused                                                                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth-reset` | A colleague has an authenticator app and a passkey, named by their own email address. They remove one in Settings, Security and make new backup codes. A Community Admin then resets their two-factor, and they set it up again with the code shown once.                                                                                 | Set-up without the code; a backup code from before the new ones; removing the last factor                                                                 |
+| `pictures`   | An event takes a banner and two pictures, through real uploads. The hosted admin shows them from the private bucket, and the public copies open from the files address. A life event takes a photo with the "no children" box ticked.                                                                                                     | Saving without the box; the public copy after unpublishing, within the time the product promises; a life event photo without a sign-in                    |
+| `office`     | A record with a document that is due today, its status and its reminder email. A volunteer with a check that ends in 20 days, its document, approval, and the reminder email, which names nobody.                                                                                                                                         | A document without the "no child's details" tick; approval without a current check; a child as a volunteer; both screens for staff who can manage neither |
+| `membership` | A plan, a member with a number, the welcome email with the community's own text, the log and Renew.                                                                                                                                                                                                                                       | A child as a member; the same plan twice for one person, when staff add it                                                                                |
+| `shop`       | A category and a product with a picture. The parish website's product list shows it, and the picture opens from the files address.                                                                                                                                                                                                        | The product once it is hidden; an order while the shop can't take payments                                                                                |
+| `payments`   | From the parish website: join and pay by card, and buy two products. Each is paid on Stripe's test page. The membership becomes active and the order becomes New. Both receipts arrive. A staff user turns on "Tell me about new orders" first, and gets the alert. Staff refund part of the order, then the rest, after a second factor. | An order from a website that isn't saved; a refund without a fresh second factor                                                                          |
 
 `payments` runs last, after `giving`, and needs the same set-up as `giving`.
 
@@ -73,27 +75,28 @@ Each signs in as its own made-up staff user, checks accessibility and sideways s
 
 ### The ops console sitting (D3)
 
-In the owner's Chrome, about 30 minutes. The assistant fills in and clicks; the owner approves each passkey prompt.
+In the owner's Chrome, about 40 minutes. The assistant fills in and clicks; the owner approves each passkey prompt.
 
 1. The owner runs the operator one-off and enrols. The passkey is named by the operator, never by an email address.
 2. Add a second parish with the slug `go` asks for. **The number of parishes billed in Stripe goes from 1 to 2.**
 3. List it in the App Registry. Its link uses staging's address.
 4. Confirm that Stripe's own emails are off for the run's parish.
 5. Send a second operator a new enrolment link. The Audit page names the right person.
-6. Refund a gift in Stripe's own test dashboard, and see it in the ledger.
-7. Keep one staff tab in use for more than 15 minutes. It stays signed in.
+6. Reset a made-up staff user's two-factor from the support screen. The code is shown once, and they can't set up again without it.
+7. Refund a gift in Stripe's own test dashboard, and see it in the ledger.
+8. Keep one staff tab in use for more than 15 minutes. It stays signed in.
 
 ### Before the unpark
 
 Nothing here costs money by the hour.
 
-| Step                                                                                                                                                                                                                        | Who                                        |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `pnpm proof rehearse` passes twice in a row with all 21 journeys                                                                                                                                                            | Assistant                                  |
-| GivingJar's first deployment, by its own runbook, steps 2 to 8 in test mode: a database, a web address in Allen's Cloudflare account, the sign-in rule for its dashboard, a restricted Stripe **test** key, then the deploy | Owner, with each command and page prepared |
-| One test client in GivingJar for core, with staging's API address on its list                                                                                                                                               | Owner                                      |
-| A Connect webhook in GivingJar's Stripe sandbox, with exactly the events in `STRIPE_CONNECT_EVENTS`                                                                                                                         | Owner                                      |
-| The `ch-staging-giving` secret, which is empty today                                                                                                                                                                        | Owner types the values at hidden prompts   |
+| Step                                                                                                                                                                                                                                                                              | Who                                        |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `pnpm proof rehearse` passes twice in a row with all 21 journeys                                                                                                                                                                                                                  | Assistant                                  |
+| GivingJar's first deployment, from its `main` with its pull requests 4 and 5 in it, by its own runbook, steps 2 to 8 in test mode: a database, a web address in Allen's Cloudflare account, the sign-in rule for its dashboard, a restricted Stripe **test** key, then the deploy | Owner, with each command and page prepared |
+| One test client in GivingJar for core, with staging's API address on its list                                                                                                                                                                                                     | Owner                                      |
+| A Connect webhook in GivingJar's Stripe sandbox, with exactly the events in `STRIPE_CONNECT_EVENTS`                                                                                                                                                                               | Owner                                      |
+| The `ch-staging-giving` secret, which is empty today                                                                                                                                                                                                                              | Owner types the values at hidden prompts   |
 
 GivingJar's runbook also says to replace the old leaked live keys (its step 1). That isn't needed for a test, and stays the owner's before any live payment.
 
@@ -120,7 +123,7 @@ No table, column or migration. All data is made up and goes when the database is
 
 No API route, event, permission or entitlement key changes. `go --without giving` also leaves out `payments`, and reports both as `left out`.
 
-Terraform variables: `membership_payments_enabled` and `shop_payments_enabled` become true in `staging.tfvars`, only if GivingJar is ready. They stay on afterwards, so that staging matches what production will be. Production stays off.
+Terraform variables: `membership_payments_enabled` and `shop_payments_enabled` become true in `staging.tfvars`, only if GivingJar is ready. They stay on afterwards, so the next proof has them. Production stays off.
 
 ## Cost
 
@@ -134,13 +137,13 @@ Nothing new is billed by the month. The same chunk parks staging before its pull
 
 ## Risks
 
-| Risk                                                                          | What we do                                                                                                                                            |
-| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Emails about shops, memberships and news wait once 100 have gone out in a day | The rehearsal counts one full run without its resume. It must be 90 or fewer. If it is more, journeys share a staff user before anything is unparked. |
-| Reminders go only from 8:00 in the community's time zone                      | The journey sets a time zone in which it is already past 8:00.                                                                                        |
-| An invitation or reset during a deploy meets an older task (ADR 0050)         | The database starts empty and only one version runs. If a fix is deployed mid-run, no reset or invitation is made until every task runs it.           |
-| GivingJar's first deployment takes longer than planned                        | It is done while staging is off. The unpark doesn't wait for it (D1).                                                                                 |
-| A journey passes because it checks too little                                 | Every refusal in the table has a test in which the answer is flipped and the journey must fail.                                                       |
+| Risk                                                                                                                                               | What we do                                                                                                                                                                                                          |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Membership emails, the shop's staff alert and news wait once 100 emails have gone out in 24 hours, and `payments` needs that alert at the very end | Each journey has an email budget, and a full run sends 90 or fewer. If it is more, journeys share a staff user before anything is unparked. `go` prints AWS's 24-hour count before `payments`, also after a resume. |
+| Reminders go only from 8:00 in the community's time zone, to everyone with the permission                                                          | The journey sets a time zone in which it is already past 8:00. The rehearsal counts every recipient.                                                                                                                |
+| An invitation or reset during a deploy meets an older task (ADR 0050)                                                                              | The database starts empty and only one version runs. If a fix is deployed mid-run, no reset or invitation is made until every task runs it.                                                                         |
+| GivingJar's first deployment takes longer than planned                                                                                             | It is done while staging is off. The unpark doesn't wait for it (D1).                                                                                                                                               |
+| A journey passes because it checks too little                                                                                                      | Every refusal in the table has a test in which the answer is flipped and the journey must fail.                                                                                                                     |
 
 ## Laravel parity
 

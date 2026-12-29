@@ -21,19 +21,19 @@ Order: `auth-reset` after `auth-backup`; `membership` and `shop` right after `li
 ### 1. The local stack gets the four modules
 
 - `tooling/local-stack/src/seed.ts` and the runbook's `plan starter` command gain `module.records`, `module.volunteers`, `module.membership` and `module.commerce`. The test that compares the two lists stays green.
-- `server.ts`: the six switches turn on, and `apps/api/src/index.ts` gains an optional override for each of the emails that has none yet (record reminder, volunteer reminder, membership, shop). With no override the service is built exactly as today. Emails go to the mail sink, which counts each kind.
-- `giving-fake.ts`: a checkout for a membership and for an order, one-time and repeating, and their events.
+- `server.ts`: the six switches turn on. `apps/api/src/index.ts` gains three optional overrides, for the emails that have none: record reminder, volunteer reminder, and the membership emails. (Shop emails and both receipts already follow `givingReceiptMail`.) With no override the service is built exactly as today. Emails go to the mail sink, which counts each kind.
+- `giving-fake.ts` refuses the `kind` core now sends. It accepts `membership` one-time and repeating, `order` one-time only, and refuses anything else, as GivingJar does.
 - `rehearse` prints the count for the full run and for the resume apart, and fails when the full run alone is above 90.
-- **Tests first:** the four emails reach the sink and not SES; with no override, the same adapters are built as today; the stand-in refuses an unknown `kind`, as GivingJar does.
+- **Tests first:** the reminder, membership and shop emails reach the sink and not SES; with no override, the same adapters are built as today; the stand-in refuses an unknown `kind`, and a repeating order.
 
 ### 2. `auth-reset`, and the refusal in `auth-invite-passkey`
 
-- The admin's reset, the code read from its window, set-up again with it, a factor removed and new backup codes made. Every code is registered with the output filter when it is read.
-- **Must see refused:** set-up without the code; a backup code from before the new ones; an invitation without its code.
+- An authenticator app and a software passkey first, so that one can be removed. New backup codes. Then the admin's reset, the code read from its window, and set-up again with it. Every code is registered with the output filter when it is read.
+- **Must see refused:** set-up without the code; a backup code from before the new ones; removing the last factor; an invitation without its code.
 
 ### 3. `pictures`, and the additions to `forms-public` and `people-contacts`
 
-- Uploads go through the product's own form, so the browser's content policy and the bucket's upload rule apply. A picture counts as shown only when the browser has decoded it.
+- Uploads go through the product's own form, so the browser's content policy and the bucket's upload rule apply. A picture counts as shown only when the browser has decoded it. The check for an unpublished copy waits up to the time the product promises, and records how long it took, as `engagement-public` does.
 - **Must see refused:** as in the spec's table.
 
 ### 4. `office`
@@ -48,13 +48,15 @@ Order: `auth-reset` after `auth-backup`; `membership` and `shop` right after `li
 
 ### 6. `payments`
 
+- Turns on "Tell me about new orders" for its staff user, which is off at first.
+- Prints the 24-hour email count before it starts, read from AWS on staging and from the sink locally.
 - Uses `giving`'s staff set-up and `payOnCheckout`, with its guard that accepts only Stripe's own test checkout on staging. The receipts and the alert are read from the proof inbox.
 - `go --without giving` also leaves out `payments`. The owner's pause doesn't change.
 - **Must see refused:** as in the spec's table.
 
 ### 7. Runbook, rehearsal and GivingJar (assistant, with the owner)
 
-1. "Milestone proof (harness)": 21 journeys, the seven steps of the sitting, the email count, and GivingJar's set-up. The section stays under about 180 lines.
+1. "Milestone proof (harness)": 21 journeys, the eight steps of the sitting, the email count, and GivingJar's set-up. The section stays under about 180 lines.
 2. `pnpm proof rehearse` green twice in a row, then the full gate.
 3. The independent check and the separate second review, before anything is applied.
 4. GivingJar with the owner: a pull request there with the database id and the web address, then its runbook. The smoke script passes in test mode. The assistant checks that `ch-staging-giving` holds a value without reading it.
@@ -63,7 +65,7 @@ Order: `auth-reset` after `auth-backup`; `membership` and `shop` right after `li
 ### 8. Unpark, prove, park, record (assistant, with the owner)
 
 1. The image and admin build of `main` pass the runbook's pre-checks.
-2. Commit `enable_database = true`, `desired_count = 1` and, if GivingJar is ready, the two payment switches. Expected plan: the 18 resources of the earlier unparks to add, and one change, the admin's content policy. Anything else is explained before the owner approves. A second plan shows no changes. The cost clock starts.
+2. Commit `enable_database = true`, `desired_count = 1` and, if GivingJar is ready, the two payment switches. The descriptions of those two in `infra/regions/au/variables.tf` say where they are set, and are corrected with them. Expected: `Plan: 18 to add, 1 to change, 0 to destroy`, and the change is the admin's content policy. Stop at any other line until it is explained and the owner approves it. A second plan shows no changes. The cost clock starts.
 3. `db-bootstrap`, `db-migrate`, billing settings, the plan with its four new features, the test catalogue. The owner runs the operator one-off.
 4. `pnpm proof go`, and the sitting beside it.
 5. At 6 hours, decide with the owner whether to park. At 24 hours, park.
@@ -74,13 +76,14 @@ Order: `auth-reset` after `auth-backup`; `membership` and `shop` right after `li
 
 Each change is made once, seen to fail, and put back.
 
-| Setting                                                       | Change that must make a test fail                       |
-| ------------------------------------------------------------- | ------------------------------------------------------- |
-| The service without overrides is unchanged                    | Build one of the four emails from the override's branch |
-| A set-up code and a backup code never reach the output        | Skip registering one                                    |
-| `payments` left out or not set up is never reported as passed | Report `finished`                                       |
-| Staging accepts only Stripe's test checkout                   | Accept a live-mode address                              |
-| More than 90 emails in a full run fail the rehearsal          | Count only sign-in codes                                |
-| The volunteer reminder names nobody                           | Skip the check for the volunteer's name                 |
+| Setting                                                       | Change that must make a test fail                  |
+| ------------------------------------------------------------- | -------------------------------------------------- |
+| The service without overrides is unchanged                    | Build one of the emails from the override's branch |
+| A set-up code and a backup code never reach the output        | Skip registering one                               |
+| `payments` left out or not set up is never reported as passed | Report `finished`                                  |
+| Staging accepts only Stripe's test checkout                   | Accept a live-mode address                         |
+| More than 90 emails in a full run fail the rehearsal          | Count only sign-in codes                           |
+| An order alert needs its setting                              | Skip turning it on                                 |
+| The volunteer reminder names nobody                           | Skip the check for the volunteer's name            |
 
-No Terraform file changes except the values in `staging.tfvars`, so there are no new asserts to probe.
+No Terraform file changes except the values in `staging.tfvars` and two descriptions, so there are no new asserts to probe.
