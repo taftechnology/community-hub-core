@@ -714,6 +714,8 @@ type ActivityRow = {
   title: string;
   occurredAt: string;
   who: string;
+  /** The order a "Placed an order" line is about. */
+  order?: { id: string; number: number };
 };
 
 /** ": Family" after a membership line, or nothing when the plan's name did not come. */
@@ -836,6 +838,15 @@ function activityLabels(
         title: `Membership status changed${now}${planOf(detail)}`,
       };
     }
+    case "order_placed":
+      return {
+        type: "Order",
+        action: "Placed",
+        title:
+          typeof detail?.number === "number"
+            ? `Placed an order: Order ${String(detail.number)}`
+            : "Placed an order",
+      };
     case "life_event_added":
       return { type: "Life Event", action: "Added", title: "Life event added" };
     case "life_event_updated":
@@ -874,7 +885,20 @@ function parseActivity(value: unknown): ActivityRow[] | null {
         : typeof item.actorName === "string" && item.actorName !== ""
           ? item.actorName
           : "A staff member";
-    rows.push({ id: item.id, ...labels, occurredAt: item.occurredAt, who });
+    const detail = isRecord(item.detail) ? item.detail : null;
+    const order =
+      item.kind === "order_placed" &&
+      typeof detail?.orderId === "string" &&
+      typeof detail.number === "number"
+        ? { id: detail.orderId, number: detail.number }
+        : undefined;
+    rows.push({
+      id: item.id,
+      ...labels,
+      occurredAt: item.occurredAt,
+      who,
+      ...(order === undefined ? {} : { order }),
+    });
   }
   return rows;
 }
@@ -890,6 +914,10 @@ function ContactActivityPanel({
 }) {
   const [load, setLoad] = useState<Load<ActivityRow[]>>({ state: "loading" });
   const generation = useRef(0);
+  const { access } = usePeopleAccess();
+  const opensOrders =
+    access.permissions["commerce.manage"] === true &&
+    access.entitlements["module.commerce"] === true;
 
   const loadActivity = useCallback(async () => {
     const mine = ++generation.current;
@@ -940,7 +968,23 @@ function ContactActivityPanel({
   return load.state === "loading" ? (
     <ActivityFeed entries={[]} loading />
   ) : (
-    <ActivityFeed entries={load.value} />
+    <ActivityFeed
+      entries={load.value.map(({ order, ...row }) =>
+        order === undefined || !opensOrders
+          ? row
+          : {
+              ...row,
+              title: (
+                <>
+                  Placed an order:{" "}
+                  <Link className="text-primary-ink underline" to={`/shop/orders/${order.id}`}>
+                    Order {order.number}
+                  </Link>
+                </>
+              ),
+            },
+      )}
+    />
   );
 }
 

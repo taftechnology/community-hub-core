@@ -7132,6 +7132,7 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
     family?: Handler;
     restricted?: boolean;
     households?: boolean;
+    commerce?: boolean;
   };
 
   function json(status: number, value: unknown): Response {
@@ -7199,12 +7200,14 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
             "service_times.manage": false,
             "groups.manage": options.groupsManage ?? false,
             "groups.export": false,
+            "commerce.manage": options.commerce ?? false,
           },
           entitlements: {
             "people.directory": true,
             "people.households": options.households ?? false,
             "module.engagement": false,
             "groups.basic": options.groupsBasic ?? true,
+            "module.commerce": options.commerce ?? false,
           },
           roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         });
@@ -7688,6 +7691,36 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       expect(rows[1]?.textContent).toBe(
         "Profile UpdateCreatedContact created4 Jan 2026, 2:30 pm. By: System",
       );
+    });
+
+    it.each([
+      ["links to the order for a person who manages the shop", true],
+      ["names the order in plain text for others", false],
+    ])("%s", async (_label, commerce) => {
+      const orderId = "00000000-0000-4000-8000-0000000000e1";
+      await openContact({
+        commerce,
+        activity: () =>
+          json(200, {
+            items: [
+              {
+                id: "00000000-0000-4000-8000-0000000000f3",
+                kind: "order_placed",
+                detail: { orderId, number: 41 },
+                actorName: null,
+                actorKind: "system",
+                occurredAt: localIso(2026, 1, 5, 9, 15),
+              },
+            ],
+          }),
+      });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      const row = await within(feed).findByRole("listitem");
+      expect(row.textContent).toBe(
+        "OrderPlacedPlaced an order: Order 415 Jan 2026, 9:15 am. By: System",
+      );
+      const link = within(row).queryByRole("link", { name: "Order 41" });
+      expect(link?.getAttribute("href") ?? null).toBe(commerce ? `/shop/orders/${orderId}` : null);
     });
 
     it("says 1 entry for one entry and No activity yet for none", async () => {

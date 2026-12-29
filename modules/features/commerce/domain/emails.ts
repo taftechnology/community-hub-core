@@ -104,8 +104,11 @@ export function composeStatusEmail(facts: {
   readonly number: number;
   readonly communityName: string;
   readonly pickupText: string | null;
-  /** A reply to the email reaches the parish. */
-  readonly canReply: boolean;
+  /**
+   * A reply to the email reaches the parish. `null` is for the admin's preview, which can't know:
+   * the line about questions is then left out, and the screen says so in its own words.
+   */
+  readonly canReply: boolean | null;
 }): Words {
   const community = oneLine(facts.communityName);
   const order = `Order ${facts.number}`;
@@ -121,9 +124,13 @@ export function composeStatusEmail(facts: {
         `${order} is cancelled.`,
         "",
         "If a refund is due, it is made separately. This email does not confirm one.",
-        facts.canReply
-          ? "If you have a question, reply to this email."
-          : `If you have a question, contact ${community}.`,
+        ...(facts.canReply === null
+          ? []
+          : [
+              facts.canReply
+                ? "If you have a question, reply to this email."
+                : `If you have a question, contact ${community}.`,
+            ]),
         "",
       ],
     },

@@ -148,6 +148,20 @@ describe("the status emails", () => {
       "If you have a question, contact St Synth's Parish.",
     );
   });
+
+  it("leaves the question line out for a screen that can't know whether a reply arrives", () => {
+    const { text } = composeStatusEmail({ ...base, kind: "cancelled", canReply: null });
+    expect(text).not.toContain("If you have a question");
+    expect(text).toBe(
+      [
+        "Order 12 is cancelled.",
+        "",
+        "If a refund is due, it is made separately. This email does not confirm one.",
+        "",
+        "St Synth's Parish",
+      ].join("\n"),
+    );
+  });
 });
 
 describe("the staff alert", () => {

@@ -49,6 +49,9 @@ importers:
 
   apps/admin:
     dependencies:
+      '@community-hub/commerce':
+        specifier: workspace:*
+        version: link:../../modules/features/commerce
       '@community-hub/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

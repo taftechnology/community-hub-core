@@ -30,6 +30,8 @@ export const SHELL_PATHS = [
   "/giving/donations",
   "/giving/finance",
   "/giving/settings",
+  "/shop/orders",
+  "/shop/orders/:id",
   "/shop/products",
 ] as const;
 

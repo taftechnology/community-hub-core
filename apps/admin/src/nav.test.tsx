@@ -118,6 +118,13 @@ describe("AdminNav", () => {
     expect(screen.getByRole("link", { name: "Products" }).getAttribute("href")).toBe(
       "/shop/products",
     );
+    const orders = screen.getByRole("link", { name: "Orders" });
+    expect(orders.getAttribute("href")).toBe("/shop/orders");
+    // Orders is above Products.
+    expect(
+      orders.compareDocumentPosition(screen.getByRole("link", { name: "Products" })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.getByText("E-commerce")).toBeTruthy();
     both.unmount();
     const noPlan = renderNav({ permissions: { "commerce.manage": true } });

@@ -23,6 +23,7 @@ import { AllContactsPage } from "./all-contacts";
 import { CertificationsPage } from "./certifications";
 import { FamilyRecordsPage } from "./family-records";
 import { MembershipPage } from "./membership";
+import { ShopOrderPage, ShopOrdersPage } from "./shop-orders-page";
 import { ShopProductsPage } from "./shop-page";
 import { RecordsPage } from "./records";
 import { VolunteersPage } from "./volunteers";
@@ -138,6 +139,8 @@ const SHELL_ELEMENTS: Record<ShellPath, ReactNode> = {
   "/giving/donations": <DonationsPage />,
   "/giving/finance": <FinancePage />,
   "/giving/settings": <GivingSettingsPage />,
+  "/shop/orders": <ShopOrdersPage />,
+  "/shop/orders/:id": <ShopOrderPage />,
   "/shop/products": <ShopProductsPage />,
 };
 

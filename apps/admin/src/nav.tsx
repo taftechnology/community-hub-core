@@ -251,7 +251,10 @@ export function useSidebarItems(): {
         items.push({
           id: "e-commerce",
           label: "E-commerce",
-          children: [{ id: "shop-products", label: "Products", href: "/shop/products" }],
+          children: [
+            { id: "shop-orders", label: "Orders", href: "/shop/orders" },
+            { id: "shop-products", label: "Products", href: "/shop/products" },
+          ],
         });
       }
     } else if (label === "Family Records") {
