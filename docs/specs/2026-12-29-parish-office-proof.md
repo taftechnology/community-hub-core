@@ -1,7 +1,7 @@
 # Spec: Parish office staging proof
 
 Slug: parish-office-proof
-Status: draft
+Status: approved (2026-12-29, Abdus Salam)
 Architecture refs: §1 rules 1, 4, 5, 7 and 8, §12.3, §14.5, §23.1; ADR 0025, 0033, 0049, 0050, 0051
 Work split: lane A, "Milestone staging proofs"
 Sensitive: yes (authentication, payments, restricted files, children's photos), so it has the full plan and a second review

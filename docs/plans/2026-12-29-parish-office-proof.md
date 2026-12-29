@@ -1,7 +1,7 @@
 # Plan: Parish office staging proof
 
 Spec: docs/specs/2026-12-29-parish-office-proof.md
-Status: draft
+Status: approved (2026-12-29, Abdus Salam)
 Branch: feat/2026-12-29-parish-office-proof
 
 Tasks 1 to 6 are code, one commit each, by an implementer who sees the test fail first. Tasks 7 and 8 are the owner's assistant's, with the owner's approvals.
