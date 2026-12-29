@@ -25,7 +25,7 @@ Out: closing waiting refunds without staff; following a refund that Stripe accep
 - **An older one** is checked first. Core asks GivingJar how much of the payment has been refunded.
   - If Stripe's total is at least what core already knew plus this refund, the refund went through. Core marks it done and sends nothing. Staff see the same "Refunded" message as for any refund.
   - Otherwise it didn't go through. Core sends it, with the same key.
-  - If GivingJar can't answer, or its answer isn't about a payment that succeeded, nothing is sent and the refund stays waiting. Staff see today's message: the provider did not answer, try the same refund again.
+  - If GivingJar can't answer, or its answer isn't about a payment that succeeded, nothing is sent and the refund stays waiting. Staff see today's message: the provider did not answer, try the same refund again. The log line for that answer carries the provider's error code, never its words or an id.
 - The screens and their words don't change.
 
 "What core already knew" is the larger of Stripe's last reported total and the refunds core has marked done. A waiting refund is never part of it, because the message that would report it also closes it.
@@ -50,6 +50,7 @@ None change. Core already has `getPayment` (GivingJar's `GET /v1/payments/{id}`)
 
 - **Two staff retry at once.** Both may find that it didn't go through and both send it. They send the same key within seconds, so Stripe makes one refund.
 - **Someone also refunded at least this amount in Stripe's own dashboard, and that message was lost too.** Core takes it for the waiting refund and sends nothing. The total on the screen is Stripe's, so it is right, and staff can still refund the rest.
+- **Stripe accepts the refund, core marks it done, and it fails at Stripe later.** The check counts a refund that Stripe still holds as pending, as a normal refund does today. Core then shows money as returned that wasn't. **Accepted**, for the same later chunk as the next one.
 - **An earlier refund on the same payment failed at Stripe after core counted it.** Core handles no message about failed refunds, so it still counts the money as returned. Stripe's total is then lower than core expects. If a second refund on that payment goes through, its answer is lost, and staff retry a day later, the check misses it and it is made twice. The payment's own amount is still the most that can ever go back. **Accepted**: it takes three rare things on one payment, and this gap is there today without the first of them. Following failed refunds is a chunk of its own, because the screens would also have to show the money as not returned.
 
 ## Laravel parity
