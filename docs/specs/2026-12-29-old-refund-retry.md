@@ -1,7 +1,7 @@
 # Spec: Retrying an old refund never refunds twice
 
 Slug: old-refund-retry
-Status: draft
+Status: approved (2026-12-29, Abdus Salam)
 Architecture refs: §14.3, §14.5
 Roadmap row: none (a fix found by the security review of `commerce`)
 

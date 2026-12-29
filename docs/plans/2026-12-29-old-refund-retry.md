@@ -1,7 +1,7 @@
 # Plan: Retrying an old refund never refunds twice
 
 Spec: docs/specs/2026-12-29-old-refund-retry.md
-Status: draft
+Status: approved (2026-12-29, Abdus Salam)
 
 No migration. Every task starts with its failing test.
 
