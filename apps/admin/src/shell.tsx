@@ -23,6 +23,7 @@ import { AllContactsPage } from "./all-contacts";
 import { CertificationsPage } from "./certifications";
 import { FamilyRecordsPage } from "./family-records";
 import { MembershipPage } from "./membership";
+import { ShopProductsPage } from "./shop-page";
 import { RecordsPage } from "./records";
 import { VolunteersPage } from "./volunteers";
 import { GroupPage, GroupsPage } from "./groups";
@@ -137,6 +138,7 @@ const SHELL_ELEMENTS: Record<ShellPath, ReactNode> = {
   "/giving/donations": <DonationsPage />,
   "/giving/finance": <FinancePage />,
   "/giving/settings": <GivingSettingsPage />,
+  "/shop/products": <ShopProductsPage />,
 };
 
 export const router = createBrowserRouter([

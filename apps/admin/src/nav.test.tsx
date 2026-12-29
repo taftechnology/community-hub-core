@@ -110,6 +110,23 @@ describe("AdminNav", () => {
     expect(el.getAttribute("href")).toBe("/family-records");
   });
 
+  it("shows Products under E-commerce only with commerce.manage and module.commerce", () => {
+    const both = renderNav({
+      permissions: { "commerce.manage": true },
+      entitlements: { "module.commerce": true },
+    });
+    expect(screen.getByRole("link", { name: "Products" }).getAttribute("href")).toBe(
+      "/shop/products",
+    );
+    expect(screen.getByText("E-commerce")).toBeTruthy();
+    both.unmount();
+    const noPlan = renderNav({ permissions: { "commerce.manage": true } });
+    expect(screen.queryByText("E-commerce")).toBeNull();
+    noPlan.unmount();
+    renderNav({ entitlements: { "module.commerce": true } });
+    expect(screen.queryByText("E-commerce")).toBeNull();
+  });
+
   it("shows Membership only with membership.manage and module.membership", () => {
     const both = renderNav({
       permissions: { "membership.manage": true },

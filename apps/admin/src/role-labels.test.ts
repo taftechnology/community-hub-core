@@ -82,6 +82,12 @@ describe("permissionDescription", () => {
     );
   });
 
+  it("describes the commerce.manage permission in the role editor's words", () => {
+    expect(permissionDescription("commerce.manage")).toBe(
+      "Keep the parish shop: its products, categories, settings and orders",
+    );
+  });
+
   it("describes the events.manage permission in the role editor's words", () => {
     expect(permissionDescription("events.manage")).toBe("Create, edit and delete events");
   });
