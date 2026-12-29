@@ -33,6 +33,7 @@ Print lengths and words only, never an account id, a zone id or a token.
 8. **Record reminders.** Staff get an email before a parish record is due only when `record_reminders_enabled = true` is in `prod.tfvars`. Turn it on the same way, when the project owner decides, and change the test that says the file doesn't mention it.
 9. **Volunteer check reminders.** Staff get an email about volunteer checks that are running out only when `volunteer_reminders_enabled = true` is in `prod.tfvars`. Turn it on the same way, and change its test.
 10. **Membership emails.** Members get the welcome, renewal and expired emails only when `membership_emails_enabled = true` is in `prod.tfvars`. Before that, a lawyer confirms the three emails under the Spam Act. Then turn it on the same way, and change its test. Receipts for online payments don't use this switch.
+11. **Shop emails.** The buyer's receipt, the emails about an order's status and the alert to staff go only when `shop_emails_enabled = true` is in `prod.tfvars`. Turn it on the same way, and change its test, before `shop_payments_enabled` or in the same apply: while it is off, a buyer who has paid gets no receipt. Before parishes sell, an accountant confirms GST and the receipt's wording, and a lawyer confirms what a parish shop must show under the Australian Consumer Law.
 
 ## If an alarm goes off
 

@@ -63,6 +63,17 @@ The older service ignores what Stripe sends about membership payments, so money 
 
 If online payment was never on, only steps 4 and 5 are needed. The tables stay, unused, and no member email goes out. The database needs no change: the two contact-deletion functions of migration `0075` work with the older service.
 
+### Rolling back past `Commerce`
+
+The older service can't place a shop order, so money could be taken with no order. Do these in order, with the current version still running:
+
+1. The project owner applies `shop_payments_enabled = false`. Nobody can start a new purchase.
+2. Wait a day for payments already started, and clear "Check the payment" on the Orders page.
+3. Take `commerce.manage` off every custom role in Users & Roles.
+4. Roll the image back.
+
+If buying was never on, only steps 3 and 4 are needed. The tables stay, unused, and no shop email goes out. The database needs no change: the two contact-deletion functions of migration `0078` work with the older service.
+
 ## Bootstrap
 
 This is a one-time step and it is already complete.
