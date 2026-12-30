@@ -9,7 +9,7 @@ export interface VolunteerReminderMail {
 /**
  * The words of the staff email about volunteer checks: how many need attention and the admin
  * address. It names no volunteer, role or check number. The local mail sink keeps these words too,
- * so a rehearsal reads what SES would be given.
+ * so a rehearsal reads what SES would be given, except the admin address.
  */
 export function volunteerReminderText(
   count: number,

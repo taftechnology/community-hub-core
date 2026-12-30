@@ -6,7 +6,7 @@
 
 import { crc32, deflateSync } from "node:zlib";
 
-import { registerSecretValue } from "../../src/filter.js";
+import { MINOR_GIVEN_NAME, registerSecretValue } from "../../src/filter.js";
 
 function capital(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -25,7 +25,7 @@ export function volunteerNames(runId: string): { given: string; family: string }
 }
 
 export function minorNames(runId: string): { given: string; family: string } {
-  const given = "Proofchild";
+  const given = MINOR_GIVEN_NAME;
   registerSecretValue(given);
   // The family name is the adults' too, so it is not one of the child's own details.
   return { given, family: `Proof${capital(runId)}` };

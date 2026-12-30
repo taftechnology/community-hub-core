@@ -9,6 +9,7 @@ import {
   safeTargets,
   type Diagnostics,
 } from "./diagnostics.js";
+import { escapeRegExp, MINOR_GIVEN_NAME, secretValuePatterns } from "./filter.js";
 
 // What the harness checks on a screen. It reports counts, rule ids, the page path and a few
 // cleaned element selectors: never page text, node HTML, a host, a query or a console message.
@@ -337,15 +338,12 @@ export interface KnownText {
   communitySlug?: string | undefined;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 const UUID_SHAPE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 /**
  * Patterns for visible text that a failure screenshot covers: anything holding the run's zone, an
- * address (an `@`), the community slug, the account id, or a UUID-shaped value such as a user id.
+ * address (an `@`), the community slug, the account id, a UUID-shaped value such as a user id, the
+ * made-up child's name, or a secret value the output filter has been told (a code, say).
  */
 export function textMaskPatterns(known: KnownText): RegExp[] {
   const patterns: RegExp[] = [/@/, UUID_SHAPE];
@@ -354,6 +352,7 @@ export function textMaskPatterns(known: KnownText): RegExp[] {
       patterns.push(new RegExp(escapeRegExp(value), "i"));
     }
   }
+  patterns.push(new RegExp(MINOR_GIVEN_NAME, "i"), ...secretValuePatterns());
   return patterns;
 }
 
