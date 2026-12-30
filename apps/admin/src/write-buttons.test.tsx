@@ -12,13 +12,21 @@ import { BroadcastsPage } from "./broadcasts";
 import { BulletinsPage } from "./bulletins";
 import { CertificationsPage } from "./certifications";
 import { CommunityProvider } from "./community";
+import { CommunityInfoPanel } from "./community-info-panel";
 import { EnquiriesPage } from "./enquiries";
 import { EventsPage } from "./events";
 import { FamilyRecordsPage } from "./family-records";
+import { POSTS, savedHome } from "./fixtures/mobile-home";
 import { FormBuilder } from "./form-builder";
 import { FormOrigins } from "./form-origins";
 import { FormsPage } from "./forms";
+import { GeneralSettingsPage } from "./general-settings";
+import { CampaignsPage } from "./giving/campaigns";
+import { DonationsPage } from "./giving/donations";
+import { GivingSettingsPage } from "./giving/giving-settings";
 import { GroupPage, GroupsPage } from "./groups";
+import { MobileHomePage } from "./mobile-home";
+import { ModuleTogglesPage } from "./module-toggles";
 import { NoticesPage } from "./notices";
 import { defaultAccess, PeopleAccessContext, type PeopleAccess } from "./people-access";
 import { ServiceTimesPage } from "./service-times";
@@ -30,11 +38,13 @@ import { communitiesLoaded, installCommunitiesList } from "./test-support/commun
 import * as enquiries from "./test-support/enquiries-harness";
 import * as events from "./test-support/events-harness";
 import * as forms from "./test-support/forms-harness";
+import * as giving from "./test-support/giving-harness";
 import * as membership from "./test-support/membership-harness";
 import * as notices from "./test-support/notices-harness";
 import * as records from "./test-support/records-harness";
 import * as shop from "./test-support/shop-harness";
 import * as volunteers from "./test-support/volunteers-harness";
+import { UsersRolesPage } from "./users-roles";
 
 // One rule for every button that changes something (writes-off.ts): a suspended community and a
 // read-only subscription are offered none of them, and a refused write says why.
@@ -462,6 +472,295 @@ async function showGroup(mode: Mode, more: Handlers = {}): Promise<void> {
 }
 
 // The table --------------------------------------------------------------------------------------
+
+// Settings, the mobile app, Giving and Users & Roles. Every name here is made up.
+const OTHER = "00000000-0000-4000-8000-000000000030";
+const CALLER = "00000000-0000-4000-8000-000000000031";
+const GIFT = "00000000-0000-4000-8000-000000000040";
+
+const settingsAdmin: PeopleAccess = {
+  ...defaultAccess,
+  userId: CALLER,
+  permissions: { ...defaultAccess.permissions, "settings.manage": true },
+  roles: { ...defaultAccess.roles, orgOwner: true, orgAdmin: true },
+};
+
+function modulesApi(more: Handlers = {}) {
+  return events.installApi({
+    "/v1/entitlements/list": () =>
+      json(200, { keys: [{ key: "people.directory", enabled: true }], canManage: true }),
+    ...more,
+  });
+}
+
+async function showModules(mode: Mode): Promise<void> {
+  modulesApi();
+  mount(<ModuleTogglesPage />, settingsAdmin, mode);
+  await screen.findByText("Contacts and members");
+  await settle();
+}
+
+const profile = {
+  siteTitle: "St Example",
+  siteDescription: null,
+  denomination: null,
+  missionStatement: null,
+  description: null,
+  physicalAddress: null,
+  mailingAddress: null,
+  phone: null,
+  emergencyPhone: null,
+  fax: null,
+  generalEmail: null,
+  website: null,
+  timeZone: "Australia/Perth",
+  logoFileId: GIFT,
+  logoUrl: null,
+  version: 3,
+  updatedAt: DATE,
+};
+
+function infoApi(more: Handlers = {}) {
+  return events.installApi({
+    "/v1/community-info/get": () => json(200, { profile, opsName: "Example Parish" }),
+    ...more,
+  });
+}
+
+async function showInfo(mode: Mode): Promise<void> {
+  infoApi();
+  mount(<CommunityInfoPanel />, settingsAdmin, mode);
+  await screen.findByText("St Example");
+  await settle();
+}
+
+const mobileHome = () => {
+  const home = savedHome();
+  return {
+    ...home,
+    logoFileId: GIFT,
+    tiles: [
+      ...home.tiles,
+      {
+        key: "custom_youth",
+        title: "Youth",
+        subtitle: "",
+        icon: "Star",
+        kind: "cards",
+        enabled: true,
+        link: null,
+        items: [],
+        rows: [],
+        formId: null,
+      },
+    ],
+  };
+};
+
+function mobileApi(more: Handlers = {}) {
+  return events.installApi({
+    "/v1/mobile-home/get": () => json(200, mobileHome()),
+    "/v1/mobile-home/posts/list": () => json(200, { posts: POSTS }),
+    ...more,
+  });
+}
+
+async function openMobile(mode: Mode, tab: "Screens" | "Navigation" | null): Promise<void> {
+  mount(<MobileHomePage />, settingsAdmin, mode);
+  await screen.findByRole("tab", { name: "Screens" });
+  await screen.findByText("Parish picnic");
+  if (tab !== null) {
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
+  }
+  await settle();
+}
+
+async function showMobile(mode: Mode, tab: "Screens" | "Navigation" | null): Promise<void> {
+  mobileApi();
+  await openMobile(mode, tab);
+}
+
+const campaign = {
+  id: GIFT,
+  title: "Roof appeal",
+  slug: "roof-appeal",
+  status: "active",
+  goalCents: null,
+  raisedCents: 0,
+  donors: 0,
+  donations: 0,
+  startDate: null,
+  endDate: null,
+  createdAt: DATE,
+  updatedAt: DATE,
+  isActive: true,
+  description: "Fix the roof",
+  presetAmountsCents: [2500],
+  allowRecurring: true,
+  showGoal: false,
+  showRaised: false,
+  splits: [],
+  splitTotals: [],
+};
+
+function campaignApi(more: Handlers = {}) {
+  return events.installApi({
+    "/v1/giving/campaigns/list": () =>
+      json(200, { campaigns: [campaign], page: 1, pageSize: 25, total: 1 }),
+    "/v1/giving/campaigns/get": () => json(200, campaign),
+    ...more,
+  });
+}
+
+async function openCampaign(mode: Mode): Promise<void> {
+  mount(<CampaignsPage />, giving.everything, mode);
+  fireEvent.click(await screen.findByRole("button", { name: "Roof appeal" }));
+  await screen.findByText("Fix the roof");
+  await settle();
+}
+
+const recurringGift = {
+  id: "rec1",
+  interval: "month" as const,
+  amountCents: 1000,
+  status: "active" as const,
+  nextPaymentAt: null,
+  cancelledAt: null,
+  payments: [],
+};
+
+function donationsApi(more: Handlers = {}) {
+  const row = giving.donationRow({ id: GIFT });
+  return events.installApi({
+    "/v1/giving/donations/list": () =>
+      json(200, { donations: [row], page: 1, pageSize: 25, total: 1 }),
+    "/v1/giving/donations/get": () =>
+      json(200, giving.donationDetail({ id: GIFT, recurring: recurringGift })),
+    ...more,
+  });
+}
+
+async function openDonations(mode: Mode): Promise<void> {
+  mount(<DonationsPage />, giving.everything, mode);
+  await screen.findByRole("button", { name: "Ada Example" });
+  await settle();
+}
+
+async function openDonation(mode: Mode): Promise<void> {
+  await openDonations(mode);
+  press("Ada Example");
+  await screen.findByText("gv_synth_1");
+  await settle();
+}
+
+const givingSettings = (over: Record<string, unknown> = {}) => ({
+  accountStatus: "in_progress",
+  requirementsDue: 1,
+  stripeEmailsOff: false,
+  paymentsReady: false,
+  legalName: "Example Parish Inc",
+  abn: null,
+  isDgr: false,
+  receiptPrefix: "R",
+  useDefaultWording: true,
+  wording: null,
+  defaultWording: "Thank you for your gift.",
+  abnMissing: true,
+  ...over,
+});
+
+function givingSettingsApi(more: Handlers = {}, over: Record<string, unknown> = {}) {
+  return events.installApi({
+    "/v1/giving/settings/get": () => json(200, givingSettings(over)),
+    "/v1/giving/settings/refresh-status": () => json(500, {}),
+    ...more,
+  });
+}
+
+async function openGivingSettings(mode: Mode): Promise<void> {
+  mount(<GivingSettingsPage />, giving.everything, mode);
+  await screen.findByRole("region", { name: "Receipt preview" });
+  await settle();
+}
+
+const usersAdmin = settingsAdmin;
+
+const directory = {
+  grants: [
+    {
+      grantId: "00000000-0000-4000-8000-000000000050",
+      scope: "organisation",
+      userId: OTHER,
+      roleKey: "org_admin",
+      customRoleId: null,
+      customRoleKey: null,
+    },
+  ],
+  customRoles: [
+    {
+      customRoleId: "00000000-0000-4000-8000-000000000060",
+      key: "rosters",
+      name: "Rosters",
+      description: "Rosters work",
+      permissions: ["access.users.view"],
+    },
+  ],
+  catalogue: ["access.users.view"],
+  builtIn: [],
+  userLinks: [],
+  permissions: [
+    "access.users.view",
+    "access.roles.view",
+    "access.users.manage",
+    "access.roles.manage",
+  ],
+};
+
+function usersApi(more: Handlers = {}) {
+  return events.installApi({
+    "/v1/access/grants/list": () => json(200, directory),
+    "/v1/access/users/list": () =>
+      json(200, {
+        phoneVisible: false,
+        users: [
+          {
+            userId: OTHER,
+            personId: null,
+            name: { given: "Morgan", family: "Finch" },
+            email: "morgan@example.org",
+            phone: null,
+            minor: false,
+            status: "deactivated",
+            awaitingSetupCode: true,
+            lastSignedInAt: null,
+            appOnly: false,
+          },
+        ],
+      }),
+    "/v1/access/invitations/list": () =>
+      json(200, {
+        invitations: [
+          {
+            id: "00000000-0000-4000-8000-000000000070",
+            email: "waiting@example.org",
+            roleKey: "org_admin",
+            customRoleId: null,
+            linksContact: false,
+            expiresAt: DATE,
+            canResend: true,
+          },
+        ],
+      }),
+    ...more,
+  });
+}
+
+async function openUsers(mode: Mode): Promise<void> {
+  mount(<UsersRolesPage />, usersAdmin, mode);
+  await screen.findByText("waiting@example.org");
+  await screen.findByRole("button", { name: "Actions for Morgan Finch" });
+  await settle();
+}
 
 const ROWS: readonly Row[] = [
   {
@@ -949,6 +1248,149 @@ const ROWS: readonly Row[] = [
     ],
     kept: [button("Export CSV")],
   },
+  {
+    screen: "module toggles",
+    files: ["module-toggles.tsx"],
+    show: showModules,
+    writes: [{ role: "switch", name: "Contacts and members" }],
+  },
+  {
+    screen: "community info",
+    files: ["community-info-panel.tsx"],
+    show: showInfo,
+    writes: [button("Edit details")],
+  },
+  {
+    screen: "the mobile app's latest updates",
+    files: ["mobile-home-latest.tsx", "mobile-home-picture.tsx", "mobile-home-posts.tsx"],
+    show: (mode) => showMobile(mode, null),
+    writes: [
+      button("Change app logo"),
+      button("Remove app logo"),
+      button("Save settings"),
+      button("New post"),
+      button("Edit Parish picnic"),
+      button("Delete Parish picnic"),
+    ],
+  },
+  {
+    screen: "the mobile app's screens",
+    files: ["mobile-home-screens.tsx"],
+    show: (mode) => showMobile(mode, "Screens"),
+    writes: [
+      button("Add custom screen"),
+      button("Move Events down"),
+      button("Edit Events"),
+      button("Manage content, Youth"),
+      button("Delete Youth"),
+      button("Save settings"),
+    ],
+  },
+  {
+    screen: "the mobile app's navigation",
+    files: ["mobile-home-navigation.tsx"],
+    show: (mode) => showMobile(mode, "Navigation"),
+    writes: [
+      button("Add item"),
+      button("Move Home down"),
+      button("Edit Home"),
+      button("Delete Home"),
+      button("Save settings"),
+    ],
+  },
+  {
+    screen: "campaigns",
+    files: ["giving/campaigns.tsx"],
+    async show(mode) {
+      campaignApi();
+      mount(<CampaignsPage />, giving.everything, mode);
+      await ready("button", "Roof appeal");
+    },
+    writes: [button("Create campaign")],
+    kept: [button("Search")],
+  },
+  {
+    screen: "a campaign",
+    files: ["giving/campaigns.tsx"],
+    async show(mode) {
+      campaignApi();
+      await openCampaign(mode);
+    },
+    writes: [button("Edit campaign"), button("Delete campaign")],
+    kept: [button("Back to campaigns")],
+  },
+  {
+    screen: "donations",
+    files: ["giving/donations.tsx"],
+    async show(mode) {
+      donationsApi();
+      await openDonations(mode);
+      const box = screen.queryByRole("checkbox", { name: "Select donation from Ada Example" });
+      if (box !== null) {
+        fireEvent.click(box);
+      }
+    },
+    writes: [
+      { role: "checkbox", name: "Select donation from Ada Example" },
+      button("Delete selected"),
+    ],
+    kept: [button("Export CSV"), button("Apply filters")],
+  },
+  {
+    screen: "a donation",
+    files: ["giving/donations.tsx"],
+    async show(mode) {
+      donationsApi();
+      await openDonation(mode);
+    },
+    writes: [button("Refund"), button("Cancel recurring gift"), button("Resend receipt")],
+    kept: [button("Back to donations")],
+  },
+  {
+    screen: "Giving settings during set-up",
+    files: ["giving/giving-settings.tsx"],
+    async show(mode) {
+      givingSettingsApi();
+      await openGivingSettings(mode);
+    },
+    writes: [button("Continue set-up"), button("Save receipt details")],
+    kept: [button("Refresh")],
+  },
+  {
+    screen: "Giving settings once ready",
+    files: ["giving/giving-settings.tsx"],
+    async show(mode) {
+      givingSettingsApi({}, { accountStatus: "ready", stripeEmailsOff: true });
+      await openGivingSettings(mode);
+    },
+    writes: [button("Save receipt details")],
+    kept: [button("Open Stripe dashboard"), button("Refresh")],
+  },
+  {
+    screen: "Users & Roles",
+    files: ["users-roles.tsx", "invitations.tsx"],
+    async show(mode) {
+      usersApi();
+      await openUsers(mode);
+    },
+    writes: [
+      button("Send invitation"),
+      button("Resend"),
+      button("Revoke"),
+      button("Edit"),
+      button("Delete custom role"),
+      button("Create custom role"),
+      button("Grant"),
+      button("Link"),
+      button("Unlink"),
+    ],
+    kept: [button(/^Reset two-factor for/), button(/set-up code for/i)],
+    menu: {
+      trigger: "Actions for Morgan Finch",
+      writes: ["Reactivate"],
+      kept: ["Remove from organisation"],
+    },
+  },
 ];
 
 const rsvpSender: PeopleAccess = {
@@ -962,28 +1404,13 @@ const serviceTimesAccess: PeopleAccess = {
   permissions: { ...events.manager.permissions, "service_times.manage": true },
 };
 
-// Screens that write and do not follow the rule yet: the plan's task 6 empties this list.
-const STILL_TO_DO: readonly string[] = [
-  "community-info-panel.tsx",
-  "general-settings.tsx",
-  "giving/campaigns.tsx",
-  "giving/donations.tsx",
-  "giving/giving-settings.tsx",
-  "invitations.tsx",
-  "mobile-home-latest.tsx",
-  "mobile-home-navigation.tsx",
-  "mobile-home-picture.tsx",
-  "mobile-home-posts.tsx",
-  "mobile-home-screens.tsx",
-  "module-toggles.tsx",
-  "users-roles.tsx",
-];
-
 // Writes that the rule does not cover, and why.
 const EXCEPTIONS: Readonly<Record<string, string>> = {
   "accept-invitation.tsx": "accepting an invitation; it has its own read-only message",
   "billing-banner.tsx": "billing itself",
   "community.tsx": "signing out",
+  "general-settings.tsx":
+    "choosing a plan, paying and the billing portal, which a client with no plan must reach",
   "file-upload.ts": "the upload's two requests; the screen that uses it follows the rule",
   "fresh-check.tsx": "the second step",
   "help-support.tsx": "Help & Support has its own rule",
@@ -1104,13 +1531,9 @@ describe.each(ROWS)("write buttons: $screen", (row) => {
 });
 
 describe("every screen that writes", () => {
-  const listed = new Set([
-    ...ROWS.flatMap((row) => row.files),
-    ...STILL_TO_DO,
-    ...Object.keys(EXCEPTIONS),
-  ]);
+  const listed = new Set([...ROWS.flatMap((row) => row.files), ...Object.keys(EXCEPTIONS)]);
 
-  it("is in the table, named as an exception, or still to do", () => {
+  it("is in the table or named as an exception", () => {
     const writing = writingFiles();
     expect(writing.length).toBeGreaterThan(40);
     expect(writing.filter((file) => !listed.has(file))).toEqual([]);
@@ -1118,7 +1541,7 @@ describe("every screen that writes", () => {
 
   it("is listed only while it writes", () => {
     const writing = new Set(writingFiles());
-    expect([...STILL_TO_DO, ...Object.keys(EXCEPTIONS)].filter((f) => !writing.has(f))).toEqual([]);
+    expect(Object.keys(EXCEPTIONS).filter((f) => !writing.has(f))).toEqual([]);
   });
 });
 
@@ -1605,6 +2028,252 @@ const REFUSALS: readonly Refusal[] = [
     },
     kept: () => expect(valueOf("Given name")).toBe("Typed"),
   },
+  {
+    form: "a module switch",
+    async send(answer) {
+      modulesApi({ "/v1/entitlements/toggle": answer });
+      mount(<ModuleTogglesPage />, settingsAdmin, "normal");
+      fireEvent.click(await screen.findByRole("switch", { name: "Contacts and members" }));
+    },
+    kept: () => expect(screen.getByText("Contacts and members")).toBeTruthy(),
+  },
+  {
+    form: "community info",
+    async send(answer) {
+      infoApi({ "/v1/community-info/save": answer });
+      mount(<CommunityInfoPanel />, settingsAdmin, "normal");
+      fireEvent.click(await screen.findByRole("button", { name: "Edit details" }));
+      typeInto("Site Title", "Typed title");
+      press("Save");
+    },
+    kept: () => expect(valueOf("Site Title")).toBe("Typed title"),
+  },
+  {
+    form: "the mobile app's banner",
+    async send(answer) {
+      mobileApi({ "/v1/mobile-home/save": answer });
+      await openMobile("normal", null);
+      typeInto("Banner title", "Typed banner");
+      press("Save settings");
+    },
+    kept: () => expect(valueOf("Banner title")).toBe("Typed banner"),
+  },
+  {
+    form: "a mobile app post",
+    async send(answer) {
+      mobileApi({ "/v1/mobile-home/posts/update": answer });
+      await openMobile("normal", null);
+      press("Edit Parish picnic");
+      const dialog = await screen.findByRole("dialog");
+      typeInto("Title", "Typed title");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save post" }));
+    },
+    kept: () => expect(valueOf("Title")).toBe("Typed title"),
+  },
+  {
+    form: "deleting a mobile app post",
+    async send(answer) {
+      mobileApi({ "/v1/mobile-home/posts/delete": answer });
+      await openMobile("normal", null);
+      press("Delete Parish picnic");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /^Delete/ }));
+    },
+    kept: () => expect(screen.getByText("Parish picnic")).toBeTruthy(),
+  },
+  {
+    form: "the mobile app's screens",
+    async send(answer) {
+      mobileApi({ "/v1/mobile-home/save": answer });
+      await openMobile("normal", "Screens");
+      fireEvent.click(screen.getByRole("switch", { name: "Show Events" }));
+      press("Save settings");
+    },
+    kept: () =>
+      expect(
+        (screen.getByRole("switch", { name: "Show Events" }) as HTMLInputElement).checked,
+      ).toBe(false),
+  },
+  {
+    form: "the mobile app's navigation",
+    async send(answer) {
+      mobileApi({ "/v1/mobile-home/save": answer });
+      await openMobile("normal", "Navigation");
+      fireEvent.click(screen.getByRole("switch", { name: "Show Home" }));
+      press("Save settings");
+    },
+    kept: () =>
+      expect((screen.getByRole("switch", { name: "Show Home" }) as HTMLInputElement).checked).toBe(
+        false,
+      ),
+  },
+  {
+    form: "a campaign",
+    async send(answer) {
+      campaignApi({ "/v1/giving/campaigns/update": answer });
+      await openCampaign("normal");
+      press("Edit campaign");
+      typeInto("Title", "Typed title");
+      press("Save campaign");
+    },
+    kept: () => expect(valueOf("Title")).toBe("Typed title"),
+  },
+  {
+    form: "deleting a campaign",
+    async send(answer) {
+      campaignApi({ "/v1/giving/campaigns/delete": answer });
+      await openCampaign("normal");
+      press("Delete campaign");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    },
+    kept: () => expect(screen.getByText("Fix the roof")).toBeTruthy(),
+  },
+  {
+    form: "a refund",
+    async send(answer) {
+      donationsApi({ "/v1/giving/donations/refund": answer });
+      await openDonation("normal");
+      press("Refund");
+      const dialog = await screen.findByRole("dialog");
+      typeInto("Amount to refund", "12.50");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Refund" }));
+    },
+    kept: () => expect(screen.getByText("gv_synth_1")).toBeTruthy(),
+  },
+  {
+    form: "resending a gift's receipt",
+    async send(answer) {
+      donationsApi({ "/v1/giving/donations/resend-receipt": answer });
+      await openDonation("normal");
+      press("Resend receipt");
+    },
+    kept: () => expect(screen.getByText("gv_synth_1")).toBeTruthy(),
+  },
+  {
+    form: "cancelling a recurring gift",
+    async send(answer) {
+      donationsApi({ "/v1/giving/recurring/cancel": answer });
+      await openDonation("normal");
+      press("Cancel recurring gift");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel recurring gift" }));
+    },
+    kept: () => expect(screen.getByText("gv_synth_1")).toBeTruthy(),
+  },
+  {
+    form: "deleting gifts",
+    async send(answer) {
+      donationsApi({ "/v1/giving/donations/delete": answer });
+      await openDonations("normal");
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select donation from Ada Example" }));
+      press("Delete selected");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    },
+    kept: () => expect(screen.getByRole("button", { name: "Ada Example" })).toBeTruthy(),
+  },
+  {
+    form: "the receipt details",
+    async send(answer) {
+      givingSettingsApi({ "/v1/giving/settings/save": answer });
+      await openGivingSettings("normal");
+      typeInto("Legal name", "Typed name");
+      press("Save receipt details");
+    },
+    kept: () => expect(valueOf("Legal name")).toBe("Typed name"),
+  },
+  {
+    form: "the payments set-up link",
+    async send(answer) {
+      givingSettingsApi({ "/v1/giving/settings/onboarding-link": answer });
+      await openGivingSettings("normal");
+      press("Continue set-up");
+    },
+    kept: () => expect(valueOf("Legal name")).toBe("Example Parish Inc"),
+  },
+  {
+    form: "an invitation",
+    async send(answer) {
+      usersApi({ "/v1/access/invitations/create": answer });
+      await openUsers("normal");
+      typeInto("Email", "typed@example.org");
+      fireEvent.change(screen.getByRole("combobox", { name: "Role" }), {
+        target: { value: "custom:00000000-0000-4000-8000-000000000060" },
+      });
+      press("Send invitation");
+    },
+    // By role, so a field on a panel that was hidden does not count.
+    kept: () =>
+      expect((screen.getByRole("textbox", { name: "Email" }) as HTMLInputElement).value).toBe(
+        "typed@example.org",
+      ),
+  },
+  {
+    form: "revoking an invitation",
+    async send(answer) {
+      usersApi({ "/v1/access/invitations/revoke": answer });
+      await openUsers("normal");
+      const row = screen.getByText("waiting@example.org").closest("li")!;
+      fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
+    },
+    kept: () => expect(screen.getByText("waiting@example.org")).toBeTruthy(),
+  },
+  {
+    form: "a new custom role",
+    async send(answer) {
+      usersApi({ "/v1/access/custom-roles": answer });
+      await openUsers("normal");
+      typeInto("Custom role key", "typed_key");
+      typeInto("Name", "Typed name");
+      typeInto("Description", "Typed words");
+      fireEvent.click(screen.getByRole("checkbox", { name: "access.users.view" }));
+      press("Create custom role");
+    },
+    kept: () => expect(valueOf("Custom role key")).toBe("typed_key"),
+  },
+  {
+    form: "an edited custom role",
+    async send(answer) {
+      usersApi({ "/v1/access/custom-roles/update": answer });
+      await openUsers("normal");
+      press("Edit");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Name"), {
+        target: { value: "Typed name" },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save role" }));
+    },
+    kept: () =>
+      expect(
+        (within(screen.getByRole("dialog")).getByLabelText("Name") as HTMLInputElement).value,
+      ).toBe("Typed name"),
+  },
+  {
+    form: "a role grant",
+    async send(answer) {
+      usersApi({ "/v1/access/grants": answer });
+      await openUsers("normal");
+      fireEvent.change(screen.getByRole("textbox", { name: "Role" }), {
+        target: { value: "org_admin" },
+      });
+      press("Grant");
+    },
+    kept: () =>
+      expect((screen.getByRole("textbox", { name: "Role" }) as HTMLInputElement).value).toBe(
+        "org_admin",
+      ),
+  },
+  {
+    form: "reactivating a member",
+    async send(answer) {
+      usersApi({ "/v1/access/members/reactivate": answer });
+      await openUsers("normal");
+      await choose("Actions for Morgan Finch", "Reactivate");
+    },
+    kept: () =>
+      expect(screen.getByRole("button", { name: "Actions for Morgan Finch" })).toBeTruthy(),
+  },
 ];
 
 describe.each(REFUSALS)("a refused write: $form", (refusal) => {
@@ -1619,6 +2288,110 @@ describe.each(REFUSALS)("a refused write: $form", (refusal) => {
     if (status === 402) {
       expect(refresh).toHaveBeenCalled();
     }
+  });
+});
+
+// Choosing a plan, paying and the billing portal stay usable: a client with no plan buys one here.
+describe("General Settings keeps billing usable", () => {
+  it.each([
+    ["none", "Start subscription"],
+    ["read_only", "Manage billing"],
+  ] as const)("offers %s billing its %s button", async (state, name) => {
+    sessionStorage.setItem("community-hub.access-token", "test-token");
+    sessionStorage.setItem("community-hub.community", SLUG);
+    events.installApi({
+      "/v1/community-info/get": () => json(200, { profile: null, opsName: null }),
+      "/v1/billing/plans": () =>
+        json(200, { plans: [{ key: "essentials", trialAvailable: false }] }),
+    });
+    installCommunitiesList([SLUG]);
+    const router = createMemoryRouter([{ path: "/", element: <GeneralSettingsPage /> }]);
+    render(
+      <PeopleAccessContext.Provider
+        value={{ access: { ...settingsAdmin, suspended: false }, loaded: true }}
+      >
+        <CommunityProvider>
+          <BillingStatusContext.Provider
+            value={{
+              status: { state, canManage: true, canView: true },
+              readiness: "ready",
+              refresh,
+              returnMessage: null,
+            }}
+          >
+            <RouterProvider router={router} />
+          </BillingStatusContext.Provider>
+        </CommunityProvider>
+      </PeopleAccessContext.Provider>,
+    );
+    await communitiesLoaded();
+    expect((await screen.findAllByRole("button", { name })).length).toBeGreaterThan(0);
+  });
+});
+
+// A setting stays readable when it cannot be changed.
+describe.each<Mode>(["suspended", "read-only"])("a setting's value when %s", (mode) => {
+  const locked = (element: HTMLElement) => element.matches(":disabled");
+
+  it("is said in words for a module", async () => {
+    await showModules(mode);
+    expect(screen.getByRole("listitem").textContent).toContain("Contacts and members On");
+  });
+
+  it("stays on the mobile app's banner form, locked", async () => {
+    await showMobile(mode, null);
+    expect(locked(screen.getByRole("switch", { name: "Show the welcome banner" }))).toBe(true);
+    expect(locked(screen.getByLabelText("Banner title"))).toBe(true);
+    expect(locked(screen.getByRole("radio", { name: "Text banner" }))).toBe(true);
+  });
+
+  it("stays on a mobile app screen's switch, locked", async () => {
+    await showMobile(mode, "Screens");
+    expect(locked(screen.getByRole("switch", { name: "Show Events" }))).toBe(true);
+  });
+
+  it("stays on a navigation item's switch, locked", async () => {
+    await showMobile(mode, "Navigation");
+    expect(locked(screen.getByRole("switch", { name: "Show Home" }))).toBe(true);
+  });
+
+  it("stays on the receipt details", async () => {
+    givingSettingsApi();
+    await openGivingSettings(mode);
+    expect(valueOf("Legal name")).toBe("Example Parish Inc");
+    expect(locked(screen.getByLabelText("Legal name"))).toBe(true);
+  });
+});
+
+// A button that goes away takes keyboard focus with it, so the page title gets it.
+describe("focus after a refused write on the rest of the screens", () => {
+  const onTitle = () =>
+    waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
+
+  it("moves to the title from a dialog that closes", async () => {
+    campaignApi({
+      "/v1/giving/campaigns/delete": () => json(423, { error: "community_suspended" }),
+    });
+    await openCampaign("normal");
+    const trigger = screen.getByRole("button", { name: "Delete campaign" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await screen.findByText(SUSPENDED_WORDS);
+    await onTitle();
+  });
+
+  it("moves to the title from a switch in a list", async () => {
+    modulesApi({
+      "/v1/entitlements/toggle": () => json(423, { error: "community_suspended" }),
+    });
+    mount(<ModuleTogglesPage />, settingsAdmin, "normal");
+    const control = await screen.findByRole("switch", { name: "Contacts and members" });
+    control.focus();
+    fireEvent.click(control);
+    await screen.findByText(SUSPENDED_WORDS);
+    await onTitle();
   });
 });
 

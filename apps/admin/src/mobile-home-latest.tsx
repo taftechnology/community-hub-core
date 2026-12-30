@@ -19,6 +19,7 @@ import { saveMobileHome } from "./mobile-home-api";
 import { MOBILE_TEXT, type TabProps } from "./mobile-home-model";
 import { PictureField, type PictureValue } from "./mobile-home-picture";
 import { PostsPanel } from "./mobile-home-posts";
+import { useWritesOff } from "./writes-off";
 
 // The Latest Updates tab: the app's logo and welcome banner, saved together, and below them the
 // community feed, whose posts are saved one at a time and never touch the settings.
@@ -73,6 +74,7 @@ export function LatestTab({ slug, home, onSaved, onReload, onDirtyChange }: TabP
   const [saved, setSaved] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { writesOff, refused } = useWritesOff();
   const noticeRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const dirty = !same(draft, baseline);
@@ -104,7 +106,7 @@ export function LatestTab({ slug, home, onSaved, onReload, onDirtyChange }: TabP
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || needsPicture) {
+    if (busy || needsPicture || writesOff) {
       return;
     }
     setBusy(true);
@@ -140,7 +142,7 @@ export function LatestTab({ slug, home, onSaved, onReload, onDirtyChange }: TabP
     } else if (outcome.kind === "conflict") {
       setConflict(true);
     } else {
-      setMessage(MOBILE_TEXT.saveFailed);
+      setMessage((outcome.kind === "failed" ? refused(outcome) : null) ?? MOBILE_TEXT.saveFailed);
     }
   }
 
@@ -157,92 +159,95 @@ export function LatestTab({ slug, home, onSaved, onReload, onDirtyChange }: TabP
             void submit(event);
           }}
         >
-          <PictureField
-            slug={slug}
-            label="App logo"
-            value={draft.logo}
-            onChange={(logo) => {
-              set("logo", logo);
-            }}
-            hint={LATEST_TEXT.logoHint}
-            childHint={LATEST_TEXT.logoChild}
-            error={errors.logo}
-          />
-
-          <Switch
-            label="Show the welcome banner"
-            checked={draft.show}
-            onChange={(event) => {
-              set("show", event.target.checked);
-            }}
-          />
-          <RadioCards
-            legend="Banner style"
-            name="mobile-banner-style"
-            value={draft.style}
-            onChange={(value) => {
-              set("style", value === "picture" ? "picture" : "text");
-            }}
-            options={[
-              { value: "text", label: "Text banner" },
-              { value: "picture", label: "Picture" },
-            ]}
-          />
-          <Field
-            label="Banner title"
-            help={`${LATEST_TEXT.placeholderNote} Up to ${String(MOBILE_HOME_LIMITS.welcomeTitle)} characters.`}
-            {...err("welcome.title")}
-          >
-            <Input
-              value={draft.title}
-              placeholder={MOBILE_WELCOME_DEFAULTS.title}
-              onChange={(event) => {
-                set("title", event.target.value);
-              }}
-            />
-          </Field>
-          <Field
-            label="Banner description"
-            help={`Up to ${String(MOBILE_HOME_LIMITS.welcomeDescription)} characters.`}
-            {...err("welcome.description")}
-          >
-            <Textarea
-              rows={3}
-              value={draft.description}
-              placeholder={MOBILE_WELCOME_DEFAULTS.description}
-              onChange={(event) => {
-                set("description", event.target.value);
-              }}
-            />
-          </Field>
-          {draft.style === "text" && (
-            <Switch
-              label="Show the 'Parish Hub' tag"
-              checked={draft.showTag}
-              onChange={(event) => {
-                set("showTag", event.target.checked);
-              }}
-            />
-          )}
-          {draft.style === "picture" && (
+          {/* Locked, not hidden, so every setting can still be read. */}
+          <fieldset disabled={writesOff} className="contents">
             <PictureField
               slug={slug}
-              label="Banner picture"
-              value={draft.banner}
-              onChange={(banner) => {
-                set("banner", banner);
+              label="App logo"
+              value={draft.logo}
+              onChange={(logo) => {
+                set("logo", logo);
               }}
-              hint={LATEST_TEXT.bannerHint}
-              childHint={LATEST_TEXT.bannerChild}
-              error={errors["welcome.picture"] ?? errors.picture}
-              previewClass="h-24 w-auto max-w-full object-contain"
+              hint={LATEST_TEXT.logoHint}
+              childHint={LATEST_TEXT.logoChild}
+              error={errors.logo}
             />
-          )}
-          {needsPicture && (
-            <p id="mobile-banner-note" className="m-0 text-[13px] text-muted-foreground">
-              {LATEST_TEXT.bannerPictureNote}
-            </p>
-          )}
+
+            <Switch
+              label="Show the welcome banner"
+              checked={draft.show}
+              onChange={(event) => {
+                set("show", event.target.checked);
+              }}
+            />
+            <RadioCards
+              legend="Banner style"
+              name="mobile-banner-style"
+              value={draft.style}
+              onChange={(value) => {
+                set("style", value === "picture" ? "picture" : "text");
+              }}
+              options={[
+                { value: "text", label: "Text banner" },
+                { value: "picture", label: "Picture" },
+              ]}
+            />
+            <Field
+              label="Banner title"
+              help={`${LATEST_TEXT.placeholderNote} Up to ${String(MOBILE_HOME_LIMITS.welcomeTitle)} characters.`}
+              {...err("welcome.title")}
+            >
+              <Input
+                value={draft.title}
+                placeholder={MOBILE_WELCOME_DEFAULTS.title}
+                onChange={(event) => {
+                  set("title", event.target.value);
+                }}
+              />
+            </Field>
+            <Field
+              label="Banner description"
+              help={`Up to ${String(MOBILE_HOME_LIMITS.welcomeDescription)} characters.`}
+              {...err("welcome.description")}
+            >
+              <Textarea
+                rows={3}
+                value={draft.description}
+                placeholder={MOBILE_WELCOME_DEFAULTS.description}
+                onChange={(event) => {
+                  set("description", event.target.value);
+                }}
+              />
+            </Field>
+            {draft.style === "text" && (
+              <Switch
+                label="Show the 'Parish Hub' tag"
+                checked={draft.showTag}
+                onChange={(event) => {
+                  set("showTag", event.target.checked);
+                }}
+              />
+            )}
+            {draft.style === "picture" && (
+              <PictureField
+                slug={slug}
+                label="Banner picture"
+                value={draft.banner}
+                onChange={(banner) => {
+                  set("banner", banner);
+                }}
+                hint={LATEST_TEXT.bannerHint}
+                childHint={LATEST_TEXT.bannerChild}
+                error={errors["welcome.picture"] ?? errors.picture}
+                previewClass="h-24 w-auto max-w-full object-contain"
+              />
+            )}
+            {needsPicture && (
+              <p id="mobile-banner-note" className="m-0 text-[13px] text-muted-foreground">
+                {LATEST_TEXT.bannerPictureNote}
+              </p>
+            )}
+          </fieldset>
 
           <div ref={noticeRef} tabIndex={-1} className="grid gap-2 outline-none empty:hidden">
             {conflict && (
@@ -268,15 +273,17 @@ export function LatestTab({ slug, home, onSaved, onReload, onDirtyChange }: TabP
             {saved && <Alert live="polite">{MOBILE_TEXT.saved}</Alert>}
           </div>
 
-          <div>
-            <Button
-              type="submit"
-              disabled={busy || needsPicture}
-              {...(needsPicture ? { "aria-describedby": "mobile-banner-note" } : {})}
-            >
-              Save settings
-            </Button>
-          </div>
+          {writesOff ? null : (
+            <div>
+              <Button
+                type="submit"
+                disabled={busy || needsPicture}
+                {...(needsPicture ? { "aria-describedby": "mobile-banner-note" } : {})}
+              >
+                Save settings
+              </Button>
+            </div>
+          )}
         </form>
       </Panel>
       <PostsPanel slug={slug} />

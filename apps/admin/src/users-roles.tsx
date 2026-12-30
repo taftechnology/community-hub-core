@@ -45,6 +45,7 @@ import {
 import { customRoleName, permissionDescription, roleDescription, roleLabel } from "./role-labels";
 import { ScreenTitle } from "./screen-title";
 import { type RoleRef, type UserRow, UsersList, WRAPPING_ROW } from "./users-list";
+import { useWritesOff } from "./writes-off";
 
 type UserNameView = {
   given: string;
@@ -547,7 +548,10 @@ function outcomeOf(response: Response | "unavailable"): Outcome {
 export function UsersRolesPage() {
   const [token, setToken] = useState(() => readAccessToken());
   const { slug, version } = useCommunity();
-  const { status, readiness, refresh } = useBillingStatus();
+  const { readiness } = useBillingStatus();
+  const { readOnly, writesOff, refused } = useWritesOff();
+  // Why the service refused a change, in the words every screen uses.
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [readOnlyBlocked, setReadOnlyBlocked] = useState(false);
   const [directory, setDirectory] = useState<Directory | undefined>(undefined);
   const [users, setUsers] = useState<UsersView | undefined>(undefined);
@@ -579,8 +583,8 @@ export function UsersRolesPage() {
     epoch.current += 1;
   }
 
-  const isReadOnly = status?.state === "none" || status?.state === "read_only" || readOnlyBlocked;
-  const hideWrites = readiness === "loading" || isReadOnly;
+  const isReadOnly = readOnly || readOnlyBlocked;
+  const hideWrites = readiness === "loading" || writesOff || readOnlyBlocked;
 
   // Reset two-factor. The action is open to an organisation owner or admin whose own id is known,
   // also when billing is read-only (a colleague must still be recoverable).
@@ -784,27 +788,42 @@ export function UsersRolesPage() {
     setUsers(undefined);
     setUsersMessage(undefined);
     setReadOnlyBlocked(false);
+    setRefusal(null);
     if (slug) {
       void load(slug, () => generation.current === mine);
     }
   }, [slug, version]);
 
+  // A 402 or a 423 on a write: the sentence to show, or null for any other answer.
+  function writeRefused(response: Response): string | null {
+    const words = refused(response);
+    if (words !== null && response.status === 402) {
+      setReadOnlyBlocked(true);
+      setNotice(undefined);
+    }
+    return words;
+  }
+
   async function mutate(path: string, body: unknown): Promise<void> {
+    if (hideWrites) {
+      return;
+    }
+    setRefusal(null);
     const mine = generation.current;
     const isCurrent = () => generation.current === mine;
     const response = await post(path, body);
     if (!isCurrent()) {
       return;
     }
-    const outcome = outcomeOf(response);
-    if (outcome === "payment-required") {
-      setReadOnlyBlocked(true);
-      setNotice(undefined);
-      void refresh();
+    const words = response === "unavailable" ? null : writeRefused(response);
+    if (words !== null) {
+      setRefusal(words);
       return;
     }
+    const outcome = outcomeOf(response);
     if (outcome !== "ok") {
-      show(outcome);
+      // A 402 was answered above.
+      show(outcome === "payment-required" ? "unavailable" : outcome);
       return;
     }
     await load(slug, isCurrent);
@@ -814,7 +833,7 @@ export function UsersRolesPage() {
   // arrives after the community changed is dropped, after the write and after its body is read.
   async function createRole(): Promise<void> {
     const mine = generation.current;
-    if (busy.current === mine) {
+    if (busy.current === mine || hideWrites) {
       return;
     }
     const errors = validateRoleFields({
@@ -857,10 +876,9 @@ export function UsersRolesPage() {
         show("signed-out");
         return;
       }
-      if (response.status === 402) {
-        setReadOnlyBlocked(true);
-        setNotice(undefined);
-        void refresh();
+      const words = writeRefused(response);
+      if (words !== null) {
+        setCreateNotice(words);
         return;
       }
       if (response.status === 403) {
@@ -916,7 +934,7 @@ export function UsersRolesPage() {
   // that arrives after the community changed is dropped, after the write and after its body is read.
   async function saveEdit(values: RoleValues): Promise<void> {
     const mine = generation.current;
-    if (edit === null || edit.saving || busy.current === mine) {
+    if (edit === null || edit.saving || busy.current === mine || hideWrites) {
       return;
     }
     const role = edit.role;
@@ -953,11 +971,10 @@ export function UsersRolesPage() {
         show("signed-out");
         return;
       }
-      if (response.status === 402) {
-        setEdit(null);
-        setReadOnlyBlocked(true);
-        setNotice(undefined);
-        void refresh();
+      const words = writeRefused(response);
+      if (words !== null) {
+        // The dialog stays with what was typed.
+        fail({}, words);
         return;
       }
       if (response.status === 404) {
@@ -1252,12 +1269,9 @@ export function UsersRolesPage() {
       show("signed-out");
       return;
     }
-    if (response.status === 402) {
-      focusBack.current = { kind: "member", userId };
-      setMember(null);
-      setReadOnlyBlocked(true);
-      setNotice(undefined);
-      void refresh();
+    const words = writeRefused(response);
+    if (words !== null) {
+      finish({ kind: "error", text: words });
       return;
     }
     if (response.status === 403 || response.status === 422) {
@@ -1468,6 +1482,7 @@ export function UsersRolesPage() {
             <Link to="/settings/general">General Settings</Link>
           </Alert>
         ) : null}
+        {refusal === null ? null : <Alert variant="destructive">{refusal}</Alert>}
         {notice === "forbidden" ? <p>You cannot manage roles</p> : null}
         {notice === "conflict" ? <p>That change was rejected</p> : null}
         {notice === "unavailable" ? <p>Directory unavailable</p> : null}
@@ -1784,7 +1799,14 @@ export function UsersRolesPage() {
               </Panel>
             )}
             {limitReached ? <p>Custom role limit reached</p> : null}
-            {limitReached || !canManageRoles || hideWrites ? null : (
+            {limitReached ||
+            !canManageRoles ||
+            // A refused role stays on the page with what was typed; only its button goes.
+            (hideWrites &&
+              customKey === "" &&
+              customName === "" &&
+              customDescription === "" &&
+              selected.size === 0) ? null : (
               <Panel>
                 <form
                   className="grid gap-4"
@@ -1859,13 +1881,15 @@ export function UsersRolesPage() {
                       </Fragment>
                     );
                   })}
-                  <Button className="justify-self-start" type="submit" disabled={creating}>
-                    Create custom role
-                  </Button>
+                  {hideWrites ? null : (
+                    <Button className="justify-self-start" type="submit" disabled={creating}>
+                      Create custom role
+                    </Button>
+                  )}
                 </form>
               </Panel>
             )}
-            {canManageRoles && canViewUsersAndRoles && !hideWrites ? (
+            {canManageRoles && canViewUsersAndRoles && (!hideWrites || role !== "") ? (
               <Panel>
                 <form
                   className="grid gap-4"
@@ -1904,13 +1928,15 @@ export function UsersRolesPage() {
                       }}
                     />
                   </Field>
-                  <Button className="justify-self-start" type="submit">
-                    Grant
-                  </Button>
+                  {hideWrites ? null : (
+                    <Button className="justify-self-start" type="submit">
+                      Grant
+                    </Button>
+                  )}
                 </form>
               </Panel>
             ) : null}
-            {canManageUsers && canViewUsersAndRoles && !hideWrites ? (
+            {canManageUsers && canViewUsersAndRoles && (!hideWrites || linkPersonId !== null) ? (
               <Panel>
                 <form
                   className="grid gap-4"
@@ -1928,7 +1954,7 @@ export function UsersRolesPage() {
                 >
                   <UserSelect rows={userRows} value={linkSelectId} onChange={setLinkUserId} />
                   {canPickContact ? <ContactPicker onSelect={setLinkPersonId} /> : null}
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2" hidden={hideWrites}>
                     <Button type="submit">Link</Button>
                     <Button
                       type="button"

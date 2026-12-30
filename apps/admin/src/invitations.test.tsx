@@ -39,7 +39,7 @@ const SENTENCE = {
   personMissing: "That contact can't be found.",
   roleMissing: "That role no longer exists.",
   invitationMissing: "This invitation is no longer pending.",
-  readOnly: "Your organisation is read-only. Update billing to make changes.",
+  readOnly: "Your subscription is read-only, so nothing was changed.",
   unavailable: "Invitations are not available yet.",
   generic: "Something went wrong. Try again.",
   choose: "Choose a role or a contact",
