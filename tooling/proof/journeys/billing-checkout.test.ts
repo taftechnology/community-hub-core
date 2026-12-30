@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { billingCheckout } from "./billing-checkout.js";
 import { fakeContext } from "./lib/fake-context.js";
 import { fakePage } from "./lib/fake-page.js";
+import { waitForActiveSubscription } from "./lib/plan.js";
 import { assertStripeSetupFee, payWithTestCard } from "./lib/stripe.js";
 
 // Only the steps around the Stripe guard are replaced. The guard and the URL check are the real ones.
@@ -13,7 +14,7 @@ vi.mock("./lib/community.js", () => ({
   greeting: (parish: string) => `Welcome to ${parish}`,
 }));
 vi.mock("./lib/plan.js", () => ({
-  waitForActiveSubscription: async () => undefined,
+  waitForActiveSubscription: vi.fn(async () => undefined),
   waitForPlan: async () => undefined,
 }));
 vi.mock("./lib/sign-in.js", () => ({ openSettingsScreen: async () => undefined }));
@@ -111,6 +112,18 @@ describe("billing-checkout journey", () => {
     vi.mocked(assertStripeSetupFee).mockRejectedValueOnce(new Error("setup fee"));
     await expect(billingCheckout.run(page, fakeContext())).rejects.toThrow("setup fee");
     expect(payWithTestCard).not.toHaveBeenCalled();
+  });
+
+  // The answers of a Dashboard left while it reads are never taken in, and the page then never
+  // falls quiet for a later step to wait for.
+  it("lets the Dashboard it lands on finish reading before it leaves it", async () => {
+    const { page, log } = paid();
+    let before: string[] = [];
+    vi.mocked(waitForActiveSubscription).mockImplementationOnce(async () => {
+      before = [...log];
+    });
+    await billingCheckout.run(page, fakeContext());
+    expect(before.slice(-2)).toEqual(["waitForLoadState", "waitForTimeout 2000"]);
   });
 
   it("sees the menu list the modules again and the panel gone", async () => {

@@ -3,6 +3,7 @@ import type { Journey } from "../src/journey.js";
 import { signInAsOwner } from "./lib/invitee.js";
 import { greeting, openDashboardOfParish, setCommunity } from "./lib/community.js";
 import { expectMenuWithModules } from "./lib/menu.js";
+import { breathe } from "./lib/pace.js";
 import { waitForActiveSubscription, waitForPlan } from "./lib/plan.js";
 import { openSettingsScreen } from "./lib/sign-in.js";
 
@@ -47,6 +48,9 @@ export const billingCheckout: Journey = {
     const origin = new URL(ctx.adminUrl).origin;
     await page.waitForURL((url) => url.origin === origin, { timeout: CHECKOUT_MS });
     await setCommunity(page, ctx);
+    // The admin lands on the Dashboard, which reads from the service. Leaving it before the answers
+    // are in leaves them never taken in, and the page then never falls quiet for a later wait.
+    await breathe(page);
     await waitForActiveSubscription(page, ctx);
     await waitForPlan(page, ctx, { label: "Records" });
     const parish = await openDashboardOfParish(page, ctx);
