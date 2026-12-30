@@ -939,7 +939,8 @@ describe("the state moves and the schedule id in apply and reconcile", () => {
     const sub = h.stripe.subscriptions.get((await h.account(orgId))!.stripe_subscription_id!)!;
     const win = await windowOf(orgId);
     expect(win.state).toBe("scheduled");
-    // It starts on the date, inside the period, not at a billing date.
+    // Its phase starts on the date, inside the period. The client is first charged less on the next
+    // paid bill.
     expect(win.starts_at!.toISOString()).toBe("2026-12-27T13:00:00.000Z");
 
     await apply(orgId);

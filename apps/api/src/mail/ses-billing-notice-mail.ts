@@ -66,6 +66,12 @@ export function formatDate(date: string): string {
   return `${Number(match[3])} ${month} ${match[1]}`;
 }
 
+// A dated percentage or amount off starts with a bill, with nothing back for the days before it. A
+// custom price starts on its date, and the part period is credited (ADR 0036).
+function startsWithBill(notice: SpecialPricingSetNotice): boolean {
+  return notice.kind !== "custom_price";
+}
+
 function setBody(notice: SpecialPricingSetNotice): { subject: string; text: string } {
   let what: string;
   if (notice.kind === "percent_off") {
@@ -78,13 +84,18 @@ function setBody(notice: SpecialPricingSetNotice): { subject: string; text: stri
   const start =
     notice.startsOn === null
       ? "starting with your next paid invoice"
-      : `starting on ${formatDate(notice.startsOn)}`;
+      : startsWithBill(notice)
+        ? `starting with your first paid bill on or after ${formatDate(notice.startsOn)}`
+        : `starting on ${formatDate(notice.startsOn)}`;
   const months = notice.durationMonths ?? null;
-  // With a start date and no plan yet, the months count from that date, not from a paid invoice.
-  const from =
-    notice.beforeFirstPlan === true && notice.startsOn !== null
-      ? "from its start"
-      : "from your first paid invoice";
+  // With a start date, a discount's months count from the bill it starts with. A custom price set
+  // before the client has a plan counts from its own start.
+  let from = "from your first paid invoice";
+  if (notice.startsOn !== null && startsWithBill(notice)) {
+    from = "from that bill";
+  } else if (notice.startsOn !== null && notice.beforeFirstPlan === true) {
+    from = "from its start";
+  }
   const end =
     notice.endsOn === null && months === null
       ? "There is no end date."
@@ -112,12 +123,15 @@ function beforeFirstPlanBody(
   end: string,
 ): { subject: string; text: string } {
   const plan = `${notice.planName} plan`;
-  // A trial, or paying after the start date, moves the start to the first paid invoice.
+  // A dated discount starts with a paid bill. A dated custom price starts on its date, or with the
+  // first paid invoice if a trial or a late payment puts that later.
   const where = "in Community Hub, under Settings, General Settings. It applies to that plan only.";
   const starting =
     notice.startsOn === null
       ? `It starts with your first paid invoice, after you choose the ${plan} ${where}`
-      : `It starts on ${formatDate(notice.startsOn)}, or with your first paid invoice if that is later. Choose the ${plan} ${where}`;
+      : startsWithBill(notice)
+        ? `It starts with your first paid bill on or after ${formatDate(notice.startsOn)}. Choose the ${plan} ${where}`
+        : `It starts on ${formatDate(notice.startsOn)}, or with your first paid invoice if that is later. Choose the ${plan} ${where}`;
   // An amount off comes off the bill once, not once for each community.
   const whose = {
     percent_off: "",

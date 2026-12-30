@@ -25,8 +25,12 @@ import {
   SETUP_FEE_DIALOG_TITLE,
   SETUP_FEE_DONE_MESSAGE,
   SETUP_FEE_OVERRIDE_LABEL,
+  SPECIAL_AMOUNT_OFF_LABEL,
   SPECIAL_CANCEL_LABEL,
   SPECIAL_CLIENT_NOT_EMAILED,
+  SPECIAL_CUSTOM_LABEL,
+  SPECIAL_DATE_LABEL,
+  SPECIAL_KIND_LABEL,
   SPECIAL_DIALOG_TITLE,
   SPECIAL_DONE_MESSAGE,
   SPECIAL_DONE_NOT_EMAILED_MESSAGE,
@@ -37,10 +41,12 @@ import {
   SPECIAL_PERCENT_LABEL,
   SPECIAL_REVIEW_TITLE,
   SPECIAL_SET_LABEL,
+  SPECIAL_STARTS_LABEL,
   SPECIAL_DURATION_LABEL,
   SPECIAL_MONTHS_LABEL,
   TICKET_LABEL,
 } from "./messages.js";
+import { formatDate } from "./dates.js";
 import { renderAt, stubDeps, type StubRoutes } from "./test-support.js";
 
 configure({ asyncUtilTimeout: 10_000 });
@@ -186,6 +192,27 @@ describe("Special pricing on the organisation page: reading", () => {
     expect(panel.getByText(/Invoice name: Partner discount\./)).not.toBeNull();
     expect(panel.getByText("The client pays AUD 480.00 a month, plus GST.")).not.toBeNull();
     expect(panel.queryByText(SPECIAL_CLIENT_NOT_EMAILED)).toBeNull();
+  });
+
+  // A discount with a start date begins with a bill. A custom price, which is credited for the part
+  // period, reads as before.
+  it.each([
+    ["percent_off", "Starts with the first paid bill on or after 1 Feb 2027."],
+    ["amount_off", "Starts with the first paid bill on or after 1 Feb 2027."],
+    ["custom_price", "Starts 1 Feb 2027."],
+  ])("says when a dated %s price starts", async (kind, line) => {
+    const dated = {
+      ...special,
+      kind,
+      percentOff: kind === "percent_off" ? 20 : null,
+      amountMinor: kind === "percent_off" ? null : 5000,
+      starts: "on_date",
+      startsOn: "2027-02-01",
+      state: "scheduled",
+    };
+    const deps = stubDeps(routes(adminMe, { ...base, specialPricing: dated }));
+    const panel = within(await openPanel(deps));
+    expect(panel.getByText(line)).not.toBeNull();
   });
 
   it("says Client not emailed for a forever special price that went ahead with no email", async () => {
@@ -383,6 +410,43 @@ describe("Set special pricing dialog", () => {
     });
     expect(deps.credentials.get).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(callsTo(deps, BILLING_PATHS.orgGet)).toHaveLength(2));
+  });
+
+  // The date must be ahead of today, so it is worked out from the clock.
+  const ahead = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+
+  it.each([
+    [
+      "percent_off",
+      SPECIAL_PERCENT_LABEL,
+      "20",
+      "20 percent off each community's monthly price with no end date, from the first paid bill on or after",
+    ],
+    [
+      "amount_off",
+      SPECIAL_AMOUNT_OFF_LABEL,
+      "50",
+      "AUD 50.00 off each month with no end date, from the first paid bill on or after",
+    ],
+    [
+      "custom_price",
+      SPECIAL_CUSTOM_LABEL,
+      "150",
+      "A price of AUD 150.00 for each community each month with no end date, from",
+    ],
+  ])("reviews when a dated %s price starts", async (kind, label, value, words) => {
+    const deps = stubDeps(routes(adminMe, base));
+    const dialog = await openDialog(deps, SPECIAL_SET_LABEL, SPECIAL_DIALOG_TITLE);
+    field(SPECIAL_KIND_LABEL, kind);
+    field(label, value);
+    field(SPECIAL_DURATION_LABEL, "forever");
+    field(SPECIAL_STARTS_LABEL, "on_date");
+    field(SPECIAL_DATE_LABEL, ahead);
+    field(SPECIAL_LABEL_LABEL, "Partner discount");
+    fillTicket();
+    clickIn(dialog, BILLING_DIALOG_REVIEW_LABEL);
+    const review = await screen.findByRole("dialog", { name: SPECIAL_REVIEW_TITLE });
+    expect(within(review).getByText(`${words} ${formatDate(ahead)}.`)).not.toBeNull();
   });
 
   it("says when a forever special price went ahead without the email", async () => {

@@ -37,7 +37,13 @@ export function specialLines(view: OpsSpecialPriceView, basis: GstBasis | undefi
     `${SPECIAL_STATE_WORDS[view.state] ?? view.state}: ${specialWhat(view)}, ${specialDuration(view)}.`,
   ];
   if (view.starts === "on_date" && view.startsOn !== null) {
-    lines.push(`Starts ${formatDate(view.startsOn, view.startsOn)}.`);
+    const date = formatDate(view.startsOn, view.startsOn);
+    // A discount starts with a bill; a custom price starts on the date (ADR 0036).
+    lines.push(
+      view.kind === "custom_price"
+        ? `Starts ${date}.`
+        : `Starts with the first paid bill on or after ${date}.`,
+    );
   }
   if (view.endsOn !== null) {
     lines.push(`Ends ${formatDate(view.endsOn, view.endsOn)}.`);
