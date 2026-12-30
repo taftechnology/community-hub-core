@@ -550,9 +550,7 @@ describe("Shell and ShellLayout", () => {
     // document is not reloaded: the page keeps its state.
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
-    expect(
-      screen.getByText("Welcome back. Here's what's happening at Community Hub."),
-    ).toBeTruthy();
+    expect(screen.getByText("Welcome back. Here's what's happening at parish.")).toBeTruthy();
   });
 
   it("flags a control with no accessible name", async () => {

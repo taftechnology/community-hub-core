@@ -146,7 +146,9 @@ export function useSidebarItems(): {
     entitledKeys.push("module.commerce");
   }
 
-  const shown = visibleLabels(labels, entitledKeys, entitlementMap);
+  // An organisation with no plan is listed no module, whatever its permissions would show.
+  const shown =
+    access.hasPlan === false ? ["Dashboard"] : visibleLabels(labels, entitledKeys, entitlementMap);
 
   const items: SidebarItem[] = [];
 

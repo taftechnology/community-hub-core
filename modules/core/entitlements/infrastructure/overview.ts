@@ -97,3 +97,22 @@ export async function readOrganisationModules(
     })),
   };
 }
+
+/**
+ * Whether an organisation has bought or been given anything: a plan, an add-on, or a contract
+ * exception that has not expired. It does not ask what they hold, so a parish with every module
+ * switched off still has a plan.
+ */
+export async function hasPlan(sql: Sql, organisationId: string, now: Date): Promise<boolean> {
+  const rows = await sql<{ held: boolean }[]>`
+    select (
+      exists (select 1 from platform.organisation_plans
+              where organisation_id = ${organisationId}::uuid)
+      or exists (select 1 from platform.organisation_add_ons
+                 where organisation_id = ${organisationId}::uuid)
+      or exists (select 1 from platform.entitlement_overrides
+                 where organisation_id = ${organisationId}::uuid and expires_at > ${now})
+    ) as held
+  `;
+  return rows[0]?.held === true;
+}

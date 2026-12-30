@@ -52,6 +52,7 @@ import {
   withUnscopedAppTransaction,
   type AppTransaction,
 } from "@community-hub/db";
+import { hasPlan } from "@community-hub/entitlements";
 import { readCommunityFacts } from "@community-hub/community-info";
 import { bundle, catalogue, decide } from "@community-hub/policy";
 import {
@@ -616,6 +617,12 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
 
   // What an admin session sees of its community: the fixed support permission set and no role. The
   // operator's own tenant grants are never read (ADR 0034).
+  function organisationHasPlan(organisationId: string): Promise<boolean> {
+    return deps.checkout("platform", (sql) =>
+      hasPlan(sql as Parameters<typeof hasPlan>[0], organisationId, deps.now()),
+    );
+  }
+
   async function supportCapabilities(
     actor: Extract<Caller, { kind: "support" }>,
     scope: Scope,
@@ -651,6 +658,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
       roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
       suspended,
       supportRequests: false,
+      hasPlan: await organisationHasPlan(scope.orgId),
       supportSession: { communityName: own?.name ?? own?.slug ?? "this community" },
     };
     return Response.json(response);
@@ -1705,6 +1713,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           roles: perms.roles,
           suspended,
           supportRequests: deps.supportRequestsEnabled === true,
+          hasPlan: await organisationHasPlan(scope.orgId),
         };
 
         return Response.json(response);
