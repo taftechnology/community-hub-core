@@ -121,7 +121,7 @@ export function SpecialPricingDialog({
     if (f.kind === "percent_off") {
       what = `${f.percentOff} percent off each community's monthly price`;
     } else if (f.kind === "amount_off") {
-      what = `${formatAud(cents!)} off each community's monthly price`;
+      what = `${formatAud(cents!)} off each month`;
     } else {
       what = `A price of ${formatAud(cents!)} for each community each month`;
     }

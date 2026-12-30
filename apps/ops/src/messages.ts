@@ -1107,12 +1107,12 @@ export const SPECIAL_ON_CURRENT_PRICE = "On the current price";
 export const SPECIAL_KIND_LABEL = "Kind of special price";
 export const SPECIAL_KIND_OPTIONS: Record<string, string> = {
   percent_off: "A percentage off",
-  amount_off: "An amount off each community",
+  amount_off: "An amount off each month",
   custom_price: "A custom price for each community",
 };
 export const SPECIAL_PERCENT_LABEL = "Percent off";
 export const SPECIAL_PERCENT_HINT = "A whole number from 1 to 100.";
-export const SPECIAL_AMOUNT_OFF_LABEL = "Amount off each community each month, in AUD";
+export const SPECIAL_AMOUNT_OFF_LABEL = "Amount off each month, in AUD";
 export const SPECIAL_CUSTOM_LABEL = "Custom price for each community each month, in AUD";
 export const SPECIAL_AMOUNT_HINT = "Dollars and cents, for example 150.00. Do not include GST.";
 export const SPECIAL_DURATION_LABEL = "How long";

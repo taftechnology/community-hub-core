@@ -80,11 +80,16 @@ function setBody(notice: SpecialPricingSetNotice): { subject: string; text: stri
       ? "starting with your next paid invoice"
       : `starting on ${formatDate(notice.startsOn)}`;
   const months = notice.durationMonths ?? null;
+  // With a start date and no plan yet, the months count from that date, not from a paid invoice.
+  const from =
+    notice.beforeFirstPlan === true && notice.startsOn !== null
+      ? "from its start"
+      : "from your first paid invoice";
   const end =
     notice.endsOn === null && months === null
       ? "There is no end date."
       : notice.endsOn === null
-        ? `It runs for ${months} ${months === 1 ? "month" : "months"} from your first paid invoice. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`
+        ? `It runs for ${months} ${months === 1 ? "month" : "months"} ${from}. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`
         : `It ends on ${formatDate(notice.endsOn)}. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`;
   if (notice.beforeFirstPlan === true) {
     return beforeFirstPlanBody(notice, what, end);
@@ -111,13 +116,19 @@ function beforeFirstPlanBody(
     notice.startsOn === null
       ? `It starts when you choose the ${plan} and pay.`
       : `It starts on ${formatDate(notice.startsOn)}, once you have chosen the ${plan} and paid.`;
+  // An amount off comes off the bill once, not once for each community.
+  const whose = {
+    percent_off: "",
+    amount_off: "The amount comes off your whole monthly bill, not off each community. ",
+    custom_price: "The price is for each community. ",
+  }[notice.kind];
   return {
     subject: `Special pricing for you on the Community Hub ${plan}`,
     text: [
       `We have set special pricing for you on the Community Hub ${plan}: ${what}, shown on your invoices as "${notice.invoiceLabel}".`,
       `${starting} It applies to that plan only. Choose your plan in Community Hub, under Settings, General Settings.`,
       end,
-      "The price is for each community. All amounts are excluding GST. GST is added.",
+      `${whose}All amounts are excluding GST. GST is added.`,
       QUESTIONS,
     ].join("\n\n"),
   };

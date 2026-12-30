@@ -335,16 +335,14 @@ describe("Set special pricing dialog", () => {
     );
     const dialog = await openDialog(deps, SPECIAL_SET_LABEL, SPECIAL_DIALOG_TITLE);
     field("Kind of special price", "amount_off");
-    field("Amount off each community", "50.50");
+    field("Amount off each month, in AUD", "50.50");
     field(SPECIAL_DURATION_LABEL, "months");
     field(SPECIAL_MONTHS_LABEL, "6");
     field(SPECIAL_LABEL_LABEL, "Partner discount");
     fillTicket();
     clickIn(dialog, BILLING_DIALOG_REVIEW_LABEL);
     const review = await screen.findByRole("dialog", { name: SPECIAL_REVIEW_TITLE });
-    expect(
-      within(review).getByText(/AUD 50\.50 off each community's monthly price for 6 months/),
-    ).not.toBeNull();
+    expect(within(review).getByText(/AUD 50\.50 off each month for 6 months/)).not.toBeNull();
     expect(within(review).getByText("In words: fifty dollars and fifty cents.")).not.toBeNull();
     expect(within(review).getByText(/The client is emailed before this is set\./)).not.toBeNull();
     expect(deps.credentials.get).not.toHaveBeenCalled();

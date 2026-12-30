@@ -188,6 +188,15 @@ describe("createSesBillingNoticeMail", () => {
       },
     ],
     [
+      "a start date and a length with no end date yet",
+      { startsOn: "2027-02-01", endsOn: null, durationMonths: 6, quantity: 1 },
+      {
+        first: "starting on 1 February 2027.",
+        end: "It runs for 6 months from your first paid invoice. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+    [
       "a length with no date yet",
       { startsOn: null, endsOn: null, durationMonths: 1, quantity: 1, beforeFirstPlan: false },
       {
@@ -221,42 +230,55 @@ describe("createSesBillingNoticeMail", () => {
 
   describe("special pricing set before the client has a plan", () => {
     const kinds = [
-      ["percent_off", { percentOff: 50, amountMinor: null }, "50% off"],
-      ["amount_off", { percentOff: null, amountMinor: 5000 }, "AUD 50 off each month"],
+      ["percent_off", { percentOff: 50, amountMinor: null }, "50% off", ""],
+      [
+        "amount_off",
+        { percentOff: null, amountMinor: 5000 },
+        "AUD 50 off each month",
+        "The amount comes off your whole monthly bill, not off each community. ",
+      ],
       [
         "custom_price",
         { percentOff: null, amountMinor: 15000 },
         "a special price of AUD 150 per community per month",
+        "The price is for each community. ",
       ],
     ] as const;
     const after =
       "After that your price returns to AUD 200 per community per month. You will not get another notice.";
-    const durations = [
-      ["once", 1, `It runs for 1 month from your first paid invoice. ${after}`],
-      ["for 6 months", 6, `It runs for 6 months from your first paid invoice. ${after}`],
-      ["with no end", null, "There is no end date."],
-    ] as const;
     const starts = [
-      ["no start date", null, "It starts when you choose the Starter plan and pay."],
+      [
+        "no start date",
+        null,
+        "It starts when you choose the Starter plan and pay.",
+        "from your first paid invoice",
+      ],
       [
         "a start date",
         "2027-02-01",
         "It starts on 1 February 2027, once you have chosen the Starter plan and paid.",
+        "from its start",
       ],
     ] as const;
-    const cases = kinds.flatMap(([kind, amounts, what]) =>
-      durations.flatMap(([length, durationMonths, end]) =>
-        starts.map(([start, startsOn, starting]) => ({
+    const durations = [
+      ["once", 1, "1 month"],
+      ["for 6 months", 6, "6 months"],
+      ["with no end", null, null],
+    ] as const;
+    const cases = kinds.flatMap(([kind, amounts, what, whose]) =>
+      durations.flatMap(([length, durationMonths, runs]) =>
+        starts.map(([start, startsOn, starting, from]) => ({
           name: `${kind}, ${length}, ${start}`,
           notice: { kind, ...amounts, durationMonths, startsOn },
           what,
+          whose,
           starting,
-          end,
+          end: runs === null ? "There is no end date." : `It runs for ${runs} ${from}. ${after}`,
         })),
       ),
     );
 
-    it.each(cases)("$name", async ({ notice, what, starting, end }) => {
+    it.each(cases)("$name", async ({ notice, what, whose, starting, end }) => {
       const { mail, commands } = setup();
       await mail.sendSpecialPricingSet({
         to,
@@ -274,7 +296,7 @@ describe("createSesBillingNoticeMail", () => {
           `We have set special pricing for you on the Community Hub Starter plan: ${what}, shown on your invoices as "Partner price".`,
           `${starting} It applies to that plan only. Choose your plan in Community Hub, under Settings, General Settings.`,
           end,
-          "The price is for each community. All amounts are excluding GST. GST is added.",
+          `${whose}All amounts are excluding GST. GST is added.`,
           "Questions? Reply to this email or contact support.",
         ].join("\n\n"),
       });

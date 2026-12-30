@@ -45,7 +45,7 @@ export function specialPricingLine(special: BillingSpecialPricing): string {
   if (special.kind === "percent_off") {
     what = `${special.percentOff}% off`;
   } else if (special.kind === "amount_off") {
-    what = `${audText(special.amountMinor ?? 0)} off per community per month`;
+    what = `${audText(special.amountMinor ?? 0)} off each month`;
   } else {
     what = `${audText(special.amountMinor ?? 0)} per community per month`;
   }
