@@ -277,11 +277,11 @@ Architecture-specific rules that reviewers check on every diff. Most map to a CI
 - Modules never import adapters; they depend on ports.
 - New entitlement key, permission, event, or website collection / island / block: declare it in `module.manifest.ts` (`website: { collections, islands, blocks }`). Plans reference manifest keys only.
 
-**Public website (Jellycube host — architecture §15, ADR 0006)**
+**Public website (Jellycube host — architecture §15, ADR 0006, ADR 0052)**
 
-- Default to an **external collection**: a Zod schema in `packages/contracts` and a public-only projection on the module's Public Content API. Parishes design the list and detail pages in Jellycube; core does not ship list markup.
+- Default to an **external collection**: a Zod schema in `packages/contracts` and a public-only projection on the module's Public Content API. The parish website template lays out the list and detail pages; modules do not ship list markup.
 - Add a **host island** (`packages/web-components`) only for a write (form, donate, RSVP, join) or a live value (campaign total). The spec names the write or value.
-- Add a **host block pack** (`packages/website-blocks`) only when the spec explains why a collection binding cannot express it.
+- Do not plan a **host block pack**: the Jellycube SDK has none (ADR 0052).
 - Projections are allow-lists of `public`-class columns, never "row minus hidden fields". Every collection has a must-fail test with a `restricted` field and a minor fixture. Children never appear (§1 rule 4).
 - Nothing core ships is added to a site project's `package.json`.
 - `website.source.changed.v1` carries IDs, the source key and a content version only. Deep links to "Edit in Community Hub" carry opaque IDs only.
