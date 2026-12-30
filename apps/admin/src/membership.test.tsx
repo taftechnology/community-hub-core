@@ -635,7 +635,11 @@ describe("Membership screen", () => {
 
   async function openPage(label: string) {
     fireEvent.click(await screen.findByRole("button", { name: label }));
-    await screen.findByRole("heading", { name: "Jo Member" });
+    const name = await screen.findByRole("heading", { name: "Jo Member" });
+    // The page puts focus on the name just after it appears. A click before that would lose it.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(name);
+    });
   }
 
   describe("one member", () => {
