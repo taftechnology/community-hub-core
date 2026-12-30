@@ -45,12 +45,12 @@ async function tab(page: Page, name: string): Promise<void> {
   await page.getByRole("tab", { name, exact: true }).click();
 }
 
-async function openProducts(page: Page): Promise<void> {
+export async function openProducts(page: Page): Promise<void> {
   await openNavScreen(page, "E-commerce", "Products");
   await page.getByRole("heading", { name: "Products", exact: true }).waitFor({ timeout: STEP_MS });
 }
 
-async function confirmDelete(page: Page): Promise<void> {
+export async function confirmDelete(page: Page): Promise<void> {
   await page
     .getByRole("alertdialog")
     .or(page.getByRole("dialog"))

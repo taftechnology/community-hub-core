@@ -92,7 +92,7 @@ async function waitUntilPaid(ctx: JourneyContext, gift: Gift, session: string): 
   }
 }
 
-async function follow(page: Page, ctx: JourneyContext, url: string): Promise<void> {
+export async function follow(page: Page, ctx: JourneyContext, url: string): Promise<void> {
   assertGivingCheckoutUrl(ctx, url);
   try {
     await page.goto(url);

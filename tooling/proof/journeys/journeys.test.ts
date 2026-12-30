@@ -21,6 +21,7 @@ describe("the registered journeys", () => {
       "membership",
       "shop",
       "giving",
+      "payments",
       "settings",
       "people-contacts",
       "people-family",
@@ -36,7 +37,7 @@ describe("the registered journeys", () => {
 
   /** The journeys that share one staff user, by its identity (the plan's "Shared staff users"). */
   const SHARED: Record<string, readonly string[]> = {
-    office: ["office", "membership", "shop"],
+    office: ["office", "membership", "shop", "payments"],
     pictures: ["pictures", "engagement-mass-times", "engagement-public"],
   };
 
@@ -140,7 +141,7 @@ describe("the registered journeys", () => {
 
   it("order the journeys by their order number, starting at 1 with no gaps", () => {
     expect(JOURNEYS.map((journey) => journey.order)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
     ]);
   });
 
@@ -164,6 +165,7 @@ describe("the registered journeys", () => {
       "forms-public",
       "app-member",
       "giving",
+      "payments",
     ]) {
       expect(byName(name)?.role).toBe("community_admin");
     }
@@ -198,6 +200,7 @@ describe("the registered journeys", () => {
       "forms-public",
       "app-member",
       "giving",
+      "payments",
     ]) {
       expect(names.indexOf(name)).toBeGreaterThan(checkout);
       expect(byName(name)?.needs).toBe("billing-checkout");
@@ -298,13 +301,14 @@ describe("the registered journeys", () => {
     expect(order.indexOf("office")).toBe(order.indexOf("billing-checkout") + 1);
     // Membership and the shop sit between the list emails and giving, and the shop's refusal of an
     // order is seen before giving connects an account.
-    expect(order.slice(order.indexOf("list-email"), order.indexOf("giving") + 1)).toEqual([
+    expect(order.slice(order.indexOf("list-email"), order.indexOf("payments") + 1)).toEqual([
       "list-email",
       "membership",
       "shop",
       "giving",
+      "payments",
     ]);
-    expect(order.indexOf("giving")).toBeLessThan(order.indexOf("settings"));
+    expect(order.indexOf("payments")).toBeLessThan(order.indexOf("settings"));
     expect(byName("people-children")?.allow).toEqual(refusals(["/v1/people/minors/view"]));
     expect(byName("forms-public")?.allow).toEqual(refusals(["/v1/enquiries/child-field/view"]));
     const unconfirmed = ["/v1/engagement/events/create", "/v1/people/life-events/create"].map(
@@ -346,6 +350,7 @@ describe("the registered journeys", () => {
       "forms-public",
       "giving",
       "membership",
+      "payments",
     ];
     for (const journey of JOURNEYS) {
       if (!allowing.includes(journey.name)) {

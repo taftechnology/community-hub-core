@@ -27,7 +27,7 @@ async function chooseStatus(page: Page, label: string): Promise<void> {
  */
 export const peopleContacts: Journey = {
   name: "people-contacts",
-  order: 13,
+  order: 14,
   needs: "billing-checkout",
   identity: "contacts",
   role: "community_admin",

@@ -117,7 +117,7 @@ async function hideAndRestoreFamily(page: Page, label: string): Promise<void> {
  */
 export const peopleFamily: Journey = {
   name: "people-family",
-  order: 14,
+  order: 15,
   needs: "billing-checkout",
   identity: "family",
   role: "community_admin",

@@ -283,7 +283,7 @@ const REFUSED = [EVENT_CREATE_PATH, LIFE_EVENT_CREATE_PATH].map((path) => ({
  */
 export const pictures: Journey = {
   name: "pictures",
-  order: 16,
+  order: 17,
   needs: "billing-checkout",
   identity: "pictures",
   role: "community_admin",

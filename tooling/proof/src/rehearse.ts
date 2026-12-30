@@ -128,6 +128,8 @@ export interface RehearseRun {
   journeyEnded?(name: string): void;
   /** The runner's self-serve step. It throws when the step did not happen. */
   pause(message: string): Promise<void>;
+  /** The mail sink's count, printed before `payments`. */
+  emailsSentInLastDay(): Promise<number>;
   /**
    * The rehearsal owns the process's signals, because the stack must come down first. The
    * evidence cleanup gets only the `exit` event.
@@ -248,6 +250,13 @@ export async function rehearseCommand(
       out,
       pause,
       exitSource,
+      // The stack is as old as the run, so everything it sent was sent today.
+      async emailsSentInLastDay() {
+        return Object.values(stack.emailCounts()).reduce<number>(
+          (sum, count) => sum + (count ?? 0),
+          0,
+        );
+      },
     };
     const browser = await deps.launchBrowser(stack.target);
     // Closed once, whichever comes first: the end of the run or a signal.

@@ -21,7 +21,7 @@ const LOG_MS = 10_000;
 
 const CREATE_PATH = "/v1/memberships/create";
 
-const PRICE = "25";
+export const PRICE = "25";
 const PRICE_TEXT = "A$25.00 a year";
 /** The line the dialogs show once the service has priced the term; Save waits for it. */
 const PRICED = /^Price A\$/;
@@ -73,7 +73,7 @@ async function confirmIn(page: Page, name: string): Promise<void> {
     .click();
 }
 
-async function openMembership(page: Page): Promise<void> {
+export async function openMembership(page: Page): Promise<void> {
   await openNavScreen(page, undefined, "Membership");
   await heading(page, "Membership");
 }
@@ -146,7 +146,7 @@ async function makeChild(
   return addChild(page, ctx.tryId);
 }
 
-async function addPlan(page: Page, what: Made): Promise<void> {
+export async function addPlan(page: Page, what: Pick<Made, "plan">): Promise<void> {
   await tab(page, "Plans");
   await button(page, "Add plan").click();
   const form = dialog(page);
@@ -262,7 +262,11 @@ async function refusedTwice(page: Page, what: Made): Promise<void> {
 }
 
 /** `member` is the row's name and number, or a pattern of the name when the number is not known. */
-async function memberAction(page: Page, member: string | RegExp, action: string): Promise<void> {
+export async function memberAction(
+  page: Page,
+  member: string | RegExp,
+  action: string,
+): Promise<void> {
   const actions =
     typeof member === "string"
       ? button(page, `Actions for ${member}`)
@@ -278,7 +282,10 @@ async function renew(page: Page, what: Made, member: string): Promise<void> {
   await status(page, "Membership renewed.");
 }
 
-async function deleteContact(page: Page, name: { given: string; family: string }): Promise<void> {
+export async function deleteContact(
+  page: Page,
+  name: { given: string; family: string },
+): Promise<void> {
   await openNavScreen(page, undefined, "All Contacts");
   await heading(page, "All Contacts");
   await page.getByLabel("Search contacts", { exact: true }).fill(name.family);

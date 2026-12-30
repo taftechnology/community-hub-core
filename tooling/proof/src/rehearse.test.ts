@@ -209,6 +209,17 @@ describe("rehearse: a full run", () => {
     expect(w.runs[1]?.setupCode).toBeUndefined();
   });
 
+  it("counts the emails of the last 24 hours in its own mail sink, also on the resume", async () => {
+    const { out } = recordingOut();
+    const w = world();
+    await rehearseCommand({ keep: false }, w.deps, out);
+    expect(w.runs).toHaveLength(2);
+    for (const run of w.runs) {
+      // 20 codes and 4 receipts, whatever their kind.
+      expect(await run.emailsSentInLastDay()).toBe(24);
+    }
+  });
+
   it("adds the second parish itself and does giving's two parts, never waiting", async () => {
     const { out } = recordingOut();
     const w = world();

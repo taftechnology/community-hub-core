@@ -201,6 +201,7 @@ function realGoDeps(): GoDeps {
         keep: run.keep,
         out: run.out,
         pause: run.pause,
+        emailsSentInLastDay: run.emailsSentInLastDay,
         owner: {
           openWindow: (url, adminOrigin) =>
             openOwnerWindow(url, adminOrigin, async () => {
@@ -237,6 +238,7 @@ export function realRehearseDeps(
         setupCode: run.setupCode,
         organisationSlug: run.organisationSlug,
         saveState: true,
+        emailsSentInLastDay: run.emailsSentInLastDay,
         ...(run.resume === undefined ? {} : { resume: run.resume }),
         only: run.only,
         keep: run.keep,

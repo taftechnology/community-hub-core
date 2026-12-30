@@ -215,6 +215,7 @@ describe("go --without", () => {
     expect(() => parseGoArgs(["--without", "forms-public"])).toThrow();
     expect(() => parseGoArgs(["--without"])).toThrow();
     expect(() => parseGoArgs(["--only", "giving", "--without", "giving"])).toThrow();
+    expect(() => parseGoArgs(["--only", "payments", "--without", "giving"])).toThrow();
   });
 
   it("is not an option of run or rehearse", () => {

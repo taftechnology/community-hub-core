@@ -114,7 +114,7 @@ async function requested(
  */
 export const appMember: Journey = {
   name: "app-member",
-  order: 20,
+  order: 21,
   needs: "billing-checkout",
   identity: "appmember",
   role: "community_admin",

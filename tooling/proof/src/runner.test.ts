@@ -614,6 +614,47 @@ describe("the owner's pause in a run", () => {
     expect(exitCode).toBe(0);
   });
 
+  const withPayments = () => [...both(), journey("payments", 14, passes)];
+
+  it("leaves payments out with giving, and reports neither as finished", async () => {
+    const { deps, calls } = makeDeps();
+    deps.ownerPause = async () => [];
+    const ended: [string, string, boolean][] = [];
+    const { exitCode } = await runJourneys(withPayments(), deps, {
+      without: "giving",
+      onJourney: (result, finished) => ended.push([result.name, result.status, finished]),
+    });
+    expect(ended.slice(2)).toEqual([
+      ["giving", "left out", false],
+      ["payments", "left out", false],
+    ]);
+    expect(calls).not.toContain("open:payments");
+    expect(exitCode).toBe(0);
+  });
+
+  it("does not run payments without the set-up giving needs", async () => {
+    const { deps, calls } = makeDeps();
+    deps.ownerPause = async () => ["Stripe emails off"];
+    const { results, exitCode } = await runJourneys(withPayments(), deps);
+    expect(results.at(-1)).toMatchObject({
+      name: "payments",
+      status: "needs set-up",
+      note: "needs set-up: Stripe emails off",
+    });
+    expect(calls).not.toContain("open:payments");
+    expect(exitCode).toBe(1);
+  });
+
+  it("comes before payments when that is run without giving's journey", async () => {
+    const { deps, calls } = makeDeps();
+    deps.ownerPause = async (wanted) => {
+      calls.push(`owner:${String(wanted.secondParish)}:${String(wanted.giving)}`);
+      return [];
+    };
+    await runJourneys(selectFrom(withPayments(), "payments"), deps);
+    expect(calls[0]).toBe("owner:false:true");
+  });
+
   it("does not pause when the two were skipped", async () => {
     const { deps, calls } = makeDeps();
     deps.ownerPause = async () => {

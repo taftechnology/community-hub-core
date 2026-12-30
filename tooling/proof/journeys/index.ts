@@ -13,6 +13,7 @@ import { giving } from "./giving.js";
 import { listEmail } from "./list-email.js";
 import { membership } from "./membership.js";
 import { office } from "./office.js";
+import { payments } from "./payments.js";
 import { peopleChildren } from "./people-children.js";
 import { peopleContacts } from "./people-contacts.js";
 import { peopleFamily } from "./people-family.js";
@@ -41,6 +42,7 @@ export const JOURNEYS: readonly Journey[] = [
   membership,
   shop,
   giving,
+  payments,
   settings,
   peopleContacts,
   peopleFamily,

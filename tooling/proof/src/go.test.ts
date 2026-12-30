@@ -80,6 +80,9 @@ function makeWorld(script: Script = {}) {
       calls.push("buckets");
       return script.buckets ?? [BUCKET];
     },
+    async emailsSentInLastDay() {
+      return 12;
+    },
     async serviceHasInboxDomain() {
       calls.push("task-definition");
       return script.hasDomain ?? true;
@@ -729,6 +732,8 @@ describe("pnpm proof go --resume", () => {
     expect(run?.organisationSlug).toBe("proof-11112222");
     expect(run?.setupCode).toBeUndefined();
     expect(run?.resume?.from).toBe("people-family");
+    // Payments prints AWS's own figure, on a resume too.
+    expect(await run?.emailsSentInLastDay()).toBe(12);
     expect(run?.resume?.dir).toBe(dir);
     expect(run?.resume?.plan.skipSelfServe).toBe(true);
     expect(run?.resume?.plan.priorFinished).toContain("billing-checkout");

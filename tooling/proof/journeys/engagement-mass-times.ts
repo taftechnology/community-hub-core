@@ -9,7 +9,7 @@ const STEP_MS = 30_000;
 /** Journey 17: Mass Times. Edit and save, go away and back through the nav, see the saved text. */
 export const engagementMassTimes: Journey = {
   name: "engagement-mass-times",
-  order: 17,
+  order: 18,
   needs: "billing-checkout",
   identity: "pictures",
   role: "community_admin",
