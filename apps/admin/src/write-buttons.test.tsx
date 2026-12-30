@@ -2313,7 +2313,7 @@ describe("General Settings keeps billing usable", () => {
         <CommunityProvider>
           <BillingStatusContext.Provider
             value={{
-              status: { state, canManage: true, canView: true },
+              status: { state, trial_end: null, grace_until: null, canManage: true, canView: true },
               readiness: "ready",
               refresh,
               returnMessage: null,
