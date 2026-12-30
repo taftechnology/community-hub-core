@@ -1353,8 +1353,7 @@ const ROWS: readonly Row[] = [
       givingSettingsApi();
       await openGivingSettings(mode);
     },
-    writes: [button("Continue set-up"), button("Save receipt details")],
-    kept: [button("Refresh")],
+    writes: [button("Continue set-up"), button("Save receipt details"), button("Refresh")],
   },
   {
     screen: "Giving settings once ready",
@@ -1363,8 +1362,8 @@ const ROWS: readonly Row[] = [
       givingSettingsApi({}, { accountStatus: "ready", stripeEmailsOff: true });
       await openGivingSettings(mode);
     },
-    writes: [button("Save receipt details")],
-    kept: [button("Open Stripe dashboard"), button("Refresh")],
+    writes: [button("Save receipt details"), button("Refresh")],
+    kept: [button("Open Stripe dashboard")],
   },
   {
     screen: "Users & Roles",
@@ -1414,7 +1413,8 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
   "file-upload.ts": "the upload's two requests; the screen that uses it follows the rule",
   "fresh-check.tsx": "the second step",
   "help-support.tsx": "Help & Support has its own rule",
-  "private-uploads.tsx": "the upload of a form's pictures; the form that uses it follows the rule",
+  "private-uploads.tsx":
+    "the upload of a form's pictures; the form locks them when writing stops, a refusal says why",
   "profile-settings.tsx": "a person's own profile",
   "second-factor.tsx": "the second step",
   "security.tsx": "a person's own security",
@@ -1429,7 +1429,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
 // A call that changes something: an imported request whose name starts with one of these, or a
 // request path typed in the screen whose last part is not a way of reading.
 const WRITE_NAME =
-  /^(accept|add|approve|archive|attach|cancel|change|claim|close|complete|create|delete|disable|duplicate|enable|end|import|install|invite|issue|merge|move|pin|publish|refund|reject|remove|renew|reply|request|resend|reset|resolve|restore|revoke|save|send|set|submit|unarchive|unpin|unpublish|update|upload)[A-Z]/;
+  /^(accept|add|allocate|apply|approve|archive|assign|attach|block|cancel|change|checkout|claim|close|complete|create|deactivate|delete|disable|duplicate|enable|end|finish|generate|grant|import|install|invite|issue|link|merge|move|pin|post|publish|refund|register|reject|remove|rename|renew|reorder|reply|request|resend|reset|resolve|restore|revoke|save|send|set|sign|submit|suspend|toggle|unarchive|unblock|unlink|unpin|unpublish|update|upload)[A-Z]/;
 const READ_PATH =
   /\/(list|get|read|view|open|export|summary|activity|status|options|plans|family|app-status|contact-status|audience-count|communities\/list|capabilities)$/;
 // The files that only make requests for the screens, and are not checked for writes of their own.
@@ -2329,13 +2329,27 @@ describe("General Settings keeps billing usable", () => {
   });
 });
 
+describe("Giving settings ask the provider only when something may be changed", () => {
+  it.each<[Mode, number]>([
+    ["normal", 1],
+    ["suspended", 0],
+    ["read-only", 0],
+  ])("when %s", async (mode, times) => {
+    const api = givingSettingsApi();
+    await openGivingSettings(mode);
+    expect(api.count("/v1/giving/settings/refresh-status")).toBe(times);
+  });
+});
+
 // A setting stays readable when it cannot be changed.
 describe.each<Mode>(["suspended", "read-only"])("a setting's value when %s", (mode) => {
   const locked = (element: HTMLElement) => element.matches(":disabled");
 
   it("is said in words for a module", async () => {
     await showModules(mode);
-    expect(screen.getByRole("listitem").textContent).toContain("Contacts and members On");
+    const module = screen.getByRole("listitem");
+    expect(module.textContent).toContain("Contacts and members On");
+    expect(within(module).getByText("On").getAttribute("data-slot")).toBe("status-badge");
   });
 
   it("stays on the mobile app's banner form, locked", async () => {

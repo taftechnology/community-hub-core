@@ -1039,7 +1039,9 @@ export function EventForm({
             </>
           ) : null}
 
-          {step === MEDIA_STEP ? <PicturesStep pictures={pictures} links={links} /> : null}
+          {step === MEDIA_STEP ? (
+            <PicturesStep pictures={pictures} links={links} locked={writesOff} />
+          ) : null}
 
           {step === LAST_STEP ? (
             <>

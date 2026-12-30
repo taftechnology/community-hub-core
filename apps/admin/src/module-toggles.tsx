@@ -1,5 +1,5 @@
 import { catalogueEntry } from "@community-hub/contracts/entitlements";
-import { Alert, Panel, Switch } from "@community-hub/ui";
+import { Alert, Panel, StatusBadge, Switch } from "@community-hub/ui";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
@@ -216,7 +216,10 @@ export function ModuleTogglesPage() {
                   ) : (
                     // The switch is gone, so its setting is said in words.
                     <>
-                      {name} <span>{row.enabled ? "On" : "Off"}</span>
+                      {name}{" "}
+                      <StatusBadge tone={row.enabled ? "success" : "neutral"}>
+                        {row.enabled ? "On" : "Off"}
+                      </StatusBadge>
                     </>
                   )}
                   {known ? <p id={descriptionId}>{known.description}</p> : null}

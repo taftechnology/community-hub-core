@@ -3,6 +3,7 @@ import { Alert, Button, Checkbox, Field, Input, Panel, Textarea } from "@communi
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { ScreenTitle } from "../screen-title";
+import { useBillingStatus } from "../billing-status";
 import { useWritesOff } from "../writes-off";
 import {
   type AccountStatus,
@@ -90,13 +91,20 @@ function PaymentsPanel({
   const [busy, setBusy] = useState(false);
   const refreshed = useRef(false);
   const { writesOff, refused } = useWritesOff();
+  const { readiness } = useBillingStatus();
 
   // The status and the platform fee are read from the provider once when the page opens, so the
-  // page does not wait on a webhook. A failed read leaves what the service already knew.
+  // page does not wait on a webhook. A failed read leaves what the service already knew. The read
+  // stores what it finds, so it waits for billing and is not made while nothing may be changed.
   useEffect(() => {
     setStatus(settings.accountStatus);
     setDue(settings.requirementsDue);
-    if (settings.accountStatus === "not_set_up" || refreshed.current) {
+    if (
+      settings.accountStatus === "not_set_up" ||
+      readiness === "loading" ||
+      writesOff ||
+      refreshed.current
+    ) {
       return;
     }
     refreshed.current = true;
@@ -109,7 +117,7 @@ function PaymentsPanel({
         }
       }
     });
-  }, [slug, settings.accountStatus, settings.requirementsDue]);
+  }, [slug, settings.accountStatus, settings.requirementsDue, readiness, writesOff]);
 
   async function open(kind: "onboarding" | "dashboard"): Promise<void> {
     setBusy(true);
@@ -204,9 +212,11 @@ function PaymentsPanel({
             Open Stripe dashboard
           </Button>
         ) : null}
-        <Button type="button" variant="ghost" onClick={onChanged}>
-          Refresh
-        </Button>
+        {writesOff ? null : (
+          <Button type="button" variant="ghost" onClick={onChanged}>
+            Refresh
+          </Button>
+        )}
       </div>
     </Panel>
   );

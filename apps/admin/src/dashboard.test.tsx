@@ -1496,6 +1496,7 @@ describe("the Messages this month card", () => {
 const CHOOSE = "Choose a plan to start using Community Hub";
 const NOT_SET_UP = "Your plan isn't set up yet. Contact Community Hub support.";
 const ASK_OWNER = "Your organisation has no plan yet. Ask an organisation owner.";
+const NOT_CHECKED = "We couldn't check your billing. Refresh to try again.";
 
 function billingFor(state: string, canManage: boolean): Handler {
   return (call) =>
@@ -1577,14 +1578,28 @@ describe("Dashboard without a plan", () => {
     },
   );
 
-  it("asks an organisation owner when billing cannot be read", async () => {
+  it("says only that billing could not be checked, and checks again on Refresh", async () => {
+    let fails = true;
     serve({
       grants: { parish: NO_PLAN },
-      handlers: [(c) => (c.path === BILLING ? new Response("{}", { status: 500 }) : undefined)],
+      handlers: [
+        (c) =>
+          c.path === BILLING
+            ? fails
+              ? new Response("{}", { status: 500 })
+              : billing("invoiced")
+            : undefined,
+      ],
     });
     await openDashboard();
 
-    expect(await screen.findByText(ASK_OWNER)).toBeTruthy();
+    const said = await screen.findByText(NOT_CHECKED);
+    expect(said.parentElement!.textContent).toBe(NOT_CHECKED);
+    expect(screen.queryByText(ASK_OWNER)).toBeNull();
+    fails = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText(NOT_SET_UP)).toBeTruthy();
+    expect(screen.queryByText(NOT_CHECKED)).toBeNull();
   });
 
   it("shows no panel text while billing is still loading", async () => {
@@ -1648,6 +1663,25 @@ describe("Dashboard without a plan", () => {
     await openDashboard();
 
     expect(await screen.findByText(ASK_OWNER)).toBeTruthy();
+  });
+
+  it("says it once: the billing notice is left out while the panel says the same", async () => {
+    serve({ grants: { parish: NO_PLAN }, handlers: [billingFor("none", true)] });
+    await openDashboard();
+    await within(dashboardMain()).findByRole("link", { name: "Choose a plan" });
+
+    expect(screen.getAllByText(CHOOSE)).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Choose a plan" })).toHaveLength(1);
+  });
+
+  it("keeps the billing notice on every other page", async () => {
+    serve({ grants: { parish: NO_PLAN }, handlers: [billingFor("none", true)] });
+    await openDashboard();
+    await act(() => router.navigate("/settings/security"));
+
+    expect(await screen.findByText(CHOOSE)).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: "Choose a plan" })).toHaveLength(1);
+    await act(() => router.navigate("/"));
   });
 
   it("axe finds nothing on the panel", async () => {

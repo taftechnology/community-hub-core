@@ -287,15 +287,22 @@ export function useSidebarItems(): {
     }
   }
 
+  // With no plan there is no module to switch and no app to arrange.
+  const hasPlan = access.hasPlan !== false;
+
   // An admin session has Module Toggles and none of the staff's own settings.
   const footer: SidebarItem[] = supportSession
-    ? [
-        {
-          id: "settings",
-          label: "Settings",
-          children: [{ id: "module-toggles", label: "Module Toggles", href: "/settings/modules" }],
-        },
-      ]
+    ? hasPlan
+      ? [
+          {
+            id: "settings",
+            label: "Settings",
+            children: [
+              { id: "module-toggles", label: "Module Toggles", href: "/settings/modules" },
+            ],
+          },
+        ]
+      : []
     : [
         {
           id: "settings",
@@ -316,13 +323,11 @@ export function useSidebarItems(): {
               label: "Security",
               href: "/settings/security",
             },
-            {
-              id: "module-toggles",
-              label: "Module Toggles",
-              href: "/settings/modules",
-            },
+            ...(hasPlan
+              ? [{ id: "module-toggles", label: "Module Toggles", href: "/settings/modules" }]
+              : []),
             // The page edits the Parish Hub app's home; it needs settings.manage, like Community Info.
-            ...(access.permissions["settings.manage"] === true
+            ...(hasPlan && access.permissions["settings.manage"] === true
               ? [{ id: "mobile-app", label: "Mobile app", href: "/settings/mobile-app" }]
               : []),
           ],

@@ -1072,7 +1072,12 @@ export function LifeEventsPanel({
             ) : null}
 
             {child ? null : (
-              <LifeEventPhotosField key={photos.form} photos={photos} boxId={photosBoxId} />
+              <LifeEventPhotosField
+                key={photos.form}
+                photos={photos}
+                boxId={photosBoxId}
+                locked={isReadOnly || writesOff}
+              />
             )}
 
             <p aria-live="polite" className="m-0 text-sm text-muted-foreground empty:hidden">

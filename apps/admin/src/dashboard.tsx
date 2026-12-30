@@ -37,6 +37,7 @@ function welcome(name: string): string {
 export const CHOOSE_A_PLAN = "Choose a plan to start using Community Hub";
 export const PLAN_NOT_SET_UP = "Your plan isn't set up yet. Contact Community Hub support.";
 export const ASK_AN_OWNER = "Your organisation has no plan yet. Ask an organisation owner.";
+export const BILLING_NOT_CHECKED = "We couldn't check your billing. Refresh to try again.";
 export const NOTHING_TO_SHOW =
   "There is nothing to show here yet. Ask your administrator if you need access to more.";
 
@@ -264,13 +265,20 @@ function LoadingDashboard() {
 }
 
 // What an organisation with no plan sees in place of the cards. Billing says who is looking and how
-// the client pays; while it is being read nothing is claimed, and if it cannot be read the person
-// is sent to an owner.
+// the client pays; while it is being read nothing is claimed, and if it cannot be read the panel
+// says that. An admin session can never read it, and is not an owner.
 function NoPlanPanel() {
   const { status, readiness } = useBillingStatus();
   const textId = useId();
   if (readiness === "loading") {
     return <LoadingDashboard />;
+  }
+  if (readiness === "unavailable" && !isSupportSession()) {
+    return (
+      <div className="max-w-2xl rounded-lg border border-border bg-card p-4">
+        <p className="text-foreground">{BILLING_NOT_CHECKED}</p>
+      </div>
+    );
   }
   const manages = status?.canManage === true;
   const byCard = manages && status.state !== "invoiced";
@@ -363,6 +371,10 @@ export function DashboardPage(): ReactNode {
           type="button"
           onClick={() => {
             setRefreshes((count) => count + 1);
+            // The panel for no plan is all billing: there is nothing else to read again.
+            if (noPlan) {
+              void billing.refresh();
+            }
           }}
         >
           Refresh

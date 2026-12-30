@@ -1,3 +1,4 @@
+import { type ReactNode, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LifeEvent } from "./api";
 import { CommunityProvider } from "./community";
 import { LifeEventsPanel, type LifeEventsPanelProps } from "./life-events";
+import { BillingStatusContext } from "./billing-status";
+import { PeopleAccessContext, usePeopleAccess } from "./people-access";
 import { shrinkPicture } from "./picture-shrink";
 import { FakeXhr } from "./test-support/bulletins-harness";
 import { chooseCommunity, installCommunitiesList } from "./test-support/communities-list";
@@ -89,6 +92,38 @@ function installApi(items: LifeEvent[], handlers: Record<string, Handler> = {}) 
   };
 }
 
+let stopWriting: (mode: "suspended" | "read_only") => void = () => undefined;
+const billingRefresh = vi.fn(async () => {});
+
+/** Lets a test stop writing while the form is open. */
+function Writes({ children }: { children: ReactNode }) {
+  const [mode, setMode] = useState<"ok" | "suspended" | "read_only">("ok");
+  stopWriting = setMode;
+  const people = usePeopleAccess();
+  return (
+    <PeopleAccessContext.Provider
+      value={{ ...people, access: { ...people.access, suspended: mode === "suspended" } }}
+    >
+      <BillingStatusContext.Provider
+        value={{
+          status: {
+            state: mode === "read_only" ? "read_only" : "ok",
+            trial_end: null,
+            grace_until: null,
+            canView: true,
+            canManage: true,
+          },
+          readiness: "ready",
+          refresh: billingRefresh,
+          returnMessage: null,
+        }}
+      >
+        {children}
+      </BillingStatusContext.Provider>
+    </PeopleAccessContext.Provider>
+  );
+}
+
 function open(items: LifeEvent[] = [], handlers: Record<string, Handler> = {}, props = {}) {
   const api = installApi(items, handlers);
   installCommunitiesList([SLUG, "other-community"]);
@@ -101,7 +136,9 @@ function open(items: LifeEvent[] = [], handlers: Record<string, Handler> = {}, p
   const view = render(
     <CommunityProvider>
       <ChooseCommunityControls />
-      <LifeEventsPanel {...all} />
+      <Writes>
+        <LifeEventsPanel {...all} />
+      </Writes>
     </CommunityProvider>,
   );
   return { api, ...view };
@@ -233,6 +270,41 @@ describe("Photos on the life event form", () => {
       photos: [fileId(101), fileId(102)],
       noChildrenConfirmed: true,
     });
+  });
+
+  it.each(["suspended", "read_only"] as const)(
+    "locks the photos of an open form when %s",
+    async (mode) => {
+      await addForm();
+      await added(2);
+      choose(1);
+      await arrive(500);
+      act(() => {
+        stopWriting(mode);
+      });
+      for (const name of [/^Add photos$/, /^Remove/, /^Move/, /^Try again/]) {
+        expect(screen.queryAllByRole("button", { name }), String(name)).toHaveLength(0);
+      }
+      expect(screen.queryByLabelText("Photo files")).toBeNull();
+      expect(tiles()).toHaveLength(3);
+      expect(screen.getAllByRole("img")).toHaveLength(2);
+      expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Silver jubilee");
+    },
+  );
+
+  it.each([
+    [423, UPLOADS, "This community is suspended, so nothing was changed.", 0],
+    [402, UPLOADS, "Your subscription is read-only, so nothing was changed.", 1],
+    [423, COMPLETE, "This community is suspended, so nothing was changed.", 0],
+    [402, COMPLETE, "Your subscription is read-only, so nothing was changed.", 1],
+  ])("says why an upload was refused with %i at %s", async (status, path, words, reads) => {
+    billingRefresh.mockClear();
+    await addForm({ [path]: () => json(status, { error: "refused" }) });
+    await added();
+    const card = screen.getByRole("group", { name: "Photo 1" });
+    expect(within(card).getByRole("alert").textContent).toBe(words);
+    expect(screen.queryByRole("button", { name: /^Try again/ })).toBeNull();
+    expect(billingRefresh).toHaveBeenCalledTimes(reads);
   });
 
   it("sends neither key when no photo was added", async () => {

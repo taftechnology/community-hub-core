@@ -61,12 +61,26 @@ describe("AdminNav", () => {
     expect(screen.getByRole("link", { name: "All Contacts" })).toBeTruthy();
   });
 
+  it.each([
+    ["no plan", false, 0],
+    ["a plan", true, 1],
+    ["no word about plans", undefined, 1],
+  ])("lists Module Toggles and Mobile app for %s: %s", (_name, hasPlan, times) => {
+    renderNav({
+      permissions: { "settings.manage": true },
+      ...(hasPlan === undefined ? {} : { hasPlan }),
+    });
+    for (const name of ["Module Toggles", "Mobile app"]) {
+      expect(screen.queryAllByRole("link", { name }), name).toHaveLength(times);
+    }
+  });
+
   it("lists no module for an organisation with no plan, and keeps Dashboard and Settings", () => {
     renderNav({ ...LISTED, hasPlan: false });
     for (const name of ["Records", "All Contacts", "Bulletins"]) {
       expect(screen.queryByRole("link", { name })).toBeNull();
     }
-    for (const name of ["Dashboard", "General Settings", "Users & Roles", "Module Toggles"]) {
+    for (const name of ["Dashboard", "General Settings", "Users & Roles", "Security"]) {
       expect(screen.getByRole("link", { name })).toBeTruthy();
     }
   });
