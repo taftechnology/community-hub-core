@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import axe from "axe-core";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { UnnamedMenuTrigger } from "./a11y-fixtures/unnamed-menu-trigger";
 import { DropdownMenu } from "./dropdown-menu";
@@ -17,6 +17,8 @@ const ITEMS = [
   { separator: true as const },
   { label: "Archive", onSelect: () => {}, destructive: true },
 ];
+
+afterEach(cleanup);
 
 describe("DropdownMenu a11y", () => {
   for (const theme of ["light", "dark"] as const) {
@@ -38,5 +40,24 @@ describe("DropdownMenu a11y", () => {
     const { container } = render(<UnnamedMenuTrigger />);
     const results = await axe.run(container, AXE_OPTIONS);
     expect(results.violations.map((v) => v.id)).toContain("button-name");
+  });
+});
+
+describe("DropdownMenu popup and page landmarks", () => {
+  it("keeps the open menu inside the landmark its trigger is in", async () => {
+    const view = render(
+      <main>
+        <h1>People</h1>
+        <DropdownMenu triggerLabel="Row actions" items={ITEMS} />
+      </main>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Row actions" }));
+    const popup = await screen.findByRole("menu");
+    const results = await axe.run(document.body, {
+      runOnly: { type: "rule", values: ["region"] },
+    });
+    expect(results.violations).toEqual([]);
+    expect(popup.closest("main")).not.toBeNull();
+    view.unmount();
   });
 });
