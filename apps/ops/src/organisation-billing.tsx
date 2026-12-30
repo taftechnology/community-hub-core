@@ -173,6 +173,11 @@ export function OrganisationBilling({
         const parsed =
           res.status === 200 ? opsBillingOrganisationDetailResponse.safeParse(res.body) : undefined;
         if (parsed?.success) {
+          // A client with no billing record reads as before: there is no account to show yet.
+          if (!parsed.data.hasBillingRecord) {
+            setState({ status: "none" });
+            return;
+          }
           setState({ status: "loaded", billing: parsed.data });
           return;
         }

@@ -5,13 +5,13 @@
 import { newId } from "@community-hub/db";
 import type { Sql, TransactionSql } from "postgres";
 
+import { hasLiveSubscription } from "../domain/state.js";
 import { BillingNoticeError, type BillingNoticeErrorCode } from "../domain/notice-mail.js";
 import { BillingUnavailable, type StripeBilling, type StripeSubscription } from "../domain/port.js";
 import { movePhases, specialPhases, specialWindow } from "../domain/schedule-phases.js";
 import {
   firstBillingDateAfter,
   NOTICE_DAYS,
-  openChange,
   sydneyDate,
   validateSpecialPrice,
   type SpecialPriceDuration,
@@ -28,7 +28,6 @@ import {
   communityCount,
   lockedCommunityCount,
   createAndRecordSchedule,
-  hasLiveSubscription,
   loadBillingContext,
   phaseContext,
   planName,
@@ -37,7 +36,9 @@ import {
   type StripeFailureCode,
   SEND_CLAIM_STALE_MS,
   newPhaseHasBegun,
+  type PlanKey,
 } from "./schedule-support.js";
+import { openChangeOf } from "./open-change.js";
 import { productFor } from "./stripe-products.js";
 
 export type SpecialPricingError =
@@ -87,6 +88,8 @@ export interface SetSpecialPriceInput {
   readonly startsOn: string | null;
   readonly reason: string;
   readonly invoiceLabel: string;
+  // The plan the special price is for, when the client has none yet. Refused when they have one.
+  readonly planKey?: PlanKey | null;
 }
 
 export interface SpecialPriceRecord {
@@ -224,24 +227,6 @@ export async function readOpenSpecialPrice(
     [organisationId, OPEN_SPECIAL as unknown as string[]],
   );
   return rows[0] === undefined ? null : toSpecialPrice(rows[0]);
-}
-
-// One open change per organisation across both tables. The caller holds the billing account's row
-// lock, so two requests cannot both pass this check.
-export async function openChangeOf(
-  tx: Sql | TransactionSql,
-  organisationId: string,
-): Promise<"special_price" | "price_move" | null> {
-  const specials = await tx<{ state: string }[]>`
-    select state from platform.special_prices where organisation_id = ${organisationId}::uuid
-  `;
-  const moves = await tx<{ state: string }[]>`
-    select state from platform.price_moves where organisation_id = ${organisationId}::uuid
-  `;
-  return openChange({
-    specialPriceStates: specials.map((row) => row.state),
-    moveStates: moves.map((row) => row.state),
-  });
 }
 
 /** Locks the billing account row for the rest of the transaction. */
@@ -467,15 +452,23 @@ export async function setSpecialPrice(
     return { ok: false, error: "not_found" };
   }
   const { account } = context;
-  if (context.planKey === null) {
+  const asked = input.planKey ?? null;
+  if (context.planKey !== null && asked !== null) {
+    return { ok: false, error: "invalid" };
+  }
+  // A client with no plan has none until they pay: the price waits for the plan named here. A live
+  // subscription whose plan isn't known is left alone.
+  const planKey = context.planKey ?? (hasLiveSubscription(account) ? null : asked);
+  if (planKey === null) {
     return { ok: false, error: "no_plan" };
   }
-  if (context.listPrice === null) {
+  const listPrice = context.listPrice ?? (await latestPlanPrice(deps.sql, planKey));
+  if (listPrice === null) {
     return { ok: false, error: "no_plan_price" };
   }
   const checked = validateSpecialPrice({
     ...input,
-    listPriceMinor: context.listPrice.amountMinor,
+    listPriceMinor: listPrice.amountMinor,
     mode: account.mode,
     today: sydneyDate(deps.now),
   });
@@ -500,7 +493,7 @@ export async function setSpecialPrice(
         starts, starts_on, reason, invoice_label, state, created_by, created_at
       ) values (
         ${id}::uuid, ${input.organisationId}::uuid, ${input.kind}, ${input.percentOff},
-        ${input.amountMinor}, ${context.planKey}, ${input.duration}, ${input.durationMonths},
+        ${input.amountMinor}, ${planKey}, ${input.duration}, ${input.durationMonths},
         ${input.starts}, ${input.startsOn}::date, ${input.reason}, ${input.invoiceLabel},
         ${live ? "scheduled" : "waiting"}, ${deps.operatorUserId}::uuid, ${deps.now}
       )
@@ -549,7 +542,7 @@ export async function setSpecialPrice(
   let noticeSent = false;
   try {
     const sent = await deps.notices.specialPricingSet(input.organisationId, {
-      planName: planName(context.planKey),
+      planName: planName(planKey),
       kind: input.kind,
       percentOff: input.percentOff,
       amountMinor: input.amountMinor,
@@ -558,7 +551,7 @@ export async function setSpecialPrice(
       endsOn,
       durationMonths:
         input.duration === "forever" ? null : input.duration === "once" ? 1 : input.durationMonths,
-      listPriceMinor: context.listPrice.amountMinor,
+      listPriceMinor: listPrice.amountMinor,
       quantity,
     });
     noticeSent = true;
@@ -591,7 +584,7 @@ export async function setSpecialPrice(
         // Read again now: a community may have been added while the email was sent.
         quantity: await lockedCommunityCount(deps.sql, input.organisationId),
       },
-      context.listPrice.stripePriceId,
+      listPrice.stripePriceId,
     );
     if (!written.ok) {
       await failRow(deps.sql, id, written.error);

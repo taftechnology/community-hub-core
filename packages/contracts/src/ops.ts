@@ -609,6 +609,8 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   tax_settings_change: "GST settings changed",
   tax_rate_apply: "GST rate applied",
   setup_fee_mark_paid: "Setup fee marked paid",
+  billing_to_card: "Client changed to pay by card",
+  billing_to_invoice: "Client changed to pay by invoice",
   special_price_set: "Special pricing given",
   special_price_cancel: "Special pricing cancelled",
   special_price_end: "Special pricing ended early",
@@ -714,6 +716,17 @@ export const opsBillingOrganisationApplyTaxRateBody = z.strictObject({
 });
 
 export const opsBillingOrganisationSetupFeePaidBody = opsBillingOrganisationApplyTaxRateBody;
+
+// How a client pays: by card (`self_serve`) or by invoice.
+const opsBillingMode = z.enum(["self_serve", "invoiced"]);
+
+export const opsBillingOrganisationModeSetBody = z.strictObject({
+  organisationId: uuid,
+  mode: opsBillingMode,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+export type OpsBillingOrganisationModeSetBody = z.infer<typeof opsBillingOrganisationModeSetBody>;
 
 export type OpsBillingPricesTagBody = z.infer<typeof opsBillingPricesTagBody>;
 export type OpsBillingPricesCreateBody = z.infer<typeof opsBillingPricesCreateBody>;
@@ -844,6 +857,10 @@ export const opsBillingOrganisationApplyTaxRateResponse = z.strictObject({
 export const opsBillingOrganisationSetupFeePaidResponse = z.strictObject({
   setupFeePaid: z.literal(true),
 });
+export const opsBillingOrganisationModeSetResponse = z.strictObject({
+  mode: opsBillingMode,
+  state: opsBillingOrganisationGetResponse.shape.state,
+});
 
 // The error words the billing routes answer, as `{ "error": word }`. The console maps each to the
 // spec's message.
@@ -860,6 +877,10 @@ export const OPS_BILLING_ERROR_CODES = [
   "price_exists",
   "unsupported_price",
   "already_paid",
+  "live_subscription",
+  "checkout_open",
+  "open_change",
+  "unchanged",
   "no_active_price",
   "settings_missing",
   "not_linked",

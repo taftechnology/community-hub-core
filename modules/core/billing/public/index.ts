@@ -68,7 +68,12 @@ export {
   type BillingAccount,
   type BillingSummary,
   type LinkSubscriptionResult,
+  changeMode,
+  type ChangeModeResult,
 } from "../infrastructure/accounts.js";
+
+export { openChangeOf } from "../infrastructure/open-change.js";
+export { hasLiveSubscription } from "../domain/state.js";
 
 export { assertWritable } from "../infrastructure/writable.js";
 
@@ -228,7 +233,6 @@ export {
   endSpecialPrice,
   ensureStripeObjects,
   lockAccount,
-  openChangeOf,
   overrideSetupFee,
   readOpenSpecialPrice,
   readSetupFeeOverride,
@@ -276,7 +280,6 @@ export {
   communityCount,
   createAndRecordSchedule,
   currentPhaseStart,
-  hasLiveSubscription,
   isPlanKey,
   loadBillingContext,
   phaseContext,

@@ -77,6 +77,8 @@ const base = {
   listPriceMinor: 24_000,
   onCurrentPrice: false,
   setupFeePriceMinor: 150_000,
+  hasBillingRecord: true,
+  planChoices: [],
 };
 
 const special = {

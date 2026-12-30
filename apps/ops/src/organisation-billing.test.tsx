@@ -66,6 +66,8 @@ const billing = {
   listPriceMinor: 20_000,
   onCurrentPrice: true,
   setupFeePriceMinor: 150_000,
+  hasBillingRecord: true,
+  planChoices: [],
 };
 
 type Deps = ReturnType<typeof stubDeps>;
@@ -238,6 +240,19 @@ describe("Organisation billing panel: reading", () => {
     const found = within(await panel());
     expect(found.getByText(NO_BILLING_RECORD_MESSAGE)).not.toBeNull();
     expect(found.queryByRole("alert")).toBeNull();
+    expect(found.queryByRole("button")).toBeNull();
+  });
+
+  it("shows 'No billing record' when the answer says the client has none", async () => {
+    const deps = stubDeps(
+      routes(adminMe, {
+        status: 200,
+        body: { ...billing, mode: "invoiced", state: "invoiced", hasBillingRecord: false },
+      }),
+    );
+    await openPage(deps);
+    const found = within(await panel());
+    expect(found.getByText(NO_BILLING_RECORD_MESSAGE)).not.toBeNull();
     expect(found.queryByRole("button")).toBeNull();
   });
 

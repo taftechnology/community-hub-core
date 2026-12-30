@@ -418,6 +418,12 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
     if (first !== null) {
       return settleReplaced(orgId, requestId, first);
     }
+    // No slot is given to a client who has moved to invoice since the account was read. They get
+    // the answer a client who pays by invoice gets.
+    const account = await deps.checkout("platform", (sql) => readAccount(asSql(sql), orgId));
+    if (checkoutDecision(account) === "conflict") {
+      return empty(409);
+    }
     const held = await deps.checkout("platform", (sql) => readHeldSession(asSql(sql), orgId));
     if (held !== null && isPendingClaim(held)) {
       return checkoutConflict("checkout_busy");
