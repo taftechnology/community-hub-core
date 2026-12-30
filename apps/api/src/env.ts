@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import type { JellycubeKeys } from "@community-hub/website-jellycube";
+
 export const CERT_SHA256 = "d73890748b5a95551800df8a6f07c9c800e32ed34da7e6c9505918bf8ac2398b";
 export const IMAGE_CERT_PATH = "/app/certs/rds-ap-southeast-2-bundle.pem";
 
@@ -89,6 +91,12 @@ export type ServiceEnv = {
    * directory host and the app's passkey calls answer 404.
    */
   APP_PASSKEY?: AppPasskeyEnv;
+  /**
+   * What Jellycube shows when the integration is registered, for the signed reads behind a parish's
+   * website: `JELLYCUBE_API_URL`, `JELLYCUBE_HOST_ID`, `JELLYCUBE_KEY_ID` and
+   * `JELLYCUBE_KEY_SECRET`, all four or none. Unset, the three `/jellycube` routes answer 404.
+   */
+  JELLYCUBE?: JellycubeKeys;
   ADMIN_ORIGIN?: string;
   OPS_STATIC_DIR?: string;
   /** Staging only: the domain whose mail the proof harness reads. */
@@ -216,6 +224,10 @@ export function isProofInboxDomain(value: string): boolean {
   return PROOF_INBOX_DOMAIN.test(value);
 }
 
+const JELLYCUBE_HOST_ID = /^hst_[a-f0-9]{16}$/;
+const JELLYCUBE_KEY_ID = /^hk_[a-f0-9]{16}$/;
+const JELLYCUBE_KEY_SECRET = /^hks_[a-f0-9]{64}$/;
+
 const CONFIG_SET_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 const BILLING_SECRET_ARN =
@@ -268,6 +280,22 @@ function isValidAdminOrigin(origin: string): boolean {
     return false;
   }
   return true;
+}
+
+/** An `https:` address, with a path if Jellycube gives one, and no credentials, query or fragment. */
+function isValidJellycubeUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      url.username === "" &&
+      url.password === "" &&
+      url.search === "" &&
+      url.hash === ""
+    );
+  } catch {
+    return false;
+  }
 }
 
 function isValidEmail(address: string): boolean {
@@ -433,6 +461,38 @@ export function readServiceEnv(
     appPasskey = { iosAppId, androidPackage, androidCertSha256: fingerprints };
   }
 
+  const jellycubeApiUrl = text(source, "JELLYCUBE_API_URL");
+  const jellycubeHostId = text(source, "JELLYCUBE_HOST_ID");
+  const jellycubeKeyId = text(source, "JELLYCUBE_KEY_ID");
+  const jellycubeKeySecret = text(source, "JELLYCUBE_KEY_SECRET");
+  let jellycube: JellycubeKeys | undefined;
+  if (
+    jellycubeApiUrl !== undefined ||
+    jellycubeHostId !== undefined ||
+    jellycubeKeyId !== undefined ||
+    jellycubeKeySecret !== undefined
+  ) {
+    // All four or none: half a set must stop the service, not fail on the first call.
+    if (
+      jellycubeApiUrl === undefined ||
+      jellycubeHostId === undefined ||
+      jellycubeKeyId === undefined ||
+      jellycubeKeySecret === undefined ||
+      !isValidJellycubeUrl(jellycubeApiUrl) ||
+      !JELLYCUBE_HOST_ID.test(jellycubeHostId) ||
+      !JELLYCUBE_KEY_ID.test(jellycubeKeyId) ||
+      !JELLYCUBE_KEY_SECRET.test(jellycubeKeySecret)
+    ) {
+      return { ok: false };
+    }
+    jellycube = {
+      apiUrl: jellycubeApiUrl,
+      hostId: jellycubeHostId,
+      keyId: jellycubeKeyId,
+      keySecret: jellycubeKeySecret,
+    };
+  }
+
   const hostnames = [
     values.API_HOSTNAME,
     values.AUTH_HOSTNAME,
@@ -493,6 +553,10 @@ export function readServiceEnv(
 
   if (appPasskey !== undefined) {
     env.APP_PASSKEY = appPasskey;
+  }
+
+  if (jellycube !== undefined) {
+    env.JELLYCUBE = jellycube;
   }
 
   const publicRateLimitKey = decodePublicRateLimitKey(text(source, "PUBLIC_RATE_LIMIT_KEY"));

@@ -1001,7 +1001,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(485);
+    expect(routes).toHaveLength(488);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1222,6 +1222,9 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/public/forms/uploads", "exempt"],
         ["GET /v1/public/app-home", "exempt"],
         ["GET /v1/public/app-home/screen", "exempt"],
+        ["GET /jellycube/collections", "exempt"],
+        ["GET /jellycube/collections/{key}/items", "exempt"],
+        ["GET /jellycube/collections/{key}/items/{slug}", "exempt"],
         ["POST /v1/member/auth/start", "exempt"],
         ["POST /v1/member/auth/verify", "exempt"],
         ["POST /v1/member/register", "exempt"],

@@ -30,7 +30,8 @@ export type GateRoute = {
     | "broadcast";
   static?: true;
   // Served on the API hostname only: the gate refuses it on the auth, webhooks and ops hostnames.
-  // Only the App Registry's three public directory reads and the four member routes carry it
+  // Only the App Registry's three public directory reads, the four member routes and the three
+  // website reads carry it
   // (`assertRoutes`).
   apiOnly?: true;
   // A legacy path of the mobile compatibility router (ADR 0041). Served on a community host only,
@@ -57,6 +58,17 @@ const APP_DIRECTORY_PATHS: ReadonlySet<string> = new Set([
   APP_DIRECTORY_COMMUNITIES,
   APP_DIRECTORY_LEGACY,
 ]);
+
+// What Jellycube reads for a parish's website (spec 2026-12-30-public-content-api): signed GET
+// requests on the API hostname only. The community is in the signed headers, never in the path. No
+// other path under /jellycube is served.
+const WEBSITE_ROOT = "/jellycube";
+export const WEBSITE_PATHS = [
+  "/jellycube/collections",
+  "/jellycube/collections/{key}/items",
+  "/jellycube/collections/{key}/items/{slug}",
+] as const;
+const WEBSITE_PATH_SET: ReadonlySet<string> = new Set(WEBSITE_PATHS);
 
 // The public form routes and the public event RSVP. A browser on a parish website calls them across
 // origins, so they are the only paths whose preflight the gate answers with CORS headers.
@@ -126,7 +138,7 @@ export function publicFormsPreflight(origin: string | null): Response {
   return new Response(null, { status: 204, headers });
 }
 
-// The routes with a path parameter outside the compat router, each with one as its last segment: the
+// The other routes with a path parameter outside the compat router, each with one as its last segment: the
 // public thank-you reads of a gift and of a joining, by Stripe's session id, and the two pages
 // Stripe sends an app donor back to (spec 2026-12-22-app-giving), by community id.
 export const PUBLIC_CHECKOUT_READ = "/v1/public/giving/checkouts/{session_id}";
@@ -186,7 +198,7 @@ export type GateLogFields = {
 const COMPAT_PATTERN = /^\/api(?:\/(?:[A-Za-z0-9._-]+|\{[a-z_]{1,20}\}))+$/;
 // A directoryOnly pattern: literal segments only.
 const LITERAL_PATTERN = /^(?:\/[A-Za-z0-9._-]+)+$/;
-// What a path parameter may be: a card key or a form slug, never personal data.
+// What a path parameter may be: a card key, a form slug or a website item's, never personal data.
 const PARAM_VALUE = /^[A-Za-z0-9._~-]{1,128}$/;
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -282,7 +294,16 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
       }
     } else if (
       route.pattern.includes("{") &&
-      !(route.method === "GET" && PARAM_PATTERNS.has(route.pattern))
+      !(
+        route.method === "GET" &&
+        (PARAM_PATTERNS.has(route.pattern) || WEBSITE_PATH_SET.has(route.pattern))
+      )
+    ) {
+      throw new RoutesRejected();
+    }
+    if (
+      route.pattern.startsWith(WEBSITE_ROOT) &&
+      !(WEBSITE_PATH_SET.has(route.pattern) && route.apiOnly === true)
     ) {
       throw new RoutesRejected();
     }
@@ -305,7 +326,8 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
         route.surface === "tenant" &&
         route.billing === "exempt" &&
         route.largeBody === undefined &&
-        ((route.method === "GET" && APP_DIRECTORY_PATHS.has(route.pattern)) ||
+        ((route.method === "GET" &&
+          (APP_DIRECTORY_PATHS.has(route.pattern) || WEBSITE_PATH_SET.has(route.pattern))) ||
           (route.method === "POST" && MEMBER_PATHS.has(route.pattern)))
       )
     ) {
@@ -365,7 +387,10 @@ function wrapOpsResponse(response: Response): Response {
   });
 }
 
-/** Whether a route's pattern matches a path. Parameters are single segments, on compat routes and `PARAM_PATTERNS`. */
+/**
+ * Whether a route's pattern matches a path. Parameters are single segments, on compat routes, the
+ * website reads and `PARAM_PATTERNS`.
+ */
 function patternMatches(route: GateRoute, pathname: string): boolean {
   if (route.pattern === pathname) {
     return true;
@@ -375,7 +400,8 @@ function patternMatches(route: GateRoute, pathname: string): boolean {
     const prefix = route.pattern.slice(0, route.pattern.indexOf("{"));
     return pathname.startsWith(prefix) && lastSegment.test(pathname.slice(prefix.length));
   }
-  if (route.compat !== true || !route.pattern.includes("{")) {
+  const segments = route.compat === true || WEBSITE_PATH_SET.has(route.pattern);
+  if (!segments || !route.pattern.includes("{")) {
     return false;
   }
   const want = route.pattern.split("/");

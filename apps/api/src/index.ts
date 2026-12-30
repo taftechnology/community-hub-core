@@ -34,6 +34,7 @@ import {
 import { billingContactsFromCheckout } from "./billing-contacts.js";
 import { createSesBillingNoticeMail } from "./mail/ses-billing-notice-mail.js";
 import { createLogger, type LogFields, type Logger } from "@community-hub/observability";
+import { createWebsiteHandler } from "@community-hub/website-jellycube";
 
 import { authRoutes, type AuthDeps } from "./auth-routes.js";
 import { secondFactorRoutes } from "./second-factor-routes.js";
@@ -137,6 +138,8 @@ import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js"
 import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
 import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
 import { volunteersRoutes, type VolunteersRouteDeps } from "./volunteers-routes.js";
+import { createWebsiteContent } from "./website-content.js";
+import { createWebsiteLog, websiteRoutes, type WebsiteRouteDeps } from "./website-routes.js";
 import { storedZoneIn } from "./community-zone.js";
 import { createMembershipPayments } from "@community-hub/membership";
 import {
@@ -466,6 +469,8 @@ export type BoundServices = {
   formsPublic: FormsPublicDeps;
   formsUpload: FormsUploadDeps;
   mobileHomePublic: MobileHomePublicDeps;
+  /** The signed reads behind a parish's website. */
+  website: WebsiteRouteDeps;
   /** The app's guest RSVP and its Turnstile check page (A10d3d). */
   guestRsvp: GuestRsvpDeps;
   member: MemberRouteDeps;
@@ -971,6 +976,21 @@ export function bindServices(
     note: (note) => {
       logger.info("mobile_home_projection_note", { errorCode: note });
     },
+  };
+
+  const websiteLog = createWebsiteLog(logger);
+  const website: WebsiteRouteDeps = {
+    handler:
+      env.JELLYCUBE === undefined
+        ? undefined
+        : createWebsiteHandler({
+            keys: env.JELLYCUBE,
+            publicUrl: `https://${env.API_HOSTNAME}`,
+            reads: createWebsiteContent({ ...mobileHomePublic, log: websiteLog }),
+            onFault: (fault) => {
+              websiteLog("website.fault", { ...fault });
+            },
+          }),
   };
 
   const eventsPublic: EventsPublicDeps = {
@@ -2003,6 +2023,7 @@ export function bindServices(
       }),
     },
     mobileHomePublic,
+    website,
     member: {
       checkout: shared.checkout as MemberRouteDeps["checkout"],
       kms: () => shared.kms,
@@ -2296,6 +2317,7 @@ export function buildRoutes(
     ...formsPublicRoutes(bound.formsPublic),
     ...formsUploadRoutes(bound.formsUpload),
     ...mobileHomePublicRoutes(bound.mobileHomePublic),
+    ...websiteRoutes(bound.website),
     ...memberRoutes(bound.member),
     ...compatAuthRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatHomeRoutes(bound.compat, bound.mobileHomePublic, {

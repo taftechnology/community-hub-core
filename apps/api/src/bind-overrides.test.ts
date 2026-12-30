@@ -230,6 +230,17 @@ describe("bindServices overrides", () => {
     );
   });
 
+  it("answers Jellycube only where its keys are set", () => {
+    const JELLYCUBE = {
+      apiUrl: "https://jellycube.example.test",
+      hostId: `hst_${"0a".repeat(8)}`,
+      keyId: `hk_${"0b".repeat(8)}`,
+      keySecret: `hks_${"0c".repeat(32)}`,
+    };
+    expect(bindServices(fullEnv(), pem).website.handler).toBeUndefined();
+    expect(bindServices({ ...fullEnv(), JELLYCUBE }, pem).website.handler).toBeTypeOf("function");
+  });
+
   it("the production entry builds its AWS adapters itself", () => {
     productionRoutes(fullEnv(), pem);
     // KMS and Stripe are built on first use, so the source pin below is what covers them.

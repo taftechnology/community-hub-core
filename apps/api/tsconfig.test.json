@@ -7,7 +7,10 @@
     "paths": {
       "@community-hub/access/testing": ["../../modules/core/access/infrastructure/testing.ts"],
       "@community-hub/crypto/testing": ["../../packages/crypto/src/testing.ts"],
-      "@community-hub/db/plaintext": ["../../packages/db/src/plaintext.ts"]
+      "@community-hub/db/plaintext": ["../../packages/db/src/plaintext.ts"],
+      "@community-hub/website-jellycube/testing": [
+        "../../adapters/website-jellycube/src/testing.ts"
+      ]
     }
   },
   "include": ["src/**/*.ts", "vitest.config.ts", "vitest.integration.config.ts"],

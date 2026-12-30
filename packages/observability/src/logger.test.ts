@@ -369,6 +369,22 @@ describe("createLogger", () => {
     expect(logger.getDroppedFieldCount()).toBe(1);
   });
 
+  it("keeps an item id that is a UUID and drops anything else, counting it", () => {
+    const lines: string[] = [];
+    const logger = createLogger({ write: (line) => lines.push(line) });
+    logger.info("item", { itemId: "12345678-1234-4234-8234-1234567890ab" });
+    logger.info("title", { itemId: "Parish Picnic" });
+    logger.info("both", { itemId: "12345678-1234-4234-8234-1234567890ab Parish Picnic" });
+
+    expect(lines.map((line) => (JSON.parse(line) as { itemId?: string }).itemId)).toEqual([
+      "12345678-1234-4234-8234-1234567890ab",
+      undefined,
+      undefined,
+    ]);
+    expect(lines.join("\n")).not.toContain("Picnic");
+    expect(logger.getDroppedFieldCount()).toBe(2);
+  });
+
   it("keeps an account id that is a UUID and drops anything else, counting it", () => {
     const lines: string[] = [];
     const logger = createLogger({ write: (line) => lines.push(line) });

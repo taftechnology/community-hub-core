@@ -640,6 +640,59 @@ describe("readServiceEnv", () => {
     });
   });
 
+  describe("JELLYCUBE settings", () => {
+    const settings = {
+      JELLYCUBE_API_URL: "https://jellycube.example.test",
+      JELLYCUBE_HOST_ID: `hst_${"0a".repeat(8)}`,
+      JELLYCUBE_KEY_ID: `hk_${"0b".repeat(8)}`,
+      JELLYCUBE_KEY_SECRET: `hks_${"0c".repeat(32)}`,
+    };
+
+    it("is read as one object when all four are set", () => {
+      const read = readServiceEnv({ ...complete(), ...settings }, pem);
+      expect(read.ok && read.env.JELLYCUBE).toEqual({
+        apiUrl: settings.JELLYCUBE_API_URL,
+        hostId: settings.JELLYCUBE_HOST_ID,
+        keyId: settings.JELLYCUBE_KEY_ID,
+        keySecret: settings.JELLYCUBE_KEY_SECRET,
+      });
+    });
+
+    it("is left out when none is set, or all are empty", () => {
+      const empty = Object.fromEntries(Object.keys(settings).map((key) => [key, ""]));
+      for (const source of [complete(), { ...complete(), ...empty }]) {
+        const read = readServiceEnv(source, pem);
+        expect(read.ok && !("JELLYCUBE" in read.env)).toBe(true);
+      }
+    });
+
+    it.each(Object.entries(settings))(
+      "stops the start with %s alone, or without it",
+      (key, value) => {
+        expect(readServiceEnv({ ...complete(), [key]: value }, pem)).toEqual({ ok: false });
+        expect(readServiceEnv({ ...complete(), ...settings, [key]: "" }, pem)).toEqual({
+          ok: false,
+        });
+      },
+    );
+
+    it.each([
+      ["JELLYCUBE_API_URL", "http://jellycube.example.test"],
+      ["JELLYCUBE_API_URL", "jellycube.example.test"],
+      ["JELLYCUBE_API_URL", "https://user:pass@jellycube.example.test"],
+      ["JELLYCUBE_API_URL", "https://jellycube.example.test?key=1"],
+      ["JELLYCUBE_API_URL", "https://jellycube.example.test#key"],
+      ["JELLYCUBE_HOST_ID", settings.JELLYCUBE_KEY_ID],
+      ["JELLYCUBE_KEY_ID", settings.JELLYCUBE_HOST_ID],
+      ["JELLYCUBE_KEY_SECRET", `${settings.JELLYCUBE_KEY_SECRET} `],
+      ["JELLYCUBE_KEY_SECRET", settings.JELLYCUBE_KEY_SECRET.slice(0, -1)],
+    ])("stops the start for a malformed %s (%s)", (key, value) => {
+      expect(readServiceEnv({ ...complete(), ...settings, [key]: value }, pem)).toEqual({
+        ok: false,
+      });
+    });
+  });
+
   describe("APP_PASSKEY settings", () => {
     const fingerprint = Array.from({ length: 32 }, () => "AA").join(":");
     const other = Array.from({ length: 32 }, () => "0B").join(":");

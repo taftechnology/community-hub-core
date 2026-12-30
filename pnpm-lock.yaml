@@ -53,8 +53,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
       '@jellycube/server':
-        specifier: 1.0.0-alpha.9
-        version: 1.0.0-alpha.9
+        specifier: 1.0.0-alpha.10
+        version: 1.0.0-alpha.10
     devDependencies:
       '@types/node':
         specifier: ^22.13.10
@@ -2277,8 +2277,8 @@ packages:
     resolution: {integrity: sha512-bV0Tgo9K4hfPCek+aMAn81RppFKv2ySDQeMoSZuvTASywNTnVJCArCZE2FWqpvIatKu7VMRLWlR1EazvVhDyhQ==}
     engines: {node: '>=18.18'}
 
-  '@jellycube/server@1.0.0-alpha.9':
-    resolution: {integrity: sha512-YllUymabqq0dy99vb5sxhKgq3HUNscKlLz/biDgxPPess3s1GDpqvj6TeNDjVKu0rRmgkkE2GpO5dLh8zlQ1BQ==}
+  '@jellycube/server@1.0.0-alpha.10':
+    resolution: {integrity: sha512-GWgJTU3abFiaUVeM/OVg2sIesdZ+koFuBQQpbRFq/sFRjCuJl/OUB/Si4cRrd82KD3PiE2EY/SDhGM22B42IGw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -5087,7 +5087,7 @@ snapshots:
 
   '@humanwhocodes/retry@0.4.3': {}
 
-  '@jellycube/server@1.0.0-alpha.9': {}
+  '@jellycube/server@1.0.0-alpha.10': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

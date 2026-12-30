@@ -189,6 +189,9 @@ POST /v1/public/forms/submissions tenant exempt
 POST /v1/public/forms/uploads tenant exempt
 GET /v1/public/app-home tenant exempt
 GET /v1/public/app-home/screen tenant exempt
+GET /jellycube/collections tenant exempt
+GET /jellycube/collections/{key}/items tenant exempt
+GET /jellycube/collections/{key}/items/{slug} tenant exempt
 POST /v1/member/auth/start tenant exempt
 POST /v1/member/auth/verify tenant exempt
 POST /v1/member/register tenant exempt

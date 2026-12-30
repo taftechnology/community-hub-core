@@ -129,7 +129,7 @@ Every value comes from the existing public projections (`toPublicEvents`, `toPub
 - **Residency.** Public content only, as ADR 0052 says.
 - **Entitlements:** `website.jellycube` and `module.engagement`. No new key, permission or event. No audit row, because these are public reads.
 - **Secrets:** the Jellycube key is read from the environment, never logged. Its place in Secrets Manager comes with C4.
-- **Logs:** the route's pattern, status and request id. Never a title, a text or the community id. Only the two cases above, a shortened text and an item left out, name an item, by its id.
+- **Logs:** the route's pattern, status and request id, and for a failed read the error's class and code. Never its message, a title, a text or the community id. Only the two cases above, a shortened text and an item left out, name an item, by its id.
 
 ## Contracts
 
@@ -147,7 +147,7 @@ The SDK's handler answers them: it checks the signature, the shape of every item
 
 **Time.** Jellycube waits 8 seconds. The query for a page must not depend on how many old events or notices exist.
 
-**Package `adapters/website-jellycube`.** It holds the field lists and the mapping. The HTML conversion is the SDK's. It depends on `packages/contracts` and on `@jellycube/server` at exactly `1.0.0-alpha.9`, the first version with the conversion, and it is the only place that imports the SDK. Modules never import it. `apps/api` gives it the reads.
+**Package `adapters/website-jellycube`.** It holds the field lists and the mapping. The HTML conversion is the SDK's. It depends on `packages/contracts` and on `@jellycube/server` at exactly `1.0.0-alpha.10`, the first version with a handler that needs no sign-in, and it is the only place that imports the SDK. Modules never import it. `apps/api` gives it the reads.
 
 **New dependency:** `@jellycube/server`, MIT, our own product, with no dependencies of its own. It replaces signature checking and page building that we would otherwise write and keep in step.
 

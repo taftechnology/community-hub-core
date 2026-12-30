@@ -20,6 +20,7 @@ import {
   APP_DIRECTORY_COMMUNITIES,
   APP_DIRECTORY_INFO,
   APP_DIRECTORY_LEGACY,
+  WEBSITE_PATHS,
   MEMBER_ACCOUNT_DELETE,
   MEMBER_AUTH_START,
   MEMBER_AUTH_VERIFY,
@@ -1560,6 +1561,100 @@ describe("the App Registry directory paths (apiOnly)", () => {
       expect(() => assertRoutes([{ ...base, ...bad }]), JSON.stringify(bad)).toThrow(
         RoutesRejected,
       );
+    }
+  });
+});
+
+describe("the website reads (apiOnly)", () => {
+  const base = {
+    method: "GET",
+    pattern: WEBSITE_PATHS[0],
+    surface: "tenant",
+    billing: "exempt",
+    apiOnly: true,
+    handle: () => new Response(null, { status: 204 }),
+  } as const satisfies GateRoute;
+
+  function websiteGate() {
+    const lines: Line[] = [];
+    const gate = createGate({
+      hostnames: HOSTS,
+      communityHostZone: "example.test",
+      routes: WEBSITE_PATHS.map((pattern) => ({ ...base, pattern })),
+      info: (_message, fields) => {
+        lines.push(fields as unknown as Line);
+      },
+    });
+    const get = async (path: string, host: string = HOSTS.api) =>
+      (
+        await gate({
+          request: new Request(`https://api.test${path}`, {
+            headers: { "x-community-hub-hostname": host },
+          }),
+          remoteAddress: "10.0.0.8",
+        })
+      ).status;
+    return { get, lines };
+  }
+
+  const served = [
+    ["/jellycube/collections", WEBSITE_PATHS[0]],
+    ["/jellycube/collections/engagement.events/items", WEBSITE_PATHS[1]],
+    ["/jellycube/collections/engagement.events/items?cursor=x", WEBSITE_PATHS[1]],
+    ["/jellycube/collections/engagement.events/items/parish-picnic", WEBSITE_PATHS[2]],
+  ] as const;
+
+  it.each(served)("serves %s and logs only its pattern", async (path, pattern) => {
+    const { get, lines } = websiteGate();
+    expect(await get(path)).toBe(204);
+    expect(lines.map((line) => line.path)).toEqual([pattern]);
+  });
+
+  it("refuses every other hostname", async () => {
+    const { get } = websiteGate();
+    const others = [HOSTS.auth, HOSTS.webhooks, HOSTS.ops, "stmary.example.test", "example.test"];
+    for (const host of others) {
+      for (const [path] of served) {
+        expect(await get(path, host), `${host} ${path}`).toBe(404);
+      }
+    }
+  });
+
+  it.each([
+    "/jellycube",
+    "/jellycube/theme",
+    "/jellycube/collections/",
+    "/jellycube/collections/engagement.events",
+    "/jellycube/collections//items",
+    "/jellycube/collections/engagement.events/items/",
+    "/jellycube/collections/engagement.events/items/a/b",
+    "/jellycube/collections/engagement.events/items/a%2Fb",
+    "/jellycube/collections/engagement.events/other/a",
+  ])("does not serve %s", async (path) => {
+    expect(await websiteGate().get(path)).toBe(404);
+  });
+
+  it("assertRoutes accepts the three paths, and nothing else under /jellycube", () => {
+    expect(() =>
+      assertRoutes(WEBSITE_PATHS.map((pattern) => ({ ...base, pattern }))),
+    ).not.toThrow();
+    const everyHost = {
+      method: base.method,
+      pattern: base.pattern,
+      surface: base.surface,
+      billing: base.billing,
+      handle: base.handle,
+    } satisfies GateRoute;
+    for (const bad of [
+      everyHost,
+      { ...everyHost, pattern: WEBSITE_PATHS[2] },
+      { ...base, method: "POST" },
+      { ...base, surface: "ops" as const },
+      { ...base, billing: "read" as const },
+      { ...base, pattern: "/jellycube/theme" },
+      { ...everyHost, pattern: "/jellycube/theme" },
+    ]) {
+      expect(() => assertRoutes([bad]), JSON.stringify(bad)).toThrow(RoutesRejected);
     }
   });
 });

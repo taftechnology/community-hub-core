@@ -14,9 +14,15 @@ import { uploadKey } from "@community-hub/files";
 import { jpeg } from "@community-hub/files/test-support";
 import { withRequest } from "@community-hub/kernel";
 import { createHousehold, createPerson } from "@community-hub/people";
-import { slugFromId, type WebsiteCollectionKey } from "@community-hub/website-jellycube";
+import {
+  createWebsiteHandler,
+  slugFromId,
+  type WebsiteCollectionKey,
+} from "@community-hub/website-jellycube";
+import { TEST_KEYS, signedRequest } from "@community-hub/website-jellycube/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { createGate } from "./gate.js";
 import { CLOCK, KEY_ARN, REQUEST_ID, createCompatHarness } from "./test-support/compat-harness.js";
 import {
   WEBSITE_PAGE_BYTES,
@@ -25,6 +31,7 @@ import {
   type WebsiteContent,
   type WebsiteContentDeps,
 } from "./website-content.js";
+import { createWebsiteLog, websiteRoutes } from "./website-routes.js";
 
 // One community's public content for its website (spec 2026-12-30-public-content-api), over a real
 // database. Everything is synthetic. CLOCK is 13:00 on 14 December 2026 in Sydney.
@@ -639,6 +646,156 @@ describe("website content, real database", { timeout: 180_000 }, () => {
       { message: "website.item.shortened", fields: { collection, itemId: long } },
       { message: "website.item.left_out", fields: { collection, itemId: blank } },
     ]);
+  });
+
+  describe("over the signed routes", () => {
+    const HOST = "au.api.example.test";
+    const lines: Record<string, unknown>[] = [];
+    const log = createWebsiteLog({
+      info: (message, fields) => {
+        lines.push({ message, ...fields });
+      },
+    });
+    const gate = createGate({
+      hostnames: {
+        api: HOST,
+        auth: "auth.au.example.test",
+        webhooks: "webhooks.au.example.test",
+        ops: "ops.au.example.test",
+      },
+      routes: websiteRoutes({
+        handler: createWebsiteHandler({
+          keys: TEST_KEYS,
+          publicUrl: `https://${HOST}`,
+          reads: createWebsiteContent({ ...deps, log }),
+          onFault: (fault) => {
+            log("website.fault", { ...fault });
+          },
+        }),
+      }),
+      info: (message, fields) => {
+        lines.push({ message, ...fields });
+      },
+    });
+    // The last page has no `next`.
+    type Sent = { items: { slug: string }[]; next?: string };
+
+    async function call(communityId: string, path: string) {
+      const request = await signedRequest({ path, communityId, publicUrl: `https://${HOST}` });
+      const headers = new Headers(request.headers);
+      headers.set("x-community-hub-hostname", HOST);
+      const response = await gate({
+        request: new Request(request.url, { headers }),
+        remoteAddress: "10.0.0.8",
+      });
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      const text = await response.text();
+      return { status: response.status, text, json: JSON.parse(text) as Sent };
+    }
+    const items = (key: string) => `/collections/${key}/items`;
+
+    beforeEach(() => {
+      lines.length = 0;
+    });
+
+    it("gives each parish its own content only, on every route, and logs no community or item", async () => {
+      const a = await parish("ra");
+      const b = await parish("rb");
+      const parishes = [
+        { w: a, name: "Ratio", own: await fill(a, "Ratio"), other: "Bravo" },
+        { w: b, name: "Bravo", own: await fill(b, "Bravo"), other: "Ratio" },
+      ];
+      const [first, second] = parishes;
+      const about = await Promise.all(parishes.map(({ w }) => call(w.communityId, "/collections")));
+      expect(about.map((answer) => answer.status)).toEqual([200, 200]);
+      expect(about[0]?.text).toBe(about[1]?.text);
+      for (const { w, name, own, other } of parishes) {
+        const foreign = (w === a ? second : first)?.own;
+        for (const key of KEYS) {
+          const page = await call(w.communityId, items(key));
+          expect(page.status, key).toBe(200);
+          expect(page.json.items.map((item) => item.slug)).toEqual([own[key]]);
+          expect(page.json.next).toBeUndefined();
+          const one = await call(w.communityId, `${items(key)}/${own[key]}`);
+          expect(one.status, key).toBe(200);
+          for (const { text } of [page, one]) {
+            expect(text).toContain(name);
+            for (const never of [other, AUTHOR, "987654", w.orgId, w.communityId]) {
+              expect(text, never).not.toContain(never);
+            }
+          }
+          if (key !== "engagement.service_times") {
+            const asked = await call(w.communityId, `${items(key)}/${foreign?.[key]}`);
+            expect(asked.status, `${name} asks for ${other}`).toBe(404);
+          }
+        }
+      }
+      const logged = JSON.stringify(lines);
+      for (const never of [a.communityId, b.communityId, "Ratio", "Bravo"]) {
+        expect(logged, never).not.toContain(never);
+      }
+      for (const { own } of parishes) {
+        expect(logged).not.toContain(own["engagement.events"]);
+      }
+      expect(lines.every((line) => line.message === "request")).toBe(true);
+    });
+
+    it("follows the page address it sends, to the end", async () => {
+      const w = await parish("rp");
+      const ids = [];
+      for (let n = 0; n < WEBSITE_PAGE_ITEMS + 1; n += 1) {
+        ids.push(await notice(w, { title: `Notice ${n}`, date: "2026-12-10" }));
+      }
+      const one = await call(w.communityId, items("engagement.notices"));
+      expect(one.json.items).toHaveLength(WEBSITE_PAGE_ITEMS);
+      const next = one.json.next ?? "";
+      expect(next.startsWith(`https://${HOST}/jellycube/`)).toBe(true);
+      const two = await call(w.communityId, next.slice(`https://${HOST}/jellycube`.length));
+      expect(two.json.next).toBeUndefined();
+      expect([...one.json.items, ...two.json.items].map((item) => item.slug).sort()).toEqual(
+        ids.map(slugFromId).sort(),
+      );
+    });
+
+    it("answers an error for a community it can't serve, and none for a plan without the website", async () => {
+      const w = await parish("re");
+      const own = await fill(w, "Routes");
+      const reads = KEYS.flatMap((key) => [items(key), `${items(key)}/${own[key]}`]);
+      for (const path of reads) {
+        expect((await call(newId(), path)).status, path).toBe(500);
+      }
+      expect((await call(w.communityId, `${items("engagement.events")}?cursor=2`)).status).toBe(
+        500,
+      );
+      expect(
+        new Set(lines.filter((l) => l.message === "website.fault").map((l) => l.errorCode)),
+      ).toEqual(new Set(["UNKNOWN_COMMUNITY", "BAD_CURSOR"]));
+      await setPlan(w, ["module.engagement"]);
+      for (const key of KEYS) {
+        const page = await call(w.communityId, items(key));
+        expect([page.status, page.json.items, page.json.next], key).toEqual([200, [], undefined]);
+        expect((await call(w.communityId, `${items(key)}/${own[key]}`)).status, key).toBe(404);
+      }
+      await h.direct`
+        update platform.communities set suspended_at = now(), suspended_reason = 'other'
+        where id = ${w.communityId}::uuid
+      `;
+      for (const path of reads) {
+        expect((await call(w.communityId, path)).status, path).toBe(500);
+      }
+    });
+
+    it("names an item that is left out by its id, and never by its title", async () => {
+      const w = await parish("rl");
+      const blank = await bulletin(w, { title: " ", date: "2026-12-05" });
+      const page = await call(w.communityId, items("engagement.bulletins"));
+      expect(page.json.items).toEqual([]);
+      expect(lines[0]).toEqual({
+        message: "website.item.left_out.engagement.bulletins",
+        requestId: lines[1]?.requestId,
+        itemId: blank,
+      });
+    });
   });
 
   it("does not slow down with thousands of old events and notices", async () => {
