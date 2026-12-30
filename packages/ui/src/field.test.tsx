@@ -162,11 +162,23 @@ describe("Field error announcement", () => {
     expect(announced()).toBe("Name: Name is too long");
   });
 
+  // A silent case passes with no announcement at all, so each first shows this setup announcing.
+  type Rerender = ReturnType<typeof render>["rerender"];
+  function announcesThenClears(rerender: Rerender) {
+    rerender(<Form error="Enter a name" />);
+    wait(200);
+    expect(announced()).toBe("Name: Enter a name");
+    wait(2000);
+    rerender(<Form />);
+    wait(1000);
+    expect(announced()).toBe("");
+  }
+
   it.each(["before", "after"])(
     "says nothing when focus goes to the control just %s the error is drawn",
     (when) => {
       const { rerender } = render(<Form />);
-      wait(1000);
+      announcesThenClears(rerender);
       const input = screen.getByRole("textbox", { name: "Name" });
       if (when === "before") {
         fireEvent.focus(input);
@@ -191,7 +203,8 @@ describe("Field error announcement", () => {
   });
 
   it("says nothing when the screen announces the error itself", () => {
-    const { rerender } = render(<Form announce={false} />);
+    const { rerender } = render(<Form />);
+    announcesThenClears(rerender);
     rerender(<Form error="Enter a name" announce={false} />);
     wait(200);
     expect(announced()).toBe("");
