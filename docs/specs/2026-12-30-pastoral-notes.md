@@ -1,7 +1,7 @@
 # Spec: Pastoral notes
 
 Slug: pastoral-notes
-Status: draft
+Status: approved (2026-12-30, Abdus Salam)
 Architecture refs: §6.3, §12.1, §12.3, §12.4, D16; ADR 0017, ADR 0020, ADR 0021, ADR 0034, ADR 0040; new ADR 0053; AGENTS.md §1 rules 1 to 5
 Row: `Pastoral notes` (Family Records)
 
@@ -123,6 +123,8 @@ Treated as sensitive: health and family information, and children's data. It get
 Staging: not in the check that is ready now. It goes into the one after it.
 
 ## Decisions for the project owner
+
+All six were approved as recommended on 2026-12-30.
 
 - **P1. Who can read them.** Owners, organisation admins, Community Admins, and any custom role you give it to. Recommended: these are often about illness, grief or marriage, and today's old-site rule is too wide.
 - **P2. Dated notes with a writer,** in place of one box that is overwritten. Recommended: nothing is lost when somebody adds a line.

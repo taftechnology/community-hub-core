@@ -1,6 +1,6 @@
 # ADR 0053: Who reads pastoral notes, and how they are kept
 
-- Status: proposed
+- Status: accepted (2026-12-30, Abdus Salam)
 - Date: 2026-12-30
 - Spec: docs/specs/2026-12-30-pastoral-notes.md
 - Plan: docs/plans/2026-12-30-pastoral-notes.md

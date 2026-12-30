@@ -1,7 +1,7 @@
 # Plan: Pastoral notes
 
 Spec: docs/specs/2026-12-30-pastoral-notes.md
-Status: draft
+Status: approved (2026-12-30, Abdus Salam)
 Slug: pastoral-notes
 
 Each task is one commit, test first. The notes live in `modules/core/people`. Existing code to follow: `emergency-contacts.ts` for a restricted, audited read; `life-event` code for sealing under the household or community key (`person-keys.ts`); `modules/features/support` for entries with a writer and a time; Records' routes for the shape of a new route file.
@@ -41,7 +41,7 @@ Each task is one commit, test first. The notes live in `modules/core/people`. Ex
 
 ### 5. Documents
 
-- `architecture.md` (the table, permission, class and erasure), status notes in ADRs 0020, 0021 and 0040, ADR 0053 accepted, `docs/roadmap.md` (row done, snapshot) and `docs/work-split.md`.
+- `architecture.md` (the table, permission, class and erasure), status notes in ADRs 0020, 0021 and 0040, `docs/roadmap.md` (row done, snapshot) and `docs/work-split.md`.
 
 ## Settings and the tests that pin them
 
