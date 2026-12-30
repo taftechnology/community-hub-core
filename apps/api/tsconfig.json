@@ -32,6 +32,7 @@
     { "path": "../../modules/features/membership" },
     { "path": "../../modules/features/commerce" },
     { "path": "../../modules/features/communications" },
-    { "path": "../../packages/payments" }
+    { "path": "../../packages/payments" },
+    { "path": "../../adapters/website-jellycube" }
   ]
 }

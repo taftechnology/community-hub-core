@@ -252,6 +252,9 @@ importers:
       '@community-hub/volunteers':
         specifier: workspace:*
         version: link:../../modules/features/volunteers
+      '@community-hub/website-jellycube':
+        specifier: workspace:*
+        version: link:../../adapters/website-jellycube
       stripe:
         specifier: 23.0.0
         version: 23.0.0(@types/node@22.20.3)

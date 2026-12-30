@@ -48,12 +48,15 @@ defineAuditAction("engagement.event.rsvps_exported");
 defineAuditPurpose("engagement.event.rsvps_exported");
 
 export {
+  WEBSITE_BULLETINS_MAX,
   listCurrentNoticesIn,
   listPublishedBulletinsIn,
   listPublishedEventsIn,
+  listWebsitePlacesIn,
   readPublicTitlesIn,
   readPublishedServiceTimesIn,
   type PublicReadScope,
+  type WebsitePlace,
 } from "../infrastructure/public-reads.js";
 export { sanitiseServiceTimesHtml } from "../domain/sanitise.js";
 export { ServiceTimesError, type ServiceTimesErrorCode } from "../domain/error.js";

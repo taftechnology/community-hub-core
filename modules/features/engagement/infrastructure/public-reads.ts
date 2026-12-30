@@ -176,3 +176,99 @@ export async function readPublicTitlesIn(
 export async function readPublishedServiceTimesIn(tx: AppTransaction): Promise<string> {
   return (await getPublishedServiceTimes(tx)).html;
 }
+
+// ---- The website's pages (spec 2026-12-30-public-content-api) ---------------------------------
+//
+// A website reads a list page by page. A page starts after the last item's own place in the order,
+// never at a number, so nothing is skipped when content changes in between. A place is made of
+// public values that a save doesn't usually change: not the pin, whose time isn't public either.
+// These reads only choose the items. The lists above then judge and build them.
+
+/** A website shows the newest 500 bulletins at most, and an older one is not found. */
+export const WEBSITE_BULLETINS_MAX = 500;
+
+export interface WebsitePlace {
+  /** YYYY-MM-DD: an event's start, or the publish date. */
+  readonly date: string;
+  /** Events only. An event with no start time comes last on its day, as `24:00:00`. */
+  readonly time?: string;
+  readonly id: string;
+}
+
+/** The places after `after`, or the first ones. With `id`, that item's own place if it is listed. */
+export async function listWebsitePlacesIn(
+  tx: AppTransaction,
+  scope: PublicReadScope,
+  input: {
+    readonly type: "event" | "notice" | "bulletin";
+    readonly now: Date;
+    readonly timeZone: string;
+    readonly limit: number;
+    readonly after?: WebsitePlace;
+    readonly id?: string;
+  },
+): Promise<WebsitePlace[]> {
+  const today = todayInZone(input.now, input.timeZone);
+  const only = input.id ?? null;
+  const date = input.after?.date ?? null;
+  const time = input.after?.time ?? "24:00:00";
+  const id = input.after?.id ?? null;
+  switch (input.type) {
+    case "event":
+      return tx<WebsitePlace[]>`
+        select start_date::text as date,
+               coalesce(start_time, '24:00'::time)::text as time,
+               id
+        from app.events
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and status = 'published'
+          and publish_at <= ${input.now}::timestamptz
+          and start_date is not null
+          and end_date >= ${today}::date
+          and (${only}::uuid is null or id = ${only}::uuid)
+          and (${date}::date is null
+               or (start_date, coalesce(start_time, '24:00'::time), id)
+                  > (${date}::date, ${time}::time, ${id}::uuid))
+        order by start_date, coalesce(start_time, '24:00'::time), id
+        limit ${input.limit}
+      `;
+    case "notice":
+      return tx<WebsitePlace[]>`
+        select publish_date::text as date, id
+        from app.notices
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and approval_status = 'approved'
+          and is_active
+          and publish_date <= ${today}::date
+          and (expiry_date is null or expiry_date >= ${today}::date)
+          and (${only}::uuid is null or id = ${only}::uuid)
+          and (${date}::date is null
+               or (publish_date, id) < (${date}::date, ${id}::uuid))
+        order by publish_date desc, id desc
+        limit ${input.limit}
+      `;
+    case "bulletin":
+      return tx<WebsitePlace[]>`
+        with newest as (
+          select publish_date, id
+          from app.bulletins
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and status = 'published'
+            and published_at is not null
+            and (kind = 'text' or public_object_key is not null)
+          order by publish_date desc, id desc
+          limit ${WEBSITE_BULLETINS_MAX}
+        )
+        select publish_date::text as date, id
+        from newest
+        where (${only}::uuid is null or id = ${only}::uuid)
+          and (${date}::date is null
+               or (publish_date, id) < (${date}::date, ${id}::uuid))
+        order by newest.publish_date desc, id desc
+        limit ${input.limit}
+      `;
+  }
+}

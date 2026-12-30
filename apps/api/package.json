@@ -50,6 +50,7 @@
     "@community-hub/support": "workspace:*",
     "@community-hub/tenancy": "workspace:*",
     "@community-hub/volunteers": "workspace:*",
+    "@community-hub/website-jellycube": "workspace:*",
     "stripe": "23.0.0"
   },
   "devDependencies": {

@@ -8,6 +8,9 @@ import { SERVICE_TIMES_TITLE } from "./collections.js";
 import { SERVICE_TIMES_SLUG, slugFromId } from "./slug.js";
 import { bodyOfHtml, htmlOfText, oneLine, summaryOfHtml, summaryOfText } from "./text.js";
 
+/** An item as Jellycube takes it. Only this package names the SDK. */
+export type WebsiteItem = ContentSourceItem;
+
 /** Jellycube's limit for a `url` or `image` field. */
 const ADDRESS_MAX = 2_048;
 

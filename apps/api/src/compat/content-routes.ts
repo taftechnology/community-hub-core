@@ -13,8 +13,8 @@ import {
   type PublicNotice,
 } from "@community-hub/engagement";
 
-import { canWrite } from "../billing-guard.js";
 import { planHolds } from "../community-plan.js";
+import { withDuePictures } from "../due-event-pictures.js";
 import type { GateRoute } from "../gate.js";
 import { servePublicRead, type MobileHomePublicDeps } from "../mobile-home-public-routes.js";
 import { readRefusal } from "./home-routes.js";
@@ -195,27 +195,17 @@ export function contentSpecs(deps: MobileHomePublicDeps): CompatSpec[] {
     if (result.kind !== "ok") {
       return readRefusal(result);
     }
-    let listed: { readonly items: PublicEvent[]; readonly today: string } = result.body;
-    const { scope, timeZone, due } = result.body;
-    if (due && deps.promoteEventPictures !== undefined) {
-      // A failure leaves the list as read: without the pictures, and due again for the next read.
-      try {
-        if (
-          (await canWrite(deps, scope)) &&
-          (await deps.promoteEventPictures(scope, { timeZone })) > 0
-        ) {
-          listed = await deps.checkout("app", (sql) =>
-            withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, (tx) =>
-              listEvents(tx, scope, timeZone),
-            ),
-          );
-        }
-      } catch (error) {
-        deps.log("events.pictures.promote_failed", {
-          errorClass: error instanceof Error ? error.name : "unknown",
-        });
-      }
-    }
+    const { scope, timeZone } = result.body;
+    const listed = await withDuePictures<{
+      readonly items: PublicEvent[];
+      readonly today: string;
+    }>(deps, result.body, result.body, () =>
+      deps.checkout("app", (sql) =>
+        withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, (tx) =>
+          listEvents(tx, scope, timeZone),
+        ),
+      ),
+    );
     return legacyJson(
       200,
       { success: true, data: listed.items.map((event) => mapEvent(event, listed.today)) },
