@@ -1,6 +1,7 @@
 packages:
   - "packages/*"
   - "apps/*"
+  - "adapters/*"
   - "tooling/checks/*"
   - "tooling/proof"
   - "tooling/local-stack"

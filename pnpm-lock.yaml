@@ -47,6 +47,25 @@ importers:
         specifier: ^4.1.11
         version: 4.1.11(@types/node@22.20.3)(jsdom@30.1.1)(vite@8.3.8(@types/node@22.20.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
 
+  adapters/website-jellycube:
+    dependencies:
+      '@community-hub/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@jellycube/server':
+        specifier: 1.0.0-alpha.9
+        version: 1.0.0-alpha.9
+    devDependencies:
+      '@types/node':
+        specifier: ^22.13.10
+        version: 22.20.3
+      typescript:
+        specifier: ^5.8.2
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.11
+        version: 4.1.11(@types/node@22.20.3)(jsdom@30.1.1)(vite@8.3.8(@types/node@22.20.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
+
   apps/admin:
     dependencies:
       '@community-hub/commerce':
@@ -2254,6 +2273,11 @@ packages:
   '@humanwhocodes/retry@0.4.3':
     resolution: {integrity: sha512-bV0Tgo9K4hfPCek+aMAn81RppFKv2ySDQeMoSZuvTASywNTnVJCArCZE2FWqpvIatKu7VMRLWlR1EazvVhDyhQ==}
     engines: {node: '>=18.18'}
+
+  '@jellycube/server@1.0.0-alpha.9':
+    resolution: {integrity: sha512-YllUymabqq0dy99vb5sxhKgq3HUNscKlLz/biDgxPPess3s1GDpqvj6TeNDjVKu0rRmgkkE2GpO5dLh8zlQ1BQ==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -5059,6 +5083,8 @@ snapshots:
   '@humanwhocodes/module-importer@1.0.1': {}
 
   '@humanwhocodes/retry@0.4.3': {}
+
+  '@jellycube/server@1.0.0-alpha.9': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
