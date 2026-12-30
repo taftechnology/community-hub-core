@@ -91,7 +91,7 @@ async function steps(page: Page, ctx: JourneyContext): Promise<void> {
 }
 
 /**
- * Journey 13: a child in Family Records (ADR 0017). The child's name and date of birth are not on the
+ * Journey 15: a child in Family Records (ADR 0017). The child's name and date of birth are not on the
  * page until a View with a fresh second factor, and a staff user who isn't a Community Admin is
  * refused by the server. A family life event is added, deleted and restored, an adult is moved to
  * another family, and Contact Details shows that adult's groups and activity. Two email codes: the
@@ -99,7 +99,7 @@ async function steps(page: Page, ctx: JourneyContext): Promise<void> {
  */
 export const peopleChildren: Journey = {
   name: "people-children",
-  order: 13,
+  order: 15,
   needs: "billing-checkout",
   identity: "children",
   role: "community_admin",

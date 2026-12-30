@@ -189,6 +189,20 @@ describe("mail sink, the parish office's email", () => {
   });
 });
 
+describe("mail sink membership emails", () => {
+  it("keeps the subject and text the product hands to SES, newest for the address", async () => {
+    const sink = createMailSink();
+    const email = { fromName: "Synthetic", replyTo: null };
+    await sink.membership.send({ ...email, to: "A@example.test", subject: "One", text: "First" });
+    await sink.membership.send({ ...email, to: "a@example.test", subject: "Two", text: "Second" });
+    expect(sink.newestMembershipEmail("a@example.test")).toEqual({
+      subject: "Two",
+      text: "Second",
+    });
+    expect(sink.newestMembershipEmail("b@example.test")).toBeUndefined();
+  });
+});
+
 describe("mail sink reminders", () => {
   it("keeps a record reminder's title and the volunteer reminder's words, as SES gets them", async () => {
     const sink = createMailSink();

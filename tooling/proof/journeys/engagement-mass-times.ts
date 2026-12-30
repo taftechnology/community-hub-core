@@ -6,10 +6,10 @@ import { massTimesText } from "./lib/synthetic.js";
 
 const STEP_MS = 30_000;
 
-/** Journey 15: Mass Times. Edit and save, go away and back through the nav, see the saved text. */
+/** Journey 17: Mass Times. Edit and save, go away and back through the nav, see the saved text. */
 export const engagementMassTimes: Journey = {
   name: "engagement-mass-times",
-  order: 15,
+  order: 17,
   needs: "billing-checkout",
   identity: "pictures",
   role: "community_admin",

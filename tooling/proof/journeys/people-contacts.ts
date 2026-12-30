@@ -21,13 +21,13 @@ async function chooseStatus(page: Page, label: string): Promise<void> {
 }
 
 /**
- * Journey 11: All Contacts. Add an adult, delete, see it under Deleted, restore. Then a second adult
+ * Journey 13: All Contacts. Add an adult, delete, see it under Deleted, restore. Then a second adult
  * whose contact screen shows the family they are in, the form they sent and their newsletter
  * sign-up (`lib/contact-history.ts`).
  */
 export const peopleContacts: Journey = {
   name: "people-contacts",
-  order: 11,
+  order: 13,
   needs: "billing-checkout",
   identity: "contacts",
   role: "community_admin",

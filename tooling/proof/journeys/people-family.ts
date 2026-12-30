@@ -110,14 +110,14 @@ async function hideAndRestoreFamily(page: Page, label: string): Promise<void> {
 }
 
 /**
- * Journey 12: Family Records. A family with one adult guardian and one minor, two emergency
+ * Journey 14: Family Records. A family with one adult guardian and one minor, two emergency
  * contacts, the minor's field View with a fresh second factor, then hide and restore a family.
  * The user is a Community Admin, because only a guardian or the Community Admin may view a
  * minor's details (ADR 0017).
  */
 export const peopleFamily: Journey = {
   name: "people-family",
-  order: 12,
+  order: 14,
   needs: "billing-checkout",
   identity: "family",
   role: "community_admin",

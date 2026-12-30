@@ -31,8 +31,8 @@ export interface FakeOptions {
   requestsOnClick?: Record<string, readonly string[]>;
   /** What a locator's `evaluate` answers, by target description. Default: a decoded stored picture. */
   evaluations?: Record<string, unknown>;
-  /** What the page's `evaluate` answers. Default: undefined. */
-  pageEvaluation?: () => unknown;
+  /** What the page's `evaluate` answers, told what it was given. Default: undefined. */
+  pageEvaluation?: (argument: unknown) => unknown;
 }
 
 /** A picture the browser decoded, read from a store. */
@@ -185,10 +185,11 @@ export function fakePage(options: FakeOptions = {}): FakePage {
     url: () => currentUrl,
     reload: async () => void log.push("reload"),
     route: async (pattern: string) => void log.push(`route ${pattern}`),
-    evaluate: async () => {
+    evaluate: async (_run: unknown, argument: unknown) => {
       log.push("evaluate");
-      return options.pageEvaluation?.();
+      return options.pageEvaluation?.(argument);
     },
+    close: async () => void log.push("page closed"),
     unroute: async (pattern: string) => void log.push(`unroute ${pattern}`),
     emulateMedia: async (media: { media?: string | null }) =>
       void log.push(`emulateMedia ${String(media.media)}`),
@@ -226,6 +227,7 @@ export function fakePage(options: FakeOptions = {}): FakePage {
     },
     off: () => undefined,
     context: () => ({
+      newPage: async () => options.second,
       browser: () => ({
         newContext: async () => ({
           newPage: async () => options.second,

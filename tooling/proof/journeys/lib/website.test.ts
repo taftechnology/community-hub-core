@@ -244,3 +244,32 @@ describe("the upload from the parish website", () => {
     expect(granted).toEqual([[["local-network-access"], { origin: SITE }]]);
   });
 });
+
+describe("reading from the parish website page", () => {
+  it("gets from the page with no body and no sign-in, and reports what the browser got", async () => {
+    const fake = sitePage();
+    const calls: [string, RequestInit][] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push([url, init]);
+      return new Response(JSON.stringify({ products: [] }), { status: 200 });
+    });
+    const site = await openWebsite(fake.page, fakeContext());
+    const url = `${stagingTarget.apiOrigin(ZONE)}/v1/public/shop/products?community=c`;
+    await expect(site.get(url)).resolves.toEqual({
+      blocked: false,
+      status: 200,
+      body: { products: [] },
+    });
+    expect(calls[0]?.[0]).toBe(url);
+    expect(calls[0]?.[1]).toMatchObject({ method: "GET", credentials: "omit", redirect: "error" });
+    expect(calls[0]?.[1]?.body).toBeUndefined();
+  });
+
+  it("does not read from outside the run", async () => {
+    const fake = sitePage();
+    const site = await openWebsite(fake.page, fakeContext());
+    await expect(site.get("https://elsewhere.example.test/x")).rejects.toThrow(
+      "outside the run's zone",
+    );
+  });
+});

@@ -25,7 +25,7 @@ type ListRecord =
   | { kind: "support_receipt"; to: string }
   | { kind: "record_reminder"; to: string; title: string }
   | { kind: "volunteer_reminder"; to: string; subject: string; text: string }
-  | { kind: "membership_email"; to: string };
+  | { kind: "membership_email"; to: string; subject: string; text: string };
 
 export type MailKind = MailRecord["kind"] | ListRecord["kind"];
 
@@ -78,6 +78,8 @@ export type MailSink = {
   newestRecordReminder(to: string): { title: string } | undefined;
   /** The newest volunteer reminder sent to this address, in SES's words, or undefined. */
   newestVolunteerReminder(to: string): { subject: string; text: string } | undefined;
+  /** The newest membership email sent to this address, in the words SES gets, or undefined. */
+  newestMembershipEmail(to: string): { subject: string; text: string } | undefined;
   /** How many emails of each kind have been sent. `clear` takes none off. */
   counts(): Partial<Record<MailKind, number>>;
   /** Every email sent since the sink was made. */
@@ -224,7 +226,13 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
         }),
     },
     membership: {
-      send: (input) => keepOther({ kind: "membership_email", to: input.to }),
+      send: (input) =>
+        keepOther({
+          kind: "membership_email",
+          to: input.to,
+          subject: input.subject,
+          text: input.text,
+        }),
     },
     records: () => items.map((item) => ({ ...item })),
     newestRecordReminder: (to) => {
@@ -233,6 +241,10 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
     },
     newestVolunteerReminder: (to) => {
       const found = newestOther("volunteer_reminder", to);
+      return found && { subject: found.subject, text: found.text };
+    },
+    newestMembershipEmail: (to) => {
+      const found = newestOther("membership_email", to);
       return found && { subject: found.subject, text: found.text };
     },
     newestListEmail: (to) => {

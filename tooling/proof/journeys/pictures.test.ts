@@ -105,7 +105,7 @@ describe("pictures", () => {
   it("is a Community Admin journey that needs the plan and allows only the two 422s", () => {
     expect(pictures).toMatchObject({
       name: "pictures",
-      order: 14,
+      order: 16,
       needs: "billing-checkout",
       identity: "pictures",
       role: "community_admin",

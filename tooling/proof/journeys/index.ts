@@ -11,12 +11,14 @@ import { engagementPublic } from "./engagement-public.js";
 import { formsPublic } from "./forms-public.js";
 import { giving } from "./giving.js";
 import { listEmail } from "./list-email.js";
+import { membership } from "./membership.js";
 import { office } from "./office.js";
 import { peopleChildren } from "./people-children.js";
 import { peopleContacts } from "./people-contacts.js";
 import { peopleFamily } from "./people-family.js";
 import { pictures } from "./pictures.js";
 import { settings } from "./settings.js";
+import { shop } from "./shop.js";
 
 /**
  * In run order. The billing journeys come before every journey that needs a plan, because only
@@ -36,6 +38,8 @@ export const JOURNEYS: readonly Journey[] = [
   billingCheckout,
   office,
   listEmail,
+  membership,
+  shop,
   giving,
   settings,
   peopleContacts,
