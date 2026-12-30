@@ -1,7 +1,7 @@
 # Spec: A new client's first day
 
 Slug: new-client-readiness
-Status: draft
+Status: approved (2026-12-30, Abdus Salam)
 Architecture refs: §10.2, §10.3, §14; ADR 0014 point 4
 Roadmap row: the four faults `day-one-proof` left open (26 December 2026)
 
@@ -104,4 +104,4 @@ Migration 0079 adds two kinds of operator event, `billing_to_card` and `billing_
 
 No legal sign-off, subprocessor, AWS resource or cost. ADR 0014 point 4 is amended with the date: the console, not only the command, is where an operator chooses the mode, and a new client's mode is asked for. A missing record still means invoiced.
 
-For the project owner to decide (§12): that a client is changed to card and stops being able to make changes at once, until they pay; and that whoever may create a client also chooses how that client pays.
+Decided by the project owner on 30 December 2026: a client changed to card stops being able to make changes at once, until they pay; and whoever may create a client also chooses how that client pays.

@@ -1,7 +1,7 @@
 # Plan: A new client's first day
 
 Spec: docs/specs/2026-12-29-new-client-readiness.md
-Status: draft
+Status: approved (2026-12-30, Abdus Salam)
 Branch: feat/2026-12-29-new-client-readiness
 
 Sensitive (billing), so the pull request gets a separate second review. Each task is one commit, test first.
