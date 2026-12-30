@@ -267,6 +267,22 @@ export async function changeMode(
   });
 }
 
+/**
+ * How a new client pays, written when the client is created. It only ever makes the record: a mode
+ * already there stays, so a create sent again never undoes a later change.
+ */
+export async function setInitialMode(
+  sql: Sql,
+  organisationId: string,
+  mode: BillingMode,
+): Promise<void> {
+  await sql`
+    insert into platform.billing_accounts (organisation_id, mode)
+    values (${organisationId}::uuid, ${mode})
+    on conflict (organisation_id) do nothing
+  `;
+}
+
 export async function setMode(
   sql: Sql,
   organisationId: string,

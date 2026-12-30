@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   readCollectionState,
   reconcileCollection,
+  setInitialMode,
   type StripeBilling,
 } from "@community-hub/billing";
 import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
@@ -40,6 +41,7 @@ vi.mock("@community-hub/billing", async (importOriginal) => ({
   ...(await importOriginal()),
   reconcileCollection: vi.fn(),
   readCollectionState: vi.fn(),
+  setInitialMode: vi.fn(),
 }));
 vi.mock("@community-hub/identity", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -92,6 +94,7 @@ const mSuspend = vi.mocked(suspendCommunity);
 const mUnsuspend = vi.mocked(unsuspendCommunity);
 const mReconcile = vi.mocked(reconcileCollection);
 const mCollection = vi.mocked(readCollectionState);
+const mMode = vi.mocked(setInitialMode);
 const mBootstrap = vi.mocked(bootstrapFirstOwner);
 const mAllocate = vi.mocked(allocateNewCommunity);
 const mWithApp = vi.mocked(withAppTransaction);
@@ -118,6 +121,7 @@ const NEW_BODY = {
   organisation: { new: { name: "Example Diocese", slug: "example-diocese", several: false } },
   community: { name: "St Mary", slug: "st-mary", typeKey: "church" },
   ownerEmail: OWNER_EMAIL,
+  billingMode: "self_serve",
   ticketReference: TICKET,
   assertion: ASSERTION,
 };
@@ -249,6 +253,7 @@ beforeEach(() => {
   mListTypes.mockResolvedValue([]);
   mBootstrap.mockResolvedValue("created");
   mAllocate.mockResolvedValue([COMMUNITY]);
+  mMode.mockResolvedValue(undefined);
   mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: false });
   mSuspend.mockResolvedValue({ ok: true, organisationId: ORG });
   mUnsuspend.mockResolvedValue({ ok: true, organisationId: ORG });
@@ -726,6 +731,44 @@ describe("a new community gets its organisation's modules", () => {
     expect(mBootstrap).not.toHaveBeenCalled();
     expect(mAudit).not.toHaveBeenCalled();
     expect(logged.join("\n")).toContain("ops_community_create_failed:allocate");
+    expect(logged.join("\n")).not.toContain(OWNER_EMAIL);
+  });
+});
+
+describe("create: how a new client pays", () => {
+  it.each(["self_serve", "invoiced"])(
+    "records %s after the platform rows and before the owner",
+    async (billingMode) => {
+      const answer = await call("/v1/ops/communities/create", { ...NEW_BODY, billingMode });
+      expect(answer.status).toBe(200);
+      expect(mMode).toHaveBeenCalledTimes(1);
+      expect(mMode).toHaveBeenCalledWith(expect.anything(), ORG, billingMode);
+      expect(mMode.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mResolve.mock.invocationCallOrder[0] as number,
+      );
+      expect(mMode.mock.invocationCallOrder[0]).toBeLessThan(
+        mBootstrap.mock.invocationCallOrder[0] as number,
+      );
+    },
+  );
+
+  it("records nothing for an existing organisation, and refuses the field for one", async () => {
+    expect((await call("/v1/ops/communities/create", EXISTING_BODY)).status).toBe(200);
+    const refused = await call("/v1/ops/communities/create", {
+      ...EXISTING_BODY,
+      billingMode: "invoiced",
+    });
+    expect(refused.status).toBe(400);
+    expect(mMode).not.toHaveBeenCalled();
+  });
+
+  it("answers 503 and goes no further when that step fails, so the same form completes it", async () => {
+    mMode.mockRejectedValue(new Error(`billing failed for ${OWNER_EMAIL}`));
+    const answer = await call("/v1/ops/communities/create", NEW_BODY);
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text)).toEqual({ error: "unavailable" });
+    expect(mBootstrap).not.toHaveBeenCalled();
+    expect(logged).toContain("ops_community_create_failed:billing");
     expect(logged.join("\n")).not.toContain(OWNER_EMAIL);
   });
 });

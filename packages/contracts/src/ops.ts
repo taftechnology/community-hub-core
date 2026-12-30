@@ -230,12 +230,18 @@ export const opsCommunityCreateBody = z
       typeKey: shortText,
     }),
     ownerEmail: z.string().min(1).max(254).optional(),
+    // How a new client pays: by card (self_serve) or by invoice.
+    billingMode: z.enum(["self_serve", "invoiced"]).optional(),
     ticketReference,
     assertion: passkeyAuthenticateVerifyBody,
   })
   .refine((body) => "new" in body.organisation === (body.ownerEmail !== undefined), {
     message: "ownerEmail is required for a new organisation and refused for an existing one",
     path: ["ownerEmail"],
+  })
+  .refine((body) => "new" in body.organisation === (body.billingMode !== undefined), {
+    message: "billingMode is required for a new organisation and refused for an existing one",
+    path: ["billingMode"],
   });
 
 export type OpsCommunityCreateBody = z.infer<typeof opsCommunityCreateBody>;

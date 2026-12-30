@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import {
   BillingUnavailable,
+  deriveState,
   linkSubscription,
+  readAccount,
   setMode,
   type PauseBehavior,
   type StripeBilling,
@@ -158,6 +160,7 @@ describe("the ops community routes (create, edit and the type list) against Post
   let routes: GateRoute[];
   let logged: string[] = [];
   let failAppCheckouts = 0;
+  let failModeWrite = false;
   const userIds: string[] = [];
   const challengeIds: string[] = [];
   const orgIds: string[] = [];
@@ -219,7 +222,7 @@ describe("the ops community routes (create, edit and the type list) against Post
       return run(identity as never);
     }
     if (role === "platform") {
-      return run(platform as never);
+      return run(failModeWrite ? (billingWriteFails() as never) : (platform as never));
     }
     if (failAppCheckouts > 0) {
       failAppCheckouts -= 1;
@@ -227,6 +230,19 @@ describe("the ops community routes (create, edit and the type list) against Post
     }
     return run(app as never);
   };
+
+  // The platform handle, except that a statement on the billing accounts table fails.
+  function billingWriteFails(): typeof platform {
+    return new Proxy(platform, {
+      apply(target, self, args: unknown[]) {
+        const text = (args[0] as readonly string[] | undefined)?.join("") ?? "";
+        if (text.includes("platform.billing_accounts")) {
+          throw new Error(SEAM_TEXT);
+        }
+        return Reflect.apply(target as never, self, args) as unknown;
+      },
+    });
+  }
 
   function depsWith(): OpsDeps {
     return {
@@ -328,6 +344,7 @@ describe("the ops community routes (create, edit and the type list) against Post
       { new: { name: string; slug: string; several: boolean } } | { existingId: string };
     community: { name: string; slug: string; typeKey: string };
     ownerEmail?: string;
+    billingMode?: "self_serve" | "invoiced";
     ticketReference?: string;
   };
 
@@ -413,6 +430,8 @@ describe("the ops community routes (create, edit and the type list) against Post
         organisation: { new: { name: `Org ${label}`, slug: slugs.org, several: false } },
         community: { name: `Community ${label}`, slug: slugs.com, typeKey: "church" },
         ownerEmail,
+        // Invoiced behaves as a client with no record does. The tests about the mode set their own.
+        billingMode: "invoiced",
       },
     };
   }
@@ -600,6 +619,7 @@ describe("the ops community routes (create, edit and the type list) against Post
   beforeEach(() => {
     logged = [];
     failAppCheckouts = 0;
+    failModeWrite = false;
     stripeState.pause.clear();
     stripeState.calls.length = 0;
     stripeState.failPause = false;
@@ -731,6 +751,7 @@ describe("the ops community routes (create, edit and the type list) against Post
       organisation: { new: { name: "x", slug: "x", several: false } },
       community: { name: "y", slug: "y", typeKey: "church" },
       ownerEmail: email,
+      billingMode: "invoiced",
     });
     expect(first.status).toBe(200);
     expect(other.status).toBe(409);
@@ -1064,6 +1085,7 @@ describe("the ops community routes (create, edit and the type list) against Post
       organisation: { new: { name: "Bad", slug: "no", several: false } },
       community: { name: "Bad", slug: "no", typeKey: "church" },
       ownerEmail: ownerAddress("bad"),
+      billingMode: "invoiced",
     });
     expect(bad.status).toBe(400);
     expect(JSON.parse(bad.text)).toEqual({ error: "slug_invalid" });
@@ -1167,6 +1189,87 @@ describe("the ops community routes (create, edit and the type list) against Post
     `;
     expect(stored[0]?.name).toBe("Org support");
     await platformRows(made.slugs);
+  });
+
+  describe("how a new client pays", () => {
+    async function paysBy(organisationId: string): Promise<{ mode: string; state: string } | null> {
+      const account = await readAccount(platform, organisationId);
+      return account === null ? null : { mode: account.mode, state: deriveState(account, baseNow) };
+    }
+
+    async function organisationId(slug: string): Promise<string> {
+      const rows = await direct<{ id: string }[]>`
+        select id::text as id from platform.organisations where slug = ${slug}
+      `;
+      return rows[0]!.id;
+    }
+
+    it.each([
+      ["self_serve", "none"],
+      ["invoiced", "invoiced"],
+    ] as const)("a new client created as %s is in state %s", async (billingMode, state) => {
+      const label = billingMode === "self_serve" ? "card" : "invoice";
+      const made = newOrgInput(label, ownerAddress(label));
+      const answer = await create(admin, { ...made.input, billingMode });
+      expect(answer.status).toBe(200);
+      await platformRows(made.slugs);
+      expect(await paysBy(await organisationId(made.slugs.org))).toEqual({
+        mode: billingMode,
+        state,
+      });
+    });
+
+    it("the same form sent again finishes a create whose billing step failed", async () => {
+      const made = newOrgInput("modefail", ownerAddress("modefail"));
+      const input: CreateInput = { ...made.input, billingMode: "self_serve" };
+      failModeWrite = true;
+      const failed = await create(admin, input);
+      expect(failed.status).toBe(503);
+      expect(logged.join("\n")).toContain("ops_community_create_failed:billing");
+      await platformRows(made.slugs);
+      const id = await organisationId(made.slugs.org);
+      expect(await paysBy(id)).toBeNull();
+      expect(await markOf(ownerAddress("modefail"))).toBeNull();
+
+      failModeWrite = false;
+      const again = await create(admin, input);
+      expect(again.status).toBe(200);
+      expect(await paysBy(id)).toEqual({ mode: "self_serve", state: "none" });
+    });
+
+    it("a retry never changes a mode that was changed between the two attempts", async () => {
+      const made = newOrgInput("modekept", ownerAddress("modekept"));
+      const input: CreateInput = { ...made.input, billingMode: "self_serve" };
+      failAppCheckouts = 1;
+      expect((await create(admin, input)).status).toBe(500);
+      await platformRows(made.slugs);
+      const id = await organisationId(made.slugs.org);
+      expect(await paysBy(id)).toEqual({ mode: "self_serve", state: "none" });
+      await setMode(platform, id, "invoiced");
+
+      expect((await create(admin, input)).status).toBe(200);
+      expect(await paysBy(id)).toEqual({ mode: "invoiced", state: "invoiced" });
+    });
+
+    it("refuses the field for an existing client, and adding a parish changes nothing", async () => {
+      const made = newOrgInput("modeadd", ownerAddress("modeadd"));
+      const first = await create(admin, { ...made.input, billingMode: "self_serve" });
+      expect(first.status).toBe(200);
+      const id = (JSON.parse(first.text) as { organisationId: string }).organisationId;
+      await platformRows(made.slugs);
+      const next = names("modeadd2");
+      const add: CreateInput = {
+        organisation: { existingId: id },
+        community: { name: "Second", slug: next.com, typeKey: "church" },
+      };
+
+      const refused = await create(admin, { ...add, billingMode: "invoiced" });
+      expect(refused.status).toBe(400);
+      expect((await platformRows(next)).communities).toHaveLength(0);
+
+      expect((await create(admin, add)).status).toBe(200);
+      expect(await paysBy(id)).toEqual({ mode: "self_serve", state: "none" });
+    });
   });
 
   it("edits names, type and pack through the routes with one event each, and a type change leaves the pack", async () => {

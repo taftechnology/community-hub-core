@@ -1130,6 +1130,7 @@ describe("set-up codes for resets and invitees, the paths together", { timeout: 
       organisation: { new: { name: "Synthetic Parish", slug, several: false } },
       community: { name: "Synthetic Parish", slug, typeKey: "church" },
       ownerEmail: email,
+      billingMode: "invoiced",
     });
     expect(created.status).toBe(200);
     expect(JSON.parse(created.text)).toMatchObject({ owner: "marked" });

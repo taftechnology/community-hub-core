@@ -63,6 +63,7 @@ export {
   readAccountPriceInfo,
   readBillingSummaries,
   setAccountTaxRate,
+  setInitialMode,
   setMode,
   type AccountPriceInfo,
   type BillingAccount,
