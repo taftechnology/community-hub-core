@@ -14,6 +14,7 @@ import { useCommunity } from "./community";
 import { OneTimeCodeDialog } from "./one-time-code-dialog";
 import { customRoleName, roleLabel } from "./role-labels";
 import { WRAPPING_ROW } from "./users-list";
+import { useWritesOff } from "./writes-off";
 
 type InvitationAction = "create" | "resend" | "revoke" | "list";
 
@@ -75,9 +76,6 @@ function invitationSentence(
   }
   if (status === 403) {
     return "You don't have permission to do that.";
-  }
-  if (status === 402) {
-    return "Your organisation is read-only. Update billing to make changes.";
   }
   if (status === 503) {
     return "Invitations are not available yet.";
@@ -371,6 +369,7 @@ export function InvitationsSection({
   const [roleValue, setRoleValue] = useState("");
   const [personId, setPersonId] = useState<string | null>(null);
   const [pickerKey, setPickerKey] = useState(0);
+  const { refused } = useWritesOff();
   // The invitation code lives in this state only: closing the dialog and switching community
   // replace it with null.
   const [shown, setShown] = useState<ShownCode | null>(null);
@@ -525,7 +524,7 @@ export function InvitationsSection({
 
   async function submitInvite(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (!slug || codeRequest.current === epoch.current) {
+    if (!slug || hideWrites || codeRequest.current === epoch.current) {
       return;
     }
     const trimmed = email.trim();
@@ -596,7 +595,12 @@ export function InvitationsSection({
       }
       setInviteSuccess(undefined);
       setInviteError(
-        invitationSentence(response.status, unreadable ? undefined : errorCode(payload), "create"),
+        refused(response) ??
+          invitationSentence(
+            response.status,
+            unreadable ? undefined : errorCode(payload),
+            "create",
+          ),
       );
     } finally {
       if (codeRequest.current === inviteEpoch) {
@@ -607,7 +611,7 @@ export function InvitationsSection({
   }
 
   async function runResend(invitationId: string): Promise<void> {
-    if (!slug || codeRequest.current === epoch.current) {
+    if (!slug || hideWrites || codeRequest.current === epoch.current) {
       return;
     }
     const resendEpoch = epoch.current;
@@ -649,7 +653,12 @@ export function InvitationsSection({
         return;
       }
       setActionError(
-        invitationSentence(response.status, unreadable ? undefined : errorCode(payload), "resend"),
+        refused(response) ??
+          invitationSentence(
+            response.status,
+            unreadable ? undefined : errorCode(payload),
+            "resend",
+          ),
       );
     } finally {
       if (codeRequest.current === resendEpoch) {
@@ -660,7 +669,7 @@ export function InvitationsSection({
   }
 
   async function runRevoke(invitationId: string): Promise<void> {
-    if (!slug) {
+    if (!slug || hideWrites) {
       return;
     }
     const revokeEpoch = epoch.current;
@@ -688,7 +697,9 @@ export function InvitationsSection({
         reloadList(slug);
         return;
       }
-      setActionError(invitationSentence(response.status, errorCode(payload), "revoke"));
+      setActionError(
+        refused(response) ?? invitationSentence(response.status, errorCode(payload), "revoke"),
+      );
     } catch {
       // guard in catch (revoke)
       if (epoch.current !== revokeEpoch || revokeGen.current !== revokeMine) {
@@ -699,7 +710,7 @@ export function InvitationsSection({
         reloadList(slug);
         return;
       }
-      setActionError(invitationSentence(response.status, undefined, "revoke"));
+      setActionError(refused(response) ?? invitationSentence(response.status, undefined, "revoke"));
     }
   }
 
@@ -714,7 +725,11 @@ export function InvitationsSection({
         }}
         returnFocus={codeSource}
       />
-      <div id="invite-user" hidden={!showInvite || hideWrites}>
+      {/* A refused invitation keeps what was typed in view; only its button goes. */}
+      <div
+        id="invite-user"
+        hidden={!showInvite || (hideWrites && email === "" && inviteError === undefined)}
+      >
         <Panel title="Invite user">
           {inviteSuccess ? <p role="status">{inviteSuccess}</p> : null}
           {inviteError ? <p role="alert">{inviteError}</p> : null}
@@ -729,7 +744,7 @@ export function InvitationsSection({
                 }}
               />
             </Field>
-            {canChooseRole && showInvite && !hideWrites ? (
+            {canChooseRole && showInvite && (!hideWrites || email !== "") ? (
               <Field label="Role">
                 <Select
                   value={roleValue}
@@ -749,15 +764,17 @@ export function InvitationsSection({
             <div hidden={!canPickContact}>
               <ContactPicker key={pickerKey} onSelect={setPersonId} />
             </div>
-            <Button
-              ref={sendButton}
-              className="justify-self-start"
-              type="submit"
-              disabled={sending !== null}
-              focusableWhenDisabled
-            >
-              {sending === "create" ? SENDING : "Send invitation"}
-            </Button>
+            {hideWrites ? null : (
+              <Button
+                ref={sendButton}
+                className="justify-self-start"
+                type="submit"
+                disabled={sending !== null}
+                focusableWhenDisabled
+              >
+                {sending === "create" ? SENDING : "Send invitation"}
+              </Button>
+            )}
           </form>
         </Panel>
       </div>

@@ -5,9 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { applyProductMigrations, newId } from "@community-hub/db";
 import { createPlaintextDirectSql, createPlaintextPlatformSql } from "@community-hub/db/plaintext";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 
 import {
+  changeMode,
   findByCustomer,
   findBySubscription,
   linkSubscription,
@@ -17,6 +18,7 @@ import {
   setAccountTaxRate,
   setMode,
 } from "./accounts.js";
+import { claimCheckoutSlot } from "./checkout-slot.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -485,5 +487,203 @@ describe("accounts repository integration", () => {
     // No account: absent, so the console says "Not set up".
     expect(summaries.has(noAccount)).toBe(false);
     expect(await readBillingSummaries(platformSql, [], now)).toEqual(new Map());
+  });
+
+  async function row(orgId: string) {
+    const rows = await platformSql<{ mode: string; checkout_session_id: string | null }[]>`
+      select mode, checkout_session_id from platform.billing_accounts
+      where organisation_id = ${orgId}::uuid
+    `;
+    return rows[0];
+  }
+
+  // Until `count` statements wait for a lock.
+  async function lockWaiters(count: number): Promise<void> {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      const rows = await platformSql<{ waiting: number }[]>`
+        select count(distinct pid)::int as waiting from pg_locks where not granted
+      `;
+      if ((rows[0]?.waiting ?? 0) >= count) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`fewer than ${count} statements are waiting for a lock`);
+  }
+
+  // Holds the account's row lock on its own connection while `during` runs, then writes and commits.
+  async function underRowLock<T>(
+    orgId: string,
+    write: (tx: TransactionSql) => Promise<unknown>,
+    during: () => Promise<T>,
+  ): Promise<T> {
+    const other = createPlaintextPlatformSql(platformUrl(loadRuntime()));
+    try {
+      let pending: Promise<T> | undefined;
+      await other.begin(async (tx) => {
+        await tx`
+          select 1 from platform.billing_accounts
+          where organisation_id = ${orgId}::uuid for update
+        `;
+        pending = during();
+        await lockWaiters(1);
+        await write(tx);
+      });
+      return await pending!;
+    } finally {
+      await other.end({ timeout: 1 });
+    }
+  }
+
+  const liveSubscription = (sql: Sql | TransactionSql, orgId: string, status: string) => sql`
+    update platform.billing_accounts
+    set stripe_subscription_id = ${token("sub")}, stripe_status = ${status}
+    where organisation_id = ${orgId}::uuid
+  `;
+
+  it("changeMode changes to card and back, with and without a record", async () => {
+    const without = await createTestOrg(platformSql);
+    expect(await changeMode(platformSql, without, "self_serve")).toBe("changed");
+    expect((await row(without))?.mode).toBe("self_serve");
+    expect(await changeMode(platformSql, without, "invoiced")).toBe("changed");
+    expect((await row(without))?.mode).toBe("invoiced");
+
+    const withRecord = await createTestOrg(platformSql);
+    await setMode(platformSql, withRecord, "invoiced");
+    expect(await changeMode(platformSql, withRecord, "self_serve")).toBe("changed");
+    expect((await row(withRecord))?.mode).toBe("self_serve");
+    expect(await changeMode(platformSql, withRecord, "invoiced")).toBe("changed");
+    expect((await row(withRecord))?.mode).toBe("invoiced");
+  });
+
+  it("changeMode refuses a change that changes nothing", async () => {
+    const orgId = await createTestOrg(platformSql);
+    // No record means the client pays by invoice already.
+    expect(await changeMode(platformSql, orgId, "invoiced")).toBe("unchanged");
+    await setMode(platformSql, orgId, "self_serve");
+    expect(await changeMode(platformSql, orgId, "self_serve")).toBe("unchanged");
+  });
+
+  it("changeMode refuses the change to invoice while a subscription is live", async () => {
+    for (const status of ["active", "trialing", "past_due", "unpaid", "incomplete"]) {
+      const orgId = await createTestOrg(platformSql);
+      await setMode(platformSql, orgId, "self_serve");
+      await liveSubscription(platformSql, orgId, status);
+      expect(await changeMode(platformSql, orgId, "invoiced"), status).toBe("live_subscription");
+      expect((await row(orgId))?.mode).toBe("self_serve");
+    }
+    for (const status of ["canceled", "incomplete_expired"]) {
+      const orgId = await createTestOrg(platformSql);
+      await setMode(platformSql, orgId, "self_serve");
+      await liveSubscription(platformSql, orgId, status);
+      expect(await changeMode(platformSql, orgId, "invoiced"), status).toBe("changed");
+    }
+  });
+
+  it("changeMode refuses the change to invoice while a payment page is held, until it lapses", async () => {
+    const orgId = await createTestOrg(platformSql);
+    await setMode(platformSql, orgId, "self_serve");
+    expect(await claimCheckoutSlot(platformSql, orgId, newId())).not.toBeNull();
+    expect(await changeMode(platformSql, orgId, "invoiced")).toBe("checkout_open");
+    expect((await row(orgId))?.mode).toBe("self_serve");
+
+    await platformSql`
+      update platform.billing_accounts set checkout_session_expires_at = now() - interval '1 second'
+      where organisation_id = ${orgId}::uuid
+    `;
+    expect(await changeMode(platformSql, orgId, "invoiced")).toBe("changed");
+  });
+
+  it("changeMode refuses either change while special pricing or a price move is open", async () => {
+    for (const mode of ["self_serve", "invoiced"] as const) {
+      const target = mode === "self_serve" ? "invoiced" : "self_serve";
+      const special = await createTestOrg(platformSql);
+      await setMode(platformSql, special, mode);
+      await platformSql`
+        insert into platform.special_prices (
+          id, organisation_id, kind, percent_off, plan_key, duration, starts, reason,
+          invoice_label, state, created_by, created_at
+        ) values (
+          ${newId()}, ${special}::uuid, 'percent_off', 20, 'growth', 'forever', 'next_invoice',
+          'partner', 'Partner discount', 'waiting', ${newId()}, now()
+        )
+      `;
+      expect(await changeMode(platformSql, special, target)).toBe("open_change");
+      expect((await row(special))?.mode).toBe(mode);
+
+      const moved = await createTestOrg(platformSql);
+      await setMode(platformSql, moved, mode);
+      await platformSql`
+        insert into platform.price_moves (
+          id, organisation_id, plan_key, from_stripe_price_id, to_stripe_price_id,
+          from_amount_minor, to_amount_minor, quantity, state, created_by, created_at
+        ) values (
+          ${newId()}, ${moved}::uuid, 'growth', ${token("price")}, ${token("price")}, 100, 200, 1,
+          'queued', ${newId()}, now()
+        )
+      `;
+      expect(await changeMode(platformSql, moved, target)).toBe("open_change");
+      expect((await row(moved))?.mode).toBe(mode);
+    }
+  });
+
+  it("changeMode sees a subscription linked while it waits for the row", async () => {
+    const orgId = await createTestOrg(platformSql);
+    await setMode(platformSql, orgId, "self_serve");
+    const answer = await underRowLock(
+      orgId,
+      (tx) => liveSubscription(tx, orgId, "active"),
+      () => changeMode(platformSql, orgId, "invoiced"),
+    );
+    expect(answer).toBe("live_subscription");
+    expect((await row(orgId))?.mode).toBe("self_serve");
+  });
+
+  it("two changes at once leave one winner", async () => {
+    const orgId = await createTestOrg(platformSql);
+    await setMode(platformSql, orgId, "invoiced");
+    const one = createPlaintextPlatformSql(platformUrl(loadRuntime()));
+    const two = createPlaintextPlatformSql(platformUrl(loadRuntime()));
+    const blocker = createPlaintextPlatformSql(platformUrl(loadRuntime()));
+    try {
+      let both: Promise<string[]> | undefined;
+      await blocker.begin(async (tx) => {
+        await tx`
+          select 1 from platform.billing_accounts
+          where organisation_id = ${orgId}::uuid for update
+        `;
+        both = Promise.all([
+          changeMode(one, orgId, "self_serve"),
+          changeMode(two, orgId, "self_serve"),
+        ]);
+        await lockWaiters(2);
+      });
+      expect((await both!).sort()).toEqual(["changed", "unchanged"]);
+      expect((await row(orgId))?.mode).toBe("self_serve");
+    } finally {
+      await Promise.all([one, two, blocker].map((sql) => sql.end({ timeout: 1 })));
+    }
+  });
+
+  it("claimCheckoutSlot takes no slot for a client who pays by invoice", async () => {
+    const orgId = await createTestOrg(platformSql);
+    await setMode(platformSql, orgId, "invoiced");
+    expect(await claimCheckoutSlot(platformSql, orgId, newId())).toBeNull();
+    expect((await row(orgId))?.checkout_session_id).toBeNull();
+  });
+
+  it("claimCheckoutSlot sees a change to invoice made while it waits for the row", async () => {
+    const orgId = await createTestOrg(platformSql);
+    await setMode(platformSql, orgId, "self_serve");
+    const claim = await underRowLock(
+      orgId,
+      (tx) => tx`
+        update platform.billing_accounts set mode = 'invoiced'
+        where organisation_id = ${orgId}::uuid
+      `,
+      () => claimCheckoutSlot(platformSql, orgId, newId()),
+    );
+    expect(claim).toBeNull();
+    expect((await row(orgId))?.checkout_session_id).toBeNull();
   });
 });

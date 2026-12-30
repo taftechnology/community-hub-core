@@ -23,7 +23,6 @@ import {
   DIRECTORY_BILLING_FILTER_LABEL,
   DIRECTORY_BILLING_FILTER_STATES,
   DIRECTORY_BILLING_LABELS,
-  DIRECTORY_BILLING_NOT_SET_UP,
   DIRECTORY_COLUMN_BILLING,
   DIRECTORY_COLUMN_COMMUNITIES,
   DIRECTORY_COLUMN_CREATED,
@@ -34,6 +33,7 @@ import {
   DIRECTORY_COLUMN_STATUS,
   DIRECTORY_COLUMN_TYPE,
   DIRECTORY_EMPTY_MESSAGE,
+  ORG_BILLING_MODE_NOT_SET,
   DIRECTORY_FORBIDDEN_MESSAGE,
   DIRECTORY_INTRO_MESSAGE,
   directoryListHeading,
@@ -281,8 +281,8 @@ function LoadedDirectory({
     }
   }
   const needle = search.trim().toLowerCase();
-  // An organisation with no billing account is "Not set up", the same as one with no subscription.
-  const billingStateOf = (org: DirectoryOrganisation): string => org.billing?.state ?? "none";
+  // An organisation with no billing account pays by invoice, as the organisation page says.
+  const billingStateOf = (org: DirectoryOrganisation): string => org.billing?.state ?? "invoiced";
   const readOnlyCount = showBilling
     ? data.organisations.filter((org) => billingStateOf(org) === "read_only").length
     : 0;
@@ -531,7 +531,7 @@ function LoadedDirectory({
                                 <td className="px-4 py-2 text-foreground">
                                   <span className={hide}>
                                     {org.billing === undefined || org.billing === null
-                                      ? DIRECTORY_BILLING_NOT_SET_UP
+                                      ? ORG_BILLING_MODE_NOT_SET
                                       : (DIRECTORY_BILLING_LABELS[org.billing.state] ??
                                         org.billing.state)}
                                   </span>

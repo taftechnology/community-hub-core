@@ -61,6 +61,7 @@ import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 import { ZoneNote } from "./zone-note";
+import { useWritesOff } from "./writes-off";
 
 // Engagement -> Notice Board: the list. Which screen is showing, and which notice it is about,
 // lives in state and nowhere else: no notice id is ever written to the address.
@@ -146,6 +147,10 @@ export function NoticesPage() {
   const entitled = access.entitlements["module.engagement"];
   const canManage = access.permissions["notices.manage"] === true;
   const canApprove = access.permissions["notices.approve"] === true;
+  // A suspended community and a read-only subscription change nothing: viewing and export stay.
+  const { writesOff, refused } = useWritesOff();
+  const offerManage = canManage && !writesOff;
+  const offerApprove = canApprove && !writesOff;
   const permitted = canManage || canApprove;
   const canUse = permitted && entitled && slug !== "";
 
@@ -418,7 +423,8 @@ export function NoticesPage() {
       reload();
       return;
     }
-    const refusal = outcome.kind === "failed" ? announcementRefusal(outcome.error) : null;
+    const refusal =
+      refused(outcome) ?? (outcome.kind === "failed" ? announcementRefusal(outcome.error) : null);
     setProblem(refusal ?? failureText(outcome, fallback));
     if (refusal === null && outOfDate(outcome)) {
       reload();
@@ -498,6 +504,12 @@ export function NoticesPage() {
       reload();
       return;
     }
+    const refusal = refused(outcome);
+    if (refusal !== null) {
+      // The typed reason stays in the open dialog.
+      setDialogError(refusal);
+      return;
+    }
     if (outOfDate(outcome)) {
       setRejecting(null);
       setProblem(failureText(outcome, TEXT.stale));
@@ -524,6 +536,12 @@ export function NoticesPage() {
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setPendingDelete(null);
+        setProblem(refusal);
+        return;
+      }
       setDialogError(failureText(outcome, TEXT.deleteFailed));
       return;
     }
@@ -659,13 +677,13 @@ export function NoticesPage() {
 
   function menuFor(row: NoticeRow): DropdownMenuEntry[] {
     const entries: DropdownMenuEntry[] = [{ label: "View", onSelect: () => void openView(row.id) }];
-    if (canManage) {
+    if (offerManage) {
       entries.push(
         { label: "Edit", onSelect: () => setMode({ kind: "form", editingId: row.id }) },
         { label: "Duplicate", disabled: busy, onSelect: () => duplicate(row) },
       );
     }
-    if (canApprove) {
+    if (offerApprove) {
       if (row.approvalStatus !== "approved") {
         entries.push({ label: "Approve", disabled: busy, onSelect: () => approve(row) });
       }
@@ -686,7 +704,7 @@ export function NoticesPage() {
         onSelect: () => pin(row),
       });
     }
-    if (canManage) {
+    if (offerManage) {
       entries.push(
         { separator: true },
         {
@@ -703,7 +721,7 @@ export function NoticesPage() {
   }
 
   const columns: DataTableColumn<NoticeRow>[] = [
-    ...(canManage
+    ...(offerManage
       ? [
           {
             key: "select",
@@ -798,7 +816,7 @@ export function NoticesPage() {
       <ZoneNote zone={data?.timeZone ?? null} />
 
       <div className="flex flex-wrap gap-2">
-        {canManage && !pristineEmpty ? (
+        {offerManage && !pristineEmpty ? (
           <Button
             type="button"
             onClick={() => {
@@ -818,7 +836,7 @@ export function NoticesPage() {
             Export CSV
           </Button>
         )}
-        {canManage && selected.size > 0 ? (
+        {offerManage && selected.size > 0 ? (
           <Button
             type="button"
             variant="destructive"
@@ -954,7 +972,7 @@ export function NoticesPage() {
         {pristineEmpty ? (
           <div className="grid justify-items-center gap-2 py-4">
             <EmptyState message="No notices yet" />
-            {canManage ? (
+            {offerManage ? (
               <Button
                 type="button"
                 onClick={() => {
@@ -976,7 +994,7 @@ export function NoticesPage() {
         ) : null}
         {data !== null && rows.length > 0 ? (
           <>
-            {canManage ? (
+            {offerManage ? (
               <Checkbox
                 label="Select all notices on this page"
                 checked={allShownSelected}
@@ -1045,14 +1063,16 @@ export function NoticesPage() {
             >
               Cancel
             </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={busy}
-              onClick={() => void confirmReject()}
-            >
-              Reject notice
-            </Button>
+            {writesOff ? null : (
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={busy}
+                onClick={() => void confirmReject()}
+              >
+                Reject notice
+              </Button>
+            )}
           </>
         }
       >

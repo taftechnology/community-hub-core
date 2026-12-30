@@ -83,6 +83,7 @@ import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import { failure, spendFreshFactor } from "./giving-route-kit.js";
 import type { BillingLogFields } from "./index.js";
+import { providerLogFields } from "./provider-log.js";
 
 type ShopSql = Parameters<typeof readSession>[0];
 type Scope = { orgId: string; communityId: string };
@@ -110,7 +111,7 @@ export type ShopRouteDeps = {
   /** Opens a buyer's details under the community key. */
   sealer: ShopSealer;
   /** Refunds of what was paid. */
-  provider: Pick<PaymentProvider, "refund">;
+  provider: Pick<PaymentProvider, "refund" | "getPayment">;
 };
 
 function jsonMediaType(request: Request): boolean {
@@ -128,12 +129,13 @@ function answer(body: unknown, status = 200): Response {
 // denial row), the billing guard on writes, then the work.
 export function shopRoutes(deps: ShopRouteDeps): GateRoute[] {
   // Every answer leaves through here, the empty refusals and the guards' too.
-  function finish(request: Request, response: Response): Response {
+  function finish(request: Request, response: Response, error?: unknown): Response {
     response.headers.set("cache-control", "private, no-store");
     deps.log("request", {
       path: new URL(request.url).pathname,
       status: response.status,
       requestId: getRequestContext().requestId,
+      ...providerLogFields(error),
     });
     return response;
   }
@@ -168,6 +170,8 @@ export function shopRoutes(deps: ShopRouteDeps): GateRoute[] {
         case "refund_pending":
         case "not_refundable":
           return finish(request, failure(409, error.code));
+        case "provider_unavailable":
+          return finish(request, failure(502, error.code), error);
         default:
           return finish(request, empty(500));
       }
@@ -179,6 +183,7 @@ export function shopRoutes(deps: ShopRouteDeps): GateRoute[] {
         error.code === "account_not_ready"
           ? failure(409, "payments_not_ready")
           : failure(502, "provider_unavailable"),
+        error,
       );
     }
     return finish(request, empty(500));

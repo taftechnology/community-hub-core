@@ -22,6 +22,7 @@ import { saveMobileHome } from "./mobile-home-api";
 import { ManageContentDialog } from "./mobile-home-content";
 import { MOBILE_TEXT, moved, newScreenKey, type TabProps } from "./mobile-home-model";
 import { useMoveButtons } from "./mobile-home-reorder";
+import { useWritesOff } from "./writes-off";
 
 // The Screens tab: the quick access tiles on the app's home. Each can be renamed, re-iconed, hidden
 // and reordered. The seven app screens are never deleted, because the app opens its own screen for
@@ -77,6 +78,7 @@ export function ScreensTab({ slug, home, onSaved, onReload, onDirtyChange }: Tab
   const [saved, setSaved] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { writesOff, refused } = useWritesOff();
   const noticeRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const dirty = JSON.stringify(tiles) !== JSON.stringify(baseline);
@@ -120,7 +122,7 @@ export function ScreensTab({ slug, home, onSaved, onReload, onDirtyChange }: Tab
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) {
+    if (busy || writesOff) {
       return;
     }
     setBusy(true);
@@ -143,7 +145,7 @@ export function ScreensTab({ slug, home, onSaved, onReload, onDirtyChange }: Tab
     } else if (outcome.kind === "conflict") {
       setConflict(true);
     } else {
-      setMessage(MOBILE_TEXT.saveFailed);
+      setMessage((outcome.kind === "failed" ? refused(outcome) : null) ?? MOBILE_TEXT.saveFailed);
     }
   }
 
@@ -171,15 +173,17 @@ export function ScreensTab({ slug, home, onSaved, onReload, onDirtyChange }: Tab
       description="The tiles on the app's home, in the order they show."
       level={2}
       actions={
-        <Button
-          type="button"
-          disabled={atLimit}
-          onClick={() => {
-            setEditing({ key: null });
-          }}
-        >
-          Add custom screen
-        </Button>
+        writesOff ? null : (
+          <Button
+            type="button"
+            disabled={atLimit}
+            onClick={() => {
+              setEditing({ key: null });
+            }}
+          >
+            Add custom screen
+          </Button>
+        )
       }
     >
       <form
@@ -210,16 +214,17 @@ export function ScreensTab({ slug, home, onSaved, onReload, onDirtyChange }: Tab
                   <div className="flex flex-wrap items-center gap-2">
                     <Switch
                       label="Show"
+                      disabled={writesOff}
                       aria-label={`Show ${tile.title}`}
                       checked={tile.enabled}
                       onChange={(event) => {
                         replace({ ...tile, enabled: event.target.checked });
                       }}
                     />
-                    {moveButtons(index)}
+                    {writesOff ? null : moveButtons(index)}
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2" hidden={writesOff}>
                   <Button
                     type="button"
                     variant="outline"
@@ -292,11 +297,13 @@ export function ScreensTab({ slug, home, onSaved, onReload, onDirtyChange }: Tab
           {saved && <Alert live="polite">{MOBILE_TEXT.saved}</Alert>}
         </div>
 
-        <div>
-          <Button type="submit" disabled={busy}>
-            Save settings
-          </Button>
-        </div>
+        {writesOff ? null : (
+          <div>
+            <Button type="submit" disabled={busy}>
+              Save settings
+            </Button>
+          </div>
+        )}
       </form>
 
       {editing !== null && (

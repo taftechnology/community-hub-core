@@ -228,14 +228,10 @@ export function failureText(outcome: Failure, fallback: string): string {
     return MESSAGES.offline;
   }
   switch (outcome.status) {
-    case 402:
-      return "Your subscription is read-only, so the message was not deleted.";
     case 403:
       return MESSAGES.forbidden;
     case 404:
       return MESSAGES.gone;
-    case 423:
-      return "This community is suspended, so the message was not deleted.";
     default:
       return fallback;
   }
@@ -256,16 +252,12 @@ export function createFailureText(outcome: Failure): string {
     case 404:
     case 415:
       return "Your message could not be queued. Check the subject, message and time, and try again.";
-    case 402:
-      return "Your subscription is read-only, so your message was not queued.";
     case 403:
       return "You do not have permission to send messages, so your message was not queued.";
     case 409:
       return "A different version of this message was already queued. Check the history before sending again.";
     case 413:
       return "Your message is too large to send. Shorten it and try again.";
-    case 423:
-      return "This community is suspended, so your message was not queued.";
     case 503:
       return outcome.error === "sending_off"
         ? "Sending is switched off, so your message was not queued."

@@ -27,6 +27,7 @@ import {
   unpublishEvent,
 } from "./events-api";
 import { PrivatePicture, usePrivateLinks } from "./event-pictures";
+import { useWritesOff } from "./writes-off";
 
 // The page of one event. Opening it from the list hands it the event the `view` route returned;
 // reading it again (after a save or a refused write) uses `get`, which counts no view.
@@ -159,6 +160,7 @@ export function EventPage({
   onDuplicated,
   onDeleted,
 }: EventPageProps) {
+  const { writesOff, refused } = useWritesOff();
   const [load, setLoad] = useState<PageLoad>(
     initial === null ? { kind: "loading" } : { kind: "ready", event: initial },
   );
@@ -286,7 +288,7 @@ export function EventPage({
       headingRef.current?.focus();
       return;
     }
-    setProblem(failureText(outcome, TEXT.draftFailed));
+    setProblem(refused(outcome) ?? failureText(outcome, TEXT.draftFailed));
     if (outOfDate(outcome)) {
       readAgain();
     }
@@ -305,6 +307,12 @@ export function EventPage({
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setAsked(null);
+        setProblem(refusal);
+        return;
+      }
       setDialogError(
         failureText(outcome, kind === "delete" ? TEXT.deleteFailed : TEXT.duplicateFailed),
       );
@@ -359,46 +367,48 @@ export function EventPage({
 
       {event !== null && badge !== null ? (
         <>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={onEdit}>
-              Edit
-            </Button>
-            <Button
-              ref={duplicateRef}
-              type="button"
-              variant="outline"
-              disabled={busy}
-              focusableWhenDisabled
-              onClick={() => {
-                ask("duplicate");
-              }}
-            >
-              Duplicate
-            </Button>
-            {event.status !== "draft" ? (
+          {writesOff ? null : (
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" onClick={onEdit}>
+                Edit
+              </Button>
               <Button
+                ref={duplicateRef}
                 type="button"
                 variant="outline"
                 disabled={busy}
                 focusableWhenDisabled
-                onClick={() => void moveToDrafts(event)}
+                onClick={() => {
+                  ask("duplicate");
+                }}
               >
-                Move to drafts
+                Duplicate
               </Button>
-            ) : null}
-            <Button
-              ref={deleteRef}
-              type="button"
-              variant="destructive"
-              disabled={busy}
-              focusableWhenDisabled
-              onClick={() => {
-                ask("delete");
-              }}
-            >
-              Delete
-            </Button>
-          </div>
+              {event.status !== "draft" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  focusableWhenDisabled
+                  onClick={() => void moveToDrafts(event)}
+                >
+                  Move to drafts
+                </Button>
+              ) : null}
+              <Button
+                ref={deleteRef}
+                type="button"
+                variant="destructive"
+                disabled={busy}
+                focusableWhenDisabled
+                onClick={() => {
+                  ask("delete");
+                }}
+              >
+                Delete
+              </Button>
+            </div>
+          )}
           {event.banner !== null ? (
             <PrivatePicture
               id={event.banner.fileId}

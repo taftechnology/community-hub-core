@@ -1,8 +1,17 @@
 import type { Sql } from "postgres";
 
-import { deriveState, type BillingMode, type BillingState } from "../domain/state.js";
+import {
+  deriveState,
+  hasLiveSubscription,
+  type BillingMode,
+  type BillingState,
+} from "../domain/state.js";
+import { openChangeOf } from "./open-change.js";
 
 export type LinkSubscriptionResult = "linked" | "duplicate" | "invoiced" | "missing";
+
+export type ChangeModeResult =
+  "changed" | "unchanged" | "live_subscription" | "checkout_open" | "open_change";
 
 export interface BillingAccount {
   readonly organisationId: string;
@@ -198,6 +207,84 @@ export async function findByCustomer(sql: Sql, customerId: string): Promise<Bill
     return null;
   }
   return toBillingAccount(rows[0]);
+}
+
+/**
+ * Changes how a client pays, deciding every refusal under the billing account's row lock. A client
+ * with no record pays by invoice; the row is made in the same transaction. The caller closes a held
+ * Checkout Session at Stripe first: here a slot that has not lapsed refuses the change to invoice.
+ */
+export async function changeMode(
+  sql: Sql,
+  organisationId: string,
+  mode: BillingMode,
+): Promise<ChangeModeResult> {
+  return sql.begin(async (tx): Promise<ChangeModeResult> => {
+    await tx`
+      insert into platform.billing_accounts (organisation_id, mode)
+      values (${organisationId}::uuid, 'invoiced')
+      on conflict (organisation_id) do nothing
+    `;
+    const rows = await tx<
+      {
+        mode: string;
+        stripe_subscription_id: string | null;
+        stripe_status: string | null;
+        checkout_held: boolean;
+      }[]
+    >`
+      select mode, stripe_subscription_id, stripe_status,
+             coalesce(checkout_session_id is not null and checkout_session_expires_at >= now(), false)
+               as checkout_held
+      from platform.billing_accounts
+      where organisation_id = ${organisationId}::uuid
+      for update
+    `;
+    const row = rows[0]!;
+    if (row.mode === mode) {
+      return "unchanged";
+    }
+    if (mode === "invoiced") {
+      const live = hasLiveSubscription({
+        stripeSubscriptionId: row.stripe_subscription_id,
+        stripeStatus: row.stripe_status,
+      });
+      if (live) {
+        return "live_subscription";
+      }
+      if (row.checkout_held) {
+        return "checkout_open";
+      }
+    }
+    if ((await openChangeOf(tx, organisationId)) !== null) {
+      return "open_change";
+    }
+    await tx`
+      update platform.billing_accounts set mode = ${mode}
+      where organisation_id = ${organisationId}::uuid
+    `;
+    return "changed";
+  });
+}
+
+/**
+ * How a new client pays, written when the client is created. It only ever makes the record: a mode
+ * already there stays, so a create sent again never undoes a later change. Answers the stored mode.
+ */
+export async function setInitialMode(
+  sql: Sql,
+  organisationId: string,
+  mode: BillingMode,
+): Promise<BillingMode> {
+  await sql`
+    insert into platform.billing_accounts (organisation_id, mode)
+    values (${organisationId}::uuid, ${mode})
+    on conflict (organisation_id) do nothing
+  `;
+  const rows = await sql<{ mode: BillingMode }[]>`
+    select mode from platform.billing_accounts where organisation_id = ${organisationId}::uuid
+  `;
+  return rows[0]!.mode;
 }
 
 export async function setMode(

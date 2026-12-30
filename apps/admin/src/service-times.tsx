@@ -6,11 +6,11 @@ import { type RichTextEditorHandle, RichTextEditor } from "@community-hub/ui/ric
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBlocker } from "react-router";
 
-import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 import { getServiceTimes, saveServiceTimes, SERVICE_TIMES_HTML_MAX } from "./service-times-api";
+import { useWritesOff } from "./writes-off";
 
 export function ServiceTimesPage() {
   const term = terminology("engagement.service_times");
@@ -19,7 +19,7 @@ export function ServiceTimesPage() {
     access.entitlements["module.engagement"] && access.permissions["service_times.manage"];
 
   const { slug, version: communityVersion, setSlug } = useCommunity();
-  const { refresh: refreshBilling } = useBillingStatus();
+  const { writesOff, refused } = useWritesOff();
 
   const editorRef = useRef<RichTextEditorHandle>(null);
   const baselineRef = useRef<string>("");
@@ -180,7 +180,7 @@ export function ServiceTimesPage() {
   };
 
   const handleSave = async () => {
-    if (savingRef.current || !slug || loadedSlugRef.current !== slug) {
+    if (writesOff || savingRef.current || !slug || loadedSlugRef.current !== slug) {
       return;
     }
 
@@ -225,8 +225,9 @@ export function ServiceTimesPage() {
       } else if (outcome.kind === "over_cap") {
         setErrorMessage("This is too long to save. Shorten it and try again.");
       } else if (outcome.kind === "payment_required") {
-        void refreshBilling();
-        setErrorMessage("Read-only until billing is settled");
+        setErrorMessage(refused({ status: 402 }));
+      } else if (outcome.kind === "suspended") {
+        setErrorMessage(refused({ status: 423 }));
       } else if (outcome.kind === "forbidden") {
         setErrorMessage("You do not have permission to change this.");
       } else {
@@ -366,7 +367,8 @@ export function ServiceTimesPage() {
             describedBy={hintId}
             maxLength={SERVICE_TIMES_HTML_MAX}
             counterLabel={(used, max) => `${used} / ${max}`}
-            disabled={!isReady || isLoading || isSaving}
+            // What was typed stays readable and copyable when writing stops mid-edit.
+            disabled={!isReady || isLoading || isSaving || (writesOff && !dirty)}
             onChange={handleEditorChange}
           />
           <p id={hintId} className="text-xs text-muted-foreground">
@@ -374,15 +376,17 @@ export function ServiceTimesPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            disabled={!isReady || isLoading || isSaving}
-            onClick={() => void handleSave()}
-          >
-            {isSaving ? "Saving..." : "Save"}
-          </Button>
-        </div>
+        {writesOff ? null : (
+          <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              disabled={!isReady || isLoading || isSaving}
+              onClick={() => void handleSave()}
+            >
+              {isSaving ? "Saving..." : "Save"}
+            </Button>
+          </div>
+        )}
       </Panel>
     </div>
   );

@@ -44,3 +44,15 @@ export function deriveState(account: Account | null, now: Date): BillingState {
 
   return "invoiced";
 }
+
+// A subscription Stripe still bills.
+export function hasLiveSubscription(account: {
+  readonly stripeSubscriptionId: string | null;
+  readonly stripeStatus: string | null;
+}): boolean {
+  return (
+    account.stripeSubscriptionId !== null &&
+    account.stripeStatus !== "canceled" &&
+    account.stripeStatus !== "incomplete_expired"
+  );
+}

@@ -3,6 +3,8 @@ import { Alert, Button, Checkbox, Field, Input, Panel, Textarea } from "@communi
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { ScreenTitle } from "../screen-title";
+import { useBillingStatus } from "../billing-status";
+import { useWritesOff } from "../writes-off";
 import {
   type AccountStatus,
   call,
@@ -88,13 +90,21 @@ function PaymentsPanel({
   const [asking, setAsking] = useState<"onboarding" | "dashboard" | null>(null);
   const [busy, setBusy] = useState(false);
   const refreshed = useRef(false);
+  const { writesOff, refused } = useWritesOff();
+  const { readiness } = useBillingStatus();
 
   // The status and the platform fee are read from the provider once when the page opens, so the
-  // page does not wait on a webhook. A failed read leaves what the service already knew.
+  // page does not wait on a webhook. A failed read leaves what the service already knew. The read
+  // stores what it finds, so it waits for billing and is not made while nothing may be changed.
   useEffect(() => {
     setStatus(settings.accountStatus);
     setDue(settings.requirementsDue);
-    if (settings.accountStatus === "not_set_up" || refreshed.current) {
+    if (
+      settings.accountStatus === "not_set_up" ||
+      readiness === "loading" ||
+      writesOff ||
+      refreshed.current
+    ) {
       return;
     }
     refreshed.current = true;
@@ -107,7 +117,7 @@ function PaymentsPanel({
         }
       }
     });
-  }, [slug, settings.accountStatus, settings.requirementsDue]);
+  }, [slug, settings.accountStatus, settings.requirementsDue, readiness, writesOff]);
 
   async function open(kind: "onboarding" | "dashboard"): Promise<void> {
     setBusy(true);
@@ -133,7 +143,8 @@ function PaymentsPanel({
     }
     const code = outcome.kind === "failed" ? outcome.error : null;
     setProblem(
-      (code !== null ? CODE_TEXT[code] : undefined) ??
+      (outcome.kind === "failed" ? refused(outcome) : null) ??
+        (code !== null ? CODE_TEXT[code] : undefined) ??
         failureText(outcome, "That did not work. Try again."),
     );
   }
@@ -186,7 +197,7 @@ function PaymentsPanel({
         <p className="m-0 text-sm text-foreground">{`Platform fee: ${describeFee(fee)}`}</p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {notSetUp || status === "in_progress" || status === "restricted" ? (
+        {!writesOff && (notSetUp || status === "in_progress" || status === "restricted") ? (
           <Button type="button" disabled={busy} onClick={() => void open("onboarding")}>
             {notSetUp ? "Set up payments" : "Continue set-up"}
           </Button>
@@ -201,9 +212,11 @@ function PaymentsPanel({
             Open Stripe dashboard
           </Button>
         ) : null}
-        <Button type="button" variant="ghost" onClick={onChanged}>
-          Refresh
-        </Button>
+        {writesOff ? null : (
+          <Button type="button" variant="ghost" onClick={onChanged}>
+            Refresh
+          </Button>
+        )}
       </div>
     </Panel>
   );
@@ -228,9 +241,13 @@ function ReceiptPanel({
   const [problem, setProblem] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { writesOff, refused } = useWritesOff();
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    if (writesOff) {
+      return;
+    }
     const found: Record<string, string> = {};
     const digits = abn.replace(/\s+/g, "");
     if (digits !== "" && !/^\d{11}$/.test(digits)) {
@@ -268,7 +285,10 @@ function ReceiptPanel({
       onSaved();
       return;
     }
-    setProblem(failureText(outcome, "The details could not be saved. Check them and try again."));
+    setProblem(
+      (outcome.kind === "failed" ? refused(outcome) : null) ??
+        failureText(outcome, "The details could not be saved. Check them and try again."),
+    );
   }
 
   const shownWording = useDefault
@@ -283,77 +303,82 @@ function ReceiptPanel({
       </div>
       {problem !== null ? <Alert variant="destructive">{problem}</Alert> : null}
       <form className="grid max-w-2xl gap-4" onSubmit={(event) => void submit(event)} noValidate>
-        <Field label="Legal name">
-          <Input
-            value={legalName}
-            onChange={(event) => {
-              setLegalName(event.target.value);
-            }}
-          />
-        </Field>
-        <Field
-          label="ABN"
-          {...(errors.abn !== undefined ? { error: errors.abn } : {})}
-          help={
-            settings.abnMissing
-              ? "Without an ABN, receipts are sent without the ABN line."
-              : "11 digits."
-          }
-        >
-          <Input
-            inputMode="numeric"
-            value={abn}
-            onChange={(event) => {
-              setAbn(event.target.value);
-            }}
-          />
-        </Field>
-        <Checkbox
-          label="We are a deductible gift recipient (DGR)"
-          checked={isDgr}
-          onChange={(event) => {
-            setIsDgr(event.target.checked);
-          }}
-        />
-        <Field
-          label="Receipt number prefix"
-          {...(errors.prefix !== undefined ? { error: errors.prefix } : {})}
-        >
-          <Input
-            value={prefix}
-            maxLength={10}
-            onChange={(event) => {
-              setPrefix(event.target.value);
-            }}
-          />
-        </Field>
-        <Checkbox
-          label="Use the Community Hub wording"
-          checked={useDefault}
-          onChange={(event) => {
-            setUseDefault(event.target.checked);
-          }}
-        />
-        {useDefault ? (
-          <p className="m-0 text-sm text-muted-foreground">
-            {settings.defaultWording ?? "Community Hub has not set the default wording yet."}
-          </p>
-        ) : (
-          <Field
-            label="Your wording"
-            {...(errors.wording !== undefined ? { error: errors.wording } : {})}
-          >
-            <Textarea
-              value={wording}
+        {/* Locked, not hidden, so every setting can still be read. */}
+        <fieldset disabled={writesOff} className="contents">
+          <Field label="Legal name">
+            <Input
+              value={legalName}
               onChange={(event) => {
-                setWording(event.target.value);
+                setLegalName(event.target.value);
               }}
             />
           </Field>
+          <Field
+            label="ABN"
+            {...(errors.abn !== undefined ? { error: errors.abn } : {})}
+            help={
+              settings.abnMissing
+                ? "Without an ABN, receipts are sent without the ABN line."
+                : "11 digits."
+            }
+          >
+            <Input
+              inputMode="numeric"
+              value={abn}
+              onChange={(event) => {
+                setAbn(event.target.value);
+              }}
+            />
+          </Field>
+          <Checkbox
+            label="We are a deductible gift recipient (DGR)"
+            checked={isDgr}
+            onChange={(event) => {
+              setIsDgr(event.target.checked);
+            }}
+          />
+          <Field
+            label="Receipt number prefix"
+            {...(errors.prefix !== undefined ? { error: errors.prefix } : {})}
+          >
+            <Input
+              value={prefix}
+              maxLength={10}
+              onChange={(event) => {
+                setPrefix(event.target.value);
+              }}
+            />
+          </Field>
+          <Checkbox
+            label="Use the Community Hub wording"
+            checked={useDefault}
+            onChange={(event) => {
+              setUseDefault(event.target.checked);
+            }}
+          />
+          {useDefault ? (
+            <p className="m-0 text-sm text-muted-foreground">
+              {settings.defaultWording ?? "Community Hub has not set the default wording yet."}
+            </p>
+          ) : (
+            <Field
+              label="Your wording"
+              {...(errors.wording !== undefined ? { error: errors.wording } : {})}
+            >
+              <Textarea
+                value={wording}
+                onChange={(event) => {
+                  setWording(event.target.value);
+                }}
+              />
+            </Field>
+          )}
+        </fieldset>
+        {writesOff ? null : (
+          <Button className="justify-self-start" type="submit" disabled={busy}>
+            Save receipt details
+          </Button>
         )}
-        <Button className="justify-self-start" type="submit" disabled={busy}>
-          Save receipt details
-        </Button>
       </form>
       <section
         aria-label="Receipt preview"

@@ -115,7 +115,18 @@ describe("the shop's orders, what staff do", { timeout: 300_000 }, () => {
 
   const refunds: unknown[][] = [];
   let providerError: PaymentErrorCode | null = null;
+  /** What Stripe says is refunded, when a waiting refund is checked. */
+  let stripeRefunded = 0;
+  let lookupError: PaymentErrorCode | null = null;
+  /** Set, the lookup throws it before it ever returns a promise. */
+  let lookupThrows: Error | null = null;
   const provider = {
+    getPayment() {
+      if (lookupThrows !== null) {
+        throw lookupThrows;
+      }
+      return lookedUp();
+    },
     async refund(account: string, intent: string, refundId: string, amount?: number) {
       refunds.push([account, intent, refundId, amount]);
       if (providerError !== null) {
@@ -128,6 +139,24 @@ describe("the shop's orders, what staff do", { timeout: 300_000 }, () => {
       };
     },
   };
+  async function lookedUp() {
+    if (lookupError !== null) {
+      throw new PaymentError(lookupError);
+    }
+    return {
+      status: "succeeded",
+      amountMinor: stripeRefunded,
+      amountRefundedMinor: stripeRefunded,
+      currency: "aud",
+      feeMinor: 0,
+      stripeFeeMinor: null,
+      stripeGstMinor: null,
+      netMinor: null,
+      created: CLOCK.toISOString(),
+      reference: null,
+      subscriptionId: null,
+    };
+  }
 
   /** Set, it holds the next money event in its transaction, with the payment locked. */
   let atMoney: (() => Promise<void>) | null = null;
@@ -409,6 +438,9 @@ describe("the shop's orders, what staff do", { timeout: 300_000 }, () => {
   beforeEach(() => {
     refunds.length = 0;
     providerError = null;
+    stripeRefunded = 0;
+    lookupError = null;
+    lookupThrows = null;
     atMoney = null;
   });
 
@@ -858,6 +890,38 @@ describe("the shop's orders, what staff do", { timeout: 300_000 }, () => {
     ]);
     await refused("/accept", { id: order.id }, 409, { code: "not_held" });
     await ok("/delete", { id: order.id });
+  });
+
+  it("cancels a held order whose day-old waiting refund the check closes", async () => {
+    const order = await place({ taken: 500 });
+    providerError = "provider_unavailable";
+    await t.setFresh(treasurer.userId, t.h.now());
+    await refused("/refund", { id: order.id }, 502, { error: "provider_unavailable" }, treasurer);
+    providerError = null;
+    await t.direct`
+      update app.payment_refunds set created_at = created_at - interval '23 hours'
+      where payment_id = (select payment_id from app.shop_orders where id = ${order.id})
+    `;
+    const lastLine = () =>
+      (t.log as { message: string; fields: Record<string, unknown> }[])
+        .filter((line) => line.message === "request")
+        .at(-1)!.fields;
+    lookupError = "account_not_ready";
+    await t.setFresh(treasurer.userId, t.h.now());
+    await refused("/refund", { id: order.id }, 502, { error: "provider_unavailable" }, treasurer);
+    expect(lastLine()).toMatchObject({ status: 502, errorCode: "ACCOUNT_NOT_READY" });
+    lookupError = null;
+    // An error of no known kind, thrown before any promise: its own words stay out of the log.
+    lookupThrows = new TypeError("synthetic acct_secret words");
+    await t.setFresh(treasurer.userId, t.h.now());
+    await refused("/refund", { id: order.id }, 502, { error: "provider_unavailable" }, treasurer);
+    expect(lastLine()).toMatchObject({ status: 502, errorCode: "PROVIDER_UNKNOWN" });
+    expect(JSON.stringify(lastLine())).not.toContain("synthetic");
+    lookupThrows = null;
+    stripeRefunded = 500;
+    expect(await refund({ id: order.id })).toEqual({ refundedCents: 500, status: "refunded" });
+    expect(refunds).toHaveLength(1);
+    expect(await row(order.id)).toMatchObject({ status: "cancelled", finished: true });
   });
 
   it("does the same when the whole refund is made in Stripe", async () => {

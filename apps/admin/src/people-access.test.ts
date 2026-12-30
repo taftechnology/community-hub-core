@@ -290,4 +290,12 @@ describe("people-access: membership", () => {
     expect(parseAccess({ permissions: {} }).permissions["membership.manage"]).toBe(false);
     expect(defaultAccess.entitlements["module.membership"]).toBe(false);
   });
+
+  it("counts an organisation as having no plan only when the answer says so", () => {
+    expect(parseAccess({ hasPlan: false }).hasPlan).toBe(false);
+    for (const raw of [{}, { hasPlan: true }, { hasPlan: null }, { hasPlan: "false" }]) {
+      expect(parseAccess(raw).hasPlan).not.toBe(false);
+    }
+    expect(defaultAccess.hasPlan).not.toBe(false);
+  });
 });

@@ -1,26 +1,18 @@
-import { useBillingStatus } from "./billing-status";
-import { useCommunity } from "./community";
-import { usePeopleAccess } from "./people-access";
-import { failureText, type Failure } from "./records-api";
-import { useCommunitySuspendedHere } from "./suspended-communities";
+import { type Failure, failureText } from "./records-api";
+import { useWritesOff } from "./writes-off";
 
 /**
- * Whether the write buttons are off (a suspended or read-only community), and the words for a write
- * that was refused. A 402 reads billing again, which turns the buttons off.
+ * Whether a write is offered to this community now. The service refuses every Records write while
+ * billing is read-only or the community is suspended; reading and exporting stay open.
  */
 export function useRecordWrites(describe: typeof failureText = failureText) {
-  const { slug } = useCommunity();
-  const { access } = usePeopleAccess();
-  const refused = useCommunitySuspendedHere(slug);
-  const { status, refresh } = useBillingStatus();
-  const readOnly = status?.state === "none" || status?.state === "read_only";
+  const { readOnly, writesOff, refused } = useWritesOff();
   return {
     readOnly,
-    writesOff: readOnly || access.suspended === true || refused,
-    explain(outcome: Failure, fallback: string, words?: Parameters<typeof failureText>[2]) {
-      if (outcome.kind === "failed" && outcome.status === 402) {
-        void refresh();
-      }
+    writesOff,
+    /** The words for a refused write; a 402 reads billing again, so the screen catches up. */
+    explain(outcome: Failure, fallback: string, words?: Parameters<typeof failureText>[2]): string {
+      refused(outcome);
       return describe(outcome, fallback, words);
     },
   };

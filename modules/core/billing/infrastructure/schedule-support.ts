@@ -64,15 +64,6 @@ export async function loadBillingContext(
   return { account, planKey, listPrice };
 }
 
-// A subscription Stripe still bills.
-export function hasLiveSubscription(account: BillingAccount): boolean {
-  return (
-    account.stripeSubscriptionId !== null &&
-    account.stripeStatus !== "canceled" &&
-    account.stripeStatus !== "incomplete_expired"
-  );
-}
-
 // What a schedule or a notice is written with: the number of communities, suspended ones included
 // (stripe-billing D1), and never under one. billing_accounts.quantity is not used: the webhook
 // refreshes it, so it is behind just after a community is added.

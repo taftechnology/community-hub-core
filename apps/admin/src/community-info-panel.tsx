@@ -12,6 +12,7 @@ import {
 } from "./community-info-api";
 import { completeUpload, requestUpload, sendToStore, UPLOAD_FAILED } from "./file-upload";
 import { usePeopleAccess } from "./people-access";
+import { useWritesOff } from "./writes-off";
 
 // Settings -> General Settings -> Community Info: the details a community gives about itself. It
 // shows only to a person holding settings.manage. A first visit has no row yet, so the screen
@@ -226,16 +227,19 @@ export function CommunityInfoPanel() {
 }
 
 function ReadView({ profile, onEdit }: { profile: InfoProfile | null; onEdit: () => void }) {
+  const { writesOff } = useWritesOff();
   if (profile === null) {
     return (
       <div className="grid gap-3">
         <p className="m-0 font-semibold">{TEXT.empty}</p>
         <p className="m-0 text-sm text-muted-foreground">{TEXT.officeHint}</p>
-        <div>
-          <Button type="button" onClick={onEdit}>
-            Add details
-          </Button>
-        </div>
+        {writesOff ? null : (
+          <div>
+            <Button type="button" onClick={onEdit}>
+              Add details
+            </Button>
+          </div>
+        )}
       </div>
     );
   }
@@ -266,11 +270,13 @@ function ReadView({ profile, onEdit }: { profile: InfoProfile | null; onEdit: ()
           <dd className="m-0">{profile.timeZone.replaceAll("_", " ")}</dd>
         </div>
       </dl>
-      <div>
-        <Button type="button" onClick={onEdit}>
-          Edit details
-        </Button>
-      </div>
+      {writesOff ? null : (
+        <div>
+          <Button type="button" onClick={onEdit}>
+            Edit details
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -288,6 +294,7 @@ function EditForm(props: {
   onSaved: (profile: InfoProfile) => void;
 }) {
   const { slug, profile, opsName, onCancel, onSaved } = props;
+  const { writesOff, refused } = useWritesOff();
   const [values, setValues] = useState<Values>(() => valuesOf(profile, opsName));
   const [logo, setLogo] = useState<LogoState>({
     fileId: profile?.logoFileId ?? null,
@@ -334,7 +341,12 @@ function EditForm(props: {
     try {
       const asked = await requestUpload(slug, file, LOGO_PURPOSE);
       if (asked.kind !== "ok") {
-        throw new Error(asked.kind === "rejected" ? asked.message : UPLOAD_FAILED);
+        if (asked.kind === "rejected") {
+          // A 402 reads billing again; the words are already the shared ones.
+          refused({ status: asked.status ?? 0 });
+          throw new Error(asked.message);
+        }
+        throw new Error(UPLOAD_FAILED);
       }
       const sent = await sendToStore(asked.data, file, () => undefined).result;
       if (sent !== "sent") {
@@ -342,7 +354,11 @@ function EditForm(props: {
       }
       const done = await completeUpload(slug, asked.data.uploadId);
       if (done.kind !== "ok") {
-        throw new Error(done.kind === "rejected" ? done.message : UPLOAD_FAILED);
+        if (done.kind === "rejected") {
+          refused({ status: done.status ?? 0 });
+          throw new Error(done.message);
+        }
+        throw new Error(UPLOAD_FAILED);
       }
       if (mounted.current) {
         setLogo({ fileId: done.data.fileId, url: URL.createObjectURL(file) });
@@ -363,7 +379,7 @@ function EditForm(props: {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || uploading) {
+    if (busy || uploading || writesOff) {
       return;
     }
     setBusy(true);
@@ -399,7 +415,7 @@ function EditForm(props: {
     } else if (outcome.kind === "conflict") {
       setConflict(true);
     } else {
-      setMessage(TEXT.saveFailed);
+      setMessage((outcome.kind === "failed" ? refused(outcome) : null) ?? TEXT.saveFailed);
     }
   }
 
@@ -576,7 +592,7 @@ function EditForm(props: {
             }
           }}
         />
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2" hidden={writesOff}>
           <Button
             type="button"
             disabled={uploading}
@@ -623,9 +639,11 @@ function EditForm(props: {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy || uploading}>
-          Save
-        </Button>
+        {writesOff ? null : (
+          <Button type="submit" disabled={busy || uploading}>
+            Save
+          </Button>
+        )}
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>

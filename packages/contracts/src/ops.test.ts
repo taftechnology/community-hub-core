@@ -709,6 +709,7 @@ describe("ops support set-up code schemas", () => {
       },
       community: { name: "St Mary", slug: "st-mary", typeKey: "church" },
       ownerEmail: "owner@example.test",
+      billingMode: "self_serve",
       ticketReference: "SUP-1234",
       assertion,
     };
@@ -726,14 +727,35 @@ describe("ops support set-up code schemas", () => {
       delete noOwner.ownerEmail;
       expect(opsCommunityCreateBody.safeParse(noOwner).success).toBe(false);
 
-      const existing = {
+      const existing: Record<string, unknown> = {
         ...noOwner,
         organisation: { existingId: ORG },
       };
+      delete existing.billingMode;
       expect(opsCommunityCreateBody.safeParse(existing).success).toBe(true);
       expect(
         opsCommunityCreateBody.safeParse({ ...existing, ownerEmail: "owner@example.test" }).success,
       ).toBe(false);
+    });
+
+    it("create asks how a new organisation pays, and refuses it for an existing one", () => {
+      expect(
+        opsCommunityCreateBody.safeParse({ ...newOrganisation, billingMode: "invoiced" }).success,
+      ).toBe(true);
+      expect(
+        opsCommunityCreateBody.safeParse({ ...newOrganisation, billingMode: "card" }).success,
+      ).toBe(false);
+      const unasked: Record<string, unknown> = { ...newOrganisation };
+      delete unasked.billingMode;
+      expect(opsCommunityCreateBody.safeParse(unasked).success).toBe(false);
+      const existing: Record<string, unknown> = {
+        ...newOrganisation,
+        organisation: { existingId: ORG },
+      };
+      delete existing.ownerEmail;
+      const refused = opsCommunityCreateBody.safeParse(existing);
+      expect(refused.success).toBe(false);
+      expect(refused.error?.issues.map((issue) => issue.path.join("."))).toEqual(["billingMode"]);
     });
 
     it("create is strict at every level and needs a ticket and an assertion", () => {
@@ -771,10 +793,16 @@ describe("ops support set-up code schemas", () => {
       ).toBe(false);
     });
 
-    it("the create answer holds ids and the owner state only", () => {
+    it("the create answer holds ids, the owner state and how a new client pays", () => {
       const answer = { organisationId: ORG, communityId: COMMUNITY, owner: "marked" };
       expect(opsCommunityCreateResponse.safeParse(answer).success).toBe(true);
       expect(opsCommunityCreateResponse.safeParse({ ...answer, owner: "none" }).success).toBe(true);
+      for (const billingMode of ["self_serve", "invoiced"]) {
+        expect(opsCommunityCreateResponse.safeParse({ ...answer, billingMode }).success).toBe(true);
+      }
+      expect(opsCommunityCreateResponse.safeParse({ ...answer, billingMode: "card" }).success).toBe(
+        false,
+      );
       // The one thing a create says about billing is that it could not be updated.
       expect(opsCommunityCreateResponse.safeParse({ ...answer, billing: "failed" }).success).toBe(
         true,

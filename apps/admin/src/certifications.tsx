@@ -61,6 +61,7 @@ import { usePeopleAccess } from "./people-access";
 import { readJson } from "./second-factor";
 import { ScreenTitle } from "./screen-title";
 import { ZoneNote } from "./zone-note";
+import { useWritesOff } from "./writes-off";
 
 // Certifications: the requests for baptismal and other certificates that members send from the
 // app. The search text, the status filter and the open request live in state and nowhere else: no
@@ -201,6 +202,7 @@ function RequestSheet({ slug, row, zone, canViewChildren, onClose, onChanged }: 
   const [file, setFile] = useState<File | null>(null);
   const alive = useRef(true);
   const gate = useGatedCall();
+  const { writesOff, refused } = useWritesOff();
   const isCurrent: IsCurrent = () => alive.current;
 
   useEffect(() => {
@@ -225,6 +227,9 @@ function RequestSheet({ slug, row, zone, canViewChildren, onClose, onChanged }: 
 
   async function updateStatus(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (writesOff) {
+      return;
+    }
     const parsed = Number(days);
     if (
       days.trim() === "" ||
@@ -246,7 +251,10 @@ function RequestSheet({ slug, row, zone, canViewChildren, onClose, onChanged }: 
     }
     setWorking(false);
     if (outcome.kind !== "ok") {
-      setProblem(failureText(outcome, "The status could not be updated. Try again."));
+      setProblem(
+        (outcome.kind === "failed" ? refused(outcome) : null) ??
+          failureText(outcome, "The status could not be updated. Try again."),
+      );
       return;
     }
     setMessage("Status updated.");
@@ -254,7 +262,7 @@ function RequestSheet({ slug, row, zone, canViewChildren, onClose, onChanged }: 
   }
 
   async function upload() {
-    if (file === null) {
+    if (writesOff || file === null) {
       return;
     }
     const refusal = validatePdf(file, CERTIFICATE_PDF_MAX_BYTES);
@@ -271,6 +279,9 @@ function RequestSheet({ slug, row, zone, canViewChildren, onClose, onChanged }: 
     }
     if (asked.kind !== "ok") {
       setWorking(false);
+      if (asked.kind === "rejected") {
+        refused(asked);
+      }
       setProblem(asked.kind === "rejected" ? asked.message : UPLOAD_FAILED);
       return;
     }
@@ -289,6 +300,9 @@ function RequestSheet({ slug, row, zone, canViewChildren, onClose, onChanged }: 
     }
     if (done.kind !== "ok") {
       setWorking(false);
+      if (done.kind === "rejected") {
+        refused(done);
+      }
       setProblem(done.kind === "rejected" ? done.message : UPLOAD_FAILED);
       return;
     }
@@ -298,7 +312,10 @@ function RequestSheet({ slug, row, zone, canViewChildren, onClose, onChanged }: 
     }
     setWorking(false);
     if (attached.kind !== "ok") {
-      setProblem(failureText(attached, UPLOAD_FAILED));
+      setProblem(
+        (attached.kind === "failed" ? refused(attached) : null) ??
+          failureText(attached, UPLOAD_FAILED),
+      );
       return;
     }
     setFile(null);
@@ -437,36 +454,41 @@ function RequestSheet({ slug, row, zone, canViewChildren, onClose, onChanged }: 
             }}
           />
         </Field>
-        <div>
-          <Button type="submit" disabled={working}>
-            Update Status
-          </Button>
-        </div>
+        {writesOff ? null : (
+          <div>
+            <Button type="submit" disabled={working}>
+              Update Status
+            </Button>
+          </div>
+        )}
       </form>
 
-      <div className="grid gap-3">
-        <h3 className="m-0 text-sm font-semibold">Upload Certificate</h3>
-        <Field label="Certificate PDF" help="A PDF of at most 10 MB.">
-          <Input
-            type="file"
-            accept="application/pdf"
-            onChange={(event) => {
-              setFile(event.target.files?.[0] ?? null);
-            }}
-          />
-        </Field>
-        <div>
-          <Button type="button" disabled={working || file === null} onClick={() => void upload()}>
-            Upload &amp; Mark Completed
-          </Button>
+      {writesOff ? null : (
+        <div className="grid gap-3">
+          <h3 className="m-0 text-sm font-semibold">Upload Certificate</h3>
+          <Field label="Certificate PDF" help="A PDF of at most 10 MB.">
+            <Input
+              type="file"
+              accept="application/pdf"
+              onChange={(event) => {
+                setFile(event.target.files?.[0] ?? null);
+              }}
+            />
+          </Field>
+          <div>
+            <Button type="button" disabled={working || file === null} onClick={() => void upload()}>
+              Upload &amp; Mark Completed
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
     </Dialog>
   );
 }
 
 export function CertificationsPage() {
   const { access } = usePeopleAccess();
+  const { writesOff, refused } = useWritesOff();
   const { slug, version } = useCommunity();
   const entitled = access.entitlements["people.households"] === true;
   const permitted = access.permissions["certifications.manage"] === true;
@@ -577,6 +599,14 @@ export function CertificationsPage() {
       return;
     }
     setBusy(false);
+    const words = outcome.kind === "failed" ? refused(outcome) : null;
+    if (words !== null) {
+      // The dialog only asks: it closes, and the sentence shows on the page.
+      setAsked(null);
+      setMessage(null);
+      setProblem(words);
+      return;
+    }
     if (outcome.kind !== "ok") {
       setDialogError(failureText(outcome, TEXT.deleteFailed));
       return;
@@ -627,15 +657,17 @@ export function CertificationsPage() {
         },
       });
     }
-    entries.push({
-      label: "Delete Request",
-      destructive: true,
-      disabled: busy,
-      onSelect: () => {
-        setDialogError(undefined);
-        setAsked(row);
-      },
-    });
+    if (!writesOff) {
+      entries.push({
+        label: "Delete Request",
+        destructive: true,
+        disabled: busy,
+        onSelect: () => {
+          setDialogError(undefined);
+          setAsked(row);
+        },
+      });
+    }
     return entries;
   }
 

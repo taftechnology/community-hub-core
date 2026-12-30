@@ -24,7 +24,8 @@ import { presentedHostname, type GateRoute } from "./gate.js";
 
 type BillingSql = Parameters<typeof recordReceived>[0];
 
-type WebhookErrorCode = BillingErrorCode | "BILLING_ORGANISATION_MISMATCH";
+type WebhookErrorCode =
+  BillingErrorCode | "BILLING_ORGANISATION_MISMATCH" | "BILLING_INVOICED_SUBSCRIPTION";
 
 function outcomeFromApplyResult(applyResult: ApplySubscriptionResult): {
   outcome: "processed" | "ignored";
@@ -200,6 +201,10 @@ const handleCompleted: Handler = async (context) => {
   let result: HandlerResult = { outcome: "ignored" };
   if (linkResult === "duplicate") {
     result = { outcome: "ignored", errorCode: "BILLING_DUPLICATE_SUBSCRIPTION" };
+  } else if (linkResult === "invoiced") {
+    // Stripe made a subscription for a client who pays by invoice. Nothing is cancelled here: the
+    // code is for a person to look at.
+    result = { outcome: "ignored", errorCode: "BILLING_INVOICED_SUBSCRIPTION" };
   } else if (linkResult === "linked") {
     await attachSpecialPrice(context, subscriptionId, sub);
     result = await applyAndMap(context, subscriptionId);

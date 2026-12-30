@@ -302,7 +302,7 @@ describe("ServiceTimesPage", () => {
           <BillingStatusContext.Provider
             value={{
               status: {
-                state: "read_only",
+                state: "ok",
                 trial_end: null,
                 grace_until: null,
                 canView: true,
@@ -327,7 +327,9 @@ describe("ServiceTimesPage", () => {
     fireEvent.click(saveBtn);
 
     await waitFor(() => {
-      expect(screen.getByText("Read-only until billing is settled")).toBeTruthy();
+      expect(
+        screen.getByText("Your subscription is read-only, so nothing was changed."),
+      ).toBeTruthy();
     });
     expect(refreshMock).toHaveBeenCalled();
     expect(screen.getByText("Draft")).toBeTruthy();

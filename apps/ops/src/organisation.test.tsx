@@ -49,6 +49,7 @@ import {
   UNSUSPENDED_RESUMED_MESSAGE,
   suspendDialogDescription,
 } from "./messages.js";
+import { noBillingRecord } from "./billing-test-support.js";
 import { renderAt, stubDeps, type StubRoutes } from "./test-support.js";
 
 const ORG_ID = "00000000-0000-4000-8000-0000000000a1";
@@ -144,7 +145,7 @@ function routes(
     [`POST ${LIFECYCLE_OPTIONS}`]: { status: 200, body: options },
     // The billing panel (ops-plan-prices): an organisation with no billing record, so it shows a
     // plain line and no alert.
-    "POST /v1/ops/billing/organisations/get": { status: 404, body: { error: "not_found" } },
+    "POST /v1/ops/billing/organisations/get": noBillingRecord,
     // The Modules panel: an organisation with nothing to allocate, so it shows plain lines and no alert.
     "POST /v1/ops/entitlements/organisations/get": {
       status: 200,

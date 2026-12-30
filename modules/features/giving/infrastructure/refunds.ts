@@ -2,7 +2,7 @@ import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
-import { GivingError } from "../domain/error.js";
+import { GivingError, PAYMENT_NOT_SUCCEEDED } from "../domain/error.js";
 import type { RefundRecord } from "./donations.js";
 import type { LedgerScope } from "./ledger.js";
 
@@ -22,6 +22,9 @@ const DEFINITE_REFUSALS: ReadonlySet<string> = new Set([
   "fee_not_supported",
 ]);
 
+/** The provider may forget a key after 24 hours, so an older refund is checked before a retry. */
+const CHECK_AFTER_MS = 23 * 60 * 60 * 1000;
+
 export interface RefundProvider {
   refund(
     accountRef: string,
@@ -29,6 +32,10 @@ export interface RefundProvider {
     refundId: string,
     amountMinor?: number,
   ): Promise<{ readonly refundId: string }>;
+  getPayment(
+    accountRef: string,
+    providerRef: string,
+  ): Promise<{ readonly status: string; readonly amountRefundedMinor: number }>;
 }
 
 export interface RefundDeps {
@@ -90,8 +97,30 @@ export function refundedSoFar(refundedCents: number, refunds: readonly RefundRec
 }
 
 /**
+ * The provider's total for a payment that succeeded. Any failure reads as "did not answer", and
+ * travels as the cause so that the request's log line can name it.
+ */
+async function providerRefunded(
+  provider: RefundProvider,
+  accountRef: string,
+  providerRef: string,
+): Promise<number> {
+  let read;
+  try {
+    read = await provider.getPayment(accountRef, providerRef);
+  } catch (cause) {
+    throw new GivingError("provider_unavailable", { cause });
+  }
+  if (read.status !== "succeeded") {
+    throw new GivingError("provider_unavailable", { cause: PAYMENT_NOT_SUCCEEDED });
+  }
+  return read.amountRefundedMinor;
+}
+
+/**
  * The three steps of every refund: a pending row under the payment's lock, the provider call with
- * no transaction open, then the result. A retry of a pending refund reuses its row and key.
+ * no transaction open, then the result. A retry of a pending refund reuses its row and key; an old
+ * one is first checked with the provider, and closed without sending if it already went through.
  * `amountCents` of `null` is all that is left. `lock` locks the payment's row and throws for one
  * that can't be refunded; `onCommitting` runs in the last transaction.
  */
@@ -114,9 +143,16 @@ export async function runRefund(
       if (input.amountCents !== null && pending.amountCents !== input.amountCents) {
         throw new GivingError("refund_pending");
       }
-      return { ...payment, refundId: pending.id, amount: pending.amountCents };
+      return {
+        ...payment,
+        refundId: pending.id,
+        amount: pending.amountCents,
+        knownCents: refundedSoFar(payment.refundedCents, refunds),
+        check: deps.now().getTime() - pending.createdAt.getTime() >= CHECK_AFTER_MS,
+      };
     }
-    const available = payment.amountCents - refundedSoFar(payment.refundedCents, refunds);
+    const knownCents = refundedSoFar(payment.refundedCents, refunds);
+    const available = payment.amountCents - knownCents;
     if (available <= 0) {
       throw new GivingError("already_refunded");
     }
@@ -134,17 +170,25 @@ export async function runRefund(
         ${input.requestedBy}::uuid, ${deps.now()}
       )
     `;
-    return { ...payment, refundId, amount };
+    return { ...payment, refundId, amount, knownCents, check: false };
   });
+
+  const providerCents = opened.check
+    ? await providerRefunded(deps.provider, opened.accountId, opened.paymentIntentId)
+    : 0;
+  // The check doesn't say which refund it was, so a refund closed by it names itself.
+  const covered = opened.check && providerCents >= opened.knownCents + opened.amount;
 
   let made: { readonly refundId: string };
   try {
-    made = await deps.provider.refund(
-      opened.accountId,
-      opened.paymentIntentId,
-      opened.refundId,
-      opened.amount,
-    );
+    made = covered
+      ? { refundId: `checked:${opened.refundId}` }
+      : await deps.provider.refund(
+          opened.accountId,
+          opened.paymentIntentId,
+          opened.refundId,
+          opened.amount,
+        );
   } catch (error) {
     const code = paymentErrorCode(error);
     if (code !== null && DEFINITE_REFUSALS.has(code)) {
@@ -183,7 +227,10 @@ export async function runRefund(
         and id = ${opened.refundId}::uuid and status = 'pending'
     `;
     const refunds = await refundRecords(tx, scope, opened.paymentId);
-    const total = Math.min(head.amount_cents, refundedSoFar(head.refunded_cents, refunds));
+    const total = Math.min(
+      head.amount_cents,
+      Math.max(refundedSoFar(head.refunded_cents, refunds), covered ? providerCents : 0),
+    );
     await tx`
       update app.payments set refunded_cents = ${total}
       where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid

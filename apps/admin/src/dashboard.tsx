@@ -1,4 +1,4 @@
-import { Button, Skeleton, StatCard, TONE_CLASSES } from "@community-hub/ui";
+import { Button, buttonVariants, Skeleton, StatCard, TONE_CLASSES } from "@community-hub/ui";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 
@@ -27,8 +27,17 @@ import { labels } from "./labels";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 import { isSupportSession } from "./support-session";
+import { useWritesOff } from "./writes-off";
 
-export const WELCOME = "Welcome back. Here's what's happening at Community Hub.";
+// The community's name as the switcher shows it, once there is one.
+function welcome(name: string): string {
+  return name === "" ? "Welcome back." : `Welcome back. Here's what's happening at ${name}.`;
+}
+
+export const CHOOSE_A_PLAN = "Choose a plan to start using Community Hub";
+export const PLAN_NOT_SET_UP = "Your plan isn't set up yet. Contact Community Hub support.";
+export const ASK_AN_OWNER = "Your organisation has no plan yet. Ask an organisation owner.";
+export const BILLING_NOT_CHECKED = "We couldn't check your billing. Refresh to try again.";
 export const NOTHING_TO_SHOW =
   "There is nothing to show here yet. Ask your administrator if you need access to more.";
 
@@ -246,18 +255,62 @@ function QuickActionsList({ actions }: { actions: readonly QuickAction[] }) {
   );
 }
 
+function LoadingDashboard() {
+  return (
+    <div className="max-w-2xl">
+      <Skeleton />
+      <span className="sr-only">Loading the dashboard</span>
+    </div>
+  );
+}
+
+// What an organisation with no plan sees in place of the cards. Billing says who is looking and how
+// the client pays; while it is being read nothing is claimed, and if it cannot be read the panel
+// says that. An admin session can never read it, and is not an owner.
+function NoPlanPanel() {
+  const { status, readiness } = useBillingStatus();
+  const textId = useId();
+  if (readiness === "loading") {
+    return <LoadingDashboard />;
+  }
+  if (readiness === "unavailable" && !isSupportSession()) {
+    return (
+      <div className="max-w-2xl rounded-lg border border-border bg-card p-4">
+        <p className="text-foreground">{BILLING_NOT_CHECKED}</p>
+      </div>
+    );
+  }
+  const manages = status?.canManage === true;
+  const byCard = manages && status.state !== "invoiced";
+  return (
+    <div className="flex max-w-2xl flex-col items-start gap-3 rounded-lg border border-border bg-card p-4">
+      <p id={textId} className="text-foreground">
+        {byCard ? CHOOSE_A_PLAN : manages ? PLAN_NOT_SET_UP : ASK_AN_OWNER}
+      </p>
+      {byCard ? (
+        <Link to="/settings/general" aria-describedby={textId} className={buttonVariants()}>
+          Choose a plan
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
 export function DashboardPage(): ReactNode {
   const dashboard = labels[0];
   if (dashboard === undefined) {
     throw new Error("missing dashboard label");
   }
-  const { slug, version } = useCommunity();
+  const { slug, version, label } = useCommunity();
   const { access, loaded } = usePeopleAccess();
   const billing = useBillingStatus();
+  // Also true once a write here was refused as suspended, before the permissions say so.
+  const { writesOff } = useWritesOff();
   const [refreshes, setRefreshes] = useState(0);
   const inSupportSession = isSupportSession();
   // Nothing is asked until a community is chosen and its permissions have arrived for it.
   const ready = slug !== "" && loaded !== false;
+  const noPlan = ready && access.hasPlan === false;
 
   const eventsWanted =
     ready &&
@@ -298,13 +351,14 @@ export function DashboardPage(): ReactNode {
   // Read once per render: the panels show relative times from this instant.
   const now = new Date();
 
-  const actions = ready
-    ? quickActions(
-        access,
-        { readiness: billing.readiness, state: billing.status?.state },
-        inSupportSession,
-      )
-    : [];
+  const actions =
+    ready && !noPlan
+      ? quickActions(
+          writesOff ? { ...access, suspended: true } : access,
+          { readiness: billing.readiness, state: billing.status?.state },
+          inSupportSession,
+        )
+      : [];
   const hasPanel = eventsWanted || enquiriesWanted || bulletinsWanted || noticesWanted;
   const hasCard = eventsWanted || donationsWanted || messagesWanted || hasPanel;
 
@@ -312,22 +366,22 @@ export function DashboardPage(): ReactNode {
     <>
       <ScreenTitle>{dashboard}</ScreenTitle>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
-        <p className="text-foreground">{WELCOME}</p>
+        <p className="text-foreground">{welcome(label)}</p>
         <Button
           type="button"
           onClick={() => {
             setRefreshes((count) => count + 1);
+            // The panel for no plan is all billing: there is nothing else to read again.
+            if (noPlan) {
+              void billing.refresh();
+            }
           }}
         >
           Refresh
         </Button>
       </div>
-      {ready ? null : (
-        <div className="max-w-2xl">
-          <Skeleton />
-          <span className="sr-only">Loading the dashboard</span>
-        </div>
-      )}
+      {ready ? null : <LoadingDashboard />}
+      {noPlan ? <NoPlanPanel /> : null}
       {hasCard ? (
         <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {eventsWanted ? <ActiveEventsCard outcome={events.outcome} retry={events.retry} /> : null}
@@ -352,7 +406,7 @@ export function DashboardPage(): ReactNode {
           ) : null}
         </div>
       ) : null}
-      {ready && !hasCard && actions.length === 0 ? <p>{NOTHING_TO_SHOW}</p> : null}
+      {ready && !noPlan && !hasCard && actions.length === 0 ? <p>{NOTHING_TO_SHOW}</p> : null}
     </>
   );
 }
