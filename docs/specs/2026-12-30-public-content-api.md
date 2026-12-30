@@ -85,9 +85,9 @@ Jellycube sorts on the page, so the template sets the order: events by `startDat
 
 ### Formatted text
 
-Jellycube prints HTML as plain text, so core's cleaned HTML becomes Markdown. A visitor sees the same words, bold, italics, headings, lists and line breaks as in core. The rules:
+Jellycube prints HTML as plain text, so core's cleaned HTML becomes Markdown, with the SDK's own `htmlToMarkdown`. An event's description is plain text, and is sent the same way. A visitor sees the same words, bold, italics, headings, lists and line breaks as in core. The rules:
 
-- Every punctuation mark is written so that it stays a character. `* not bold *`, `1. Saturday`, `#`, `<b>` and an email address show exactly as typed.
+- A mark that Markdown would read as formatting is written so that it stays a character. `* not bold *`, `1. Saturday`, `#`, `<b>` and an email address show exactly as typed.
 - Where Markdown can't close bold or italics against the next letter, one space is added: **Vigil:**6pm becomes **Vigil:** 6pm.
 - An empty bullet point is left out. Otherwise it shows as a stray dash.
 - A text over Jellycube's limit of 100,000 characters stops at the last whole paragraph that fits, and a log line names the item's id. Only a text bulletin near core's own limit can reach this.
@@ -147,7 +147,7 @@ The SDK's handler answers them: it checks the signature, the shape of every item
 
 **Time.** Jellycube waits 8 seconds. The query for a page must not depend on how many old events or notices exist.
 
-**Package `adapters/website-jellycube`.** It holds the field lists, the mapping and the HTML conversion. It depends on `packages/contracts` and on `@jellycube/server` at exactly `1.0.0-alpha.8`, and it is the only place that imports the SDK. Modules never import it. `apps/api` gives it the reads.
+**Package `adapters/website-jellycube`.** It holds the field lists and the mapping. The HTML conversion is the SDK's. It depends on `packages/contracts` and on `@jellycube/server` at exactly `1.0.0-alpha.9`, the first version with the conversion, and it is the only place that imports the SDK. Modules never import it. `apps/api` gives it the reads.
 
 **New dependency:** `@jellycube/server`, MIT, our own product, with no dependencies of its own. It replaces signature checking and page building that we would otherwise write and keep in step.
 
