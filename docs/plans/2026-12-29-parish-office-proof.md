@@ -14,6 +14,8 @@ Tasks 1 to 6 are code, one commit each, by an implementer who sees the test fail
 
 The rules in `docs/plans/2026-12-24-day-one-proof.md`, "Rules for every journey", hold unchanged: its own invited staff user, waits on what the page shows, a fake-page test for the pass and one for each refusal, made-up data from the run id, and files cleaned up also on failure. Pictures are drawn in memory and show no person.
 
+Shared staff users (added 30 December): the product allows 20 invitations per community in an hour, and a full run with one user per journey passes that. `office`, `membership`, `shop` and `payments` share one Community Admin, and `pictures`, `engagement-mass-times` and `engagement-public` share another. The first of them to run accepts the invitation, and the others sign in with an email code and the saved authenticator. A full run and its resume check together stay under 20 invitations, and `rehearse` checks it.
+
 Order (changed 29 December, after task 3's rehearsal sent 80 emails): `auth-reset` after `auth-backup`; then `office` right after `billing-checkout`, because its reminders go to everyone who can manage the screen and each later journey adds a Community Admin; then `list-email`, `membership`, `shop`, `giving` and `payments`, so that their emails go before core's daily hold at 100; then `settings`, the People journeys, `pictures`, the Engagement journeys, `forms-public` and `app-member`.
 
 ## Tasks
