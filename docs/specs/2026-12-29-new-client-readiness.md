@@ -37,12 +37,12 @@ Out: changing prices, plans, trials or the setup fee; asking existing clients to
   - special pricing or a price move is open: cancel or end it first;
   - nothing would change.
 - Once the client pays by card, **Set special pricing**, the setup fee actions and the rest appear, as they do today.
-- **Special pricing before the first payment.** It needs a plan, and today the console refuses to set one for a client who pays by card. That refusal now starts with the client's first subscription. Before it, an operator may set the plan the client is going to buy in Modules, and then a special price for it. The client can look around but still can't change anything until they pay. If they buy another plan, the special price isn't used and the console shows it as failed, which is today's rule. While no plan is set, the Billing panel says "Set a plan in Modules before you set special pricing."
+- **Special pricing before the first payment.** A special price is always for one plan. For a client who has none yet, the dialog asks which plan it is for, and shows that plan's price. It waits, and is used when they buy that plan. If they buy the other one it isn't used, and the console shows it as failed, which is today's rule. It gives the client no feature before they pay. For a client who has a plan, nothing changes.
 - The AWS command stays for a new environment and for proofs.
 
 ### 2. A client without a plan
 
-An organisation has no plan when it has no current plan, add-on or exception. The service says so in one new field. A parish that has a plan and switched every module off still has a plan. If the answer can't be loaded, the menu stays as it is today.
+An organisation has no plan when it has no current plan, no add-on and no exception that is still running. The service says so in one new field. A parish that has a plan and switched every module off still has a plan. If the answer can't be loaded, the menu stays as it is today.
 
 - The menu shows Dashboard, Settings, Users & Roles, the account's own pages and Help & Support if it is on. It lists no module. A client with a plan sees the same menu as today, upgrade prompts included.
 - The Dashboard shows one panel instead of an empty page:
@@ -83,14 +83,14 @@ Migration 0079 adds two kinds of operator event, `billing_to_card` and `billing_
 - `opsCommunityCreateBody`: `billingMode` (`self_serve` or `invoiced`), required for a new organisation and refused for an existing one.
 - New `POST /v1/ops/billing/organisations/mode/set`: organisation, mode, ticket reference, passkey. Answers 200 with the mode and state, 404, or 409 with `live_subscription`, `checkout_open`, `open_change` or `unchanged`.
 - `POST /v1/ops/billing/organisations/get` answers for a client with no record too, so that the panel can say how they pay.
-- `POST /v1/ops/entitlements/plan/set`: `plan_set_by_billing` is answered once the client has had a subscription, not from the moment they pay by card.
+- `POST /v1/ops/billing/organisations/special-price/set`: `planKey`, required when the client has no plan and refused when they have one.
 - `POST /v1/access/capabilities` gains `hasPlan`. An admin that doesn't find it treats the client as having a plan.
 
 ## Risks
 
 - **A working client is made read-only by mistake.** Changing to card does that until they pay. The dialog says it in words, asks for a ticket and a passkey, and the change back is the same button.
 - **Money taken twice.** Changing to invoice is refused while a subscription is live or a payment page could still be paid. If Stripe still reports a new subscription for a client who pays by invoice, the service logs its own error code instead of ignoring it silently. It doesn't cancel anything by itself.
-- **Two operators at once, or a payment arriving at that moment.** The change locks the billing row and checks again under the lock. A client with no row gets one in the same statement.
+- **Two operators at once, or a payment starting or arriving at that moment.** The change locks the billing row and checks again under the lock. Starting a payment claims the same row, and from now on the claim is refused if the client has moved to invoice since the page was opened. A client with no row gets one in the same statement.
 - **A button hidden that should show.** The rule uses the same two answers as the newer screens. While billing is still loading, buttons follow today's behaviour on each screen.
 - **A create that is retried** never changes a mode: it writes one only when the client has no record, so a change made between two attempts stays.
 
@@ -102,6 +102,6 @@ Migration 0079 adds two kinds of operator event, `billing_to_card` and `billing_
 
 ## Out-of-band
 
-No legal sign-off, subprocessor, AWS resource or cost. ADR 0014 point 4 is amended with the date: the console, not only the command, is where an operator chooses the mode, and a new client's mode is asked for. A missing record still means invoiced. Architecture §10.2 says who sets a plan, and gains the case before the first subscription.
+No legal sign-off, subprocessor, AWS resource or cost. ADR 0014 point 4 is amended with the date: the console, not only the command, is where an operator chooses the mode, and a new client's mode is asked for. A missing record still means invoiced.
 
 For the project owner to decide (§12): that a client is changed to card and stops being able to make changes at once, until they pay; and that whoever may create a client also chooses how that client pays.
