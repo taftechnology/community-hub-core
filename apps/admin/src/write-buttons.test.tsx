@@ -1375,7 +1375,9 @@ const ROWS: readonly Row[] = [
     writes: [
       button("Send invitation"),
       button("Resend"),
-      button(/^Revoke/),
+      // An invitation's, then a role's, which names its role and its person.
+      button("Revoke"),
+      button(/^Revoke .+ from /),
       button(/^Edit /),
       button(/^Delete custom role /),
       button("Create custom role"),
