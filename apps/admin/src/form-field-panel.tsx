@@ -175,6 +175,8 @@ function DateKindSelect(props: {
       label={props.label}
       help={TEXT.dateKindHelp}
       {...(props.error ? { error: props.error } : {})}
+      // The builder's error summary announces this one.
+      announceError={false}
     >
       <Select
         id={props.id}
