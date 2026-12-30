@@ -41,6 +41,8 @@ export const DECODED = { width: 640, src: "https://private.example.invalid/signe
 export interface FakeAnswer {
   status?: number;
   body?: unknown;
+  /** The headers of the request that was answered. */
+  headers?: Record<string, string>;
 }
 
 function apiResponse(path: string, answer: FakeAnswer) {
@@ -50,7 +52,7 @@ function apiResponse(path: string, answer: FakeAnswer) {
     ok: () => status >= 200 && status < 300,
     status: () => status,
     json: async () => answer.body ?? {},
-    request: () => ({ method: () => "POST" }),
+    request: () => ({ method: () => "POST", allHeaders: async () => answer.headers ?? {} }),
   };
 }
 

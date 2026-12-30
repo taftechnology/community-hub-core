@@ -1,6 +1,7 @@
-// The one time `go` stops for the owner: before `app-member`. It waits for the second parish and
-// for the two giving parts, checking every 15 seconds, for at most 30 minutes. What is still
-// missing then is reported as `needs set-up`, never as passed. `rehearse` never comes here.
+// The one time `go` stops for the owner: before `giving`, the first of the two journeys that need
+// them. It waits for the second parish, which `app-member` needs, and for the two giving parts,
+// checking every 15 seconds, for at most 30 minutes. What is still missing then is reported as
+// `needs set-up`, never as passed. `rehearse` never comes here.
 
 export const PAUSE_LIMIT_MS = 30 * 60 * 1000;
 export const PAUSE_POLL_MS = 15_000;

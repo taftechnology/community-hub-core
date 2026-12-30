@@ -244,6 +244,7 @@ export function realRehearseDeps(
         pause: run.pause,
         secondParish: run.secondParish,
         giving: run.giving,
+        journeyEnded: run.journeyEnded,
         exitSource: run.exitSource,
       }),
     loadResume: (dir, from) => {

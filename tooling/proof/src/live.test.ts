@@ -57,7 +57,9 @@ describe("planInvitees", () => {
       "auth-invite-passkey",
       "auth-backup",
       "auth-reset",
+      "office",
       "list-email",
+      "giving",
       "settings",
       "people-contacts",
       "people-family",
@@ -67,15 +69,14 @@ describe("planInvitees", () => {
       "engagement-public",
       "forms-public",
       "app-member",
-      "giving",
     ]);
     expect(invitees.map((i) => i.role)).toEqual([
       "staff",
       "staff",
       "org_admin",
-      ...Array.from({ length: 11 }, () => "community_admin"),
+      ...Array.from({ length: 12 }, () => "community_admin"),
     ]);
-    expect(new Set(invitees.map((i) => i.email)).size).toBe(14);
+    expect(new Set(invitees.map((i) => i.email)).size).toBe(15);
     expect(invitees.every((i) => i.email.endsWith(`@inbox.${ZONE}`))).toBe(true);
   });
 

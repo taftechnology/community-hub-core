@@ -80,7 +80,7 @@ async function asSecondUser(
 const REFUSED = [{ path: CHILD_VIEW_PATH, status: 403, method: "POST" }];
 
 /**
- * Journey 15: a parish website's form. The website address is saved and a form with a rule and a
+ * Journey 17: a parish website's form. The website address is saved and a form with a rule and a
  * file is published. An event takes a banner, with its preview. A visitor submits the form with a
  * real upload, and is refused from another website and without a bot-check token. The enquiry
  * prints as its sheet alone. A child's submission opens only for the Community Admin after a fresh
@@ -89,7 +89,7 @@ const REFUSED = [{ path: CHILD_VIEW_PATH, status: 403, method: "POST" }];
  */
 export const formsPublic: Journey = {
   name: "forms-public",
-  order: 15,
+  order: 17,
   needs: "billing-checkout",
   identity: "forms",
   role: "community_admin",

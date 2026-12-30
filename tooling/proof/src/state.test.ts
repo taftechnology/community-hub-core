@@ -345,7 +345,6 @@ describe("planResume", () => {
       "engagement-public",
       "forms-public",
       "app-member",
-      "giving",
     ]);
     expect(plan.priorFinished).toContain("billing-checkout");
     expect(plan.priorFinished).toContain("auth-owner");

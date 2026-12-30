@@ -14,7 +14,9 @@ describe("the registered journeys", () => {
       "auth-reset",
       "billing-readonly",
       "billing-checkout",
+      "office",
       "list-email",
+      "giving",
       "settings",
       "people-contacts",
       "people-family",
@@ -24,7 +26,6 @@ describe("the registered journeys", () => {
       "engagement-public",
       "forms-public",
       "app-member",
-      "giving",
     ]);
     expect(new Set(JOURNEYS.map((journey) => journey.name)).size).toBe(JOURNEYS.length);
   });
@@ -61,7 +62,7 @@ describe("the registered journeys", () => {
 
   it("order the journeys by their order number, starting at 1 with no gaps", () => {
     expect(JOURNEYS.map((journey) => journey.order)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
     ]);
   });
 
@@ -71,6 +72,7 @@ describe("the registered journeys", () => {
     // Family Records: only a guardian or the Community Admin may view a minor (ADR 0017). All
     // Contacts add and delete, and Mass Times, need permissions that Staff does not hold.
     for (const name of [
+      "office",
       "list-email",
       "settings",
       "people-contacts",
@@ -102,6 +104,7 @@ describe("the registered journeys", () => {
     const checkout = names.indexOf("billing-checkout");
     expect(names.indexOf("billing-readonly")).toBeLessThan(checkout);
     for (const name of [
+      "office",
       "list-email",
       "settings",
       "people-contacts",
@@ -158,7 +161,7 @@ describe("the registered journeys", () => {
   });
 
   it("give two email-code starts to the journeys in which a second person signs in", () => {
-    for (const name of ["people-children", "forms-public", "app-member", "giving"]) {
+    for (const name of ["office", "people-children", "forms-public", "app-member", "giving"]) {
       expect(byName(name)?.emailCodeBudget).toBe(2);
     }
   });
@@ -191,6 +194,25 @@ describe("the registered journeys", () => {
       console: paths.map((path) => ({ path, status: 403 })),
       requests: paths.map((path) => ({ path, status: 403, method: "POST" })),
     });
+    expect(byName("office")?.allow).toEqual({
+      console: [
+        { path: "/v1/records/documents/add", status: 400 },
+        { path: "/v1/volunteers/documents/add", status: 400 },
+        { path: "/v1/volunteers/create", status: 409 },
+        { path: "/v1/volunteers/status", status: 409 },
+      ],
+      requests: [
+        { path: "/v1/records/documents/add", status: 400, method: "POST" },
+        { path: "/v1/volunteers/documents/add", status: 400, method: "POST" },
+        { path: "/v1/volunteers/create", status: 409, method: "POST" },
+        { path: "/v1/volunteers/status", status: 409, method: "POST" },
+      ],
+    });
+    // The emails of the two daily-held journeys go after the office, whose reminders go to every
+    // Community Admin there is by then.
+    const order = JOURNEYS.map((journey) => journey.name);
+    expect(order.indexOf("office")).toBe(order.indexOf("billing-checkout") + 1);
+    expect(order.indexOf("giving")).toBeLessThan(order.indexOf("settings"));
     expect(byName("people-children")?.allow).toEqual(refusals(["/v1/people/minors/view"]));
     expect(byName("forms-public")?.allow).toEqual(refusals(["/v1/enquiries/child-field/view"]));
     const unconfirmed = ["/v1/engagement/events/create", "/v1/people/life-events/create"].map(
@@ -224,6 +246,7 @@ describe("the registered journeys", () => {
       "auth-reset",
       "people-family",
       "people-children",
+      "office",
       "billing-checkout",
       "settings",
       "pictures",

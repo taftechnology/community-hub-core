@@ -22,7 +22,15 @@ import type { ProofTarget } from "./target.js";
 export const RESUME_SELF_CHECK = "people-family";
 
 /** The most email a full run may send. The resume check is counted apart. */
-export const EMAIL_LIMIT = 90;
+export const EMAIL_LIMIT = 140;
+
+/**
+ * The most a run may have sent by the end of `payments`, or of `giving` while there is no such
+ * journey: core's daily hold is 100, and the emails of those journeys must go before it.
+ */
+export const EARLY_EMAIL_LIMIT = 80;
+/** The later of these to end is where the early figure is taken. */
+const EARLY_JOURNEYS: readonly string[] = ["giving", "payments"];
 
 /**
  * Things to stop, last added first, once. A step that fails does not stop the others. A step added
@@ -107,6 +115,8 @@ export interface RehearseRun {
   only: string | undefined;
   keep: boolean;
   out: Out;
+  /** Told as each journey ends or is skipped. Absent on the resume, which has no early limit. */
+  journeyEnded?(name: string): void;
   /** The runner's self-serve step. It throws when the step did not happen. */
   pause(message: string): Promise<void>;
   /**
@@ -236,11 +246,17 @@ export async function rehearseCommand(
     const closeBrowser = (): Promise<void> => (closing ??= browser.close());
     cleanup.add(closeBrowser);
     try {
+      let early: { after: string; counts: EmailCounts } | undefined;
       let code = await deps.runJourneys({
         ...common,
         browser,
         setupCode: identity.setupCode,
         resume: undefined,
+        journeyEnded(name) {
+          if (EARLY_JOURNEYS.includes(name)) {
+            early = { after: name, counts: { ...stack.emailCounts() } };
+          }
+        },
       });
 
       const fullRun = { ...stack.emailCounts() };
@@ -263,15 +279,21 @@ export async function rehearseCommand(
         });
         code = code === 0 && again === 0 ? 0 : 1;
       }
-      const total = printEmails("emails", fullRun, out);
+      const within = (label: string, counts: EmailCounts, limit: number): boolean => {
+        if (printEmails(label, counts, out) <= limit) {
+          return true;
+        }
+        out.log(`${label}: over the limit of ${String(limit)}`);
+        return false;
+      };
+      const earlyWithin =
+        early === undefined ||
+        within(`emails by the end of ${early.after}`, early.counts, EARLY_EMAIL_LIMIT);
+      const allWithin = within("emails", fullRun, EMAIL_LIMIT);
       if (resume !== undefined) {
         printEmails("emails in the resume check", stack.emailCounts(), out, fullRun);
       }
-      if (total > EMAIL_LIMIT) {
-        out.log(`emails: over the limit of ${String(EMAIL_LIMIT)}`);
-        return 1;
-      }
-      return code;
+      return earlyWithin && allWithin ? code : 1;
     } finally {
       await closeBrowser();
     }

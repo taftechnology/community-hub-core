@@ -20,6 +20,10 @@ export function guardianNames(runId: string): { given: string; family: string } 
   return { given: "Proofguardian", family: `Proof${capital(runId)}` };
 }
 
+export function volunteerNames(runId: string): { given: string; family: string } {
+  return { given: "Proofvolunteer", family: `Proof${capital(runId)}` };
+}
+
 export function minorNames(runId: string): { given: string; family: string } {
   const given = "Proofchild";
   registerSecretValue(given);

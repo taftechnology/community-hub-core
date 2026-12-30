@@ -194,7 +194,7 @@ describe("people-children", () => {
   it("is a Community Admin journey that needs the plan, with a code for each of its two users", () => {
     expect(peopleChildren).toMatchObject({
       name: "people-children",
-      order: 11,
+      order: 13,
       needs: "billing-checkout",
       identity: "children",
       role: "community_admin",

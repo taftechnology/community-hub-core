@@ -275,7 +275,7 @@ const REFUSED = [EVENT_CREATE_PATH, LIFE_EVENT_CREATE_PATH].map((path) => ({
 }));
 
 /**
- * Journey 12: pictures. An event takes a banner and two pictures through real uploads; the admin
+ * Journey 14: pictures. An event takes a banner and two pictures through real uploads; the admin
  * shows them from the private bucket and the banner's public copy opens from the files address,
  * until the event is moved to drafts. A family's life event takes a photo. Refused: each save
  * without the "no children" box, the public copy after unpublishing, and the photo's address with
@@ -283,7 +283,7 @@ const REFUSED = [EVENT_CREATE_PATH, LIFE_EVENT_CREATE_PATH].map((path) => ({
  */
 export const pictures: Journey = {
   name: "pictures",
-  order: 12,
+  order: 14,
   needs: "billing-checkout",
   identity: "pictures",
   role: "community_admin",

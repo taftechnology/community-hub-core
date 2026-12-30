@@ -77,19 +77,23 @@ function listSink(sink: object): ListSink {
   return sink as unknown as ListSink;
 }
 
-/** The newest accepted message to the recipient that `pick` takes a value from; it is deleted. */
-function fromBucket(
+/**
+ * The newest accepted message to the recipient that `pick` takes a value from; it is deleted.
+ * With `after`, a message stored before that time is left alone.
+ */
+export function fromBucket(
   deps: InboxDeps,
   recipient: string,
   pick: (subject: string, text: string) => string | undefined,
+  after = 0,
 ): () => Promise<string | undefined> {
   const passed = new Set<string>();
   return async () => {
     const objects = (await deps.list()).sort(
       (a, b) => b.lastModified.getTime() - a.lastModified.getTime(),
     );
-    for (const { key } of objects) {
-      if (passed.has(key)) {
+    for (const { key, lastModified } of objects) {
+      if (passed.has(key) || lastModified.getTime() < after) {
         continue;
       }
       const part = parsePart(await deps.read(key));

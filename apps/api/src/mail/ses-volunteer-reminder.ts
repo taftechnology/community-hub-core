@@ -7,9 +7,27 @@ export interface VolunteerReminderMail {
 }
 
 /**
- * The staff email about volunteer checks: how many need attention and the admin address. It names no
- * volunteer, role or check number.
+ * The words of the staff email about volunteer checks: how many need attention and the admin
+ * address. It names no volunteer, role or check number. The local mail sink keeps these words too,
+ * so a rehearsal reads what SES would be given.
  */
+export function volunteerReminderText(
+  count: number,
+  adminOrigin: string | undefined,
+): { readonly subject: string; readonly text: string } {
+  const one = count === 1;
+  const lines = [
+    `${count} volunteer ${one ? "check needs" : "checks need"} attention.`,
+    "",
+    `Sign in to Community Hub to see ${one ? "it" : "them"}.`,
+  ];
+  if (adminOrigin !== undefined) {
+    lines.push("", adminOrigin);
+  }
+  return { subject: "Volunteer checks need attention", text: lines.join("\n") };
+}
+
+/** The staff email about volunteer checks, sent with SES. */
 export function createSesVolunteerReminder(options: {
   client: () => SesClientLike;
   from: string;
@@ -21,15 +39,6 @@ export function createSesVolunteerReminder(options: {
 }): VolunteerReminderMail {
   return {
     async send({ to, count }) {
-      const one = count === 1;
-      const lines = [
-        `${count} volunteer ${one ? "check needs" : "checks need"} attention.`,
-        "",
-        `Sign in to Community Hub to see ${one ? "it" : "them"}.`,
-      ];
-      if (options.adminOrigin !== undefined) {
-        lines.push("", options.adminOrigin);
-      }
       await sendPlain({
         client: options.client,
         from: options.from,
@@ -37,8 +46,7 @@ export function createSesVolunteerReminder(options: {
         deadlineMs: options.deadlineMs ?? DEFAULT_DEADLINE_MS,
         info: options.info,
         to,
-        subject: "Volunteer checks need attention",
-        text: lines.join("\n"),
+        ...volunteerReminderText(count, options.adminOrigin),
       });
     },
   };

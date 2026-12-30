@@ -524,7 +524,6 @@ describe("selectFrom", () => {
       "engagement-public",
       "forms-public",
       "app-member",
-      "giving",
     ]);
   });
   it("refuses an unknown name", () => {

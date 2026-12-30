@@ -192,14 +192,14 @@ async function mustNotHave(
 }
 
 /**
- * Journey 6: email to a list. A group's announcement and a broadcast arrive with a link that
+ * Journey 8: email to a list. A group's announcement and a broadcast arrive with a link that
  * unsubscribes, the newsletter waits for its confirmation, and each refusal is judged only after
  * the product says the send is over and another recipient of it has the email. A run sends five
  * list emails: the confirmation, two announcements and two broadcasts.
  */
 export const listEmail: Journey = {
   name: "list-email",
-  order: 7,
+  order: 8,
   needs: "billing-checkout",
   identity: "list",
   role: "community_admin",

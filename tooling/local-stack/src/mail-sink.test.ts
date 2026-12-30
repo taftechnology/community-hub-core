@@ -188,3 +188,24 @@ describe("mail sink, the parish office's email", () => {
     expect(sink.records()).toEqual([]);
   });
 });
+
+describe("mail sink reminders", () => {
+  it("keeps a record reminder's title and the volunteer reminder's words, as SES gets them", async () => {
+    const sink = createMailSink();
+    await sink.recordReminder.send({
+      to: "Staff@Example.test",
+      title: "Insurance",
+      dueDate: "2026-12-29",
+      autoRenewal: false,
+    });
+    await sink.volunteerReminder.send({ to: "Staff@Example.test", count: 1 });
+    expect(sink.newestRecordReminder("staff@example.test")).toEqual({ title: "Insurance" });
+    expect(sink.newestVolunteerReminder("staff@example.test")).toEqual({
+      subject: "Volunteer checks need attention",
+      text: "1 volunteer check needs attention.\n\nSign in to Community Hub to see it.",
+    });
+    expect(sink.newestRecordReminder("other@example.test")).toBeUndefined();
+    expect(sink.newestVolunteerReminder("other@example.test")).toBeUndefined();
+    expect(sink.counts()).toEqual({ record_reminder: 1, volunteer_reminder: 1 });
+  });
+});

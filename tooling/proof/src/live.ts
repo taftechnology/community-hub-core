@@ -197,6 +197,8 @@ export interface LiveRun {
    * `billing-checkout` has passed, or else just before `app-member`. `add` may be asked twice.
    */
   secondParish?: { slug: string; add(): Promise<void> } | undefined;
+  /** A rehearsal's count of its emails: told as each journey ends or is skipped. */
+  journeyEnded?: ((name: string) => void) | undefined;
   /** A rehearsal's stand-in for the owner's and Stripe's part of giving. */
   giving?: GivingStandIn | undefined;
 }
@@ -414,6 +416,7 @@ export async function runLive(run: LiveRun): Promise<number> {
       skipSelfServe: run.resume?.plan.skipSelfServe ?? false,
       without: run.without,
       onJourney(result, finished) {
+        run.journeyEnded?.(result.name);
         // The saved state knows three words; neither of the other two is a pass.
         const status =
           result.status === "needs set-up"
