@@ -115,13 +115,12 @@ One migration wave, additive only. Nothing here is personal data.
 | Table or column                                                          | Holds                                                                                                                                                                                            | Class                                     |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
 | `app.websites`, new, in a new module `website`                           | One row per community, unique on it: our reference and Jellycube's id, the label, address, status, first and last publish, own domain and its status, the time of the last event, who created it | `public`: addresses. `internal`: the rest |
-| `platform.website_sites`, new                                            | Jellycube's website id and our community id, unique on both                                                                                                                                      | `internal`                                |
 | `platform.website_receipts`, new                                         | Used signature numbers and webhook ids, with an expiry. Expired rows are deleted                                                                                                                 | `internal`                                |
 | `app.events.slug`, `app.bulletins.slug`, `app.notices.slug`, new columns | The readable address, unique in the community                                                                                                                                                    | `public`                                  |
 | `app.public_site_origins.managed`, new column                            | True for an address the website put there                                                                                                                                                        | `internal`                                |
 
 - `app.websites` has `org_id`, RLS and `FORCE ROW LEVEL SECURITY`.
-- `platform.website_sites` exists because the editor's sign-in call names only the website. Core finds the community there, then checks the person's permission **and** that the community's own row names the same website. A wrong lookup row opens nothing.
+- The editor's sign-in call names only the website, so a database function answers which community it belongs to, and nothing else. Core then checks the person's permission in that community, **and** that the community's own row names the same website.
 - A `managed` address shows in Forms → Website addresses as part of the website. It can't be removed there, and it doesn't count towards the 20.
 
 ## Rules touched
@@ -176,16 +175,16 @@ One migration wave, additive only. Nothing here is personal data.
 
 ## Risks
 
-| Risk                                               | What limits it                                                                                                                                     |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Someone opens another parish's website             | Permission checked in the community's own transaction, and both rows must agree. Tests with two communities, a person in both, and a person in one |
-| Someone keeps editing after losing their role      | The session is ended at once, and ends by itself within 15 minutes                                                                                 |
-| Two websites for one community                     | Unique row, saved before the call, and the same key on every retry                                                                                 |
-| A webhook in the wrong order leaves a wrong state  | The current state is read each time, and the timer checks it again                                                                                 |
-| Forms stop working on a new domain                 | The address is saved before the answer. A test fails if the order changes                                                                          |
-| A page address changes after people shared it      | Never changed after it's set. A test renames a published event                                                                                     |
-| A website goes down because a plan check failed    | A failed check is "unknown", and changes nothing. Only a clear "no" takes a website down                                                           |
-| A parish starts on a default address we don't keep | A website keeps its default domain for good, so no real website is created before that domain is chosen                                            |
+| Risk                                               | What limits it                                                                                                                                                              |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Someone opens another parish's website             | Permission checked in the community's own transaction, and the community's own row must name the website. Tests with two communities, a person in both, and a person in one |
+| Someone keeps editing after losing their role      | The session is ended at once, and ends by itself within 15 minutes                                                                                                          |
+| Two websites for one community                     | Unique row, saved before the call, and the same key on every retry                                                                                                          |
+| A webhook in the wrong order leaves a wrong state  | The current state is read each time, and the timer checks it again                                                                                                          |
+| Forms stop working on a new domain                 | The address is saved before the answer. A test fails if the order changes                                                                                                   |
+| A page address changes after people shared it      | Never changed after it's set. A test renames a published event                                                                                                              |
+| A website goes down because a plan check failed    | A failed check is "unknown", and changes nothing. Only a clear "no" takes a website down                                                                                    |
+| A parish starts on a default address we don't keep | A website keeps its default domain for good, so no real website is created before that domain is chosen                                                                     |
 
 ## Laravel parity
 
