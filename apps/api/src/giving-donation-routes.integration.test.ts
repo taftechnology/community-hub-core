@@ -212,9 +212,18 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
 
   type Seen = { path: string; body: Record<string, unknown>; key: string };
   const seen: Seen[] = [];
-  const appliedRefunds = new Map<string, { refund_id: string; amount_minor: number }>();
-  /** How the next /v1/refunds call behaves. */
-  let refundMode: "ok" | "lost" | "refuse_too_large" | "refuse_other" | "hold" = "ok";
+  const appliedRefunds = new Map<string, { refund_id: string; amount_minor: number; at: number }>();
+  /** Every refund Stripe made, so a key used again after it is forgotten shows as a second one. */
+  const madeRefunds: { intent: string; amount: number }[] = [];
+  /** Refunds made in Stripe's own dashboard, by payment intent. */
+  const dashboardRefunds = new Map<string, number>();
+  /** How the next /v1/refunds call behaves. `dropped` never reaches GivingJar. */
+  let refundMode: "ok" | "lost" | "dropped" | "refuse_too_large" | "refuse_other" | "hold" = "ok";
+  /** How the next payment lookup behaves. */
+  let lookupMode: "ok" | "network" | "account_not_ready" | "not_succeeded" = "ok";
+  /** Time passed since a refund was asked, for the refunds and for GivingJar's memory of keys. */
+  let laterMs = 0;
+  const later = () => new Date(now().getTime() + laterMs);
   let release: (() => void) | undefined;
   let held: Promise<void> | undefined;
 
@@ -243,11 +252,20 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
       if (refundMode === "hold") {
         await held;
       }
+      if (refundMode === "dropped") {
+        throw new Error("synthetic network failure");
+      }
       let applied = appliedRefunds.get(key);
-      if (applied === undefined) {
+      const at = later().getTime();
+      if (applied === undefined || at - applied.at >= 24 * HOUR) {
+        madeRefunds.push({
+          intent: String(body.payment_intent_id),
+          amount: Number(body.amount_minor),
+        });
         applied = {
-          refund_id: `re_synth${appliedRefunds.size + 1}`,
+          refund_id: `re_synth${madeRefunds.length}`,
           amount_minor: Number(body.amount_minor),
+          at,
         };
         appliedRefunds.set(key, applied);
       }
@@ -255,7 +273,36 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
         // GivingJar and Stripe made the refund, and the answer never came back.
         throw new Error("synthetic network failure");
       }
-      return ok({ ...applied, status: "succeeded" });
+      return ok({
+        refund_id: applied.refund_id,
+        amount_minor: applied.amount_minor,
+        status: "succeeded",
+      });
+    }
+    if ((init?.method ?? "GET") === "GET" && url.pathname.startsWith("/v1/payments/")) {
+      if (lookupMode === "network") {
+        throw new Error("synthetic network failure");
+      }
+      if (lookupMode === "account_not_ready") {
+        return refuse("account_not_ready");
+      }
+      const intent = url.pathname.slice("/v1/payments/".length);
+      const refunded = madeRefunds
+        .filter((r) => r.intent === intent)
+        .reduce((sum, r) => sum + r.amount, dashboardRefunds.get(intent) ?? 0);
+      return ok({
+        status: lookupMode === "not_succeeded" ? "processing" : "succeeded",
+        amount_minor: 5000,
+        amount_refunded_minor: refunded,
+        currency: "aud",
+        fee_minor: 0,
+        stripe_fee_minor: null,
+        stripe_gst_minor: null,
+        net_minor: null,
+        created: CLOCK.toISOString(),
+        reference: null,
+        subscription_id: null,
+      });
     }
     return ok({});
   };
@@ -323,7 +370,7 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
     return {
       donations: createDonationsRepository({
         sql: sql as typeof app,
-        now,
+        now: later,
         sealer,
         provider,
         receipts: createReceiptsRepository({
@@ -724,7 +771,11 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
   function resetProvider(): void {
     seen.length = 0;
     appliedRefunds.clear();
+    madeRefunds.length = 0;
+    dashboardRefunds.clear();
     refundMode = "ok";
+    lookupMode = "ok";
+    laterMs = 0;
   }
 
   // ---- permissions and entitlement -------------------------------------------------------------
@@ -1154,6 +1205,177 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
     expect(appliedRefunds.size).toBe(1);
     expect(await paymentRow(a.orgId, g.paymentId)).toMatchObject({ refunded_cents: 2500 });
   });
+
+  // ---- retrying an old refund ------------------------------------------------------------------
+
+  const lookups = () => seen.filter((c) => c.path.startsWith("/v1/payments/"));
+
+  async function askRefund(g: Gift, amountCents: number) {
+    await fresh(world.refunder);
+    return post(`${BASE}/refund`, refundBody(world.a, g, amountCents), world.refunder.accessToken);
+  }
+
+  /** A refund whose answer never came back (`lost`), or that never arrived (`dropped`). */
+  async function unanswered(g: Gift, amountCents: number, mode: "lost" | "dropped") {
+    refundMode = mode;
+    expect((await askRefund(g, amountCents)).status).toBe(502);
+    refundMode = "ok";
+  }
+
+  it("does not make a refund a second time when it is retried after the key is forgotten", async () => {
+    const { a, refunder } = world;
+    resetProvider();
+    const g = await gift(a);
+    await unanswered(g, 2000, "lost");
+    laterMs = 48 * HOUR;
+    const retry = await askRefund(g, 2000);
+    expect(retry.status, retry.text).toBe(200);
+    expect(madeRefunds).toHaveLength(1);
+    expect(json(retry)).toMatchObject({ refundedCents: 2000, status: "partly_refunded" });
+    expect(callsTo("/v1/refunds")).toHaveLength(1);
+    const [row] = await refundRows(a.orgId, g.paymentId);
+    expect(row).toMatchObject({ status: "done" });
+    const [kept] = await direct<{ provider_refund_id: string }[]>`
+      select provider_refund_id from app.payment_refunds where id = ${row!.id}::uuid
+    `;
+    expect(kept!.provider_refund_id).toBe(`checked:${row!.id}`);
+    expect(await paymentRow(a.orgId, g.paymentId)).toMatchObject({ refunded_cents: 2000 });
+    const audit = (await auditRows(a.orgId)).filter(
+      (r) => r.action === "giving.donation.refunded" && r.target_ids.includes(row!.id),
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.actor_id).toBe(refunder.userId);
+  });
+
+  it("retries a refund just under 23 hours old with the same key and no check", async () => {
+    const { a } = world;
+    resetProvider();
+    const g = await gift(a);
+    await unanswered(g, 2000, "lost");
+    laterMs = 23 * HOUR - 60_000;
+    const retry = await askRefund(g, 2000);
+    expect(retry.status, retry.text).toBe(200);
+    expect(lookups()).toEqual([]);
+    const calls = callsTo("/v1/refunds");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.key).toBe(calls[0]!.key);
+    expect(madeRefunds).toHaveLength(1);
+  });
+
+  it("closes a covered whole refund at 23 hours without sending it", async () => {
+    const { a } = world;
+    resetProvider();
+    const g = await gift(a);
+    await unanswered(g, 5000, "lost");
+    laterMs = 23 * HOUR;
+    const retry = await askRefund(g, 5000);
+    expect(retry.status, retry.text).toBe(200);
+    expect(json(retry)).toMatchObject({ refundedCents: 5000, status: "refunded" });
+    expect(lookups()).toHaveLength(1);
+    expect(callsTo("/v1/refunds")).toHaveLength(1);
+    expect((await refundRows(a.orgId, g.paymentId)).map((r) => r.status)).toEqual(["done"]);
+  });
+
+  it("takes Stripe's refunded total when it is higher than core's", async () => {
+    const { a } = world;
+    resetProvider();
+    const g = await gift(a);
+    await unanswered(g, 2000, "lost");
+    dashboardRefunds.set(g.intent, 500);
+    laterMs = 23 * HOUR;
+    const retry = await askRefund(g, 2000);
+    expect(json(retry)).toMatchObject({ refundedCents: 2500, status: "partly_refunded" });
+    expect(await paymentRow(a.orgId, g.paymentId)).toMatchObject({ refunded_cents: 2500 });
+  });
+
+  it("sends an old refund that did not go through, with the same key", async () => {
+    const { a } = world;
+    resetProvider();
+    const g = await gift(a);
+    await unanswered(g, 2000, "dropped");
+    laterMs = 23 * HOUR;
+    const retry = await askRefund(g, 2000);
+    expect(retry.status, retry.text).toBe(200);
+    expect(lookups()).toHaveLength(1);
+    const calls = callsTo("/v1/refunds");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.key).toBe(calls[0]!.key);
+    expect(madeRefunds).toHaveLength(1);
+    expect(await paymentRow(a.orgId, g.paymentId)).toMatchObject({ refunded_cents: 2000 });
+  });
+
+  it("does not count an earlier refund as the waiting one", async () => {
+    const { a } = world;
+    resetProvider();
+    const g = await gift(a);
+    expect((await askRefund(g, 1000)).status).toBe(200);
+    await unanswered(g, 1000, "dropped");
+    laterMs = 23 * HOUR;
+    const retry = await askRefund(g, 1000);
+    expect(retry.status, retry.text).toBe(200);
+    expect(madeRefunds).toHaveLength(2);
+    expect(await paymentRow(a.orgId, g.paymentId)).toMatchObject({ refunded_cents: 2000 });
+  });
+
+  it("closes a second refund that went through, counting the first one only once", async () => {
+    const { a, refunder } = world;
+    resetProvider();
+    const g = await gift(a);
+    expect((await askRefund(g, 1000)).status).toBe(200);
+    await unanswered(g, 1500, "lost");
+    laterMs = 48 * HOUR;
+    const retry = await askRefund(g, 1500);
+    expect(retry.status, retry.text).toBe(200);
+    expect(callsTo("/v1/refunds")).toHaveLength(2);
+    expect(madeRefunds).toHaveLength(2);
+    expect(json(retry)).toMatchObject({ refundedCents: 2500, status: "partly_refunded" });
+    const rows = await refundRows(a.orgId, g.paymentId);
+    expect(rows.map((r) => r.status)).toEqual(["done", "done"]);
+    expect(await paymentRow(a.orgId, g.paymentId)).toMatchObject({ refunded_cents: 2500 });
+    const audit = (await auditRows(a.orgId)).filter(
+      (r) => r.action === "giving.donation.refunded" && r.target_ids.includes(rows[1]!.id),
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.actor_id).toBe(refunder.userId);
+  });
+
+  /** The fields of the last request's one log line. */
+  const lastLine = () =>
+    (capturedLogs as { message: string; fields?: Record<string, unknown> }[])
+      .filter((line) => line.message === "request")
+      .at(-1)!.fields!;
+
+  it("names the provider's code when a refund itself goes unanswered", async () => {
+    resetProvider();
+    const g = await gift(world.a);
+    await unanswered(g, 2000, "dropped");
+    expect(lastLine()).toMatchObject({ status: 502, errorCode: "PROVIDER_UNAVAILABLE" });
+    expect(JSON.stringify(lastLine())).not.toContain("payments provider");
+  });
+
+  it.each([
+    ["network", "PROVIDER_UNAVAILABLE"],
+    ["account_not_ready", "ACCOUNT_NOT_READY"],
+    ["not_succeeded", "PAYMENT_NOT_SUCCEEDED"],
+  ] as const)(
+    "sends nothing and leaves the refund waiting when the check answers %s",
+    async (mode, code) => {
+      const { a } = world;
+      resetProvider();
+      const g = await gift(a);
+      await unanswered(g, 2000, "dropped");
+      laterMs = 23 * HOUR;
+      lookupMode = mode;
+      const retry = await askRefund(g, 2000);
+      expect([retry.status, json(retry)]).toEqual([502, { error: "provider_unavailable" }]);
+      expect(Object.keys(lastLine()).sort()).toEqual(["errorCode", "path", "requestId", "status"]);
+      expect(lastLine()).toMatchObject({ errorCode: code });
+      expect(JSON.stringify(lastLine())).not.toMatch(/synthetic|payments provider/);
+      expect(callsTo("/v1/refunds")).toHaveLength(1);
+      expect((await refundRows(a.orgId, g.paymentId)).map((r) => r.status)).toEqual(["pending"]);
+      expect(await paymentRow(a.orgId, g.paymentId)).toMatchObject({ refunded_cents: 0 });
+    },
+  );
 
   it("checks a second refund against the ledger while the first is still in flight", async () => {
     const { a, refunder } = world;

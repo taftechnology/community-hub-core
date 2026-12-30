@@ -8,18 +8,22 @@ export type GivingErrorCode =
   | "amount_too_large"
   | "already_refunded"
   | "refund_pending"
+  | "provider_unavailable"
   | "not_refundable"
   | "not_cancellable"
   | "export_too_large"
   | "membership_unplaced"
   | "order_unplaced";
 
+/** The cause of `provider_unavailable` when the payment was read but had not succeeded. */
+export const PAYMENT_NOT_SUCCEEDED = "payment_not_succeeded";
+
 /** A refusal of a Giving operation. Carries a code only, never a title, name, email or amount. */
 export class GivingError extends Error {
   readonly code: GivingErrorCode;
 
-  constructor(code: GivingErrorCode) {
-    super(code);
+  constructor(code: GivingErrorCode, options?: ErrorOptions) {
+    super(code, options);
     this.name = "GivingError";
     this.code = code;
   }

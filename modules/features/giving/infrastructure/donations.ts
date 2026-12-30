@@ -25,20 +25,14 @@ import {
   type LedgerScope,
 } from "./ledger.js";
 import type { SendOutcome } from "./receipts.js";
-import { refundedSoFar, refundRecords, runRefund } from "./refunds.js";
+import { refundedSoFar, refundRecords, runRefund, type RefundProvider } from "./refunds.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PAGE_MAX = 100_000;
 const REFUND_MAX_CENTS = 10_000_000;
 
 /** What the donations repository needs from the payment provider. The payments port satisfies it. */
-export interface DonationProvider {
-  refund(
-    accountRef: string,
-    providerRef: string,
-    refundId: string,
-    amountMinor?: number,
-  ): Promise<{ readonly refundId: string }>;
+export interface DonationProvider extends RefundProvider {
   cancelRecurring(accountRef: string, providerRef: string, recurringId: string): Promise<void>;
 }
 
