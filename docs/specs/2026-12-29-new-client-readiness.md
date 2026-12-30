@@ -18,6 +18,8 @@ The staging proof of 26 December left four faults that a new client would meet. 
 
 In: the four faults, in the ops console, its service routes and the parish admin.
 
+One chunk, though it touches the console and the admin: each part is small, they ship together, and the next staging proof checks them as one story, a client's first day. The shared rule for write buttons is the fix for the third fault, not a refactor beside it.
+
 Out: changing prices, plans, trials or the setup fee; asking existing clients to change how they pay; emails about it; the app and the public website, which a suspension already covers; new upgrade prompts for a client who has a plan.
 
 ## Behaviour
@@ -31,14 +33,16 @@ Out: changing prices, plans, trials or the setup fee; asking existing clients to
   - **To invoice:** "This client keeps working without paying by card. You set their plan and modules here, and send the invoices yourself."
 - It is refused, with the reason, when:
   - the client has a live card subscription (to invoice): cancel it in Stripe first;
+  - a card payment is under way (to invoice). An unpaid payment page is closed at Stripe first. If it can't be closed, because it was just paid, the change is refused;
   - special pricing or a price move is open: cancel or end it first;
   - nothing would change.
-- Once the client pays by card, **Set special pricing**, the setup fee actions and the rest appear, as they do today. A client with no plan yet can only get special pricing after a plan is set for them in Modules, which is today's rule. The panel says so instead of leaving the button out without a word.
+- Once the client pays by card, **Set special pricing**, the setup fee actions and the rest appear, as they do today.
+- **Special pricing before the first payment.** It needs a plan, and today the console refuses to set one for a client who pays by card. That refusal now starts with the client's first subscription. Before it, an operator may set the plan the client is going to buy in Modules, and then a special price for it. The client can look around but still can't change anything until they pay. If they buy another plan, the special price isn't used and the console shows it as failed, which is today's rule. While no plan is set, the Billing panel says "Set a plan in Modules before you set special pricing."
 - The AWS command stays for a new environment and for proofs.
 
 ### 2. A client without a plan
 
-A community has no plan when it is entitled to nothing at all.
+An organisation has no plan when it has no current plan, add-on or exception. The service says so in one new field. A parish that has a plan and switched every module off still has a plan. If the answer can't be loaded, the menu stays as it is today.
 
 - The menu shows Dashboard, Settings, Users & Roles, the account's own pages and Help & Support if it is on. It lists no module. A client with a plan sees the same menu as today, upgrade prompts included.
 - The Dashboard shows one panel instead of an empty page:
@@ -53,14 +57,14 @@ One rule on every screen of the parish admin:
 
 - When the community is suspended, or billing makes it read-only, the buttons that change something are not shown. Viewing, searching, exporting and printing stay. The notice at the top of the page already says why.
 - If it starts while a form is open, what was typed stays, and the message says "This community is suspended, so nothing was changed." or, for billing, "Your subscription is read-only, so nothing was changed.", in place of "Try again".
-- Not covered, because they aren't the community's: your own profile and Security, signing in, billing itself, and Help & Support (which has its own rule).
+- Not covered, because they aren't the community's: your own profile, Security and second step, signing in, accepting an invitation, billing itself (a client who hasn't paid must be able to choose a plan), and Help & Support, which has its own rule.
 - Billing states: `read_only` and `none` hide the buttons, as on the newer screens. `retrying` and `grace` don't.
 
 The screens to change: Bulletins, Notice Board (list and view), Events (list, view and RSVPs), Mass Times, Forms (list, builder, settings), Enquiries, All Contacts and a contact's page, Family Records with children, status and emergency contacts, Life events, Certifications, Groups, Broadcast Messages, Giving (campaigns, donations, settings), Users & Roles and invitations, General Settings, the website and app pages (mobile home, Parish Hub), Module Toggles.
 
 ### 4. The Dashboard's greeting
 
-"Welcome back. Here's what's happening at <parish name>." While the name is loading, or if it can't be read, it says "Welcome back."
+"Welcome back. Here's what's happening at <parish name>.", with the community's name as the switcher shows it. While the name is loading, or if it can't be read, it says "Welcome back."
 
 ## Data
 
@@ -77,17 +81,18 @@ Migration 0079 adds two kinds of operator event, `billing_to_card` and `billing_
 ## Contracts
 
 - `opsCommunityCreateBody`: `billingMode` (`self_serve` or `invoiced`), required for a new organisation and refused for an existing one.
-- New `POST /v1/ops/billing/organisations/mode/set`: organisation, mode, ticket reference, passkey. Answers 200 with the mode and state, 404, or 409 with `live_subscription`, `open_change` or `unchanged`.
+- New `POST /v1/ops/billing/organisations/mode/set`: organisation, mode, ticket reference, passkey. Answers 200 with the mode and state, 404, or 409 with `live_subscription`, `checkout_open`, `open_change` or `unchanged`.
 - `POST /v1/ops/billing/organisations/get` answers for a client with no record too, so that the panel can say how they pay.
-- No change to a tenant route.
+- `POST /v1/ops/entitlements/plan/set`: `plan_set_by_billing` is answered once the client has had a subscription, not from the moment they pay by card.
+- `POST /v1/access/capabilities` gains `hasPlan`. An admin that doesn't find it treats the client as having a plan.
 
 ## Risks
 
 - **A working client is made read-only by mistake.** Changing to card does that until they pay. The dialog says it in words, asks for a ticket and a passkey, and the change back is the same button.
-- **Money taken twice.** Changing to invoice is refused while a subscription is live, so nobody is charged by card and by invoice.
+- **Money taken twice.** Changing to invoice is refused while a subscription is live or a payment page could still be paid. If Stripe still reports a new subscription for a client who pays by invoice, the service logs its own error code instead of ignoring it silently. It doesn't cancel anything by itself.
 - **Two operators at once, or a payment arriving at that moment.** The change locks the billing row and checks again under the lock. A client with no row gets one in the same statement.
 - **A button hidden that should show.** The rule uses the same two answers as the newer screens. While billing is still loading, buttons follow today's behaviour on each screen.
-- **A create that is retried** sets the mode again to the same value. It never changes the mode of a client that already has a record.
+- **A create that is retried** never changes a mode: it writes one only when the client has no record, so a change made between two attempts stays.
 
 ## Laravel parity
 
@@ -97,4 +102,6 @@ Migration 0079 adds two kinds of operator event, `billing_to_card` and `billing_
 
 ## Out-of-band
 
-No legal sign-off, subprocessor, AWS resource or cost. ADR 0014 point 4 gets a dated line: the console is now where an operator chooses the mode, and a new client's mode is asked for. A missing record still means invoiced.
+No legal sign-off, subprocessor, AWS resource or cost. ADR 0014 point 4 is amended with the date: the console, not only the command, is where an operator chooses the mode, and a new client's mode is asked for. A missing record still means invoiced. Architecture §10.2 says who sets a plan, and gains the case before the first subscription.
+
+For the project owner to decide (§12): that a client is changed to card and stops being able to make changes at once, until they pay; and that whoever may create a client also chooses how that client pays.
