@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { addressFor, identityFor } from "../src/journey.js";
 import { MAX_STARTS_PER_HOUR } from "../src/limits.js";
 import { allowRule } from "../src/screens.js";
+import { SecretStore } from "../src/secrets.js";
 import { JOURNEYS } from "./index.js";
 
 describe("the registered journeys", () => {
@@ -30,8 +31,28 @@ describe("the registered journeys", () => {
     expect(new Set(JOURNEYS.map((journey) => journey.name)).size).toBe(JOURNEYS.length);
   });
 
-  it("share no identity, and keep every email-code budget within the hourly limit", () => {
-    expect(new Set(JOURNEYS.map((journey) => journey.identity)).size).toBe(JOURNEYS.length);
+  /** The journeys that share one staff user, by its identity (the plan's "Shared staff users"). */
+  const SHARED: Record<string, readonly string[]> = {
+    office: ["office"],
+    pictures: ["pictures", "engagement-mass-times", "engagement-public"],
+  };
+
+  it("share an identity only as the plan says, and as one role", () => {
+    const groups = new Map<string, string[]>();
+    for (const journey of JOURNEYS) {
+      groups.set(journey.identity, [...(groups.get(journey.identity) ?? []), journey.name]);
+    }
+    for (const [identity, names] of groups) {
+      expect(names, identity).toEqual(SHARED[identity] ?? [names[0]]);
+      const roles = new Set(
+        JOURNEYS.filter((journey) => journey.identity === identity).map((journey) => journey.role),
+      );
+      expect(roles.size, identity).toBe(1);
+    }
+    expect([...groups.keys()]).toEqual(expect.arrayContaining(Object.keys(SHARED)));
+  });
+
+  it("keep every email-code budget within the hourly limit", () => {
     for (const journey of JOURNEYS) {
       expect(journey.emailCodeBudget).toBeGreaterThanOrEqual(1);
       expect(journey.emailCodeBudget).toBeLessThanOrEqual(MAX_STARTS_PER_HOUR);
@@ -42,10 +63,33 @@ describe("the registered journeys", () => {
     ).toBe(3);
   });
 
-  it("give each journey its own identity and so its own address", () => {
+  it("keep the codes for one shared address within the hourly limit over a full run", () => {
+    const run = {
+      email: "shared@example.test",
+      ownerEmail: "owner@example.test",
+      store: new SecretStore(),
+    };
+    for (const identity of new Set(JOURNEYS.map((journey) => journey.identity))) {
+      if (identity.startsWith("owner")) continue;
+      // Only the starts for the journey's own address count here: a second person has their own.
+      const own = JOURNEYS.filter((journey) => journey.identity === identity)
+        .flatMap(
+          (journey) =>
+            journey.resumeStarts?.(run) ?? [
+              { address: run.email, starts: journey.emailCodeBudget },
+            ],
+        )
+        .filter((need) => need.address === run.email)
+        .reduce((sum, need) => sum + need.starts, 0);
+      expect(own, identity).toBeLessThanOrEqual(MAX_STARTS_PER_HOUR);
+    }
+  });
+
+  it("give each identity its own address", () => {
     const domain = "inbox.staging.example.invalid";
+    const identities = new Set(JOURNEYS.map((journey) => journey.identity));
     const addresses = JOURNEYS.map((journey) => addressFor(journey, "abcdefgh", domain));
-    expect(new Set(addresses).size).toBe(JOURNEYS.length);
+    expect(new Set(addresses).size).toBe(identities.size);
     for (const journey of JOURNEYS) {
       expect(addressFor(journey, "abcdefgh", domain)).toBe(
         `${identityFor(journey, "abcdefgh")}@${domain}`,

@@ -11,7 +11,7 @@ export const engagementMassTimes: Journey = {
   name: "engagement-mass-times",
   order: 15,
   needs: "billing-checkout",
-  identity: "masstimes",
+  identity: "pictures",
   role: "community_admin",
   emailCodeBudget: 1,
   allow: { console: [], requests: [] },

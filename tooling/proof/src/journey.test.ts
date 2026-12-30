@@ -10,6 +10,7 @@ vi.mock("./screens.js", async (original) => ({
 }));
 
 import { createJourneyContext, type Journey, type RunBase } from "./journey.js";
+import { createTotpSource } from "./totp.js";
 
 function context(starts: string[] = []) {
   const journey = { name: "x", identity: "x", emailCodeBudget: 2 } as unknown as Journey;
@@ -46,5 +47,28 @@ describe("a journey's context", () => {
     ctx.startEmailCode("member@example.test");
     expect(() => ctx.startEmailCode()).toThrow("budget");
     expect(starts).toEqual(["own@example.test", "member@example.test"]);
+  });
+});
+
+describe("two journeys that share a staff user", () => {
+  it("are never given the same authenticator code within its 30 seconds", async () => {
+    let now = 1_000_000_000_000;
+    const clock = {
+      now: () => now,
+      sleep: async (ms: number) => void (now += ms),
+    };
+    const base = { runId: "0a1b2c3d", totp: createTotpSource(clock) } as unknown as RunBase;
+    const of = (name: string) =>
+      createJourneyContext(
+        base,
+        { name, identity: "office", emailCodeBudget: 1 } as unknown as Journey,
+        "own@example.test",
+      );
+    const secret = "JBSWY3DPEHPK3PXP";
+    const first = await of("office").totp.next("own@example.test", secret);
+    const at = now;
+    const second = await of("shop").totp.next("own@example.test", secret);
+    expect(second).not.toBe(first);
+    expect(Math.floor(now / 30_000)).toBeGreaterThan(Math.floor(at / 30_000));
   });
 });

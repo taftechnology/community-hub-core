@@ -209,7 +209,7 @@ export const engagementPublic: Journey = {
   name: "engagement-public",
   order: 16,
   needs: "billing-checkout",
-  identity: "public",
+  identity: "pictures",
   role: "community_admin",
   emailCodeBudget: 1,
   allow: { console: [], requests: [] },

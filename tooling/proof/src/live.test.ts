@@ -11,7 +11,7 @@ import {
 } from "./live.js";
 import { JOURNEYS } from "../journeys/index.js";
 import type { Journey } from "./journey.js";
-import { selectJourneys } from "./runner.js";
+import { selectFrom, selectJourneys } from "./runner.js";
 import { SecretStore } from "./secrets.js";
 
 const ZONE = "staging.example.invalid";
@@ -65,8 +65,6 @@ describe("planInvitees", () => {
       "people-family",
       "people-children",
       "pictures",
-      "engagement-mass-times",
-      "engagement-public",
       "forms-public",
       "app-member",
     ]);
@@ -74,10 +72,38 @@ describe("planInvitees", () => {
       "staff",
       "staff",
       "org_admin",
-      ...Array.from({ length: 12 }, () => "community_admin"),
+      ...Array.from({ length: 10 }, () => "community_admin"),
     ]);
-    expect(new Set(invitees.map((i) => i.email)).size).toBe(15);
+    expect(new Set(invitees.map((i) => i.email)).size).toBe(13);
     expect(invitees.every((i) => i.email.endsWith(`@inbox.${ZONE}`))).toBe(true);
+  });
+
+  it("sends one invitation to each identity, whichever journeys are selected", () => {
+    const names = JOURNEYS.map((journey) => journey.name);
+    const selections = [
+      selectJourneys(JOURNEYS),
+      ...names.map((name) => selectJourneys(JOURNEYS, name)),
+      // A resume runs from any journey on.
+      ...names.map((name) => selectFrom(JOURNEYS, name)),
+    ];
+    for (const selected of selections) {
+      const invitees = planInvitees(selected, "abcdefgh", `inbox.${ZONE}`);
+      const wanted = selected.filter((journey) => journey.role !== "owner");
+      expect(invitees.map((i) => i.identity)).toEqual([
+        ...new Set(wanted.map((journey) => journey.identity)),
+      ]);
+    }
+  });
+
+  it("invites the shared user when only a later journey of it is selected", () => {
+    const invitees = planInvitees(
+      selectJourneys(JOURNEYS, "engagement-public"),
+      "abcdefgh",
+      `inbox.${ZONE}`,
+    );
+    expect(invitees.map((i) => [i.journey, i.identity])).toEqual([
+      ["engagement-public", "pictures"],
+    ]);
   });
 
   it("with --only invites only for the named journey", () => {

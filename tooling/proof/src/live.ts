@@ -143,18 +143,22 @@ export function planInvitees(
   runId: string,
   inboxDomain: string,
 ): Invitee[] {
-  return selected.flatMap((journey) =>
-    journey.role === "owner"
-      ? []
-      : [
-          {
-            journey: journey.name,
-            identity: journey.identity,
-            email: addressFor(journey, runId, inboxDomain),
-            role: journey.role,
-          },
-        ],
-  );
+  const invited = new Set<string>();
+  return selected.flatMap((journey) => {
+    // Journeys that share an identity are one staff user, invited once, for the first of them.
+    if (journey.role === "owner" || invited.has(journey.identity)) {
+      return [];
+    }
+    invited.add(journey.identity);
+    return [
+      {
+        journey: journey.name,
+        identity: journey.identity,
+        email: addressFor(journey, runId, inboxDomain),
+        role: journey.role,
+      },
+    ];
+  });
 }
 
 export interface LiveRun {

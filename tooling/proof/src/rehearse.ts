@@ -29,6 +29,11 @@ export const EMAIL_LIMIT = 140;
  * journey: core's daily hold is 100, and the emails of those journeys must go before it.
  */
 export const EARLY_EMAIL_LIMIT = 80;
+/**
+ * The most invitations a full run and its resume check may send together: the product allows 20
+ * for one community in an hour. Journeys share staff users to stay within it.
+ */
+export const INVITATION_LIMIT = 20;
 /** The later of these to end is where the early figure is taken. */
 const EARLY_JOURNEYS: readonly string[] = ["giving", "payments"];
 
@@ -293,7 +298,13 @@ export async function rehearseCommand(
       if (resume !== undefined) {
         printEmails("emails in the resume check", stack.emailCounts(), out, fullRun);
       }
-      return earlyWithin && allWithin ? code : 1;
+      const invitations = stack.emailCounts().invitation ?? 0;
+      out.log(`invitations: ${String(invitations)}`);
+      const invitedWithin = invitations <= INVITATION_LIMIT;
+      if (!invitedWithin) {
+        out.log(`invitations: over the limit of ${String(INVITATION_LIMIT)}`);
+      }
+      return earlyWithin && allWithin && invitedWithin ? code : 1;
     } finally {
       await closeBrowser();
     }

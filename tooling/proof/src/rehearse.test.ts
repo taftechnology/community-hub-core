@@ -54,6 +54,8 @@ function world(
     hasState?: boolean;
     emails?: number;
     resumeEmails?: number;
+    invitations?: number;
+    resumeInvitations?: number;
     /** The sign-in codes sent by the end of these journeys, each told as it ends. */
     byJourney?: Readonly<Record<string, number>>;
   } = {},
@@ -94,6 +96,15 @@ function world(
               (script.emails ?? 20) +
               (runs.some((run) => run.resume !== undefined) ? (script.resumeEmails ?? 0) : 0),
             giving_receipt: 4,
+            ...(script.invitations === undefined
+              ? {}
+              : {
+                  invitation:
+                    script.invitations +
+                    (runs.some((run) => run.resume !== undefined)
+                      ? (script.resumeInvitations ?? 0)
+                      : 0),
+                }),
           }
         : { otp: atThatMoment },
   };
@@ -264,6 +275,19 @@ describe("rehearse: a full run", () => {
     expect(await rehearseCommand({ keep: false }, w.deps, out)).toBe(0);
     expect(lines).toContain("emails: 34 (giving_receipt 4, otp 30)");
     expect(lines).toContain("emails in the resume check: 200 (otp 200)");
+  });
+
+  it("counts invitations over the full run and the resume check together, up to 20", async () => {
+    const at = recordingOut();
+    const passing = world({ invitations: 17, resumeInvitations: 3 });
+    expect(await rehearseCommand({ keep: false }, passing.deps, at.out)).toBe(0);
+    expect(at.lines).toContain("invitations: 20");
+
+    const above = recordingOut();
+    const failing = world({ invitations: 17, resumeInvitations: 4 });
+    expect(await rehearseCommand({ keep: false }, failing.deps, above.out)).toBe(1);
+    expect(above.lines).toContain("invitations: 21");
+    expect(above.lines).toContain("invitations: over the limit of 20");
   });
 
   it("never prints the set-up code, the owner address or a slug", async () => {
