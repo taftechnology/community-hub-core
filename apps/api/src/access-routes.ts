@@ -615,14 +615,15 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     targetUserId: string;
   };
 
-  // What an admin session sees of its community: the fixed support permission set and no role. The
-  // operator's own tenant grants are never read (ADR 0034).
+  // Whether the organisation has a plan at all, which both kinds of capabilities answer carry.
   function organisationHasPlan(organisationId: string): Promise<boolean> {
     return deps.checkout("platform", (sql) =>
       hasPlan(sql as Parameters<typeof hasPlan>[0], organisationId, deps.now()),
     );
   }
 
+  // What an admin session sees of its community: the fixed support permission set and no role. The
+  // operator's own tenant grants are never read (ADR 0034).
   async function supportCapabilities(
     actor: Extract<Caller, { kind: "support" }>,
     scope: Scope,

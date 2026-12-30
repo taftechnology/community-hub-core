@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DashboardPage } from "./dashboard";
+import { markCommunitySuspended, resetSuspendedCommunities } from "./suspended-communities";
 import { router } from "./shell";
 import { beginSupportSession } from "./support-session";
 import {
@@ -691,6 +692,23 @@ describe("Quick Actions", () => {
     expect(screen.queryByRole("link", { name: "Add contact" })).toBeNull();
     expect(screen.getByRole("link", { name: "View all enquiries" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Update Mass Times" })).toBeTruthy();
+  });
+
+  it("dash pin 30e: the create actions go once a write here was refused as suspended", async () => {
+    serve({ grants: { parish: FULL } });
+    await openDashboard();
+    expect(await screen.findByRole("link", { name: "Create event" })).toBeTruthy();
+
+    act(() => {
+      markCommunitySuspended("parish");
+    });
+
+    expect(screen.queryByRole("link", { name: "Create event" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Post notice" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add bulletin" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add contact" })).toBeNull();
+    expect(screen.getByRole("link", { name: "View all enquiries" })).toBeTruthy();
+    resetSuspendedCommunities();
   });
 
   it("shows the create actions when billing cannot be read", async () => {

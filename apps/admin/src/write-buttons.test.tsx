@@ -671,6 +671,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
   "accept-invitation.tsx": "accepting an invitation; it has its own read-only message",
   "billing-banner.tsx": "billing itself",
   "community.tsx": "signing out",
+  "file-upload.ts": "the upload's two requests; the screen that uses it follows the rule",
   "fresh-check.tsx": "the second step",
   "help-support.tsx": "Help & Support has its own rule",
   "private-uploads.tsx": "the upload of a form's pictures; the form that uses it follows the rule",
@@ -681,6 +682,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
   "sign-in.tsx": "signing in",
   "support-banner.tsx": "ending a support session",
   "support-handoff.ts": "claiming a support session's code",
+  "support-session.ts": "the list of paths an admin session may call; it offers no button",
   "support-request.tsx": "Help & Support has its own rule",
 };
 
@@ -690,7 +692,10 @@ const WRITE_NAME =
   /^(accept|add|approve|archive|attach|cancel|change|claim|close|complete|create|delete|disable|duplicate|enable|end|import|install|invite|issue|merge|move|pin|publish|refund|reject|remove|renew|reply|request|resend|reset|resolve|restore|revoke|save|send|set|submit|unarchive|unpin|unpublish|update|upload)[A-Z]/;
 const READ_PATH =
   /\/(list|get|read|view|open|export|summary|activity|status|options|plans|family|app-status|contact-status|audience-count|communities\/list|capabilities)$/;
-// The files that only make requests for the screens.
+// The files that only make requests for the screens, and are not checked for writes of their own.
+const API_FILE = /(^|\/)(api|[a-z-]+-api)(\.tsx?)?$/;
+// Where a screen's requests are imported from: the files above, and the helpers that also call the
+// service. The helpers are checked like any other file.
 const CLIENT =
   /(^|\/)(api|[a-z-]+-api|file-upload|sign-out|billing-status|people-access|support-session|announcement-confirm|announcement-pickers|family-line|newsletter-status)(\.tsx?)?$/;
 
@@ -701,7 +706,7 @@ function writingFiles(): string[] {
     .filter((file) => /\.tsx?$/.test(file))
     .filter((file) => !/\.test\.|^test-support\//.test(file));
   return sources
-    .filter((file) => !CLIENT.test(file))
+    .filter((file) => !API_FILE.test(file))
     .filter((file) => {
       const text = fs.readFileSync(path.join(root, file), "utf8");
       const imported = [...text.matchAll(/import\s+\{([^}]*)\}\s+from\s+"(\.[^"]*)"/g)]

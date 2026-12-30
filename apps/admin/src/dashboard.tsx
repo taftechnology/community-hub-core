@@ -27,6 +27,7 @@ import { labels } from "./labels";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 import { isSupportSession } from "./support-session";
+import { useWritesOff } from "./writes-off";
 
 // The community's name as the switcher shows it, once there is one.
 function welcome(name: string): string {
@@ -295,6 +296,8 @@ export function DashboardPage(): ReactNode {
   const { slug, version, label } = useCommunity();
   const { access, loaded } = usePeopleAccess();
   const billing = useBillingStatus();
+  // Also true once a write here was refused as suspended, before the permissions say so.
+  const { writesOff } = useWritesOff();
   const [refreshes, setRefreshes] = useState(0);
   const inSupportSession = isSupportSession();
   // Nothing is asked until a community is chosen and its permissions have arrived for it.
@@ -343,7 +346,7 @@ export function DashboardPage(): ReactNode {
   const actions =
     ready && !noPlan
       ? quickActions(
-          access,
+          writesOff ? { ...access, suspended: true } : access,
           { readiness: billing.readiness, state: billing.status?.state },
           inSupportSession,
         )
