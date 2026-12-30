@@ -551,6 +551,36 @@ describe("special pricing at Checkout and in the webhook", () => {
       },
     );
 
+    it.each(kinds)(
+      "%s whose date passes between Checkout and payment, on a trial, starts when the trial ends",
+      async (_name, price) => {
+        const t = await dated("date-between-trial", "starter", price);
+        expect((await checkoutOf(tenantRoutes(), t.slug, "starter", t.token)).status).toBe(200);
+        const session = lastSession();
+        expect(session.trialDays).toBe(14);
+        expect(session.discountCouponId).toBeUndefined();
+        expect(session.priceId).toBe(h.listPriceIds.starter);
+
+        h.clock.now = new Date(h.clock.now.getTime() + 2 * 86_400_000);
+        const { status, subscription } = await payAndDeliver(t.orgId, session.id);
+        expect(status).toBe(200);
+        const after = await row(t.orgId);
+        expect(after.state).toBe("scheduled");
+        // The trial is kept, and the first paid invoice, at its end, has the special price.
+        const [trial, special] = (await h.scheduleOf(t.orgId))!.phases;
+        expect(trial?.couponId ?? null).toBeNull();
+        expect(trial?.trialEnd?.toISOString()).toBe(subscription.trialEnd?.toISOString());
+        expect(special?.startDate.toISOString()).toBe(subscription.trialEnd?.toISOString());
+        if (price.kind === "custom_price") {
+          expect(special?.priceId).toBe(after.stripe_price_id);
+        } else {
+          expect(special?.priceId).toBe(h.listPriceIds.starter);
+          expect(special?.couponId).toBe(after.stripe_coupon_id);
+        }
+        await replayWritesNothing(subscription.id);
+      },
+    );
+
     it.each(kinds)("%s whose date passed starts when the trial ends", async (_name, price) => {
       const t = await dated("date-trial", "starter", price);
       await dateBegins(t.orgId);

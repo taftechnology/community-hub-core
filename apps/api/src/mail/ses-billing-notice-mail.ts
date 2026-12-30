@@ -112,10 +112,12 @@ function beforeFirstPlanBody(
   end: string,
 ): { subject: string; text: string } {
   const plan = `${notice.planName} plan`;
+  // A trial, or paying after the start date, moves the start to the first paid invoice.
+  const where = "in Community Hub, under Settings, General Settings. It applies to that plan only.";
   const starting =
     notice.startsOn === null
-      ? `It starts when you choose the ${plan} and pay.`
-      : `It starts on ${formatDate(notice.startsOn)}, once you have chosen the ${plan} and paid.`;
+      ? `It starts with your first paid invoice, after you choose the ${plan} ${where}`
+      : `It starts on ${formatDate(notice.startsOn)}, or with your first paid invoice if that is later. Choose the ${plan} ${where}`;
   // An amount off comes off the bill once, not once for each community.
   const whose = {
     percent_off: "",
@@ -126,7 +128,7 @@ function beforeFirstPlanBody(
     subject: `Special pricing for you on the Community Hub ${plan}`,
     text: [
       `We have set special pricing for you on the Community Hub ${plan}: ${what}, shown on your invoices as "${notice.invoiceLabel}".`,
-      `${starting} It applies to that plan only. Choose your plan in Community Hub, under Settings, General Settings.`,
+      starting,
       end,
       `${whose}All amounts are excluding GST. GST is added.`,
       QUESTIONS,

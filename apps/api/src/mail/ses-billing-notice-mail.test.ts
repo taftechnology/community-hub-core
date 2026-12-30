@@ -250,13 +250,13 @@ describe("createSesBillingNoticeMail", () => {
       [
         "no start date",
         null,
-        "It starts when you choose the Starter plan and pay.",
+        "It starts with your first paid invoice, after you choose the Starter plan in Community Hub, under Settings, General Settings. It applies to that plan only.",
         "from your first paid invoice",
       ],
       [
         "a start date",
         "2027-02-01",
-        "It starts on 1 February 2027, once you have chosen the Starter plan and paid.",
+        "It starts on 1 February 2027, or with your first paid invoice if that is later. Choose the Starter plan in Community Hub, under Settings, General Settings. It applies to that plan only.",
         "from its start",
       ],
     ] as const;
@@ -294,7 +294,7 @@ describe("createSesBillingNoticeMail", () => {
         subject: "Special pricing for you on the Community Hub Starter plan",
         text: [
           `We have set special pricing for you on the Community Hub Starter plan: ${what}, shown on your invoices as "Partner price".`,
-          `${starting} It applies to that plan only. Choose your plan in Community Hub, under Settings, General Settings.`,
+          starting,
           end,
           `${whose}All amounts are excluding GST. GST is added.`,
           "Questions? Reply to this email or contact support.",
