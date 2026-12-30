@@ -235,7 +235,7 @@ describe("special pricing and the setup fee override against Postgres", () => {
     expect(schedule?.phases.every((p) => p.quantity === 3)).toBe(true);
   });
 
-  it("a dated start inside a billing period prorates that period and is one of the months", async () => {
+  it("a dated start inside a billing period prorates that period, then runs its full months", async () => {
     const org = await h.newOrganisation("dated", { subscription: {} });
     const answer = await h.write(
       admin,
@@ -251,8 +251,10 @@ describe("special pricing and the setup fee override against Postgres", () => {
     const schedule = await h.scheduleOf(org);
     expect(schedule?.phases[1]?.startDate).toEqual(new Date("2027-01-24T13:00:00Z"));
     expect(schedule?.phases[1]?.prorationBehavior).toBe("create_prorations");
-    expect(schedule?.phases[1]?.endDate).toEqual(new Date("2027-02-15T03:00:00Z"));
-    expect((await h.specialPrices(org))[0]?.ends_on).toBe("2027-02-15");
+    expect(schedule?.phases[1]?.endDate).toEqual(new Date("2027-03-15T03:00:00Z"));
+    expect(schedule?.phases[2]?.endDate).toEqual(new Date("2027-04-15T03:00:00Z"));
+    expect((await h.specialPrices(org))[0]?.ends_on).toBe("2027-03-15");
+    expect(h.notices.calls[0]?.notice).toMatchObject({ endsOn: "2027-03-15" });
   });
 
   it("a client with no subscription yet is recorded as waiting and nothing reaches Stripe", async () => {
