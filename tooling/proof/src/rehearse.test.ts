@@ -203,7 +203,7 @@ describe("rehearse: a full run", () => {
     expect(lines).toContain("provision: created");
     expect(lines).toContain("mode: none");
     expect(w.runs.map((run) => run.target.name)).toEqual(["local", "local"]);
-    expect(w.runs[1]?.resume?.from).toBe("people-family");
+    expect(w.runs[1]?.resume?.from).toBe("engagement-public");
     // The set-up code is spent in the first pass and is not given to the resume.
     expect(w.runs[0]?.setupCode).toBeDefined();
     expect(w.runs[1]?.setupCode).toBeUndefined();

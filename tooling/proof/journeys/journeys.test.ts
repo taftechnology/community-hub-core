@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { addressFor, identityFor } from "../src/journey.js";
 import { MAX_STARTS_PER_HOUR } from "../src/limits.js";
+import { RESUME_SELF_CHECK } from "../src/rehearse.js";
 import { allowRule } from "../src/screens.js";
 import { SecretStore } from "../src/secrets.js";
 import { JOURNEYS } from "./index.js";
@@ -85,6 +86,37 @@ describe("the registered journeys", () => {
         .reduce((sum, need) => sum + need.starts, 0);
       expect(own, identity).toBeLessThanOrEqual(MAX_STARTS_PER_HOUR);
     }
+  });
+
+  it("keep the resume check within the hourly limit while it still signs a shared user in again", () => {
+    const from = JOURNEYS.findIndex((journey) => journey.name === RESUME_SELF_CHECK);
+    const resumed = JOURNEYS.slice(from);
+    // A full run and then the resume check can both fall inside one hour.
+    const starts = new Map<string, number>();
+    for (const journey of [...JOURNEYS, ...resumed]) {
+      if (journey.identity.startsWith("owner")) continue;
+      const email = `${journey.identity}@example.test`;
+      const needs = journey.resumeStarts?.({
+        email,
+        ownerEmail: "owner@example.test",
+        store: new SecretStore(),
+      }) ?? [{ address: email, starts: journey.emailCodeBudget }];
+      for (const need of needs) {
+        starts.set(need.address, (starts.get(need.address) ?? 0) + need.starts);
+      }
+    }
+    for (const [address, count] of starts) {
+      expect(count, address).toBeLessThanOrEqual(MAX_STARTS_PER_HOUR);
+    }
+    // One of them has a staff user an earlier journey of the full run made, and is not the last.
+    const signsInAgain = resumed.findIndex((journey) =>
+      JOURNEYS.slice(0, JOURNEYS.indexOf(journey)).some(
+        (earlier) => earlier.identity === journey.identity,
+      ),
+    );
+    expect(from).toBeGreaterThan(-1);
+    expect(signsInAgain).toBeGreaterThan(-1);
+    expect(resumed.length - 1).toBeGreaterThan(signsInAgain);
   });
 
   it("give each identity its own address", () => {

@@ -15,11 +15,15 @@ import type { ProofTarget } from "./target.js";
 // `pnpm proof rehearse`: every journey, against the stack this Mac runs for the purpose. It
 // starts the stack, seeds billing, provisions the owner in-process through provision-owner's
 // own core, runs the journeys on the local target, sets self-serve billing at the runner's pause
-// and then resumes from `people-family` against the state it just wrote. It prints lengths,
+// and then resumes from `engagement-public` against the state it just wrote. It prints lengths,
 // booleans and result words only, as `go` does. It is not a proof: staging is still the proof.
 
-/** The journey the self-check of resume starts from. */
-export const RESUME_SELF_CHECK = "people-family";
+/**
+ * The journey the self-check of resume starts from. Its staff user was made earlier in the full
+ * run, so it has to sign in again. An earlier start puts a fifth email code on a shared address
+ * within the hour, and the run then waits most of an hour for a free one.
+ */
+export const RESUME_SELF_CHECK = "engagement-public";
 
 /** The most email a full run may send. The resume check is counted apart. */
 export const EMAIL_LIMIT = 140;
@@ -266,7 +270,7 @@ export async function rehearseCommand(
 
       const fullRun = { ...stack.emailCounts() };
 
-      // The self-check of resume: from people-family, against the state the first pass just wrote.
+      // The self-check of resume: from RESUME_SELF_CHECK, against the state the first pass just wrote.
       const dir = evidenceDirFor(runIdFromOwner(identity.ownerEmail, stack.inputs.zone), deps.env);
       const resume = deps.loadResume(dir, RESUME_SELF_CHECK);
       if (resume === undefined) {
