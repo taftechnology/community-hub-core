@@ -20,7 +20,7 @@ In: the four faults, in the ops console, its service routes and the parish admin
 
 One chunk, though it touches the console and the admin: each part is small, they ship together, and the next staging proof checks them as one story, a client's first day. The shared rule for write buttons is the fix for the third fault, not a refactor beside it.
 
-Out: changing prices, plans, trials or the setup fee; asking existing clients to change how they pay; emails about it; the app and the public website, which a suspension already covers; new upgrade prompts for a client who has a plan.
+Out: changing prices, plans, trials or the setup fee; asking existing clients to change how they pay; emails about how a client pays; the app and the public website, which a suspension already covers; new upgrade prompts for a client who has a plan.
 
 ## Behaviour
 
@@ -38,6 +38,9 @@ Out: changing prices, plans, trials or the setup fee; asking existing clients to
   - nothing would change.
 - Once the client pays by card, **Set special pricing**, the setup fee actions and the rest appear, as they do today.
 - **Special pricing before the first payment.** A special price is always for one plan. For a client who has none yet, the dialog asks which plan it is for, and shows that plan's price. It waits, and is used when they buy that plan. If they buy the other one it isn't used, and the console shows it as failed, which is today's rule. It gives the client no feature before they pay. For a client who has a plan, nothing changes.
+  - The email the client gets says the price starts when they choose that plan and pay. It doesn't say that they have a plan.
+  - A price with a start date that has passed when they pay is used from their first invoice, for its full length. If the date passes while the payment page is open, the first invoice is at the normal price and the special price starts with the next one.
+  - An amount off comes off each monthly bill, not off each community. That was always the rule and what is charged. The console, the client's billing page and the new email now say so.
 - The AWS command stays for a new environment and for proofs.
 
 ### 2. A client without a plan
