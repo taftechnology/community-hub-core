@@ -15,7 +15,7 @@ Parish staff write notes about illness, grief, marriage and need. The old site k
 
 1. **A permission of its own, `people.pastoral_notes`.** `people.restricted.read` does not open them. The owner, organisation admin and Community Admin hold it, and a custom role can.
 2. **Class `restricted`.** A family's note is encrypted under the household key, an adult's under the community key.
-3. **No notes on children,** and staff confirm on each save that a note holds no child's details. So the stricter rules of ADR 0017 are not weakened by a text box beside them.
+3. **No notes on children,** and staff confirm on each save that a note holds no child's details. So the stricter rules of ADR 0017 are not weakened by a text box beside them. This is the control already used for Records' documents and for life event photos. AGENTS §1 rule 4 stands unchanged: a child's detail in a note is a mistake to remove, not a permitted use.
 4. **Read on request.** No other answer carries a note, a count or a hint that one exists. Each opening is audited with ids only. A backup-code session is refused.
 5. **No operator reads them,** in an admin session or under a grant.
 6. **They are erased with their family or contact,** by staff deletion after 720 hours and at once when a person closes their account. Nothing outlives the contact, unlike a volunteer's check (ADR 0051).

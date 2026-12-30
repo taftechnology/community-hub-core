@@ -34,9 +34,9 @@ A person without the permission sees no panel and no sign that there are notes.
 
 ### Reading
 
-The panel opens closed, with the button "Show notes". Nothing is asked of the server until it is pressed, so notes don't appear on a screen that others can see. Each press is recorded in the audit log: who, when, and which family or contact, never the text (P5). "Hide notes" clears them from the page. So does moving to another family, contact or community.
+The panel opens closed, with the button "Show notes". Nothing is asked of the server until it is pressed, so notes don't appear on a screen that others can see. Each press, and each further page, is recorded in the audit log: who, when, and which family or contact, never the text (P5). "Hide notes" clears them from the page. So does moving to another family, contact or community.
 
-Notes are listed newest first, 50 at a time: the text as typed, the writer's name, the day and time in the community's time zone, and "Edited" with its day if it was changed. A writer whose account is gone shows as "Former staff member". "No notes yet" when there are none.
+Notes are listed newest first, 50 at a time: the text as typed, the writer's name, the day and time in the community's time zone, and "Edited" with its day if it was changed. The name is the writer's contact name in this community, or their account name. A writer who no longer belongs to the community shows as "Former staff member". "No notes yet" when there are none.
 
 ### Writing
 
@@ -56,7 +56,7 @@ Help under the box: "Write only what this person could read one day. They can as
 ### When the family or contact goes
 
 - A deleted family or contact is hidden for 30 days, and so are its notes. Restoring it brings them back.
-- When it is erased for good, or the person closes their account in the app, the notes are erased with it.
+- When it is erased for good, or the person closes their account in the app, the notes are erased with it. If that person was the last one in their family, the family is erased then too, with its notes.
 - A contact's notes follow the contact to another family. A family's notes stay with the family.
 
 ### Errors and access
@@ -75,15 +75,15 @@ A refused request says "You do not have access to these notes." A sign-in made w
 | `body`                                                                | `restricted`   | Encrypted. Never searched, filtered, sorted or counted by its words |
 
 - A family's note is held under the household key, and an adult's under the community key, as their other restricted fields are.
-- Migration 0080, expand only: the table with RLS and `FORCE ROW LEVEL SECURITY`, composite foreign keys to the household and the person, the permission check, and the three erasing functions replaced so that they remove notes (`app.purge_deleted_persons`, `app.purge_deleted_households`, `app.self_delete_member`).
+- Migration 0080: the table with RLS and `FORCE ROW LEVEL SECURITY`, composite foreign keys to the household and the person on organisation, community and id (with the unique constraint each needs on `app.households` and `app.persons`), the permission check, and the three erasing functions replaced so that they remove notes (`app.purge_deleted_persons`, `app.purge_deleted_households`, `app.self_delete_member`).
 
 ## Rules touched
 
-- **Permission** `people.pastoral_notes`, with `people.view`. The owner, organisation admin and Community Admin hold it. A custom role can be given it, so a parish can make a "Clergy" role (P1). Staff, the safeguarding officer and the other fixed roles don't have it.
+- **Permission** `people.pastoral_notes`, with `people.view`. The owner, organisation admin and Community Admin hold it. A custom role can be given it, so a parish can make a "Clergy" role (P1). Whoever may give roles today may give this one. Staff, the safeguarding officer and the other fixed roles don't have it.
 - **Entitlement.** The family's page needs `people.households`, and the contact's `people.directory`, as today. No new key.
-- **Children.** No note on a child, and the confirm box. The server refuses a child's id with the same answer as an unknown id, and refuses a write without the confirmation. The product can't read a note to check.
+- **Children.** No note on a child, and the confirm box. The server refuses a child's id with the same answer as an unknown id, and refuses a write without the confirmation. The product can't read a note to check. A person recorded as a child stays one after they turn 18, until staff can change that, so they have no notes either.
 - **Residency.** Text and keys stay in Sydney. No email, push or outside service gets any of it.
-- **Support operators** never read them, also in an admin session. No route is on their list.
+- **Support operators** never read them, also in an admin session. No route is on their list, the permission isn't in their set, and they can't create or give roles (ADR 0034). When operator role management is built (A7b), it must leave this permission to a community's own admin.
 - **Audit.** Opened, added, edited and deleted, and each refusal, with ids only.
 - **Logs, events and usage counts.** No text, and no count of notes about a person.
 - **Retention.** Kept until staff delete them or the family or contact is erased.
