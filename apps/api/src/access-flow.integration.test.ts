@@ -365,6 +365,7 @@ describe("access flow", () => {
           "volunteers.manage": true,
           "membership.manage": true,
           "commerce.manage": true,
+          "people.pastoral_notes": true,
         },
         entitlements: {
           "people.directory": true,
@@ -429,6 +430,7 @@ describe("access flow", () => {
           "volunteers.manage": true,
           "membership.manage": true,
           "commerce.manage": true,
+          "people.pastoral_notes": true,
         },
         entitlements: {
           "people.directory": true,
@@ -496,6 +498,7 @@ describe("access flow", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": true,
