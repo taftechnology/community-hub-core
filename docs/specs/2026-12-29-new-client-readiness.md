@@ -44,11 +44,12 @@ Out: changing prices, plans, trials or the setup fee; asking existing clients to
 
 An organisation has no plan when it has no current plan, no add-on and no exception that is still running. The service says so in one new field. A parish that has a plan and switched every module off still has a plan. If the answer can't be loaded, the menu stays as it is today.
 
-- The menu shows Dashboard, Settings, Users & Roles, the account's own pages and Help & Support if it is on. It lists no module. A client with a plan sees the same menu as today, upgrade prompts included.
+- The menu shows Dashboard, Settings, Users & Roles, the account's own pages and Help & Support if it is on. It lists no module, and leaves out Module Toggles and Mobile app, which would be empty. A client with a plan sees the same menu as today, upgrade prompts included.
 - The Dashboard shows one panel instead of an empty page:
   - someone who can manage billing, when the client pays by card: "Choose a plan to start using Community Hub", with a button to Settings, General;
   - someone who can manage billing, when the client pays by invoice: "Your plan isn't set up yet. Contact Community Hub support.";
   - anyone else: "Your organisation has no plan yet. Ask an organisation owner."
+- If billing can't be read, the panel says so and nothing else. On the Dashboard the panel replaces the billing notice that says the same.
 - Opening a module's address directly still shows today's upgrade prompt.
 
 ### 3. Suspended or read-only
@@ -59,6 +60,7 @@ One rule on every screen of the parish admin:
 - Records, Volunteers, Membership and the shop already follow the rule in their own way: their buttons stay in place, turned off. They aren't changed here (noted 2026-12-30, while building).
 - If it starts while a form is open, what was typed stays, and the message says "This community is suspended, so nothing was changed." or, for billing, "Your subscription is read-only, so nothing was changed.", in place of "Try again".
 - Not covered, because they aren't the community's: your own profile, Security and second step, signing in, accepting an invitation, billing itself (a client who hasn't paid must be able to choose a plan), and Help & Support, which has its own rule.
+- Actions that keep a community safe still work while it is suspended or read-only, because the service lets them through: deactivating or removing a user, resetting a user's second step, a new set-up code, and blocking someone from the app. Their buttons stay.
 - Billing states: `read_only` and `none` hide the buttons, as on the newer screens. `retrying` and `grace` don't.
 
 The screens to change: Bulletins, Notice Board (list and view), Events (list, view and RSVPs), Mass Times, Forms (list, builder, settings), Enquiries, All Contacts and a contact's page, Family Records with children, status and emergency contacts, Life events, Certifications, Groups, Broadcast Messages, Giving (campaigns, donations, settings), Users & Roles and invitations, General Settings, the website and app pages (mobile home, Parish Hub), Module Toggles.
@@ -75,7 +77,7 @@ Migration 0079 adds two kinds of operator event, `billing_to_card` and `billing_
 
 ## Rules touched
 
-- Entitlement keys and tenant permissions: none new. The hidden buttons are a courtesy: the service refuses the write as it does today.
+- Entitlement keys and tenant permissions: none new. The hidden buttons are a courtesy: the service refuses the write as it does today, except the safety actions named above, which it allows on purpose.
 - Console permission: editing billing, the one the setup fee uses. Creating a client keeps its own permission, which now also sets how a new client pays.
 - Rule 5: no name, address or short name in a URL or a log.
 
