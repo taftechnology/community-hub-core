@@ -27,6 +27,7 @@ const KEY_ALLOW_LIST: Record<string, string> = {
   "modules/core/people/infrastructure/minor-field.ts": "the one View of a child's field",
   "modules/core/people/infrastructure/emergency-contacts.ts": "a family's emergency contacts",
   "modules/core/people/infrastructure/household-list.ts": "the family list's child labels",
+  "modules/core/people/infrastructure/pastoral-notes.ts": "a family's pastoral notes",
   "modules/core/people/infrastructure/person.ts": "an adult or a child is created and read",
   "modules/core/people/infrastructure/update-person.ts": "an adult is edited",
   "modules/core/people/infrastructure/minor-update.ts": "a child is edited",
