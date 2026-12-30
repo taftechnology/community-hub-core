@@ -88,12 +88,14 @@ function setBody(notice: SpecialPricingSetNotice): { subject: string; text: stri
         ? `starting with your first paid bill on or after ${formatDate(notice.startsOn)}`
         : `starting on ${formatDate(notice.startsOn)}`;
   const months = notice.durationMonths ?? null;
-  // With a start date, and either no plan yet or a discount, the months count from that start, not
-  // from the first paid invoice.
-  const from =
-    notice.startsOn !== null && (notice.beforeFirstPlan === true || startsWithBill(notice))
-      ? "from its start"
-      : "from your first paid invoice";
+  // With a start date, a discount's months count from the bill it starts with. A custom price set
+  // before the client has a plan counts from its own start.
+  let from = "from your first paid invoice";
+  if (notice.startsOn !== null && startsWithBill(notice)) {
+    from = "from that bill";
+  } else if (notice.startsOn !== null && notice.beforeFirstPlan === true) {
+    from = "from its start";
+  }
   const end =
     notice.endsOn === null && months === null
       ? "There is no end date."
@@ -121,7 +123,8 @@ function beforeFirstPlanBody(
   end: string,
 ): { subject: string; text: string } {
   const plan = `${notice.planName} plan`;
-  // A trial, or paying after the start date, moves the start to the first paid invoice.
+  // A dated discount starts with a paid bill. A dated custom price starts on its date, or with the
+  // first paid invoice if a trial or a late payment puts that later.
   const where = "in Community Hub, under Settings, General Settings. It applies to that plan only.";
   const starting =
     notice.startsOn === null

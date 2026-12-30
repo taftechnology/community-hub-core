@@ -42,7 +42,7 @@ export function specialLines(view: OpsSpecialPriceView, basis: GstBasis | undefi
     lines.push(
       view.kind === "custom_price"
         ? `Starts ${date}.`
-        : `Starts with the first bill on or after ${date}.`,
+        : `Starts with the first paid bill on or after ${date}.`,
     );
   }
   if (view.endsOn !== null) {

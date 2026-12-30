@@ -167,7 +167,8 @@ describe("createSesBillingNoticeMail", () => {
     expect(textOf(commands[0]).text).toContain("AUD 50 off each month");
   });
 
-  // A client who has a plan reads the same email as before, byte for byte.
+  // With a plan: a custom price and anything without a date read as before, byte for byte. A dated
+  // discount has its own words.
   it.each([
     [
       "a percentage from the next invoice with an end date",
@@ -192,7 +193,7 @@ describe("createSesBillingNoticeMail", () => {
       { startsOn: "2027-02-01", endsOn: null, durationMonths: 6, quantity: 1 },
       {
         first: "starting with your first paid bill on or after 1 February 2027.",
-        end: "It runs for 6 months from its start. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        end: "It runs for 6 months from that bill. After that your price returns to AUD 200 per community per month. You will not get another notice.",
         covers: "Your plan covers 1 community.",
       },
     ],
@@ -259,7 +260,7 @@ describe("createSesBillingNoticeMail", () => {
         covers: "Your plan covers 1 community.",
       },
     ],
-  ])("says exactly what it did to a client with a plan: %s", async (_name, over, expected) => {
+  ])("says exactly this to a client with a plan: %s", async (_name, over, expected) => {
     const { mail, commands } = setup();
     await mail.sendSpecialPricingSet({
       to,
@@ -331,7 +332,10 @@ describe("createSesBillingNoticeMail", () => {
             startsOn !== null && kind !== "custom_price"
               ? "It starts with your first paid bill on or after 1 February 2027. Choose the Starter plan in Community Hub, under Settings, General Settings. It applies to that plan only."
               : starting,
-          end: runs === null ? "There is no end date." : `It runs for ${runs} ${from}. ${after}`,
+          end:
+            runs === null
+              ? "There is no end date."
+              : `It runs for ${runs} ${startsOn !== null && kind !== "custom_price" ? "from that bill" : from}. ${after}`,
         })),
       ),
     );

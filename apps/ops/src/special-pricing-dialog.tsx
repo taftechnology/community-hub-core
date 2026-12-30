@@ -135,7 +135,8 @@ export function SpecialPricingDialog({
     if (f.startsOn !== null) {
       const date = formatDate(f.startsOn, f.startsOn);
       // A discount starts with a bill; a custom price starts on the date (ADR 0036).
-      when = f.kind === "custom_price" ? `from ${date}` : `from the first bill on or after ${date}`;
+      when =
+        f.kind === "custom_price" ? `from ${date}` : `from the first paid bill on or after ${date}`;
     }
     const lines = specialReviewLines({
       what,

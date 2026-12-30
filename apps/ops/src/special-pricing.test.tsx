@@ -197,8 +197,8 @@ describe("Special pricing on the organisation page: reading", () => {
   // A discount with a start date begins with a bill. A custom price, which is credited for the part
   // period, reads as before.
   it.each([
-    ["percent_off", "Starts with the first bill on or after 1 Feb 2027."],
-    ["amount_off", "Starts with the first bill on or after 1 Feb 2027."],
+    ["percent_off", "Starts with the first paid bill on or after 1 Feb 2027."],
+    ["amount_off", "Starts with the first paid bill on or after 1 Feb 2027."],
     ["custom_price", "Starts 1 Feb 2027."],
   ])("says when a dated %s price starts", async (kind, line) => {
     const dated = {
@@ -420,13 +420,13 @@ describe("Set special pricing dialog", () => {
       "percent_off",
       SPECIAL_PERCENT_LABEL,
       "20",
-      "20 percent off each community's monthly price with no end date, from the first bill on or after",
+      "20 percent off each community's monthly price with no end date, from the first paid bill on or after",
     ],
     [
       "amount_off",
       SPECIAL_AMOUNT_OFF_LABEL,
       "50",
-      "AUD 50.00 off each month with no end date, from the first bill on or after",
+      "AUD 50.00 off each month with no end date, from the first paid bill on or after",
     ],
     [
       "custom_price",
