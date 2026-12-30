@@ -6,8 +6,12 @@ import { planByLookupKey } from "@community-hub/entitlements";
 import type { Sql, TransactionSql } from "postgres";
 
 import { BillingUnavailable, type StripeBilling, type StripeSubscription } from "../domain/port.js";
-import { movePhases } from "../domain/schedule-phases.js";
-import { billingDateAfterPeriods, sydneyDate } from "../domain/special-pricing.js";
+import { movePhases, sydneyStartOfDay } from "../domain/schedule-phases.js";
+import {
+  billingDateAfterPeriods,
+  sydneyDate,
+  type SpecialPriceStart,
+} from "../domain/special-pricing.js";
 import { readAccount } from "./accounts.js";
 import { latestPlanPrice } from "./plan-prices.js";
 import {
@@ -37,14 +41,28 @@ export interface CheckoutSpecialPricing {
 }
 
 /**
+ * A waiting price whose start date has begun is due now, so it is handled as "from the next
+ * invoice": Stripe takes no schedule phase that ends before it starts. The stored row keeps its date.
+ */
+export function asDue<
+  T extends { readonly starts: SpecialPriceStart; readonly startsOn: string | null },
+>(record: T, now: Date): T {
+  return record.starts === "on_date" &&
+    record.startsOn !== null &&
+    sydneyStartOfDay(record.startsOn).getTime() <= now.getTime()
+    ? { ...record, starts: "next_invoice", startsOn: null }
+    : record;
+}
+
+/**
  * What a waiting special price puts on a Checkout session. A coupon goes on only when there is no
  * trial (S5); a custom Price goes on whatever the trial, because a trial invoice is nil. A special
- * price against another plan, or one that starts on a date, adds nothing: the webhook attaches it
- * after the subscription exists. A Stripe failure throws, so the Checkout is refused rather than
+ * price against another plan, or one whose start date is still ahead, adds nothing: the webhook
+ * attaches it after the subscription exists. A Stripe failure throws, so the Checkout is refused rather than
  * created at the list price.
  */
 export async function checkoutSpecialPricing(
-  deps: { sql: Sql | TransactionSql; stripe: StripeBilling },
+  deps: { sql: Sql | TransactionSql; stripe: StripeBilling; now: Date },
   input: { organisationId: string; planKey: string; trialing: boolean },
 ): Promise<CheckoutSpecialPricing> {
   const record = await readOpenSpecialPrice(deps.sql, input.organisationId);
@@ -52,7 +70,7 @@ export async function checkoutSpecialPricing(
     record === null ||
     record.state !== "waiting" ||
     record.planKey !== input.planKey ||
-    record.starts !== "next_invoice"
+    asDue(record, deps.now).starts !== "next_invoice"
   ) {
     return {};
   }
@@ -195,8 +213,10 @@ export async function attachWaitingSpecialPrice(
     const quantity = await communityCount(tx, account.organisationId);
     const trialing = sub.trialEnd !== null && sub.trialEnd.getTime() > deps.now.getTime();
 
+    const due = asDue(record, deps.now);
+
     try {
-      if (appliedAtCheckout(record, sub)) {
+      if (appliedAtCheckout(due, sub)) {
         const n = months(record);
         // The first paid invoice: the one just paid, or the one at the end of the trial.
         const startsAt = trialing && sub.trialEnd !== null ? sub.trialEnd : checked.anchor;
@@ -240,7 +260,7 @@ export async function attachWaitingSpecialPrice(
 
       const written = await writeSpecialPrice(
         { sql: tx, stripe: deps.stripe, now: deps.now },
-        record,
+        due,
         sub,
         {
           organisationId: account.organisationId,

@@ -71,7 +71,7 @@ export const NOTICE_DAYS = 30;
 export interface SpecialPriceInput {
   readonly kind: SpecialPriceKind;
   readonly percentOff: number | null;
-  // The amount off, or the custom price per community, in AUD cents.
+  // The amount off each monthly bill, or the custom price per community, in AUD cents.
   readonly amountMinor: number | null;
   readonly duration: SpecialPriceDuration;
   readonly durationMonths: number | null;

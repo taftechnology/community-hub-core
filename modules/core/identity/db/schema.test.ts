@@ -314,6 +314,8 @@ const PLATFORM_ACTIONS = {
   tax_settings_change: [false, false, true],
   tax_rate_apply: [true, false, true],
   setup_fee_mark_paid: [true, false, true],
+  billing_to_card: [true, false, true],
+  billing_to_invoice: [true, false, true],
   special_price_set: [true, false, true],
   special_price_cancel: [true, false, true],
   special_price_end: [true, false, true],
@@ -421,6 +423,20 @@ describe("operator events for platform actions in the database", () => {
       });
     });
   }
+
+  it("still allows every kind the migration before 0079 allowed", async () => {
+    const before = readFileSync(path.join(DRIZZLE, "0050_app_registry.sql"), "utf8");
+    const list = /"operator_events_action" CHECK \([^\n]*?in \(([^)]*)\)/.exec(before);
+    const older = [...list![1]!.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]!);
+    expect(older.length).toBeGreaterThan(40);
+    const rows = await direct<{ definition: string }[]>`
+      select pg_get_constraintdef(oid) as definition from pg_constraint
+      where conname = 'operator_events_action'
+    `;
+    for (const action of older) {
+      expect(rows[0]?.definition, action).toContain(`'${action}'`);
+    }
+  });
 
   it("refuses an app target on an action that names none", async () => {
     await expect(insert("signed_in", { app: newId() })).rejects.toMatchObject({

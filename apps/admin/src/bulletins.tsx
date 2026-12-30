@@ -34,6 +34,7 @@ import { useCommunity } from "./community";
 import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
+import { useWritesOff } from "./writes-off";
 
 // Which screen is showing, and which bulletin it is about, lives here and nowhere else. It is never
 // written to the address, so no bulletin id appears in a path, a query or a title.
@@ -85,6 +86,7 @@ function downloadCsv(text: string): void {
 export function BulletinsPage() {
   const { access, loaded: accessLoaded } = usePeopleAccess();
   const { slug, version } = useCommunity();
+  const { writesOff, refused } = useWritesOff();
   const entitled = access.entitlements["module.engagement"];
   const permitted = access.permissions["bulletins.manage"];
   const communityKey = slug === "" ? "" : `${slug}|${String(version)}`;
@@ -226,16 +228,16 @@ export function BulletinsPage() {
         return true;
       }
       return sent.outcome.kind === "failed"
-        ? (announcementRefusal(sent.outcome.error) ?? false)
+        ? (refused(sent.outcome) ?? announcementRefusal(sent.outcome.error) ?? false)
         : false;
     }, "The status could not be changed. Try again.");
   }
 
   function duplicate(row: BulletinRow) {
-    void mutate(
-      async () => (await duplicateBulletin(communitySlug, row.id)).kind === "ok",
-      "The bulletin could not be duplicated. Try again.",
-    );
+    void mutate(async () => {
+      const outcome = await duplicateBulletin(communitySlug, row.id);
+      return outcome.kind === "ok" ? true : (refused(outcome) ?? false);
+    }, "The bulletin could not be duplicated. Try again.");
   }
 
   async function download(row: BulletinRow) {
@@ -269,6 +271,12 @@ export function BulletinsPage() {
     const outcome = await deleteBulletins(communitySlug, ids);
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setPending(null);
+        setProblem(refusal);
+        return;
+      }
       setDialogError("The bulletins could not be deleted. Try again.");
       return;
     }
@@ -339,14 +347,16 @@ export function BulletinsPage() {
       <ScreenTitle>Bulletins</ScreenTitle>
 
       <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          onClick={() => {
-            setMode({ kind: "form", editingId: null });
-          }}
-        >
-          Create bulletin
-        </Button>
+        {writesOff ? null : (
+          <Button
+            type="button"
+            onClick={() => {
+              setMode({ kind: "form", editingId: null });
+            }}
+          >
+            Create bulletin
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"
@@ -357,7 +367,7 @@ export function BulletinsPage() {
         >
           Export CSV
         </Button>
-        {selected.size > 0 ? (
+        {selected.size > 0 && !writesOff ? (
           <Button
             type="button"
             variant="destructive"
@@ -464,14 +474,16 @@ export function BulletinsPage() {
         {load.kind === "ready" && rows.length === 0 ? (
           <div className="flex flex-col items-center gap-3">
             <EmptyState message="No bulletins yet" />
-            <Button
-              type="button"
-              onClick={() => {
-                setMode({ kind: "form", editingId: null });
-              }}
-            >
-              Create bulletin
-            </Button>
+            {writesOff ? null : (
+              <Button
+                type="button"
+                onClick={() => {
+                  setMode({ kind: "form", editingId: null });
+                }}
+              >
+                Create bulletin
+              </Button>
+            )}
           </div>
         ) : null}
         {load.kind === "ready" && rows.length > 0 && shown.length === 0 ? (
@@ -479,32 +491,40 @@ export function BulletinsPage() {
         ) : null}
         {load.kind === "ready" && shown.length > 0 ? (
           <>
-            <Checkbox
-              label="Select all shown bulletins"
-              checked={allShownSelected}
-              onChange={(event) => {
-                setSelected(event.target.checked ? new Set(shown.map((row) => row.id)) : new Set());
-              }}
-            />
+            {writesOff ? null : (
+              <Checkbox
+                label="Select all shown bulletins"
+                checked={allShownSelected}
+                onChange={(event) => {
+                  setSelected(
+                    event.target.checked ? new Set(shown.map((row) => row.id)) : new Set(),
+                  );
+                }}
+              />
+            )}
             <DataTable
               aria-label="Bulletins"
               rows={shown}
               rowKey={(row) => row.id}
               columns={[
-                {
-                  key: "select",
-                  header: "Select",
-                  srHeader: true,
-                  render: (row) => (
-                    <Checkbox
-                      label={<span className="sr-only">{`Select ${row.title}`}</span>}
-                      checked={selected.has(row.id)}
-                      onChange={(event) => {
-                        toggleSelected(row.id, event.target.checked);
-                      }}
-                    />
-                  ),
-                },
+                ...(writesOff
+                  ? []
+                  : [
+                      {
+                        key: "select",
+                        header: "Select",
+                        srHeader: true,
+                        render: (row: BulletinRow) => (
+                          <Checkbox
+                            label={<span className="sr-only">{`Select ${row.title}`}</span>}
+                            checked={selected.has(row.id)}
+                            onChange={(event) => {
+                              toggleSelected(row.id, event.target.checked);
+                            }}
+                          />
+                        ),
+                      },
+                    ]),
                 { key: "title", header: "Title", primary: true, render: (row) => row.title },
                 {
                   key: "status",
@@ -524,14 +544,16 @@ export function BulletinsPage() {
                   header: "Actions",
                   render: (row) => (
                     <div className="flex flex-wrap items-center gap-2">
-                      <Switch
-                        label={<span className="sr-only">{`Published ${row.title}`}</span>}
-                        checked={row.status === "published"}
-                        disabled={busy}
-                        onChange={() => {
-                          togglePublished(row);
-                        }}
-                      />
+                      {writesOff ? null : (
+                        <Switch
+                          label={<span className="sr-only">{`Published ${row.title}`}</span>}
+                          checked={row.status === "published"}
+                          disabled={busy}
+                          onChange={() => {
+                            togglePublished(row);
+                          }}
+                        />
+                      )}
                       <Button
                         type="button"
                         size="sm"
@@ -541,29 +563,33 @@ export function BulletinsPage() {
                       >
                         View
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        aria-label={`Edit ${row.title}`}
-                        onClick={() => {
-                          setMode({ kind: "form", editingId: row.id });
-                        }}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        aria-label={`Duplicate ${row.title}`}
-                        onClick={() => {
-                          duplicate(row);
-                        }}
-                      >
-                        Duplicate
-                      </Button>
+                      {writesOff ? null : (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            aria-label={`Edit ${row.title}`}
+                            onClick={() => {
+                              setMode({ kind: "form", editingId: row.id });
+                            }}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            aria-label={`Duplicate ${row.title}`}
+                            onClick={() => {
+                              duplicate(row);
+                            }}
+                          >
+                            Duplicate
+                          </Button>
+                        </>
+                      )}
                       {row.kind === "pdf" ? (
                         <Button
                           type="button"
@@ -575,19 +601,21 @@ export function BulletinsPage() {
                           Download
                         </Button>
                       ) : null}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="destructive"
-                        disabled={busy}
-                        aria-label={`Delete ${row.title}`}
-                        onClick={() => {
-                          setDialogError(undefined);
-                          setPending({ kind: "one", row });
-                        }}
-                      >
-                        Delete
-                      </Button>
+                      {writesOff ? null : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          disabled={busy}
+                          aria-label={`Delete ${row.title}`}
+                          onClick={() => {
+                            setDialogError(undefined);
+                            setPending({ kind: "one", row });
+                          }}
+                        >
+                          Delete
+                        </Button>
+                      )}
                     </div>
                   ),
                 },

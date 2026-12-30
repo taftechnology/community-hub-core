@@ -9,6 +9,7 @@ function renderNav(
   access: {
     permissions?: Partial<PeopleAccess["permissions"]>;
     entitlements?: Partial<PeopleAccess["entitlements"]>;
+    hasPlan?: boolean;
   } = {},
 ) {
   const fullAccess: PeopleAccess = {
@@ -27,6 +28,7 @@ function renderNav(
       "module.engagement": false,
       ...access.entitlements,
     },
+    ...(access.hasPlan === undefined ? {} : { hasPlan: access.hasPlan }),
     userId: null,
     roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
   };
@@ -41,6 +43,48 @@ function renderNav(
 }
 
 describe("AdminNav", () => {
+  const LISTED = {
+    permissions: {
+      "bulletins.manage": true,
+      "records.manage": true,
+      "people.view": true,
+    },
+    entitlements: { "people.directory": true },
+  };
+
+  it.each([
+    ["has a plan", true],
+    ["was not told about plans", undefined],
+  ])("lists its modules when the organisation %s", (_name, hasPlan) => {
+    renderNav({ ...LISTED, ...(hasPlan === undefined ? {} : { hasPlan }) });
+    expect(screen.getByRole("link", { name: "Records" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "All Contacts" })).toBeTruthy();
+  });
+
+  it.each([
+    ["no plan", false, 0],
+    ["a plan", true, 1],
+    ["no word about plans", undefined, 1],
+  ])("lists Module Toggles and Mobile app for %s: %s", (_name, hasPlan, times) => {
+    renderNav({
+      permissions: { "settings.manage": true },
+      ...(hasPlan === undefined ? {} : { hasPlan }),
+    });
+    for (const name of ["Module Toggles", "Mobile app"]) {
+      expect(screen.queryAllByRole("link", { name }), name).toHaveLength(times);
+    }
+  });
+
+  it("lists no module for an organisation with no plan, and keeps Dashboard and Settings", () => {
+    renderNav({ ...LISTED, hasPlan: false });
+    for (const name of ["Records", "All Contacts", "Bulletins"]) {
+      expect(screen.queryByRole("link", { name })).toBeNull();
+    }
+    for (const name of ["Dashboard", "General Settings", "Users & Roles", "Security"]) {
+      expect(screen.getByRole("link", { name })).toBeTruthy();
+    }
+  });
+
   it("renders Contacts & Members link when caller has people.directory and people.view", () => {
     renderNav({
       permissions: {

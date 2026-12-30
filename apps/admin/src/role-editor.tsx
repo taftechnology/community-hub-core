@@ -2,6 +2,7 @@ import { Alert, Button, Dialog, Field, Input, Switch, Textarea } from "@communit
 import { type FormEvent, useId, useState } from "react";
 
 import { permissionDescription } from "./role-labels";
+import { useWritesOff } from "./writes-off";
 
 // A custom role as the editor needs it. A role made before roles had names has none: name and
 // description are null, and the editor asks for both before it saves.
@@ -126,6 +127,7 @@ export function RoleEditDialog({
 }) {
   const { role } = edit;
   const formId = useId();
+  const { writesOff } = useWritesOff();
   const [name, setName] = useState(role.name ?? "");
   const [description, setDescription] = useState(role.description ?? "");
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(role.permissions));
@@ -181,9 +183,11 @@ export function RoleEditDialog({
           <Button type="button" variant="outline" onClick={onClose}>
             {ROLE_TEXT.cancel}
           </Button>
-          <Button type="submit" form={formId} disabled={edit.saving}>
-            {ROLE_TEXT.save}
-          </Button>
+          {writesOff ? null : (
+            <Button type="submit" form={formId} disabled={edit.saving}>
+              {ROLE_TEXT.save}
+            </Button>
+          )}
         </>
       }
     >

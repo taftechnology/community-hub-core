@@ -4,7 +4,7 @@ import {
   opsBillingOrganisationDetailResponse,
   type OpsBillingOrganisationDetailResponse,
 } from "@community-hub/contracts/ops-billing";
-import { ArrowUpRight, CircleCheck, Percent, RefreshCw, Undo2, X } from "lucide-react";
+import { ArrowUpRight, CircleCheck, CreditCard, Percent, RefreshCw, Undo2, X } from "lucide-react";
 import { Alert, Button, DescriptionList, Panel } from "@community-hub/ui";
 
 import { formatAud, planAmountText, type GstBasis } from "./amount-words.js";
@@ -17,7 +17,10 @@ import {
   APPLY_GST_DIALOG_TITLE,
   APPLY_GST_DONE_MESSAGE,
   APPLY_GST_LABEL,
-  NO_BILLING_RECORD_MESSAGE,
+  MODE_CHANGE_LABEL,
+  MODE_DIALOG_DESCRIPTIONS,
+  MODE_DIALOG_TITLES,
+  MODE_DONE_MESSAGES,
   ORG_BILLING_GST_CURRENT,
   ORG_BILLING_GST_LABEL,
   ORG_BILLING_GST_OLD,
@@ -25,6 +28,7 @@ import {
   ORG_BILLING_LOAD_ERROR_MESSAGE,
   ORG_BILLING_LOADING_MESSAGE,
   ORG_BILLING_MODE_LABEL,
+  ORG_BILLING_MODE_NOT_SET,
   ORG_BILLING_MODE_WORDS,
   ORG_BILLING_NONE,
   ORG_BILLING_NOT_RECORDED,
@@ -67,9 +71,9 @@ import {
   SETUP_PAID_DONE_MESSAGE,
   SETUP_PAID_LABEL,
   setupPaidText,
+  specialPlanWaiting,
   TRY_AGAIN_BUTTON_LABEL,
 } from "./messages.js";
-import { errorCode } from "./operator-form.js";
 import type { useNotice } from "./notice.js";
 import { CancelPriceMoveDialog, PriceMoveDialog } from "./price-move-dialog.js";
 import { SetupFeeDialog, SpecialPricingDialog } from "./special-pricing-dialog.js";
@@ -91,16 +95,14 @@ const SPECIAL_END_PATH = "/v1/ops/billing/organisations/special-price/end";
 const SETUP_FEE_PATH = "/v1/ops/billing/organisations/setup-fee/override";
 const MOVE_START_PATH = "/v1/ops/billing/organisations/price-move/start";
 const MOVE_CANCEL_PATH = "/v1/ops/billing/organisations/price-move/cancel";
+const MODE_SET_PATH = "/v1/ops/billing/organisations/mode/set";
 
 type Billing = OpsBillingOrganisationDetailResponse;
 
-type State =
-  | { status: "loading" }
-  | { status: "loaded"; billing: Billing }
-  | { status: "none" }
-  | { status: "failed" };
+type State = { status: "loading" } | { status: "loaded"; billing: Billing } | { status: "failed" };
 
 type Action =
+  | "mode"
   | "apply"
   | "setup_paid"
   | "special_set"
@@ -115,6 +117,8 @@ export type OrganisationBillingProps = {
   deps: OpsDeps;
   say: ReturnType<typeof useNotice>["say"];
   endSession: () => void;
+  // How the client pays decides what else on the page can be changed.
+  onModeChanged: () => void;
 };
 
 // The billing panel on an organisation's page (spec "An organisation's billing page"). The fields
@@ -124,6 +128,7 @@ export function OrganisationBilling({
   deps,
   say,
   endSession,
+  onModeChanged,
 }: OrganisationBillingProps) {
   const { sessionClient, canEditBilling } = useAuthState();
   const canEdit = canEditBilling === true;
@@ -165,11 +170,6 @@ export function OrganisationBilling({
           : undefined,
       );
       if (res.kind === "response") {
-        if (res.status === 404 && errorCode(res.body) === "not_found") {
-          // An organisation with no billing account is not an error.
-          setState({ status: "none" });
-          return;
-        }
         const parsed =
           res.status === 200 ? opsBillingOrganisationDetailResponse.safeParse(res.body) : undefined;
         if (parsed?.success) {
@@ -196,6 +196,7 @@ export function OrganisationBilling({
     path: string,
     fields: Record<string, unknown>,
     done: (body: unknown) => string,
+    changed?: () => void,
   ) => {
     const result = await write(path, fields);
     if (result === undefined) {
@@ -208,6 +209,7 @@ export function OrganisationBilling({
       say(result.message, "error");
     } else {
       say(done(result.body), "success");
+      changed?.();
       await load(true);
     }
   };
@@ -218,6 +220,10 @@ export function OrganisationBilling({
     }
     const base = { organisationId, ticketReference, ...extra };
     switch (action) {
+      case "mode": {
+        const mode = billing?.mode === "self_serve" ? "invoiced" : "self_serve";
+        return run(MODE_SET_PATH, { ...base, mode }, () => MODE_DONE_MESSAGES[mode], onModeChanged);
+      }
       case "apply":
         return run(APPLY_PATH, base, () => APPLY_GST_DONE_MESSAGE);
       case "setup_paid":
@@ -267,14 +273,18 @@ export function OrganisationBilling({
   const selfServe = billing?.mode === "self_serve";
   const special = billing?.specialPricing ?? null;
   const move = billing?.priceMove ?? null;
+  // A client with no record has nothing to act on except how they pay.
+  const hasRecord = billing?.hasBillingRecord === true;
+  const nextMode = selfServe ? "invoiced" : "self_serve";
 
-  const canSetSpecial =
+  // A client with no plan yet is asked which plan the price is for, so one must have a price.
+  const hasPrice =
     billing !== undefined &&
-    selfServe &&
-    !openSpecial &&
-    !openMove &&
-    billing.planKey !== null &&
-    billing.listPriceMinor !== null;
+    (billing.planKey === null
+      ? billing.state === "none" &&
+        billing.planChoices.some((choice) => choice.listPriceMinor !== null)
+      : billing.listPriceMinor !== null);
+  const canSetSpecial = selfServe && !openSpecial && !openMove && hasPrice;
   const canCancelSpecial =
     special !== null && (special.state === "waiting" || special.state === "scheduled");
   const canEndSpecial = special !== null && special.state === "active";
@@ -312,8 +322,10 @@ export function OrganisationBilling({
       actions={
         billing !== undefined && canEdit ? (
           <>
-            {actionButton(APPLY_GST_LABEL, "apply", <RefreshCw aria-hidden="true" />)}
-            {billing.setupFeePaidAt === null &&
+            {actionButton(MODE_CHANGE_LABEL, "mode", <CreditCard aria-hidden="true" />)}
+            {hasRecord && actionButton(APPLY_GST_LABEL, "apply", <RefreshCw aria-hidden="true" />)}
+            {hasRecord &&
+              billing.setupFeePaidAt === null &&
               actionButton(SETUP_PAID_LABEL, "setup_paid", <CircleCheck aria-hidden="true" />)}
             {canSetSpecial &&
               actionButton(SPECIAL_SET_LABEL, "special_set", <Percent aria-hidden="true" />)}
@@ -348,13 +360,21 @@ export function OrganisationBilling({
           </div>
         </div>
       )}
-      {state.status === "none" && (
-        <p className="m-0 text-sm text-foreground">{NO_BILLING_RECORD_MESSAGE}</p>
-      )}
       {state.status === "loaded" && <Details billing={state.billing} basis={basis} />}
-      {billing !== undefined && action === "special_set" && billing.listPriceMinor !== null && (
+      {billing !== undefined && action === "mode" && (
+        <BillingDialog
+          title={MODE_DIALOG_TITLES[nextMode]}
+          description={MODE_DIALOG_DESCRIPTIONS[nextMode]}
+          pending={pending}
+          onConfirm={submitFields({})}
+          onCancel={cancel}
+        />
+      )}
+      {billing !== undefined && action === "special_set" && (
         <SpecialPricingDialog
-          listPriceMinor={billing.listPriceMinor}
+          listPriceMinor={billing.planKey === null ? null : billing.listPriceMinor}
+          planChoices={billing.planKey === null ? billing.planChoices : []}
+          basis={basis}
           pending={pending}
           onConfirm={(fields: SpecialBodyFields, ticket) => void confirm(ticket, fields)}
           onCancel={cancel}
@@ -439,6 +459,13 @@ function Lines({ lines }: { lines: string[] }) {
 }
 
 function Details({ billing, basis }: { billing: Billing; basis: GstBasis | undefined }) {
+  if (!billing.hasBillingRecord) {
+    return (
+      <DescriptionList
+        items={[{ term: ORG_BILLING_MODE_LABEL, value: ORG_BILLING_MODE_NOT_SET }]}
+      />
+    );
+  }
   const special = billing.specialPricing;
   const notEmailed =
     special !== null &&
@@ -513,7 +540,15 @@ function Details({ billing, basis }: { billing: Billing; basis: GstBasis | undef
               ORG_BILLING_NONE
             ) : (
               <span className="flex flex-col gap-1">
-                <Lines lines={specialLines(special, basis)} />
+                <Lines
+                  lines={[
+                    ...specialLines(special, basis),
+                    // With no plan yet, the Plan row can't say which plan the price waits for.
+                    ...(billing.planKey === null && special.state === "waiting"
+                      ? [specialPlanWaiting(PRICE_PLAN_NAMES[special.planKey] ?? special.planKey)]
+                      : []),
+                  ]}
+                />
                 {notEmailed && <strong>{SPECIAL_CLIENT_NOT_EMAILED}</strong>}
               </span>
             ),

@@ -223,9 +223,12 @@ export type LifeEventPhotos = ReturnType<typeof useLifeEventPhotos>;
 export function LifeEventPhotosField({
   photos,
   boxId,
+  locked,
 }: {
   photos: LifeEventPhotos;
   boxId: string;
+  /** Nothing can be changed now: the photos are shown, with no buttons. */
+  locked: boolean;
 }) {
   const prefix = useId();
   const links = usePrivateLinks(photos.relink);
@@ -276,6 +279,7 @@ export function LifeEventPhotosField({
         chooserLabel="Photo files"
         addDisabled={photos.phase !== "ready"}
         setFocus={setFocus}
+        locked={locked}
         onFiles={photos.add}
         onRetry={photos.retry}
         onMove={photos.move}

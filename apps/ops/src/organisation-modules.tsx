@@ -98,6 +98,8 @@ export type OrganisationModulesProps = {
   deps: OpsDeps;
   say: ReturnType<typeof useNotice>["say"];
   endSession: () => void;
+  // Bumped when something else on the page changes what this panel shows.
+  refreshKey: number;
 };
 
 function moduleName(key: string): string {
@@ -157,6 +159,7 @@ export function OrganisationModules({
   deps,
   say,
   endSession,
+  refreshKey,
 }: OrganisationModulesProps) {
   const { sessionClient, canEditModules } = useAuthState();
   const canEdit = canEditModules === true;
@@ -208,6 +211,13 @@ export function OrganisationModules({
   useEffect(() => {
     void load(false);
   }, [load]);
+
+  // Read in place: the message saying what changed keeps the focus.
+  useEffect(() => {
+    if (refreshKey > 0) {
+      void load(true);
+    }
+  }, [refreshKey, load]);
 
   const start = (next: Action, from: Element | null) => {
     trigger.current = from;

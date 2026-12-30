@@ -120,6 +120,7 @@ describe("special pricing and the setup fee override against Postgres", () => {
       planName: "Growth",
       listPriceMinor: PLAN_AMOUNTS.growth,
     });
+    expect(h.notices.calls[0]?.notice).not.toHaveProperty("beforeFirstPlan");
     // The answer never carries an address, a ticket or a Stripe id of the client.
     expect(answer.text).not.toMatch(/@|SUP-9201|sub_|cus_/);
   });
@@ -271,6 +272,8 @@ describe("special pricing and the setup fee override against Postgres", () => {
     expect(row).toMatchObject({ state: "waiting", plan_key: "starter", starts_on: "2027-03-01" });
     // No date is known yet, so the email says how long it runs.
     expect(h.notices.calls[0]?.notice).toMatchObject({ endsOn: null, durationMonths: 3 });
+    // They have a plan but haven't paid: the email is the usual one.
+    expect(h.notices.calls[0]?.notice).not.toHaveProperty("beforeFirstPlan");
   });
 
   it("the row and the notice are recorded before Stripe is called (record, claim, send, record, Stripe)", async () => {

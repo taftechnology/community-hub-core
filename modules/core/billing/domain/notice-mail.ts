@@ -9,7 +9,8 @@ export interface SpecialPricingSetNotice {
   readonly to: string;
   readonly planName: string;
   readonly kind: SpecialPriceKindForNotice;
-  // The percentage, or the amount off or the custom price per community in AUD cents.
+  // The percentage, the amount off each monthly bill, or the custom price per community; amounts
+  // are in AUD cents.
   readonly percentOff: number | null;
   readonly amountMinor: number | null;
   readonly invoiceLabel: string;
@@ -24,6 +25,8 @@ export interface SpecialPricingSetNotice {
   // The list price per community the client returns to, AUD cents.
   readonly listPriceMinor: number;
   readonly quantity: number;
+  // Set for a client who has no plan yet: the price waits for them to choose that plan and pay.
+  readonly beforeFirstPlan?: boolean;
 }
 
 export interface PriceMoveNotice {

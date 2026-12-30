@@ -41,6 +41,7 @@ import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 import { ZoneNote } from "./zone-note";
+import { useWritesOff } from "./writes-off";
 
 // Enquiries: the inbox. The search text, the form, the date range and the page live in state and
 // nowhere else: nothing the person types, and no enquiry id, is ever written to the address, the
@@ -139,6 +140,7 @@ export function EnquiriesPage() {
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const { writesOff, refused } = useWritesOff();
   const [problem, setProblem] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
 
@@ -350,6 +352,12 @@ export function EnquiriesPage() {
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setAsked(null);
+        setProblem(refusal);
+        return;
+      }
       setDialogError(failureText(outcome, TEXT.deleteFailed));
       return;
     }
@@ -420,12 +428,14 @@ export function EnquiriesPage() {
     if (!row.isMinor) {
       entries.push({ label: "Print", onSelect: () => open(row, true) });
     }
-    entries.push({
-      label: "Delete",
-      destructive: true,
-      disabled: busy,
-      onSelect: () => ask(row),
-    });
+    if (!writesOff) {
+      entries.push({
+        label: "Delete",
+        destructive: true,
+        disabled: busy,
+        onSelect: () => ask(row),
+      });
+    }
     return entries;
   }
 

@@ -80,18 +80,57 @@ function setBody(notice: SpecialPricingSetNotice): { subject: string; text: stri
       ? "starting with your next paid invoice"
       : `starting on ${formatDate(notice.startsOn)}`;
   const months = notice.durationMonths ?? null;
+  // With a start date and no plan yet, the months count from that date, not from a paid invoice.
+  const from =
+    notice.beforeFirstPlan === true && notice.startsOn !== null
+      ? "from its start"
+      : "from your first paid invoice";
   const end =
     notice.endsOn === null && months === null
       ? "There is no end date."
       : notice.endsOn === null
-        ? `It runs for ${months} ${months === 1 ? "month" : "months"} from your first paid invoice. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`
+        ? `It runs for ${months} ${months === 1 ? "month" : "months"} ${from}. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`
         : `It ends on ${formatDate(notice.endsOn)}. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`;
+  if (notice.beforeFirstPlan === true) {
+    return beforeFirstPlanBody(notice, what, end);
+  }
   return {
     subject: `Special pricing on your Community Hub ${notice.planName} plan`,
     text: [
       `Your Community Hub ${notice.planName} plan has special pricing: ${what}, shown on your invoices as "${notice.invoiceLabel}", ${start}.`,
       end,
       `Your plan covers ${notice.quantity} ${notice.quantity === 1 ? "community" : "communities"}. All amounts are excluding GST. GST is added.`,
+      QUESTIONS,
+    ].join("\n\n"),
+  };
+}
+
+// A client with no plan yet: nothing has started and there is no invoice or plan to speak of.
+function beforeFirstPlanBody(
+  notice: SpecialPricingSetNotice,
+  what: string,
+  end: string,
+): { subject: string; text: string } {
+  const plan = `${notice.planName} plan`;
+  // A trial, or paying after the start date, moves the start to the first paid invoice.
+  const where = "in Community Hub, under Settings, General Settings. It applies to that plan only.";
+  const starting =
+    notice.startsOn === null
+      ? `It starts with your first paid invoice, after you choose the ${plan} ${where}`
+      : `It starts on ${formatDate(notice.startsOn)}, or with your first paid invoice if that is later. Choose the ${plan} ${where}`;
+  // An amount off comes off the bill once, not once for each community.
+  const whose = {
+    percent_off: "",
+    amount_off: "The amount comes off your whole monthly bill, not off each community. ",
+    custom_price: "The price is for each community. ",
+  }[notice.kind];
+  return {
+    subject: `Special pricing for you on the Community Hub ${plan}`,
+    text: [
+      `We have set special pricing for you on the Community Hub ${plan}: ${what}, shown on your invoices as "${notice.invoiceLabel}".`,
+      starting,
+      end,
+      `${whose}All amounts are excluding GST. GST is added.`,
       QUESTIONS,
     ].join("\n\n"),
   };

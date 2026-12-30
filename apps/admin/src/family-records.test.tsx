@@ -3634,7 +3634,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save household" }));
 
-    const alerts = await screen.findAllByText("Read-only until billing is settled");
+    const alerts = await screen.findAllByText(
+      "Your subscription is read-only, so nothing was changed.",
+    );
     expect(alerts.length).toBeGreaterThanOrEqual(1);
   });
 
@@ -4146,7 +4148,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save move" }));
 
-    const alerts = await screen.findAllByText("Read-only until billing is settled");
+    const alerts = await screen.findAllByText(
+      "Your subscription is read-only, so nothing was changed.",
+    );
     expect(alerts.length).toBeGreaterThanOrEqual(1);
   });
 
@@ -4184,7 +4188,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
     fireEvent.change(screen.getByLabelText(/Date of birth/i), { target: { value: "2018-01-01" } });
     fireEvent.click(screen.getByRole("button", { name: "Save minor" }));
 
-    const alerts = await screen.findAllByText("Read-only until billing is settled");
+    const alerts = await screen.findAllByText(
+      "Your subscription is read-only, so nothing was changed.",
+    );
     expect(alerts.length).toBeGreaterThanOrEqual(1);
   });
 
@@ -4219,7 +4225,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save link" }));
 
-    const alerts = await screen.findAllByText("Read-only until billing is settled");
+    const alerts = await screen.findAllByText(
+      "Your subscription is read-only, so nothing was changed.",
+    );
     expect(alerts.length).toBeGreaterThanOrEqual(1);
   });
 
@@ -6695,17 +6703,19 @@ describe("Family Records - Create new adult", () => {
     expect(addAdultCalls(calls)).toHaveLength(1);
   });
 
-  it("returns to Add Adult with the read-only notice and no Create new adult button after a 402", async () => {
+  it("keeps the typed new adult and says why after a 402", async () => {
     const { calls } = await openNewAdultForm({ addAdultResult: 402 });
 
     fillNames();
     save();
 
-    expect(await screen.findByText("Read-only until billing is settled")).toBeTruthy();
+    expect(
+      await screen.findByText("Your subscription is read-only, so nothing was changed."),
+    ).toBeTruthy();
     expect(addAdultCalls(calls)).toHaveLength(1);
-    expect(screen.getByRole("heading", { name: "Add Adult" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "New adult in this household" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Create new adult" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "New adult in this household" })).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>("Given name").value).not.toBe("");
+    expect(screen.queryByRole("button", { name: "Save adult" })).toBeNull();
   });
 
   it("clears the new adult form on community switch", async () => {
@@ -8139,7 +8149,7 @@ describe("Family Records status, delete and restore (Task 8)", () => {
   });
 
   describe("focus and permissions kept in step (A3)", () => {
-    const MSG_READ_ONLY = "Read-only until billing is settled";
+    const MSG_READ_ONLY = "Your subscription is read-only, so nothing was changed.";
     const FULL_ACCESS: PeopleAccess = {
       permissions: {
         "people.view": true,

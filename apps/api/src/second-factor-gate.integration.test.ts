@@ -403,6 +403,7 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/billing/organisations/get",
   "POST /v1/ops/billing/organisations/apply-tax-rate",
   "POST /v1/ops/billing/organisations/setup-fee-paid",
+  "POST /v1/ops/billing/organisations/mode/set",
   "POST /v1/ops/billing/organisations/special-price/set",
   "POST /v1/ops/billing/organisations/special-price/cancel",
   "POST /v1/ops/billing/organisations/special-price/end",

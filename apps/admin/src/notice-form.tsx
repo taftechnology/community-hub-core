@@ -28,6 +28,7 @@ import {
   PRIORITY_LABELS,
   updateNotice,
 } from "./notices-api";
+import { useWritesOff } from "./writes-off";
 
 // Engagement -> Notice Board: the create and edit form. Which screen is showing lives in the
 // page's state, never in the address. The edit form reads the notice with `get` (it counts no
@@ -48,8 +49,6 @@ const TEXT = {
   saveFailed: "The notice could not be saved. Try again.",
   checkFields: "The notice could not be saved. Check the fields and try again.",
   forbiddenSave: "You do not have permission to change notices.",
-  readOnly: "Your subscription is read-only, so the notice was not saved.",
-  suspended: "This community is suspended, so the notice was not saved.",
 } as const;
 
 const ERRORS = {
@@ -170,16 +169,12 @@ function saveFailure(outcome: Failure): string {
   switch (outcome.status) {
     case 400:
       return TEXT.checkFields;
-    case 402:
-      return TEXT.readOnly;
     case 403:
       return TEXT.forbiddenSave;
     case 404:
       return NOTICE_MESSAGES.gone;
     case 409:
       return NOTICE_MESSAGES.stale;
-    case 423:
-      return TEXT.suspended;
     default:
       return TEXT.saveFailed;
   }
@@ -212,6 +207,7 @@ export function NoticeForm({
   now = () => new Date(),
   timeZone,
 }: NoticeFormProps) {
+  const { writesOff, refused } = useWritesOff();
   const editorRef = useRef<RichTextEditorHandle>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const publishRef = useRef<HTMLInputElement>(null);
@@ -347,6 +343,9 @@ export function NoticeForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (writesOff) {
+      return;
+    }
     setSubmitted(true);
     setSaveError(null);
     // The editor is the source of truth for the description at the moment of saving.
@@ -422,7 +421,7 @@ export function NoticeForm({
       onSaved();
       return;
     }
-    setSaveError(saveFailure(outcome));
+    setSaveError(refused(outcome) ?? saveFailure(outcome));
   }
 
   if (load.kind === "loading") {
@@ -645,9 +644,11 @@ export function NoticeForm({
         {announcement.section}
 
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={saving}>
-            {submitLabel}
-          </Button>
+          {writesOff ? null : (
+            <Button type="submit" disabled={saving}>
+              {submitLabel}
+            </Button>
+          )}
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
           </Button>

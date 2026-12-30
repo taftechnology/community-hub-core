@@ -290,6 +290,9 @@ export const capabilitiesResponse = z
     // True while the service has Help & Support switched on (SUPPORT_REQUESTS_ENABLED). The admin
     // shows the menu item and the screens only while it is true; absent is read as off.
     supportRequests: z.boolean(),
+    // Whether the organisation has a plan, an add-on or a running exception. An admin that does not
+    // find it treats the client as having a plan.
+    hasPlan: z.boolean(),
     // Present only in an admin session (ADR 0034): an operator working in this community. The admin
     // shows its support banner from this. Every permission above is then false except the fixed
     // support set, and every role is false.

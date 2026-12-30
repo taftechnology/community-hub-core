@@ -2,6 +2,7 @@ import { Alert, Button, Field, Input, Panel, Select, Skeleton } from "@community
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { post } from "./api";
+import { refusalText } from "./writes-off";
 
 // The list and the cap are copies of packages/contracts/src/households.ts; the panel test compares them.
 export const EMERGENCY_CONTACT_RELATIONSHIPS = [
@@ -35,7 +36,6 @@ export const MESSAGE_CONFLICT =
   "Someone else changed this family. Your changes are still here. Check them and save again.";
 export const MESSAGE_SAVE_FAILED = "Unable to save. Try again.";
 export const MESSAGE_CHECK = "Check the name and phone of each contact.";
-export const MESSAGE_READ_ONLY = "Read-only until billing is settled";
 
 const READ_PATH = "/v1/households/emergency-contacts/read";
 const SAVE_PATH = "/v1/households/emergency-contacts/save";
@@ -178,6 +178,8 @@ export type EmergencyContactsParams = {
   detailFailed: boolean;
   canRead: boolean;
   canEdit: boolean;
+  // Nothing can be changed now: the buttons go, and rows already typed stay.
+  writesOff: boolean;
   // The open family was answered as not found.
   gone: boolean;
   onSaved: (householdId: string, version: number) => void;
@@ -194,7 +196,7 @@ export function useEmergencyContacts(params: EmergencyContactsParams): {
   reset: () => void;
   noteVersion: (householdId: string, version: number) => void;
 } {
-  const { slug, householdId, canRead, canEdit } = params;
+  const { slug, householdId, canRead, canEdit, writesOff } = params;
   const baseId = useId();
   const [phase, setPhase] = useState<Phase>("hidden");
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -458,7 +460,7 @@ export function useEmergencyContacts(params: EmergencyContactsParams): {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingRef.current || !slug || householdId === null || waitingForRead) {
+    if (writesOff || savingRef.current || !slug || householdId === null || waitingForRead) {
       return;
     }
     const checked = validateRows(rows);
@@ -498,9 +500,12 @@ export function useEmergencyContacts(params: EmergencyContactsParams): {
         showNotice(MESSAGE_SAVE_FAILED);
         return;
       }
-      if (response.status === 402) {
-        latest.current.onPaymentRequired();
-        showNotice(MESSAGE_READ_ONLY);
+      const words = refusalText(response.status);
+      if (words !== null) {
+        if (response.status === 402) {
+          latest.current.onPaymentRequired();
+        }
+        showNotice(words);
         return;
       }
       if (response.status === 409) {
@@ -566,7 +571,7 @@ export function useEmergencyContacts(params: EmergencyContactsParams): {
         headingTabIndex={-1}
         actions={
           <div className="flex flex-wrap gap-2">
-            {phase === "loaded" && !editing && canEdit ? (
+            {phase === "loaded" && !editing && canEdit && !writesOff ? (
               <Button
                 type="button"
                 variant="outline"
@@ -723,13 +728,15 @@ export function useEmergencyContacts(params: EmergencyContactsParams): {
               ) : null}
             </fieldset>
             <div className="flex flex-wrap gap-2">
-              <Button
-                type="submit"
-                disabled={saving || waitingForRead}
-                aria-label="Save emergency contacts"
-              >
-                Save
-              </Button>
+              {writesOff ? null : (
+                <Button
+                  type="submit"
+                  disabled={saving || waitingForRead}
+                  aria-label="Save emergency contacts"
+                >
+                  Save
+                </Button>
+              )}
               <Button type="button" variant="outline" disabled={saving} onClick={cancelEdit}>
                 Cancel
               </Button>

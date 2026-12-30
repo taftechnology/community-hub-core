@@ -149,10 +149,12 @@ describe("Parish Hub app line", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("hides the buttons while billing is read-only but still shows the state", async () => {
+  it("keeps only Block while billing is read-only, and shows the state", async () => {
     line({ canWrite: false });
     expect(await screen.findByText(APP_LINE_TEXT.signedIn)).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getAllByRole("button")).toEqual([
+      screen.getByRole("button", { name: APP_LINE_TEXT.block }),
+    ]);
   });
 
   it("says so when the service refuses, and reloads the line", async () => {
@@ -230,10 +232,11 @@ describe("Parish Hub app line: the app passkey", () => {
     expect(screen.queryByRole("button", { name: APP_LINE_TEXT.reset })).toBeNull();
   });
 
-  it("shows the state but no button while billing is read-only", async () => {
+  it("offers no passkey reset while billing is read-only", async () => {
     line({ canWrite: false });
     expect(await screen.findByText(APP_LINE_TEXT.passkeySetUp)).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: APP_LINE_TEXT.reset })).toBeNull();
+    expect(screen.getByRole("button", { name: APP_LINE_TEXT.block })).toBeTruthy();
   });
 
   it("asks to confirm it's you, then asks with the spec's words, and resets", async () => {
@@ -293,12 +296,21 @@ describe("Parish Hub app line: the app passkey", () => {
     ["a recovery session", () => answer(403, { error: "recovery_session" }), "recovery"],
     ["a refusal", () => answer(403), "cannot"],
     ["a person who is no app member any more", () => answer(200, { app: null }), "cannot"],
-    ["billing that turned read-only", () => answer(402), "cannot"],
   ] as const)("says so after %s", async (_name, respond, text) => {
     resetAnswer = respond;
     line();
     fireEvent.click(inDialog(await openResetDialog(), APP_LINE_TEXT.reset));
     expect(await screen.findByText(APP_LINE_TEXT[text])).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says so after billing that turned read-only", async () => {
+    resetAnswer = () => answer(402);
+    line();
+    fireEvent.click(inDialog(await openResetDialog(), APP_LINE_TEXT.reset));
+    expect(
+      await screen.findByText("Your subscription is read-only, so nothing was changed."),
+    ).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

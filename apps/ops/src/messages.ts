@@ -297,7 +297,7 @@ export const DIRECTORY_BILLING_LABELS: Record<string, string> = {
   invoiced: "Invoiced",
   none: DIRECTORY_BILLING_NOT_SET_UP,
 };
-// The filter's options, in the order shown. "none" also covers an organisation with no account.
+// The filter's options, in the order shown. "invoiced" also covers an organisation with no account.
 export const DIRECTORY_BILLING_FILTER_STATES = [
   "ok",
   "retrying",
@@ -365,6 +365,7 @@ export const NEW_COMMUNITY_ORG_NAME_LABEL = "Organisation name";
 export const NEW_COMMUNITY_ORG_SLUG_LABEL = "Organisation slug";
 export const NEW_COMMUNITY_SEVERAL_LABEL = "This organisation will have several communities";
 export const NEW_COMMUNITY_NAME_LABEL = "Community name";
+export const NEW_COMMUNITY_BILLING_MODE_LEGEND = "How will this client pay?";
 export const NEW_COMMUNITY_SLUG_LABEL = "Community slug";
 export const NEW_COMMUNITY_TYPE_LABEL = "Type";
 export const NEW_COMMUNITY_PACK_LABEL = "Pack (set by the type)";
@@ -378,6 +379,9 @@ export const NEW_COMMUNITY_EXISTING_BILLING_HINT =
   "If this organisation pays by subscription, this community is added to what it is billed for.";
 export const NEW_COMMUNITY_BILLING_FAILED_NOTE =
   "Billing may not have been updated. Check the organisation page, and use Reconcile billing if it shows a mismatch.";
+/** A create sent again keeps the stored way of paying, whatever the second form chose. */
+export const newCommunityModeKeptNote = (stored: "self_serve" | "invoiced") =>
+  `This client is already set to pay by ${stored === "self_serve" ? "card" : "invoice"}, so that wasn't changed. You can change it on the client's page.`;
 export const NEW_COMMUNITY_SETUP_LINK = "Go to the set-up code screen";
 export const NEW_COMMUNITY_SETUP_LINK_HINT = "A platform_security operator issues the code.";
 export const NEW_COMMUNITY_VIEW_ORGANISATION_LINK = "View the organisation";
@@ -715,9 +719,10 @@ export const GST_CHANGED_MESSAGE =
 export const ORG_BILLING_HEADING = "Plan, price and setup fee";
 export const ORG_BILLING_LOADING_MESSAGE = "Loading billing.";
 export const ORG_BILLING_LOAD_ERROR_MESSAGE = "Could not load the billing details.";
-export const NO_BILLING_RECORD_MESSAGE = "No billing record";
 export const ORG_BILLING_STATE_LABEL = "Billing state";
-export const ORG_BILLING_MODE_LABEL = "Billing mode";
+export const ORG_BILLING_MODE_LABEL = "How they pay";
+// A client with no billing record pays by invoice, and nobody has set it yet.
+export const ORG_BILLING_MODE_NOT_SET = "By invoice (not set yet)";
 export const ORG_BILLING_PLAN_LABEL = "Plan";
 export const ORG_BILLING_QUANTITY_LABEL = "Quantity";
 export const ORG_BILLING_PRICE_LABEL = "Price";
@@ -736,9 +741,25 @@ export const ORG_BILLING_STATE_WORDS: Record<string, string> = {
   read_only: "Read only until it is paid",
 };
 export const ORG_BILLING_MODE_WORDS: Record<string, string> = {
-  self_serve: "Self-serve",
-  invoiced: "Invoiced",
+  self_serve: "By card",
+  invoiced: "By invoice",
 };
+export const MODE_CHANGE_LABEL = "Change how they pay";
+// Keyed by the way of paying the client is being changed to.
+export const MODE_DIALOG_TITLES = {
+  self_serve: "Change to paying by card",
+  invoiced: "Change to paying by invoice",
+} as const;
+export const MODE_DIALOG_DESCRIPTIONS = {
+  self_serve:
+    "Until this client chooses a plan and pays, their staff can see everything but can't change anything. The setup fee is charged with the first payment. If they have paid it already, or it is waived, set that here before they pay.",
+  invoiced:
+    "This client keeps working without paying by card. You set their plan and modules here, and send the invoices yourself.",
+} as const;
+export const MODE_DONE_MESSAGES = {
+  self_serve: "Done. This client now pays by card.",
+  invoiced: "Done. This client now pays by invoice.",
+} as const;
 export const ORG_BILLING_GST_CURRENT = "The current GST settings";
 export const ORG_BILLING_GST_OLD = "Not the current GST settings";
 export const ORG_BILLING_SETUP_NOT_PAID = "Not paid";
@@ -794,7 +815,13 @@ export const BILLING_ERROR_MESSAGES: Record<string, string> = {
   invoiced: "This client is invoiced, so this is not done in Community Hub.",
   invalid: "Check the values. One of them is not allowed.",
   open_change:
-    "This client already has a special price or a price move open. Finish or cancel it first.",
+    "This client already has a special price or a price move open. Cancel or end it first.",
+  live_subscription:
+    "This client has a live card subscription, so nothing was changed. Cancel it in Stripe first, then try again.",
+  checkout_open:
+    "A card payment is under way, so nothing was changed. Try again in a few minutes. If they have just paid, cancel the subscription in Stripe first.",
+  unchanged:
+    "This client already pays that way, so nothing was changed. Reload the page to see how they pay.",
   no_plan: "This client has no plan yet.",
   no_plan_price: "Community Hub has no recorded price for this plan. Run Sync first.",
   no_plan_product: "Stripe has no product for this plan.",
@@ -1080,12 +1107,12 @@ export const SPECIAL_ON_CURRENT_PRICE = "On the current price";
 export const SPECIAL_KIND_LABEL = "Kind of special price";
 export const SPECIAL_KIND_OPTIONS: Record<string, string> = {
   percent_off: "A percentage off",
-  amount_off: "An amount off each community",
+  amount_off: "An amount off each month",
   custom_price: "A custom price for each community",
 };
 export const SPECIAL_PERCENT_LABEL = "Percent off";
 export const SPECIAL_PERCENT_HINT = "A whole number from 1 to 100.";
-export const SPECIAL_AMOUNT_OFF_LABEL = "Amount off each community each month, in AUD";
+export const SPECIAL_AMOUNT_OFF_LABEL = "Amount off each month, in AUD";
 export const SPECIAL_CUSTOM_LABEL = "Custom price for each community each month, in AUD";
 export const SPECIAL_AMOUNT_HINT = "Dollars and cents, for example 150.00. Do not include GST.";
 export const SPECIAL_DURATION_LABEL = "How long";
@@ -1129,6 +1156,22 @@ export const SPECIAL_DIALOG_TITLE = "Set special pricing";
 export const SPECIAL_DIALOG_DESCRIPTION =
   "A special price changes what this client pays each month. A time-limited price is emailed to the client first and is not set if that email cannot be sent. You confirm with your own passkey after you review it.";
 export const SPECIAL_REVIEW_TITLE = "Check this special price";
+// For a client with no plan: the price waits for the plan named here.
+export const SPECIAL_PLAN_LABEL = "Plan this price is for";
+export const SPECIAL_PLAN_CHOOSE = "Choose a plan";
+export const SPECIAL_PLAN_REQUIRED = "Choose the plan this price is for.";
+export function specialPlanUnpriced(plan: string): string {
+  return `${plan} (no recorded price)`;
+}
+export function specialPlanPrice(amount: string): string {
+  return `List price: ${amount}, for each community.`;
+}
+export function specialPlanReview(plan: string, amount: string): string {
+  return `For the ${plan} plan, listed at ${amount}, for each community. It is used when they buy that plan, and not if they buy the other one.`;
+}
+export function specialPlanWaiting(plan: string): string {
+  return `For the ${plan} plan.`;
+}
 export const SPECIAL_DONE_MESSAGE = "Done. The special price is set.";
 export const SPECIAL_DONE_NOT_EMAILED_MESSAGE =
   "Done. The special price is set, but the client was not emailed because there is no billing contact.";

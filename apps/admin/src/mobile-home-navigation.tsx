@@ -22,6 +22,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { saveMobileHome } from "./mobile-home-api";
 import { MOBILE_TEXT, moved, randomId, type TabProps } from "./mobile-home-model";
 import { useMoveButtons } from "./mobile-home-reorder";
+import { useWritesOff } from "./writes-off";
 
 // The Navigation tab: the app's bottom bar. At most six items; each has a label, an icon, an action
 // and an on/off switch. With no items the app shows its default bar. Saving sends only the bar.
@@ -41,6 +42,7 @@ export function NavigationTab({ slug, home, onSaved, onReload, onDirtyChange }: 
   const [saved, setSaved] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { writesOff, refused } = useWritesOff();
   const noticeRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const dirty = JSON.stringify(items) !== JSON.stringify(baseline);
@@ -80,7 +82,7 @@ export function NavigationTab({ slug, home, onSaved, onReload, onDirtyChange }: 
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) {
+    if (busy || writesOff) {
       return;
     }
     setBusy(true);
@@ -107,7 +109,7 @@ export function NavigationTab({ slug, home, onSaved, onReload, onDirtyChange }: 
     } else if (outcome.kind === "conflict") {
       setConflict(true);
     } else {
-      setMessage(MOBILE_TEXT.saveFailed);
+      setMessage((outcome.kind === "failed" ? refused(outcome) : null) ?? MOBILE_TEXT.saveFailed);
     }
   }
 
@@ -127,15 +129,17 @@ export function NavigationTab({ slug, home, onSaved, onReload, onDirtyChange }: 
       description="The bar at the bottom of the app, in the order it shows."
       level={2}
       actions={
-        <Button
-          type="button"
-          disabled={atLimit}
-          onClick={() => {
-            setEditing({ key: null });
-          }}
-        >
-          Add item
-        </Button>
+        writesOff ? null : (
+          <Button
+            type="button"
+            disabled={atLimit}
+            onClick={() => {
+              setEditing({ key: null });
+            }}
+          >
+            Add item
+          </Button>
+        )
       }
     >
       <form
@@ -163,6 +167,7 @@ export function NavigationTab({ slug, home, onSaved, onReload, onDirtyChange }: 
                 <div className="flex flex-wrap items-center gap-2">
                   <Switch
                     label="Show"
+                    disabled={writesOff}
                     aria-label={`Show ${item.label}`}
                     checked={item.enabled}
                     onChange={(event) => {
@@ -175,10 +180,10 @@ export function NavigationTab({ slug, home, onSaved, onReload, onDirtyChange }: 
                       );
                     }}
                   />
-                  {moveButtons(index)}
+                  {writesOff ? null : moveButtons(index)}
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2" hidden={writesOff}>
                 <Button
                   type="button"
                   variant="outline"
@@ -228,11 +233,13 @@ export function NavigationTab({ slug, home, onSaved, onReload, onDirtyChange }: 
           {saved && <Alert live="polite">{MOBILE_TEXT.saved}</Alert>}
         </div>
 
-        <div>
-          <Button type="submit" disabled={busy}>
-            Save settings
-          </Button>
-        </div>
+        {writesOff ? null : (
+          <div>
+            <Button type="submit" disabled={busy}>
+              Save settings
+            </Button>
+          </div>
+        )}
       </form>
 
       {editing !== null && (

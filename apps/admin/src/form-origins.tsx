@@ -4,6 +4,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { useCommunity } from "./community";
 import { failureText, getOrigins, normaliseOrigin, ORIGIN_MAX, saveOrigins } from "./forms-api";
 import { usePeopleAccess } from "./people-access";
+import { useWritesOff } from "./writes-off";
 
 // Forms: the website addresses that may send this community's forms. Only an https address is
 // accepted, written as scheme and host (and a port if there is one), with no path. The list is
@@ -37,6 +38,7 @@ export function FormOrigins() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [draft, setDraft] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const { writesOff, refused } = useWritesOff();
   const [problem, setProblem] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,7 +86,7 @@ export function FormOrigins() {
   }
 
   async function change(next: readonly string[], done: string): Promise<boolean> {
-    if (busy) {
+    if (writesOff || busy) {
       return false;
     }
     setBusy(true);
@@ -97,7 +99,7 @@ export function FormOrigins() {
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
-      setProblem(failureText(outcome, TEXT.saveFailed));
+      setProblem(refused(outcome) ?? failureText(outcome, TEXT.saveFailed));
       return false;
     }
     setLoad({ kind: "ready", origins: outcome.data.origins });
@@ -144,48 +146,55 @@ export function FormOrigins() {
                 {load.origins.map((origin) => (
                   <li key={origin} className="flex flex-wrap items-center gap-2">
                     <span className="break-all">{origin}</span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      aria-label={`Remove ${origin}`}
-                      onClick={() => {
-                        void change(
-                          load.origins.filter((item) => item !== origin),
-                          TEXT.removed,
-                        );
-                      }}
-                    >
-                      Remove
-                    </Button>
+                    {writesOff ? null : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        aria-label={`Remove ${origin}`}
+                        onClick={() => {
+                          void change(
+                            load.origins.filter((item) => item !== origin),
+                            TEXT.removed,
+                          );
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    )}
                   </li>
                 ))}
               </ul>
             )}
-            <form
-              noValidate
-              className="flex flex-wrap items-end gap-2"
-              onSubmit={(event) => void onAdd(event)}
-            >
-              <Field label={TEXT.label} {...(fieldError === null ? {} : { error: fieldError })}>
-                <Input
-                  id="form-origin"
-                  type="text"
-                  inputMode="url"
-                  autoComplete="off"
-                  value={draft}
-                  maxLength={ORIGIN_MAX}
-                  onChange={(event) => {
-                    setDraft(event.target.value);
-                    setFieldError(null);
-                  }}
-                />
-              </Field>
-              <Button type="submit" disabled={busy}>
-                {TEXT.add}
-              </Button>
-            </form>
+            {/* An address already typed stays when saving is refused. */}
+            {writesOff && draft === "" ? null : (
+              <form
+                noValidate
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(event) => void onAdd(event)}
+              >
+                <Field label={TEXT.label} {...(fieldError === null ? {} : { error: fieldError })}>
+                  <Input
+                    id="form-origin"
+                    type="text"
+                    inputMode="url"
+                    autoComplete="off"
+                    value={draft}
+                    maxLength={ORIGIN_MAX}
+                    onChange={(event) => {
+                      setDraft(event.target.value);
+                      setFieldError(null);
+                    }}
+                  />
+                </Field>
+                {writesOff ? null : (
+                  <Button type="submit" disabled={busy}>
+                    {TEXT.add}
+                  </Button>
+                )}
+              </form>
+            )}
           </>
         ) : null}
       </div>

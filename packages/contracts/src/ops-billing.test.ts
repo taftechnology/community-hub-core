@@ -99,6 +99,33 @@ describe("the special pricing bodies", () => {
     ).toBe(false);
   });
 
+  it("a special price may name a plan, and only one that can be bought", () => {
+    const body = {
+      organisationId,
+      kind: "percent_off",
+      percentOff: 20,
+      amountMinor: null,
+      duration: "forever",
+      durationMonths: null,
+      starts: "next_invoice",
+      startsOn: null,
+      reason: "partner",
+      invoiceLabel: "Partner discount",
+      ticketReference: "SUP-1234",
+      assertion: {
+        credentialId: "AQ",
+        clientDataJSON: "AQ",
+        authenticatorData: "AQ",
+        signature: "AQ",
+      },
+    };
+    expect(opsSpecialPriceSetBody.safeParse(body).success).toBe(true);
+    expect(opsSpecialPriceSetBody.safeParse({ ...body, planKey: "starter" }).success).toBe(true);
+    expect(opsSpecialPriceSetBody.safeParse({ ...body, planKey: "enterprise" }).success).toBe(
+      false,
+    );
+  });
+
   it("the organisation answer keeps the old keys and adds the new ones, and is strict", () => {
     const base = {
       organisationId,
@@ -117,8 +144,14 @@ describe("the special pricing bodies", () => {
       listPriceMinor: 50000,
       onCurrentPrice: true,
       setupFeePriceMinor: 100000,
+      hasBillingRecord: true,
+      planChoices: [],
     };
     expect(opsBillingOrganisationDetailResponse.safeParse(base).success).toBe(true);
+    const choices = [{ planKey: "starter", listPriceMinor: null }];
+    expect(
+      opsBillingOrganisationDetailResponse.safeParse({ ...base, planChoices: choices }).success,
+    ).toBe(true);
     expect(
       opsBillingOrganisationDetailResponse.safeParse({ ...base, email: "x@example.test" }).success,
     ).toBe(false);

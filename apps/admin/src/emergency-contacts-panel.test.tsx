@@ -44,7 +44,7 @@ const MSG_CONFLICT =
   "Someone else changed this family. Your changes are still here. Check them and save again.";
 const MSG_SAVE_FAILED = "Unable to save. Try again.";
 const MSG_CHECK = "Check the name and phone of each contact.";
-const MSG_READ_ONLY = "Read-only until billing is settled";
+const MSG_REFUSED = "Your subscription is read-only, so nothing was changed.";
 
 type Contact = { name: string; relationship: string | null; phone: string };
 type Body = Record<string, unknown>;
@@ -1404,14 +1404,15 @@ describe("Emergency contacts panel", () => {
       type("Contact 1 name", TYPED_NAME);
       const billingCalls = callsTo(calls, BILLING).length;
       save();
-      await screen.findAllByText(MSG_READ_ONLY);
+      await screen.findAllByText(MSG_REFUSED);
       await waitFor(() => expect(callsTo(calls, BILLING).length).toBe(billingCalls + 1));
       // The panel itself says it, not only the banner of the screen.
       const section = heading().closest("section") as HTMLElement;
-      expect(within(section).getByText(MSG_READ_ONLY)).toBeTruthy();
+      expect(within(section).getByText(MSG_REFUSED)).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Edit emergency contacts" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Save emergency contacts" })).toBeNull();
-      expect(screen.queryByText(TYPED_NAME)).toBeNull();
+      // What was typed stays on screen.
+      expect(screen.getByDisplayValue(TYPED_NAME)).toBeTruthy();
     });
 
     it("a 404 closes the panel and reloads the detail", async () => {

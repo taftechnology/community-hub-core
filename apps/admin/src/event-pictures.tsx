@@ -276,8 +276,13 @@ export function NoChildrenBox({ pictures, id }: { pictures: EventPictures; id: s
   );
 }
 
-export function PicturesStep(props: { pictures: EventPictures; links: PrivateLinks }) {
-  const { pictures, links } = props;
+export function PicturesStep(props: {
+  pictures: EventPictures;
+  links: PrivateLinks;
+  /** Nothing can be changed now: the pictures and their words are shown, with no buttons. */
+  locked: boolean;
+}) {
+  const { pictures, links, locked } = props;
   const { banner, next, gallery } = pictures.held;
   const prefix = useId();
   const { root, setFocus } = useFocusAfterRender();
@@ -322,67 +327,75 @@ export function PicturesStep(props: { pictures: EventPictures; links: PrivateLin
           ? card(
               next,
               "New banner",
-              <>
-                <RetryButton
-                  item={next}
-                  label="Try again, new banner"
-                  onRetry={(source) => {
-                    setFocus(["banner"]);
-                    pictures.retry(next.key, source);
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  data-focus={`${next.key}:remove`}
-                  aria-label={next.upload === "sending" ? "Cancel new banner" : "Dismiss"}
-                  onClick={() => {
-                    setFocus(["banner"]);
-                    pictures.drop(next.key);
-                  }}
-                >
-                  {next.upload === "sending" ? "Cancel" : "Dismiss"}
-                </Button>
-              </>,
+              locked ? null : (
+                <>
+                  <RetryButton
+                    item={next}
+                    label="Try again, new banner"
+                    onRetry={(source) => {
+                      setFocus(["banner"]);
+                      pictures.retry(next.key, source);
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-focus={`${next.key}:remove`}
+                    aria-label={next.upload === "sending" ? "Cancel new banner" : "Dismiss"}
+                    onClick={() => {
+                      setFocus(["banner"]);
+                      pictures.drop(next.key);
+                    }}
+                  >
+                    {next.upload === "sending" ? "Cancel" : "Dismiss"}
+                  </Button>
+                </>
+              ),
             )
           : null}
         {banner !== null
           ? card(
               banner,
               "Banner",
+              locked ? null : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  aria-label="Remove banner"
+                  onClick={() => {
+                    setFocus(["banner"]);
+                    pictures.drop(banner.key);
+                  }}
+                >
+                  Remove
+                </Button>
+              ),
+            )
+          : null}
+        {locked ? null : (
+          <>
+            <FileChooser
+              label="Banner file"
+              several={false}
+              onFiles={(files) => {
+                pictures.add(files.slice(0, 1), "banner");
+              }}
+            />
+            <div>
               <Button
                 type="button"
                 variant="outline"
-                aria-label="Remove banner"
+                data-focus="banner"
+                {...(banner === null ? {} : { "aria-label": "Change banner" })}
                 onClick={() => {
-                  setFocus(["banner"]);
-                  pictures.drop(banner.key);
+                  openChooser(root.current, "Banner file");
                 }}
               >
-                Remove
-              </Button>,
-            )
-          : null}
-        <FileChooser
-          label="Banner file"
-          several={false}
-          onFiles={(files) => {
-            pictures.add(files.slice(0, 1), "banner");
-          }}
-        />
-        <div>
-          <Button
-            type="button"
-            variant="outline"
-            data-focus="banner"
-            {...(banner === null ? {} : { "aria-label": "Change banner" })}
-            onClick={() => {
-              openChooser(root.current, "Banner file");
-            }}
-          >
-            {bannerName}
-          </Button>
-        </div>
+                {bannerName}
+              </Button>
+            </div>
+          </>
+        )}
       </section>
 
       <section className="grid gap-2" aria-labelledby={`${prefix}gallery`}>
@@ -397,6 +410,7 @@ export function PicturesStep(props: { pictures: EventPictures; links: PrivateLin
           addLabel="Add pictures"
           chooserLabel="Gallery files"
           setFocus={setFocus}
+          locked={locked}
           onFiles={(files) => {
             pictures.add(files, "gallery");
           }}

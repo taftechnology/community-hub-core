@@ -326,6 +326,7 @@ describe("the routes an admin session may call", () => {
     expect(caps.json?.supportSession).toEqual({ communityName: a.slug });
     expect(caps.json?.roles).toEqual({ communityAdmin: false, orgOwner: false, orgAdmin: false });
     expect(caps.json?.supportRequests).toBe(false);
+    expect(caps.json?.hasPlan).toBe(true);
     const held = Object.entries(caps.json?.permissions as Record<string, boolean>)
       .filter(([, value]) => value)
       .map(([key]) => key)

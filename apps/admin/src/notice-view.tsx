@@ -37,6 +37,7 @@ import {
 import { announcementRefusal, type Held, held, useSendConfirm } from "./announcement-confirm";
 import { usePeopleAccess } from "./people-access";
 import { isSupportSession } from "./support-session";
+import { useWritesOff } from "./writes-off";
 
 // Engagement -> Notice Board: one notice, with its approval panel. The notice it shows came from
 // the `view` route (the list's View, which counts one view) or from a write's answer. Every reload
@@ -169,6 +170,9 @@ export function NoticeView({
   const [reason, setReason] = useState("");
   const [deleting, setDeleting] = useState(false);
   const { access } = usePeopleAccess();
+  const { writesOff, refused } = useWritesOff();
+  const offerManage = canManage && !writesOff;
+  const offerApprove = canApprove && !writesOff;
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
   const { sendAsking, dialog: emailDialog } = useSendConfirm();
 
@@ -248,7 +252,8 @@ export function NoticeView({
       void reload();
       return;
     }
-    const refusal = outcome.kind === "failed" ? announcementRefusal(outcome.error) : null;
+    const refusal =
+      refused(outcome) ?? (outcome.kind === "failed" ? announcementRefusal(outcome.error) : null);
     setProblem(refusal ?? failureText(outcome, fallback));
     if (refusal === null && outcome.kind === "failed" && outcome.status === 409) {
       void reload();
@@ -312,7 +317,7 @@ export function NoticeView({
       onOpen(outcome.data);
       return;
     }
-    setProblem(failureText(outcome, TEXT.duplicateFailed));
+    setProblem(refused(outcome) ?? failureText(outcome, TEXT.duplicateFailed));
   }
 
   async function confirmReject() {
@@ -345,7 +350,7 @@ export function NoticeView({
       void reload();
       return;
     }
-    setDialogError(failureText(outcome, TEXT.rejectFailed));
+    setDialogError(refused(outcome) ?? failureText(outcome, TEXT.rejectFailed));
   }
 
   async function confirmDelete() {
@@ -358,6 +363,12 @@ export function NoticeView({
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setDeleting(false);
+        setProblem(refusal);
+        return;
+      }
       setDialogError(failureText(outcome, TEXT.deleteFailed));
       return;
     }
@@ -395,7 +406,7 @@ export function NoticeView({
         <Button type="button" variant="outline" onClick={onBack}>
           Back to notices
         </Button>
-        {canManage ? (
+        {offerManage ? (
           <Button
             type="button"
             variant="outline"
@@ -406,17 +417,17 @@ export function NoticeView({
             Edit
           </Button>
         ) : null}
-        {canManage ? (
+        {offerManage ? (
           <Button type="button" variant="outline" disabled={busy} onClick={() => void duplicate()}>
             Duplicate
           </Button>
         ) : null}
-        {canApprove ? (
+        {offerApprove ? (
           <Button type="button" variant="outline" disabled={busy} onClick={pin}>
             {notice.pinned ? "Unpin" : "Pin"}
           </Button>
         ) : null}
-        {canManage ? (
+        {offerManage ? (
           <Button
             type="button"
             variant="destructive"
@@ -469,12 +480,12 @@ export function NoticeView({
             </>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            {canApprove && approval !== "approved" ? (
+            {offerApprove && approval !== "approved" ? (
               <Button type="button" disabled={busy} onClick={approve}>
                 Approve notice
               </Button>
             ) : null}
-            {canApprove && approval !== "rejected" ? (
+            {offerApprove && approval !== "rejected" ? (
               <Button
                 type="button"
                 variant="outline"
@@ -485,7 +496,7 @@ export function NoticeView({
                 Reject notice
               </Button>
             ) : null}
-            {canManage && approval === "rejected" ? (
+            {offerManage && approval === "rejected" ? (
               <Button
                 type="button"
                 variant="outline"
@@ -593,14 +604,16 @@ export function NoticeView({
             >
               Cancel
             </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={busy}
-              onClick={() => void confirmReject()}
-            >
-              Reject notice
-            </Button>
+            {writesOff ? null : (
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={busy}
+                onClick={() => void confirmReject()}
+              >
+                Reject notice
+              </Button>
+            )}
           </>
         }
       >

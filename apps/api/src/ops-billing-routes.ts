@@ -2,6 +2,7 @@ import {
   opsBillingOptionsBody,
   opsBillingOrganisationApplyTaxRateBody,
   opsBillingOrganisationGetBody,
+  opsBillingOrganisationModeSetBody,
   opsBillingOrganisationSetupFeePaidBody,
   opsBillingPricesChangeBody,
   opsBillingPricesCreateBody,
@@ -20,18 +21,22 @@ import {
 } from "@community-hub/contracts/ops";
 import {
   type OpsBillingOrganisationDetailResponse,
+  OPS_PRICE_MOVE_PLAN_KEYS,
   type OpsPriceMoveView,
   type OpsSpecialPriceView,
 } from "@community-hub/contracts/ops-billing";
 import {
   applyCurrentTaxRate,
   BillingUnavailable,
+  changeMode,
   changePrice,
   changeTaxSettings,
   classifyStripeError,
+  clearCheckoutSlot,
   createPrice,
   currentSettings,
   deriveState,
+  isPendingClaim,
   latestPlanPrice,
   markSetupFeePaid,
   planPriceByStripeId,
@@ -39,6 +44,7 @@ import {
   previewSync,
   readAccount,
   readAccountPriceInfo,
+  readHeldSession,
   readPriceMove,
   readSetupFeeOverride,
   readSpecialPrice,
@@ -62,6 +68,7 @@ import {
   type startOperatorEnrolment,
 } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
+import { getOrganisation } from "@community-hub/tenancy";
 
 import type { Checkout } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
@@ -192,7 +199,7 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
   async function write<B extends { assertion: OpsAssertion; ticketReference: string }>(
     request: Request,
     schema: { safeParse(data: unknown): { success: true; data: B } | { success: false } },
-    action: PlatformOperatorAction,
+    action: PlatformOperatorAction | ((body: B) => PlatformOperatorAction),
     options: {
       organisationOf?: (body: B) => string;
       prepare?: (body: B) => Promise<Response | null>;
@@ -208,6 +215,7 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
       return empty(400);
     }
     let stage = "passkey";
+    const name = typeof action === "function" ? action(body) : action;
     try {
       const denied = await verifyAssertionAndRecheck(
         guard,
@@ -234,7 +242,7 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
       const organisationId = options.organisationOf?.(body);
       const recorded = await recordEvent({
         operatorUserId: operator.userId,
-        action,
+        action: name,
         ...(organisationId === undefined ? {} : { targetOrganisationId: organisationId }),
         ticketReference: body.ticketReference,
       });
@@ -245,7 +253,7 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
       stage = "operation";
       return await run({ operator, body });
     } catch {
-      deps.log(`ops_billing_failed:${action}:${stage}`);
+      deps.log(`ops_billing_failed:${name}:${stage}`);
       return error(503, "unavailable");
     }
   }
@@ -278,6 +286,26 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
       return "setup_fee";
     }
     return (await planBilling(sql, priceKey))?.stripeLookupKey ?? null;
+  }
+
+  // Before a change to invoice: the payment page the client holds, if any, is closed at Stripe so it
+  // can't be paid afterwards. False when it can't be closed, because it was paid or is still open.
+  // A claim still being turned into a page is left for the change itself, which reads its expiry.
+  async function closeHeldPage(organisationId: string): Promise<boolean> {
+    const held = await deps.checkout("platform", (sql) =>
+      readHeldSession(sql as unknown as PlatformSql, organisationId),
+    );
+    if (held === null || isPendingClaim(held)) {
+      return true;
+    }
+    const { expired } = await deps.stripe.expireCheckoutSession(held);
+    if (!expired && (await deps.stripe.checkoutSessionStatus(held)) !== "expired") {
+      return false;
+    }
+    await deps.checkout("platform", (sql) =>
+      clearCheckoutSlot(sql as unknown as PlatformSql, organisationId, held),
+    );
+    return true;
   }
 
   // A price write answers `{ price }`, or the operation's refusal.
@@ -537,20 +565,18 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
               const sql = handle as unknown as PlatformSql;
               const account = await readAccount(sql, body.organisationId);
               const info = await readAccountPriceInfo(sql, body.organisationId);
-              if (account === null || info === null) {
+              // A client with no record pays by invoice. Only an unknown organisation is a 404.
+              if (account === null && (await getOrganisation(sql, body.organisationId)) === null) {
                 return null;
               }
               const settings = await currentSettings(sql);
-              const byLookup =
-                account.planLookupKey === null
-                  ? null
-                  : await planByLookupKey(sql, account.planLookupKey);
+              const lookupKey = account?.planLookupKey ?? null;
+              const byLookup = lookupKey === null ? null : await planByLookupKey(sql, lookupKey);
               const planKey =
                 byLookup?.key ?? (await currentPlan(sql, body.organisationId))?.key ?? null;
+              const stripePriceId = info?.stripePriceId ?? null;
               const recorded =
-                info.stripePriceId === null
-                  ? null
-                  : await planPriceByStripeId(sql, info.stripePriceId);
+                stripePriceId === null ? null : await planPriceByStripeId(sql, stripePriceId);
               const special = await readSpecialPrice(sql, body.organisationId);
               const move = await readPriceMove(sql, body.organisationId);
               const override = await readSetupFeeOverride(sql, body.organisationId);
@@ -559,9 +585,23 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
                   ? await latestPlanPrice(sql, planKey)
                   : null;
               const setupFeePrice = await latestPlanPrice(sql, "setup_fee");
-              const quantity = account.quantity ?? 1;
+              const quantity = account?.quantity ?? 1;
+              // A client with no plan is asked which plan a special price is for.
+              const planChoices: OpsBillingOrganisationDetailResponse["planChoices"] = [];
+              if (planKey !== "starter" && planKey !== "growth") {
+                for (const choice of OPS_PRICE_MOVE_PLAN_KEYS) {
+                  const price = await latestPlanPrice(sql, choice);
+                  planChoices.push({ planKey: choice, listPriceMinor: price?.amountMinor ?? null });
+                }
+              }
               // What the client pays each month excluding GST: with the special price, and without it.
-              const baseMinor = recorded?.amountMinor ?? listPrice?.amountMinor ?? null;
+              // A special price waiting for a client with no plan is worked out on its own plan.
+              const waitingFor = planChoices.find((choice) => choice.planKey === special?.planKey);
+              const baseMinor =
+                recorded?.amountMinor ??
+                waitingFor?.listPriceMinor ??
+                listPrice?.amountMinor ??
+                null;
               const specialView: OpsSpecialPriceView | null =
                 special === null
                   ? null
@@ -611,25 +651,26 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
               const answer: OpsBillingOrganisationDetailResponse = {
                 organisationId: body.organisationId,
                 state: deriveState(account, deps.now()),
-                mode: account.mode,
+                mode: account?.mode ?? "invoiced",
+                hasBillingRecord: account !== null,
+                planChoices,
                 planKey,
-                quantity: account.quantity,
-                stripePriceId: info.stripePriceId,
+                quantity: account?.quantity ?? null,
+                stripePriceId,
                 priceAmountMinor: recorded === null ? null : recorded.amountMinor,
                 taxRateCurrent:
                   settings?.stripeTaxRateId != null &&
-                  account.taxRateId === settings.stripeTaxRateId,
-                setupFeePaidAt:
-                  info.setupFeePaidAt === null ? null : info.setupFeePaidAt.toISOString(),
-                currentPeriodEnd: account.currentPeriodEnd?.toISOString() ?? null,
+                  account?.taxRateId === settings.stripeTaxRateId,
+                setupFeePaidAt: info?.setupFeePaidAt?.toISOString() ?? null,
+                currentPeriodEnd: account?.currentPeriodEnd?.toISOString() ?? null,
                 specialPricing: specialView,
                 setupFeeOverride: override,
                 priceMove: moveView,
                 listPriceMinor: listPrice?.amountMinor ?? null,
                 onCurrentPrice:
-                  info.stripePriceId === null ||
+                  stripePriceId === null ||
                   listPrice === null ||
-                  info.stripePriceId === listPrice.stripePriceId,
+                  stripePriceId === listPrice.stripePriceId,
                 setupFeePriceMinor: setupFeePrice?.amountMinor ?? null,
               };
               return answer;
@@ -707,6 +748,43 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
               markSetupFeePaid(sql as unknown as PlatformSql, body.organisationId, deps.now()),
             );
             return set ? jsonResponse(200, { setupFeePaid: true }) : error(409, "already_paid");
+          },
+        ),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/billing/organisations/mode/set",
+      surface: "ops",
+      billing: "exempt",
+      handle: (request) =>
+        write(
+          request,
+          opsBillingOrganisationModeSetBody,
+          // The event says which way the operator asked to change.
+          (body) => (body.mode === "self_serve" ? "billing_to_card" : "billing_to_invoice"),
+          {
+            organisationOf: (body) => body.organisationId,
+            prepare: async (body) => {
+              const organisation = await deps.checkout("platform", (sql) =>
+                getOrganisation(sql as unknown as PlatformSql, body.organisationId),
+              );
+              return organisation === null ? error(404, "not_found") : null;
+            },
+          },
+          async ({ body }) => {
+            if (body.mode === "invoiced" && !(await closeHeldPage(body.organisationId))) {
+              return error(409, "checkout_open");
+            }
+            const changed = await deps.checkout("platform", (sql) =>
+              changeMode(sql as unknown as PlatformSql, body.organisationId, body.mode),
+            );
+            if (changed !== "changed") {
+              return error(409, changed);
+            }
+            const account = await deps.checkout("platform", (sql) =>
+              readAccount(sql as unknown as PlatformSql, body.organisationId),
+            );
+            return jsonResponse(200, { mode: body.mode, state: deriveState(account, deps.now()) });
           },
         ),
     },

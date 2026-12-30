@@ -78,6 +78,8 @@ export type PlatformOperatorAction =
   | "tax_settings_change"
   | "tax_rate_apply"
   | "setup_fee_mark_paid"
+  | "billing_to_card"
+  | "billing_to_invoice"
   | "support_request_open"
   | "support_request_answer"
   | "support_request_close"
@@ -105,7 +107,7 @@ export type PlatformOperatorAction =
   | "app_update"
   | "app_listing_set";
 
-// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041, 0043, 0046 and 0050).
+// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041, 0043, 0046, 0050 and 0079).
 const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
   "organisation_update",
@@ -121,6 +123,8 @@ const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "tax_settings_change",
   "tax_rate_apply",
   "setup_fee_mark_paid",
+  "billing_to_card",
+  "billing_to_invoice",
   "support_request_open",
   "support_request_answer",
   "support_request_close",
@@ -157,6 +161,8 @@ const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperato
   "billing_reconcile",
   "tax_rate_apply",
   "setup_fee_mark_paid",
+  "billing_to_card",
+  "billing_to_invoice",
   "support_request_open",
   "support_request_answer",
   "support_request_close",
@@ -213,6 +219,8 @@ const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAct
   "tax_settings_change",
   "tax_rate_apply",
   "setup_fee_mark_paid",
+  "billing_to_card",
+  "billing_to_invoice",
   "support_request_open",
   "support_request_answer",
   "support_request_close",
