@@ -17,6 +17,7 @@ import { post } from "./api";
 import { ADDRESS_MAX_LENGTH, ADDRESS_TOO_LONG, GENDER_OPTIONS } from "./contact-fields";
 import { readErrorCode } from "./duplicate-deleted";
 import { type HouseholdItem, formatFamilyDate } from "./family-status";
+import { refusalText, useWritesOff } from "./writes-off";
 
 // The Edit, Move and Delete dialogs for one child, and the Deleted children panel (Community Admin
 // only). Every write names the child by id and sends the version it was read at. The service is the
@@ -36,7 +37,6 @@ export const CHILD_VERSION_CONFLICT_CLOSE =
 export const CHILD_UNDER_18 = "A child must be under 18. Adults are added with Add adult.";
 
 const SAVE_FAILED = "Unable to save. Try again.";
-const READ_ONLY = "Read-only until billing is settled";
 const NOT_ALLOWED = "Not allowed";
 const NOT_FOUND = "Not found";
 const INVALID_INPUT = "Invalid input";
@@ -92,7 +92,8 @@ function writeNotice(answer: Answer, reloadControl = false): string {
     return SAVE_FAILED;
   }
   const { status, code } = answer;
-  if (status === 402) return READ_ONLY;
+  const refusal = refusalText(status);
+  if (refusal !== null) return refusal;
   if (status === 403) return NOT_ALLOWED;
   if (status === 404) return NOT_FOUND;
   if (status === 400) return INVALID_INPUT;
@@ -174,6 +175,7 @@ type Clearable = (typeof CLEARABLE)[number];
 
 function EditChildDialog({ slug, child, onDone, onClose, onPaymentRequired }: DialogProps) {
   const formId = useId();
+  const { writesOff } = useWritesOff();
   const generation = useSlugGeneration(slug);
   const success = useSuccessFocus();
   // Never prefilled: each field starts empty, and an empty field keeps its value.
@@ -207,7 +209,7 @@ function EditChildDialog({ slug, child, onDone, onClose, onPaymentRequired }: Di
 
   async function save(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
-    if (pending) {
+    if (writesOff || pending) {
       return;
     }
     setConflict(false);
@@ -284,9 +286,11 @@ function EditChildDialog({ slug, child, onDone, onClose, onPaymentRequired }: Di
           <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form={formId} disabled={pending}>
-            Save child
-          </Button>
+          {writesOff ? null : (
+            <Button type="submit" form={formId} disabled={pending}>
+              Save child
+            </Button>
+          )}
         </>
       }
     >
@@ -406,6 +410,7 @@ function MoveChildDialog({
   onClose,
   onPaymentRequired,
 }: DialogProps & { households: HouseholdItem[]; paged: boolean }) {
+  const { writesOff } = useWritesOff();
   const generation = useSlugGeneration(slug);
   const success = useSuccessFocus();
   const [targetId, setTargetId] = useState("");
@@ -467,7 +472,7 @@ function MoveChildDialog({
   }
 
   async function confirmMove() {
-    if (pending || targetId === "" || guardianId === "") {
+    if (writesOff || pending || targetId === "" || guardianId === "") {
       return;
     }
     setNotice(null);
@@ -519,7 +524,7 @@ function MoveChildDialog({
           <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
             Cancel
           </Button>
-          {reviewing ? (
+          {writesOff ? null : reviewing ? (
             <>
               <Button
                 type="button"
@@ -614,7 +619,14 @@ function MoveChildDialog({
   );
 }
 
-function DeleteChildDialog({ slug, child, onDone, onClose, onPaymentRequired }: DialogProps) {
+function DeleteChildDialog({
+  slug,
+  child,
+  onDone,
+  onClose,
+  onPaymentRequired,
+  onRefused,
+}: DialogProps & { onRefused: (words: string) => void }) {
   const generation = useSlugGeneration(slug);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -645,6 +657,13 @@ function DeleteChildDialog({ slug, child, onDone, onClose, onPaymentRequired }: 
     }
     if (answer.kind === "refused" && answer.status === 402) {
       onPaymentRequired();
+    }
+    const refusal = answer.kind === "refused" ? refusalText(answer.status) : null;
+    if (refusal !== null) {
+      // The dialog only asks: it closes, and the sentence shows on the page.
+      onClose();
+      onRefused(refusal);
+      return;
     }
     setError(writeNotice(answer));
     setRetryable(answer.kind === "network");
@@ -680,6 +699,7 @@ export function ChildActionDialog({
   onDone,
   onClose,
   onPaymentRequired,
+  onRefused,
 }: {
   slug: string;
   action: ChildAction | null;
@@ -688,6 +708,7 @@ export function ChildActionDialog({
   onDone: () => void;
   onClose: () => void;
   onPaymentRequired: () => void;
+  onRefused: (words: string) => void;
 }) {
   if (action === null) {
     return null;
@@ -700,7 +721,7 @@ export function ChildActionDialog({
   if (action.kind === "move") {
     return <MoveChildDialog key={key} {...shared} households={households} paged={paged} />;
   }
-  return <DeleteChildDialog key={key} {...shared} />;
+  return <DeleteChildDialog key={key} {...shared} onRefused={onRefused} />;
 }
 
 // The Deleted children panel. It names no child: each row is "Child (deleted <date>, erased on

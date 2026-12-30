@@ -6,21 +6,26 @@ import path from "node:path";
 import type { ReactElement } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 
+import { AllContactsPage } from "./all-contacts";
 import { BillingStatusContext } from "./billing-status";
 import { BroadcastsPage } from "./broadcasts";
 import { BulletinsPage } from "./bulletins";
+import { CertificationsPage } from "./certifications";
 import { CommunityProvider } from "./community";
 import { EnquiriesPage } from "./enquiries";
 import { EventsPage } from "./events";
+import { FamilyRecordsPage } from "./family-records";
 import { FormBuilder } from "./form-builder";
 import { FormOrigins } from "./form-origins";
 import { FormsPage } from "./forms";
+import { GroupPage, GroupsPage } from "./groups";
 import { NoticesPage } from "./notices";
-import { PeopleAccessContext, type PeopleAccess } from "./people-access";
+import { defaultAccess, PeopleAccessContext, type PeopleAccess } from "./people-access";
 import { ServiceTimesPage } from "./service-times";
 import { clearCommunitySuspended } from "./suspended-communities";
 import * as broadcasts from "./test-support/broadcasts-harness";
 import * as bulletins from "./test-support/bulletins-harness";
+import * as certifications from "./test-support/certifications-harness";
 import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 import * as enquiries from "./test-support/enquiries-harness";
 import * as events from "./test-support/events-harness";
@@ -110,12 +115,13 @@ function mount(
   mode: Mode,
   state: unknown = null,
   at = "/",
+  pattern = at,
 ): void {
   sessionStorage.setItem("community-hub.access-token", "test-token");
   sessionStorage.setItem("community-hub.community", SLUG);
   const router = createMemoryRouter(
     [
-      { path: at, element },
+      { path: pattern, element },
       { path: "*", element: <div>Elsewhere</div> },
     ],
     { initialEntries: [{ pathname: at, state }] },
@@ -243,6 +249,216 @@ async function openMenu(trigger: string): Promise<void> {
 async function choose(trigger: string, item: string): Promise<void> {
   await openMenu(trigger);
   fireEvent.click(screen.getByRole("menuitem", { name: item }));
+}
+
+// People and families. Every name here is made up.
+const PERSON = "00000000-0000-4000-8000-000000000010";
+const CHILD = "00000000-0000-4000-8000-000000000020";
+const HOUSEHOLD = "00000000-0000-4000-8000-0000000000a1";
+const GROUP = "00000000-0000-4000-8000-0000000000b1";
+const DATE = "2026-12-01T00:00:00.000Z";
+
+const peopleAdmin: PeopleAccess = {
+  ...defaultAccess,
+  permissions: {
+    ...defaultAccess.permissions,
+    "people.view": true,
+    "people.manage": true,
+    "people.restricted.read": true,
+    "people.delete": true,
+    "groups.manage": true,
+    "groups.export": true,
+  },
+  entitlements: {
+    ...defaultAccess.entitlements,
+    "people.directory": true,
+    "people.households": true,
+    "groups.basic": true,
+  },
+  roles: { ...defaultAccess.roles, orgAdmin: true, communityAdmin: true },
+};
+
+const contact = {
+  id: PERSON,
+  givenName: "Sam",
+  familyName: "Example",
+  version: 1,
+  email: "sam@example.org",
+  phone: null,
+  age: 40,
+  createdAt: DATE,
+  status: "active",
+  source: "manual",
+};
+
+function contactsApi(more: Handlers = {}) {
+  return events.installApi({
+    "/v1/people/list": () => json(200, { items: [contact], nextCursor: null }),
+    "/v1/people/summary": () => json(200, { total: 1, active: 1, inactive: 0, addedSince: 0 }),
+    "/v1/people/read": () => json(200, { ...contact, personId: PERSON, isMinor: false }),
+    "/v1/people/activity": () => json(200, { items: [] }),
+    "/v1/people/groups": () => json(200, { groups: [{ id: GROUP, name: "Choir" }] }),
+    "/v1/groups/list": () => json(200, { items: [{ id: GROUP, name: "Choir" }], total: 1 }),
+    "/v1/access/members/app-status": () =>
+      json(200, { app: { userId: PERSON, state: "signed_in", passkey: true } }),
+    ...more,
+  });
+}
+
+async function showContacts(mode: Mode, more: Handlers = {}): Promise<void> {
+  contactsApi(more);
+  mount(<AllContactsPage />, peopleAdmin, mode);
+  await ready("button", "View Sam Example");
+}
+
+async function showContact(mode: Mode, more: Handlers = {}): Promise<void> {
+  await showContacts(mode, more);
+  press("View Sam Example");
+  await ready("link", "Choir");
+  await ready("button", "Block from the app");
+}
+
+const familyRow = {
+  householdId: HOUSEHOLD,
+  version: 1,
+  status: "active",
+  label: "Example",
+  adultCount: 1,
+};
+
+const familyDetail = {
+  ...familyRow,
+  adults: [{ personId: PERSON, givenName: "Sam", familyName: "Example", version: 1 }],
+  minors: { childCount: 1, children: [{ personId: CHILD, label: "Child 1", version: 1 }] },
+  guardians: [
+    {
+      linkId: "00000000-0000-4000-8000-000000000030",
+      guardianId: PERSON,
+      childId: CHILD,
+      rights: { consent: true, pickup: false, view: true, manage: false },
+    },
+  ],
+};
+
+const lifeEvent = {
+  eventId: "00000000-0000-4000-8000-000000000040",
+  version: 1,
+  subject: "family",
+  title: "House blessing",
+  type: "other",
+  date: "2026-12-01",
+  place: null,
+  notes: null,
+  photoCount: 0,
+  firstPhotoUrl: null,
+};
+
+function familyApi(more: Handlers = {}) {
+  return events.installApi({
+    "/v1/households/list": () => json(200, { items: [familyRow], nextCursor: null }),
+    "/v1/households/read": () => json(200, familyDetail),
+    "/v1/households/emergency-contacts/read": () =>
+      json(200, {
+        householdId: HOUSEHOLD,
+        version: 1,
+        contacts: [{ name: "Jo Sample", relationship: null, phone: "0400 000 000" }],
+      }),
+    "/v1/people/life-events/list": () => json(200, { items: [lifeEvent] }),
+    "/v1/people/list": () => json(200, { items: [], nextCursor: null }),
+    ...more,
+  });
+}
+
+async function showFamilies(mode: Mode, more: Handlers = {}): Promise<void> {
+  familyApi(more);
+  mount(<FamilyRecordsPage />, peopleAdmin, mode);
+  await ready("button", "View Example");
+}
+
+async function showFamily(mode: Mode, more: Handlers = {}): Promise<void> {
+  await showFamilies(mode, more);
+  press("View Example");
+  await ready("button", "View name for Child 1");
+}
+
+async function showLifeEvents(mode: Mode, more: Handlers = {}): Promise<void> {
+  await showFamily(mode, more);
+  fireEvent.click(screen.getByRole("tab", { name: "Life Events" }));
+  await ready("table", "Life events");
+}
+
+const certificate = () => certifications.makeRow({ referenceNo: "REQ-000001" });
+
+async function showCertifications(mode: Mode, more: Handlers = {}): Promise<void> {
+  const row = certificate();
+  events.installApi({
+    [certifications.LIST]: () => json(200, certifications.listBody([row])),
+    [certifications.READ]: () => json(200, { row }),
+    ...more,
+  });
+  mount(<CertificationsPage />, certifications.manager, mode);
+  await ready("button", "Actions for REQ-000001");
+}
+
+const group = {
+  id: GROUP,
+  name: "Choir",
+  description: null,
+  kind: "group",
+  status: "active",
+  category: null,
+  colour: "blue",
+  meetingDay: null,
+  meetingTime: null,
+  location: null,
+  createdAt: DATE,
+  updatedAt: DATE,
+  memberCount: 1,
+  leaders: [],
+};
+
+function groupsApi(more: Handlers = {}) {
+  return events.installApi({
+    "/v1/groups/list": () =>
+      json(200, {
+        items: [group],
+        page: 1,
+        pageSize: 25,
+        total: 1,
+        counts: { totalGroups: 1, activeGroups: 1, archivedGroups: 0, totalMembers: 1 },
+        categories: [],
+      }),
+    "/v1/groups/read": () => json(200, { group }),
+    "/v1/groups/members/list": () =>
+      json(200, {
+        members: [
+          {
+            kind: "adult",
+            personId: PERSON,
+            givenName: "Sam",
+            familyName: "Example",
+            email: null,
+            phone: null,
+            role: "member",
+            addedAt: DATE,
+          },
+        ],
+      }),
+    "/v1/people/list": () => json(200, { items: [], nextCursor: null }),
+    ...more,
+  });
+}
+
+async function showGroups(mode: Mode, more: Handlers = {}): Promise<void> {
+  groupsApi(more);
+  mount(<GroupsPage />, peopleAdmin, mode);
+  await ready("table", "Groups");
+}
+
+async function showGroup(mode: Mode, more: Handlers = {}): Promise<void> {
+  groupsApi(more);
+  mount(<GroupPage />, peopleAdmin, mode, null, `/groups/${GROUP}`, "/groups/:id");
+  await ready("button", "Export CSV");
 }
 
 // The table --------------------------------------------------------------------------------------
@@ -627,6 +843,112 @@ const ROWS: readonly Row[] = [
       button("Delete order"),
     ],
   },
+  {
+    screen: "All Contacts",
+    files: ["all-contacts.tsx"],
+    show: (mode) => showContacts(mode),
+    writes: [
+      button("Add contact"),
+      button("Delete Sam Example"),
+      { role: "switch", name: "Active status for Sam Example" },
+    ],
+    kept: [button("View Sam Example")],
+  },
+  {
+    screen: "a contact's page",
+    files: ["all-contacts.tsx", "parish-hub-app-line.tsx"],
+    show: (mode) => showContact(mode),
+    writes: [
+      button("Edit contact"),
+      button("Remove from Choir"),
+      { role: "combobox", name: "Add to group" },
+      button("Reset app passkey"),
+    ],
+    // Blocking is let through by both gates.
+    kept: [button("Block from the app"), button("Back to list")],
+  },
+  {
+    screen: "Family Records",
+    files: ["family-records.tsx", "family-status.tsx"],
+    show: (mode) => showFamilies(mode),
+    writes: [button("Create household"), { role: "switch", name: "Active status for Example" }],
+    kept: [button("View Example")],
+  },
+  {
+    screen: "a family",
+    files: [
+      "family-records.tsx",
+      "family-status.tsx",
+      "child-dialogs.tsx",
+      "emergency-contacts-panel.tsx",
+    ],
+    show: (mode) => showFamily(mode),
+    writes: [
+      button("Rename household"),
+      button("Delete family"),
+      button("Add adult"),
+      button("Move adult Sam Example"),
+      button("Add minor"),
+      button("Edit child Child 1"),
+      button("Move child Child 1"),
+      button("Delete child Child 1"),
+      button("Link guardian"),
+      button(/^Unlink /),
+    ],
+    kept: [button("View name for Child 1"), button("Back to list")],
+  },
+  {
+    screen: "a family's emergency contacts",
+    files: ["emergency-contacts-panel.tsx"],
+    async show(mode) {
+      await showFamily(mode);
+      press("Show emergency contacts");
+      await ready("button", "Hide emergency contacts");
+    },
+    writes: [button("Edit emergency contacts")],
+    kept: [button("Hide emergency contacts")],
+  },
+  {
+    screen: "a family's life events",
+    files: ["life-events.tsx"],
+    show: (mode) => showLifeEvents(mode),
+    writes: [
+      button("Add life event"),
+      button("Edit House blessing for Family"),
+      button("Delete House blessing for Family"),
+    ],
+    kept: [{ role: "combobox", name: "Show life events" }],
+  },
+  {
+    screen: "Certifications",
+    files: ["certifications.tsx"],
+    show: (mode) => showCertifications(mode),
+    writes: [],
+    menu: {
+      trigger: "Actions for REQ-000001",
+      writes: ["Delete Request"],
+      kept: ["Manage request"],
+    },
+  },
+  {
+    screen: "Groups",
+    files: ["groups.tsx"],
+    show: (mode) => showGroups(mode),
+    writes: [button("Create group"), button("Actions for Choir")],
+    kept: [{ role: "link", name: "Choir" }],
+  },
+  {
+    screen: "a group",
+    files: ["groups.tsx"],
+    show: (mode) => showGroup(mode),
+    writes: [
+      button("Edit group"),
+      button("Archive group"),
+      button("Add members"),
+      button("Remove Sam Example"),
+    ],
+    kept: [button("Export CSV")],
+  },
 ];
 
 const rsvpSender: PeopleAccess = {
@@ -642,27 +964,18 @@ const serviceTimesAccess: PeopleAccess = {
 
 // Screens that write and do not follow the rule yet: the plan's task 6 empties this list.
 const STILL_TO_DO: readonly string[] = [
-  "all-contacts.tsx",
-  "certifications.tsx",
-  "child-dialogs.tsx",
   "community-info-panel.tsx",
-  "emergency-contacts-panel.tsx",
-  "family-records.tsx",
-  "family-status.tsx",
   "general-settings.tsx",
   "giving/campaigns.tsx",
   "giving/donations.tsx",
   "giving/giving-settings.tsx",
-  "groups.tsx",
   "invitations.tsx",
-  "life-events.tsx",
   "mobile-home-latest.tsx",
   "mobile-home-navigation.tsx",
   "mobile-home-picture.tsx",
   "mobile-home-posts.tsx",
   "mobile-home-screens.tsx",
   "module-toggles.tsx",
-  "parish-hub-app-line.tsx",
   "users-roles.tsx",
 ];
 
@@ -1039,6 +1352,258 @@ const REFUSALS: readonly Refusal[] = [
       fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     },
     kept: () => expect(screen.queryByRole("dialog")).toBeNull(),
+  },
+  // People and families.
+  {
+    form: "a new contact",
+    async send(answer) {
+      await showContacts("normal", { "/v1/people/create": answer });
+      press("Add contact");
+      typeInto("Given name", "Typed");
+      typeInto("Family name", "Person");
+      press("Save contact");
+    },
+    kept: () => expect(valueOf("Given name")).toBe("Typed"),
+  },
+  {
+    form: "a contact",
+    async send(answer) {
+      await showContact("normal", { "/v1/people/update": answer });
+      press("Edit contact");
+      typeInto("Given name", "Typed");
+      press("Save changes");
+    },
+    kept: () => expect(valueOf("Given name")).toBe("Typed"),
+  },
+  {
+    form: "a contact's status",
+    async send(answer) {
+      await showContacts("normal", { "/v1/people/status": answer });
+      fireEvent.click(screen.getByRole("switch", { name: "Active status for Sam Example" }));
+    },
+    kept: () => expect(screen.getByRole("button", { name: "View Sam Example" })).toBeTruthy(),
+  },
+  {
+    form: "deleting a contact",
+    async send(answer) {
+      await showContacts("normal", { "/v1/people/delete": answer });
+      press("Delete Sam Example");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete contact" }));
+    },
+    kept: () => expect(screen.queryByRole("dialog")).toBeNull(),
+  },
+  {
+    form: "adding a contact to a group",
+    async send(answer) {
+      await showContact("normal", {
+        "/v1/groups/list": () => json(200, { items: [{ id: CHILD, name: "Youth" }], total: 1 }),
+        "/v1/groups/members/add": answer,
+      });
+      const combobox = await screen.findByRole("combobox", { name: "Add to group" });
+      await settle();
+      combobox.focus();
+      fireEvent.input(combobox, { target: { value: "Y" }, inputType: "insertText" });
+      fireEvent.click(await screen.findByRole("option", { name: "Youth" }));
+      press("Add");
+    },
+    kept: () => expect(screen.getByRole("button", { name: "Back to list" })).toBeTruthy(),
+  },
+  {
+    form: "taking a contact out of a group",
+    async send(answer) {
+      await showContact("normal", { "/v1/groups/members/remove": answer });
+      press("Remove from Choir");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove from group" }));
+    },
+    kept: () => expect(screen.queryByRole("dialog")).toBeNull(),
+  },
+  {
+    form: "unblocking a contact from the app",
+    async send(answer) {
+      await showContacts("normal", {
+        "/v1/access/members/app-status": () =>
+          json(200, { app: { userId: PERSON, state: "blocked" } }),
+        "/v1/access/members/reactivate": answer,
+      });
+      press("View Sam Example");
+      await ready("button", "Unblock");
+      press("Unblock");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Unblock" }));
+    },
+    kept: () => expect(screen.queryByRole("dialog")).toBeNull(),
+  },
+  {
+    form: "a new family",
+    async send(answer) {
+      await showFamilies("normal", { "/v1/households/create": answer });
+      press("Create household");
+      typeInto("Household name (optional)", "Typed name");
+      press("Save household");
+    },
+    kept: () => expect(valueOf("Household name (optional)")).toBe("Typed name"),
+  },
+  {
+    form: "a family's name",
+    async send(answer) {
+      await showFamily("normal", { "/v1/households/rename": answer });
+      press("Rename household");
+      typeInto("Household name", "Typed name");
+      press("Save changes");
+    },
+    kept: () => expect(valueOf("Household name")).toBe("Typed name"),
+  },
+  {
+    form: "a family's status",
+    async send(answer) {
+      await showFamilies("normal", { "/v1/households/status": answer });
+      fireEvent.click(screen.getByRole("switch", { name: "Active status for Example" }));
+    },
+    kept: () => expect(screen.getByRole("button", { name: "View Example" })).toBeTruthy(),
+  },
+  {
+    form: "deleting a family",
+    async send(answer) {
+      await showFamily("normal", { "/v1/households/delete": answer });
+      press("Delete family");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /Delete/ }));
+    },
+    kept: () => expect(screen.queryByRole("dialog")).toBeNull(),
+  },
+  {
+    form: "a new adult",
+    async send(answer) {
+      await showFamily("normal", { "/v1/households/members/add-adult": answer });
+      press("Add adult");
+      press("Create new adult");
+      typeInto("Given name", "Typed");
+      typeInto("Family name", "Person");
+      typeInto("Date of birth", "1980-01-01");
+      press("Save adult");
+    },
+    kept: () => expect(valueOf("Given name")).toBe("Typed"),
+  },
+  {
+    form: "taking away a guardian link",
+    async send(answer) {
+      await showFamily("normal", { "/v1/households/guardians/unlink": answer });
+      press(/^Unlink /);
+      press("Confirm unlink");
+    },
+    kept: () => expect(screen.getByRole("button", { name: "Back to list" })).toBeTruthy(),
+  },
+  {
+    form: "a child",
+    async send(answer) {
+      await showFamily("normal", { "/v1/households/members/minor/update": answer });
+      press("Edit child Child 1");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Given name"), {
+        target: { value: "Typed" },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Save child" }));
+    },
+    kept: () => expect(valueOf("Given name")).toBe("Typed"),
+  },
+  {
+    form: "deleting a child",
+    async send(answer) {
+      await showFamily("normal", { "/v1/households/members/minor/delete": answer });
+      press("Delete child Child 1");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /Delete/ }));
+    },
+    kept: () => expect(screen.queryByRole("dialog")).toBeNull(),
+  },
+  {
+    form: "emergency contacts",
+    async send(answer) {
+      await showFamily("normal", { "/v1/households/emergency-contacts/save": answer });
+      press("Show emergency contacts");
+      await ready("button", "Edit emergency contacts");
+      press("Edit emergency contacts");
+      fireEvent.change(screen.getByDisplayValue("Jo Sample"), { target: { value: "Typed name" } });
+      press("Save emergency contacts");
+    },
+    kept: () => expect(screen.getByDisplayValue("Typed name")).toBeTruthy(),
+  },
+  {
+    form: "a life event",
+    async send(answer) {
+      await showLifeEvents("normal", { "/v1/people/life-events/update": answer });
+      press("Edit House blessing for Family");
+      typeInto("Title", "Typed title");
+      press("Save changes");
+    },
+    kept: () => expect(valueOf("Title")).toBe("Typed title"),
+  },
+  {
+    form: "deleting a life event",
+    async send(answer) {
+      await showLifeEvents("normal", { "/v1/people/life-events/delete": answer });
+      press("Delete House blessing for Family");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /Delete/ }));
+    },
+    kept: () => expect(screen.queryByRole("dialog")).toBeNull(),
+  },
+  {
+    form: "a certificate request's status",
+    async send(answer) {
+      await showCertifications("normal", { [certifications.STATUS]: answer });
+      await choose("Actions for REQ-000001", "Manage request");
+      await screen.findByLabelText("Est. Days");
+      typeInto("Est. Days", "9");
+      press("Update Status");
+    },
+    kept: () => expect(valueOf("Est. Days")).toBe("9"),
+  },
+  {
+    form: "deleting a certificate request",
+    async send(answer) {
+      await showCertifications("normal", { [certifications.DELETE]: answer });
+      await choose("Actions for REQ-000001", "Delete Request");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /Delete/ }));
+    },
+    kept: () => expect(screen.queryByRole("dialog")).toBeNull(),
+  },
+  {
+    form: "a new group",
+    async send(answer) {
+      await showGroups("normal", { "/v1/groups/create": answer });
+      press("Create group");
+      const dialog = await screen.findByRole("dialog");
+      typeInto("Name", "Typed name");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create group" }));
+    },
+    kept: () => expect(valueOf("Name")).toBe("Typed name"),
+  },
+  {
+    form: "archiving a group",
+    async send(answer) {
+      await showGroup("normal", { "/v1/groups/archive": answer });
+      press("Archive group");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Archive group" }));
+    },
+    kept: () => expect(screen.queryByRole("dialog")).toBeNull(),
+  },
+  {
+    form: "a new contact added from a group",
+    async send(answer) {
+      await showGroup("normal", { "/v1/people/create": answer });
+      press("Add members");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Add New Contact" }));
+      typeInto("Given name", "Typed");
+      typeInto("Family name", "Person");
+      press("Save contact");
+    },
+    kept: () => expect(valueOf("Given name")).toBe("Typed"),
   },
 ];
 

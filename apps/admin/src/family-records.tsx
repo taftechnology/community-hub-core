@@ -54,6 +54,7 @@ import { LifeEventsPanel } from "./life-events";
 import { type PeopleAccess, usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 import { isUnder18OnSydneyDate } from "./sydney-age";
+import { useWritesOff } from "./writes-off";
 
 type ListResponse = {
   items: HouseholdItem[];
@@ -745,7 +746,7 @@ export function FamilyRecordsPage() {
   const token = readAccessToken();
   const { slug, version } = useCommunity();
   const { access } = usePeopleAccess();
-  const { status, readiness, refresh: refreshBilling } = useBillingStatus();
+  const { readiness, refresh: refreshBilling } = useBillingStatus();
   const [paymentRequired, setPaymentRequired] = useState(false);
 
   const [view, setView] = useState<ViewMode>("list");
@@ -922,8 +923,9 @@ export function FamilyRecordsPage() {
   // Changes only with the community or the open family, never when the detail reloads.
   const panelGeneration = useRef(0);
 
-  const isReadOnly = status?.state === "none" || status?.state === "read_only" || paymentRequired;
-  const hideWrites = readiness === "loading" || isReadOnly;
+  const { readOnly, writesOff, refused } = useWritesOff();
+  const isReadOnly = readOnly || paymentRequired;
+  const hideWrites = readiness === "loading" || writesOff || paymentRequired;
 
   const canManage = Boolean(access.permissions["people.manage"]);
   const canRestricted = Boolean(access.permissions["people.restricted.read"]);
@@ -1013,6 +1015,7 @@ export function FamilyRecordsPage() {
       setHeadingFocusPending(true);
     },
     onPaymentRequired,
+    onRefused: setUnlinkNotice,
     focusFallback: () => detailHeadingRef.current?.focus(),
   });
   const emergency = useEmergencyContacts({
@@ -1022,7 +1025,8 @@ export function FamilyRecordsPage() {
     detailAnswers,
     detailFailed: detailError || detailNotFound,
     canRead: canRestricted,
-    canEdit: canManage && !hideWrites,
+    canEdit: canManage,
+    writesOff: hideWrites,
     gone: detailNotFound,
     onSaved: (householdId, newVersion) => {
       setDetailHousehold((prev) =>
@@ -1418,7 +1422,7 @@ export function FamilyRecordsPage() {
 
   async function handleCreateSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || !slug) {
+    if (hideWrites || submitting || !slug) {
       return;
     }
     setSubmitting(true);
@@ -1440,10 +1444,12 @@ export function FamilyRecordsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
-        setCreateNotice("Read-only until billing is settled");
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setCreateNotice(words);
         return;
       }
 
@@ -1523,10 +1529,12 @@ export function FamilyRecordsPage() {
       return;
     }
 
-    if (response.status === 402) {
-      setPaymentRequired(true);
-      void refreshBilling();
-      setAdultSearchNotice("Read-only until billing is settled");
+    const words = refused(response);
+    if (words !== null) {
+      if (response.status === 402) {
+        setPaymentRequired(true);
+      }
+      setAdultSearchNotice(words);
       return;
     }
 
@@ -1605,10 +1613,12 @@ export function FamilyRecordsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
-        setAdultSearchNotice("Read-only until billing is settled");
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setAdultSearchNotice(words);
         return;
       }
 
@@ -1706,13 +1716,12 @@ export function FamilyRecordsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
-        resetNewAdultForm();
-        clearAdultSearch();
-        setAdultSearchNotice("Read-only until billing is settled");
-        setView("add-adult");
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setNewAdultNotice(words);
         return;
       }
 
@@ -1725,7 +1734,7 @@ export function FamilyRecordsPage() {
 
   async function handleRenameSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || !slug || !detailHousehold) {
+    if (hideWrites || submitting || !slug || !detailHousehold) {
       return;
     }
     setSubmitting(true);
@@ -1755,10 +1764,12 @@ export function FamilyRecordsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
-        setRenameNotice("Read-only until billing is settled");
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setRenameNotice(words);
         return;
       }
 
@@ -1804,7 +1815,7 @@ export function FamilyRecordsPage() {
 
   async function handleMoveAdultSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || !slug || !selectedAdult) {
+    if (hideWrites || submitting || !slug || !selectedAdult) {
       return;
     }
     setSubmitting(true);
@@ -1834,10 +1845,12 @@ export function FamilyRecordsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
-        setMoveNotice("Read-only until billing is settled");
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setMoveNotice(words);
         return;
       }
 
@@ -1897,10 +1910,12 @@ export function FamilyRecordsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
-        setAddMinorNotice("Read-only until billing is settled");
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setAddMinorNotice(words);
         return;
       }
 
@@ -1981,10 +1996,12 @@ export function FamilyRecordsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
-        setLinkNotice("Read-only until billing is settled");
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setLinkNotice(words);
         return;
       }
 
@@ -2044,10 +2061,12 @@ export function FamilyRecordsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
-        setUnlinkNotice("Read-only until billing is settled");
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setUnlinkNotice(words);
         return;
       }
 
@@ -2118,9 +2137,11 @@ export function FamilyRecordsPage() {
             </Field>
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting}>
-                Save household
-              </Button>
+              {hideWrites ? null : (
+                <Button type="submit" disabled={submitting}>
+                  Save household
+                </Button>
+              )}
               <Button type="button" variant="outline" onClick={backToList}>
                 Cancel
               </Button>
@@ -2169,9 +2190,11 @@ export function FamilyRecordsPage() {
             </Field>
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting}>
-                Save changes
-              </Button>
+              {hideWrites ? null : (
+                <Button type="submit" disabled={submitting}>
+                  Save changes
+                </Button>
+              )}
               <Button type="button" variant="outline" onClick={() => setView("detail")}>
                 Cancel
               </Button>
@@ -2211,7 +2234,10 @@ export function FamilyRecordsPage() {
     },
   ];
 
-  if (view === "add-adult" || (view === "add-adult-new" && !canAddAdult)) {
+  // Writes going off leaves a half-typed new adult on screen; only the keys for it take it away.
+  const mayAddAdult =
+    canManage && canRestricted && Boolean(access.entitlements["people.directory"]);
+  if (view === "add-adult" || (view === "add-adult-new" && !mayAddAdult)) {
     return (
       <>
         <ScreenTitle>Family Records</ScreenTitle>
@@ -2317,9 +2343,11 @@ export function FamilyRecordsPage() {
             />
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting}>
-                Save adult
-              </Button>
+              {hideWrites ? null : (
+                <Button type="submit" disabled={submitting}>
+                  Save adult
+                </Button>
+              )}
               <Button type="button" variant="outline" onClick={cancelNewAdult}>
                 Cancel
               </Button>
@@ -2391,9 +2419,11 @@ export function FamilyRecordsPage() {
             ) : null}
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting}>
-                Save move
-              </Button>
+              {hideWrites ? null : (
+                <Button type="submit" disabled={submitting}>
+                  Save move
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -2495,9 +2525,11 @@ export function FamilyRecordsPage() {
             </fieldset>
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting}>
-                Save minor
-              </Button>
+              {hideWrites ? null : (
+                <Button type="submit" disabled={submitting}>
+                  Save minor
+                </Button>
+              )}
               <Button type="button" variant="outline" onClick={() => setView("detail")}>
                 Cancel
               </Button>
@@ -2582,9 +2614,11 @@ export function FamilyRecordsPage() {
             </fieldset>
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting}>
-                Save link
-              </Button>
+              {hideWrites ? null : (
+                <Button type="submit" disabled={submitting}>
+                  Save link
+                </Button>
+              )}
               <Button type="button" variant="outline" onClick={() => setView("detail")}>
                 Cancel
               </Button>
@@ -2833,6 +2867,7 @@ export function FamilyRecordsPage() {
                     }
                     onClose={() => setChildAction(null)}
                     onPaymentRequired={onPaymentRequired}
+                    onRefused={setUnlinkNotice}
                   />
                 }
               />
