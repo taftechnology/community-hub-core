@@ -102,7 +102,9 @@ export function specialWindow(input: SpecialWindowInput): SpecialWindow {
       lastPhaseEnd: exact ? boundary(first + 1) : boundary(first),
     };
   }
-  const endK = exact ? first + months : first + months - 1;
+  // `first` is the first billing date at or after the start. The months are full periods counted from
+  // it, so a start inside a period covers the rest of that period as well.
+  const endK = first + months;
   return {
     startAt,
     midPeriod: !exact,
