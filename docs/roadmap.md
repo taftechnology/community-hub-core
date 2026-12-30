@@ -408,8 +408,6 @@ The existing Add adult button requires `people.directory`, while `move-adult` ch
 
 Add Adult create has no idempotency key: a name-only retry after a lost response can create a duplicate contact (spec owner decision 2). Still open after `people-and-2fa-proof`, which made one create and no retry.
 
-The engagement test 'audit: each successful save appends exactly one audit event … (pin 21)' fails when a random UUID contains the digits '525' (it asserts the audit row does not contain the content length). Seen once on 2026-11-18. It needs a fix that does not depend on random ids; per AGENTS.md §10 it is not re-run until green.
-
 The behaviour of `User invitations` was verified by the integration suite and admin tests, and then on the staging hostname in `people-and-2fa-proof`: an invitation went through the SES sandbox, the invitee received the mail and accepted it once with no reload, and the grant took effect. Nothing remains open except the lost-acknowledgement item below.
 
 Create's lost-acknowledgement window (spec owner decision 7): an address whose `createInvitationEmail` committed and then threw survives until its expiry. The create route's compensation log also has the same unguarded shape that resend fixed. Both are candidates for a later chunk. A process that dies between a resend's refresh and its compensation leaves the address until its expiry, until the scheduled sweep exists. Still open after `people-and-2fa-proof`, which did not exercise a lost acknowledgement.
@@ -553,10 +551,6 @@ An invitation to `community_admin` is void on acceptance when the inviter is a C
 The behaviour of `Users & Roles parity` was verified by tests and a local browser check against a stand-in API with synthetic data (2026-12-09, 1280px and 375px, light and dark). Edit role, deactivate, reactivate and remove passed on the staging hostname on 2026-12-26 (`day-one-proof`).
 
 `hasGuardianView` (`modules/core/people/infrastructure/access-facts.ts`) has no caller. The first caller must ignore a deactivated member, as every grant reader does ([ADR 0029](../docs/adr/0029-member-status-and-removal.md)); the reader scan names `user_links` and `guardian_links`, so a new reader fails it until it is classified.
-
-The design system's `DropdownMenu` popup trips the axe `region` rule (best practice, moderate) while it is open, because it is drawn outside the page landmarks. Seen on Users & Roles; Groups uses the same component. It needs a fix in `packages/ui`.
-
-The Edit, Revoke and Delete buttons on Settings → Users & Roles are named without their row (the three Edit buttons are all just "Edit"). Name them by row ("Edit Choir leaders", "Revoke Staff from Cara Carer").
 
 `apps/admin/src/groups.test.tsx` failed once in the `Users & Roles parity` merge run ("shows four count cards", could not find the link "Youth Group"). It passed alone and in the gate. It looks like a timing flake under load.
 
