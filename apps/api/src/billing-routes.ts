@@ -298,7 +298,7 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       // A waiting special price for this plan: its coupon (never during a trial, S5) or custom Price.
       const special = await deps.checkout("platform", (sql) =>
         checkoutSpecialPricing(
-          { sql: asSql(sql), stripe: deps.port },
+          { sql: asSql(sql), stripe: deps.port, now: deps.now() },
           { organisationId: scope.orgId, planKey: body.planKey, trialing: trialDays !== undefined },
         ),
       );
