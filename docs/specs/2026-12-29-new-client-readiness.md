@@ -64,7 +64,9 @@ The screens to change: Bulletins, Notice Board (list and view), Events (list, vi
 
 ## Data
 
-No new table, column or migration. `platform.billing_accounts.mode` (internal) is written by the console as well as by the command. A new operator event kind, `billing_mode_change`, holds the organisation, the operator, the ticket reference and nothing personal; the new value is in the event's kind of change (`to_card`, `to_invoice`) if the events table has a place for it, and otherwise in the ticket.
+No new table or column. `platform.billing_accounts.mode` (internal) is written by the console as well as by the command.
+
+Migration 0079 adds two kinds of operator event, `billing_to_card` and `billing_to_invoice`, to the checks on `identity.operator_events` (the list of kinds, the ones that need a ticket and the ones that name an organisation). An event holds the operator, the organisation and the ticket reference, and nothing personal about the client. A client's first mode is part of `community_create` and has no event of its own.
 
 ## Rules touched
 

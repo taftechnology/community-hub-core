@@ -6,15 +6,16 @@ Branch: feat/2026-12-29-new-client-readiness
 
 Sensitive (billing), so the pull request gets a separate second review. Each task is one commit, test first.
 
-**Migration wave:** none. **Rollback:** revert the merge. A mode an operator has set stays, and the AWS command can change it.
+**Migration wave:** expand only (0079: two more allowed values in three checks). It runs before the deploy, and the deployed service never writes the new values. **Rollback:** revert the code and leave the migration. A mode an operator has set stays, and the AWS command can change it.
 
 ## Tasks
 
 ### 1. Change how a client pays: the service
 
 - `modules/core/billing/infrastructure/accounts.ts`: `changeMode(sql, organisationId, mode)`. In one transaction it makes sure the row exists, locks it, and refuses a live subscription (to `invoiced`), an open special price or price move, and no change. `setMode` stays for the command, and the command's guard and this one share one function for "live".
+- Migration 0079 and `modules/core/identity`: the kinds `billing_to_card` and `billing_to_invoice`, each check taken from its newest text (0050 for the kinds and the tickets; the newest one for the organisation).
 - `apps/api/src/ops-billing-routes.ts` and `packages/contracts`: `mode/set`, through the same writer as `setup-fee-paid` (passkey, ticket, role read again, operator event before the write). `organisations/get` answers for a client with no record.
-- Tests: to card and back, for a client with and without a record; each refusal; two changes at once leave one winner; a subscription linked between the read and the lock refuses; a role without the permission; the event is written before the change.
+- Tests: to card and back, for a client with and without a record; each refusal; two changes at once leave one winner; a subscription linked between the read and the lock refuses; a role without the permission; the event is written before the change; the database accepts each new kind only with a ticket and an organisation, and still accepts every older kind.
 
 ### 2. A new client's mode at creation
 
