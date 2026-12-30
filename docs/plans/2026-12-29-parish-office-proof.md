@@ -14,7 +14,7 @@ Tasks 1 to 6 are code, one commit each, by an implementer who sees the test fail
 
 The rules in `docs/plans/2026-12-24-day-one-proof.md`, "Rules for every journey", hold unchanged: its own invited staff user, waits on what the page shows, a fake-page test for the pass and one for each refusal, made-up data from the run id, and files cleaned up also on failure. Pictures are drawn in memory and show no person.
 
-Order: `auth-reset` after `auth-backup`; `membership` and `shop` right after `list-email`, so that their emails go before the daily limit; `office` and `pictures` after `people-children`; `payments` last, after `giving`.
+Order (changed 29 December, after task 3's rehearsal sent 80 emails): `auth-reset` after `auth-backup`; then `office` right after `billing-checkout`, because its reminders go to everyone who can manage the screen and each later journey adds a Community Admin; then `list-email`, `membership`, `shop`, `giving` and `payments`, so that their emails go before core's daily hold at 100; then `settings`, the People journeys, `pictures`, the Engagement journeys, `forms-public` and `app-member`.
 
 ## Tasks
 
@@ -36,8 +36,10 @@ Order: `auth-reset` after `auth-backup`; `membership` and `shop` right after `li
 - Uploads go through the product's own form, so the browser's content policy and the bucket's upload rule apply. A picture counts as shown only when the browser has decoded it. The check for an unpublished copy waits up to the time the product promises, and records how long it took, as `engagement-public` does.
 - **Must see refused:** as in the spec's table.
 
-### 4. `office`
+### 4. `office`, and the new order
 
+- The new order of the journeys. `rehearse` counts the emails sent by the end of `payments` (or of `giving`, until `payments` exists) and fails above 80, and fails a full run above 140, in place of the one limit of 90.
+- `office` leaves nothing that would send another reminder later in the run.
 - Sets the community's time zone, waits for both reminder emails, and checks that the volunteer email holds no name.
 - **Must see refused:** as in the spec's table.
 
