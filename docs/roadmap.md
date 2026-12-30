@@ -20,13 +20,13 @@ A current Laravel parish leaves self-hosted Community Hub in **one window**: ten
 
 ## Where we are
 
-|              |                                                                                       |
-| ------------ | ------------------------------------------------------------------------------------- |
-| Phase        | 2 — Engagement and mobile (Phase 1 complete)                                          |
-| Last shipped | `commerce`: the parish shop's products, categories, orders, emails and online payment |
-| Next chunk   | each lane's next row in [`work-split.md`](work-split.md)                              |
-| Phase 0      | 26 rows: 25 done, 1 superseded (`api-au-hostname`), 0 not started                     |
-| Later phases | not started                                                                           |
+|              |                                                                                                                            |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Phase        | 2 — Engagement and mobile (Phase 1 complete)                                                                               |
+| Last shipped | `new-client-readiness`: how a new client pays, chosen and changed in the ops console, and a clear first day without a plan |
+| Next chunk   | each lane's next row in [`work-split.md`](work-split.md)                                                                   |
+| Phase 0      | 26 rows: 25 done, 1 superseded (`api-au-hostname`), 0 not started                                                          |
+| Later phases | not started                                                                                                                |
 
 Update the snapshot and the row in the **same PR**, last commit on the chunk branch, before the PR opens. Do not defer to a follow-up chore after merge. Do not put implementer reports here ([AGENTS.md](../AGENTS.md) §5).
 
@@ -566,10 +566,7 @@ The staging proof `day-one-proof` (26 December 2026) left these open. Each has i
 - Printing an enquiry, saved logos and upload previews were blocked by the admin's content policy. Fixed in the `fix/2026-12-26-admin-content-policy` pull request; pictures need the next staging apply. `forms-public` failed on it and has not run on staging since.
 - Links to a parish in the app directory used the production address on staging, the Audit page named the wrong person for a sent enrolment link, and passkeys were hard to tell apart. All three are fixed; not yet seen on staging.
 - Staff were signed out after 15 minutes, even while working. Fixed by `staff-session-length` (A21); not yet seen on staging.
-- A special price cannot be set for a client who has never had a billing record.
-- A new client without a plan sees every menu item, and is told to ask their administrator although they are the owner.
-- While a community is suspended its save buttons still show, and a refused save says only "Could not save. Try again."
-- The Dashboard says "happening at Community Hub" and not the parish's name.
+- A special price could not be set for a client who has never had a billing record; a new client without a plan saw every menu item, and was told to ask their administrator although they are the owner; while a community was suspended its save buttons still showed, and a refused save said only "Could not save. Try again."; the Dashboard said "happening at Community Hub" and not the parish's name. All four are fixed by `new-client-readiness`; not yet seen on staging.
 - Not run: removing a factor and making new backup codes in Settings, Security.
 
 The behaviour of `Profile Settings` was verified by tests and a local browser check against a stub API with synthetic data (2026-12-10, 1280px and 375px, light and dark). Account name, sign-in email change and sign out of all devices passed on the staging hostname on 2026-12-26 (`day-one-proof`). The Users & Roles fallback was not checked there.

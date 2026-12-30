@@ -56,6 +56,7 @@ An organisation has no plan when it has no current plan, no add-on and no except
 One rule on every screen of the parish admin:
 
 - When the community is suspended, or billing makes it read-only, the buttons that change something are not shown. Viewing, searching, exporting and printing stay. The notice at the top of the page already says why.
+- Records, Volunteers, Membership and the shop already follow the rule in their own way: their buttons stay in place, turned off. They aren't changed here (noted 2026-12-30, while building).
 - If it starts while a form is open, what was typed stays, and the message says "This community is suspended, so nothing was changed." or, for billing, "Your subscription is read-only, so nothing was changed.", in place of "Try again".
 - Not covered, because they aren't the community's: your own profile, Security and second step, signing in, accepting an invitation, billing itself (a client who hasn't paid must be able to choose a plan), and Help & Support, which has its own rule.
 - Billing states: `read_only` and `none` hide the buttons, as on the newer screens. `retrying` and `grace` don't.
