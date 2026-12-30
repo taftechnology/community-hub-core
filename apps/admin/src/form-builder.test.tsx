@@ -372,6 +372,29 @@ describe("FormBuilder", () => {
       );
     });
 
+    it("a refused Label is said by the summary and not a second time by the field", async () => {
+      await openNew({
+        [CREATE]: (body) => {
+          const fields = (body.definition as { fields: { key: string }[] }).fields;
+          return json(422, { error: "invalid_definition", fields: [fields[0]!.key] });
+        },
+      });
+      typeInto("Form title", "Event form");
+      add("text");
+      typeInto("Label", "When");
+      fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+      const summary = await screen.findByRole("alert");
+      const link = within(summary).getByRole("link", { name: /When/ });
+      const words = link.textContent.replace("When: ", "");
+      expect(screen.getByLabelText("Label").getAttribute("aria-invalid")).toBe("true");
+      // Past the field's own delay, and before its words are cleared again.
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 300)));
+      const said = Array.from(document.querySelectorAll('[aria-live="polite"]'))
+        .map((region) => region.textContent)
+        .join(" ");
+      expect(said).not.toContain(words);
+    });
+
     it("pin 107: Publish is refused the same way and publishes nothing", async () => {
       const refusal = vi.fn((body: Record<string, unknown>) => {
         const fields = (body.definition as { fields: { key: string }[] }).fields;

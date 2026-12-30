@@ -454,6 +454,8 @@ export function FormFieldPanel({
           {...(errors[field.key] !== undefined && type !== "date"
             ? { error: errors[field.key]! }
             : {})}
+          // The builder's error summary announces this one.
+          announceError={false}
         >
           <Input
             id={controlId(field.key, "label")}
