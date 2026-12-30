@@ -167,7 +167,8 @@ describe("createSesBillingNoticeMail", () => {
     expect(textOf(commands[0]).text).toContain("AUD 50 off each month");
   });
 
-  // A client who has a plan reads the same email as before, byte for byte.
+  // With a plan: a custom price and anything without a date read as before, byte for byte. A dated
+  // discount has its own words.
   it.each([
     [
       "a percentage from the next invoice with an end date",
@@ -182,7 +183,7 @@ describe("createSesBillingNoticeMail", () => {
       "a start date with no end",
       { startsOn: "2027-02-01", endsOn: null, durationMonths: null, quantity: 2 },
       {
-        first: "starting on 1 February 2027.",
+        first: "starting with your first paid bill on or after 1 February 2027.",
         end: "There is no end date.",
         covers: "Your plan covers 2 communities.",
       },
@@ -191,8 +192,62 @@ describe("createSesBillingNoticeMail", () => {
       "a start date and a length with no end date yet",
       { startsOn: "2027-02-01", endsOn: null, durationMonths: 6, quantity: 1 },
       {
+        first: "starting with your first paid bill on or after 1 February 2027.",
+        end: "It runs for 6 months from that bill. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+    [
+      "a custom price with a start date and no end date yet, worded as before",
+      {
+        kind: "custom_price" as const,
+        percentOff: null,
+        amountMinor: 15000,
+        startsOn: "2027-02-01",
+        endsOn: null,
+        durationMonths: 6,
+        quantity: 1,
+      },
+      {
+        what: "a special price of AUD 150 per community per month",
         first: "starting on 1 February 2027.",
         end: "It runs for 6 months from your first paid invoice. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+    [
+      "an amount off with a start date",
+      {
+        kind: "amount_off" as const,
+        percentOff: null,
+        amountMinor: 5000,
+        startsOn: "2027-02-01",
+        endsOn: "2027-08-15",
+        durationMonths: 6,
+        quantity: 1,
+      },
+      {
+        what: "AUD 50 off each month",
+        first: "starting with your first paid bill on or after 1 February 2027.",
+        end: "It ends on 15 August 2027. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+    [
+      "a custom price with a start date, worded as before",
+      {
+        kind: "custom_price" as const,
+        percentOff: null,
+        amountMinor: 15000,
+        startsOn: "2027-02-01",
+        endsOn: "2027-08-15",
+        durationMonths: 6,
+        quantity: 1,
+      },
+      {
+        what: "a special price of AUD 150 per community per month",
+        first: "starting on 1 February 2027.",
+        end: "It ends on 15 August 2027. After that your price returns to AUD 200 per community per month. You will not get another notice.",
         covers: "Your plan covers 1 community.",
       },
     ],
@@ -205,7 +260,7 @@ describe("createSesBillingNoticeMail", () => {
         covers: "Your plan covers 1 community.",
       },
     ],
-  ])("says exactly what it did to a client with a plan: %s", async (_name, over, expected) => {
+  ])("says exactly this to a client with a plan: %s", async (_name, over, expected) => {
     const { mail, commands } = setup();
     await mail.sendSpecialPricingSet({
       to,
@@ -220,7 +275,7 @@ describe("createSesBillingNoticeMail", () => {
     expect(textOf(commands[0])).toEqual({
       subject: "Special pricing on your Community Hub Starter plan",
       text: [
-        `Your Community Hub Starter plan has special pricing: 50% off, shown on your invoices as "Partner price", ${expected.first}`,
+        `Your Community Hub Starter plan has special pricing: ${"what" in expected ? expected.what : "50% off"}, shown on your invoices as "Partner price", ${expected.first}`,
         expected.end,
         `${expected.covers} All amounts are excluding GST. GST is added.`,
         "Questions? Reply to this email or contact support.",
@@ -272,8 +327,15 @@ describe("createSesBillingNoticeMail", () => {
           notice: { kind, ...amounts, durationMonths, startsOn },
           what,
           whose,
-          starting,
-          end: runs === null ? "There is no end date." : `It runs for ${runs} ${from}. ${after}`,
+          // A dated discount starts with a bill; a custom price credits the part period.
+          starting:
+            startsOn !== null && kind !== "custom_price"
+              ? "It starts with your first paid bill on or after 1 February 2027. Choose the Starter plan in Community Hub, under Settings, General Settings. It applies to that plan only."
+              : starting,
+          end:
+            runs === null
+              ? "There is no end date."
+              : `It runs for ${runs} ${startsOn !== null && kind !== "custom_price" ? "from that bill" : from}. ${after}`,
         })),
       ),
     );
