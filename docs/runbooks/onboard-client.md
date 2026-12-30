@@ -17,8 +17,9 @@ It replaces the `provision-owner` one-off for a client. The one-off stays for a 
 2. Leave **Organisation** on new, or pick the client's existing organisation to add a community to it.
 3. For a new organisation, enter its name and slug. Tick "This organisation will have several communities" only for a diocese or a group of parishes.
 4. Enter the community name and slug, and pick the type. The vertical pack shows beside it.
-5. For a new organisation, enter the owner's sign-in address. An existing organisation takes no owner here.
-6. Enter the ticket reference and choose **Create community**. Approve the passkey prompt.
+5. For a new organisation, choose how the client will pay. **By card**: their staff can look but not change anything until the owner chooses a plan and pays. **By invoice**: they can work at once, and you set their plan yourself. An existing organisation isn't asked.
+6. For a new organisation, enter the owner's sign-in address. An existing organisation takes no owner here.
+7. Enter the ticket reference and choose **Create community**. Approve the passkey prompt.
 
 | Answer                                                                                       | What it means and what to do                                                       |
 | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
@@ -55,7 +56,9 @@ The rows were not all written. Send the same form again. The retry finds the org
 ## After onboarding
 
 - Check the new community on the directory. A name shows beside the slug.
-- A new organisation has no billing row, which means invoiced. Self-serve checkout is the client's own step.
-- For an invoiced client, set the plan and any add-ons in the organisation page's **Modules** panel, with the ticket reference. Its communities get the plan's modules within a minute. A self-serve client's plan comes from Stripe.
+- For a client who pays by invoice, set the plan and any add-ons in the organisation page's **Modules** panel, with the ticket reference. Its communities get the plan's modules within a minute.
+- For a client who pays by card, the plan comes from Stripe. The owner chooses it in the parish admin, under Settings, General. Before they pay, set any special price, and mark the setup fee paid or waive it, in the **Plan, price and setup fee** panel. A special price is for one plan, and isn't used if they buy the other.
+- To change how a client pays, use **Change how they pay** in the same panel, with the ticket reference. It needs permission to edit billing. Changing to card stops their staff making changes straight away, until they pay, so agree the time with the client first. Changing to invoice is refused while they have a live card subscription: cancel it in Stripe first.
+- A client created before 30 December 2026 may show "By invoice (not set yet)". They pay by invoice until someone changes it.
 - To rename an organisation or community, change its type or pack, or add a community type, use the organisation page or **Community types**. The slug stays.
 - To stop a community's staff editing, see [`suspend-community.md`](suspend-community.md).

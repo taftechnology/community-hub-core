@@ -18,6 +18,7 @@ import { type FormEvent, useState } from "react";
 
 import { usePeopleAccess } from "../people-access";
 import { ScreenTitle } from "../screen-title";
+import { useWritesOff } from "../writes-off";
 import {
   call,
   callCsv,
@@ -142,7 +143,8 @@ function Donations({ slug }: { slug: string }) {
 
 function DonationList({ slug, onOpen }: { slug: string; onOpen: (id: string) => void }) {
   const { access } = usePeopleAccess();
-  const canManage = holds(access, "giving.manage");
+  const { writesOff, refused } = useWritesOff();
+  const canManage = holds(access, "giving.manage") && !writesOff;
   const canExport = holds(access, "giving.export");
   const [draft, setDraft] = useState<Filters>(NO_FILTERS);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
@@ -179,6 +181,9 @@ function DonationList({ slug, onOpen }: { slug: string; onOpen: (id: string) => 
 
   function remove(): void {
     setDeleting(false);
+    if (writesOff) {
+      return;
+    }
     setMessage(null);
     setProblem(null);
     void fresh.start({
@@ -193,7 +198,10 @@ function DonationList({ slug, onOpen }: { slug: string; onOpen: (id: string) => 
           setMessage(`${String(deleted)} donation(s) deleted.`);
           reload();
         } else {
-          setProblem(problemText(outcome, "The donations could not be deleted. Try again."));
+          setProblem(
+            (outcome.kind === "failed" ? refused(outcome) : null) ??
+              problemText(outcome, "The donations could not be deleted. Try again."),
+          );
         }
       },
     });
@@ -449,8 +457,9 @@ function DonationList({ slug, onOpen }: { slug: string; onOpen: (id: string) => 
 
 function DonationView({ slug, id, onBack }: { slug: string; id: string; onBack: () => void }) {
   const { access } = usePeopleAccess();
-  const canManage = holds(access, "giving.manage");
-  const canRefund = holds(access, "giving.refund");
+  const { writesOff, refused } = useWritesOff();
+  const canManage = holds(access, "giving.manage") && !writesOff;
+  const canRefund = holds(access, "giving.refund") && !writesOff;
   const { state, reload } = useCall(`${BASE}/get`, { communitySlug: slug, id }, isDonationDetail);
   const [refunding, setRefunding] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -470,6 +479,9 @@ function DonationView({ slug, id, onBack }: { slug: string; id: string; onBack: 
   }
 
   function sendRefund(of: DonationDetail): void {
+    if (writesOff) {
+      return;
+    }
     const cents = parseMoney(amount);
     if (cents === null || cents < 1) {
       setAmountError("Enter an amount like 25 or 25.50.");
@@ -491,7 +503,10 @@ function DonationView({ slug, id, onBack }: { slug: string; id: string; onBack: 
           setProblem(null);
           reload();
         } else {
-          setProblem(problemText(outcome, "The refund did not go through. Try again."));
+          setProblem(
+            (outcome.kind === "failed" ? refused(outcome) : null) ??
+              problemText(outcome, "The refund did not go through. Try again."),
+          );
           // A refund that timed out is still waiting: show it so it can be retried.
           reload();
         }
@@ -500,7 +515,7 @@ function DonationView({ slug, id, onBack }: { slug: string; id: string; onBack: 
   }
 
   function sendCancel(of: DonationDetail): void {
-    if (of.recurring === null) {
+    if (of.recurring === null || writesOff) {
       return;
     }
     const recurringId = of.recurring.id;
@@ -515,7 +530,10 @@ function DonationView({ slug, id, onBack }: { slug: string; id: string; onBack: 
           setProblem(null);
           reload();
         } else {
-          setProblem(problemText(outcome, "The recurring gift could not be cancelled. Try again."));
+          setProblem(
+            (outcome.kind === "failed" ? refused(outcome) : null) ??
+              problemText(outcome, "The recurring gift could not be cancelled. Try again."),
+          );
         }
       },
     });
@@ -533,7 +551,10 @@ function DonationView({ slug, id, onBack }: { slug: string; id: string; onBack: 
       );
       reload();
     } else {
-      setProblem(problemText(outcome, "The receipt could not be sent. Try again."));
+      setProblem(
+        (outcome.kind === "failed" ? refused(outcome) : null) ??
+          problemText(outcome, "The receipt could not be sent. Try again."),
+      );
     }
   }
 
@@ -707,17 +728,19 @@ function DonationView({ slug, id, onBack }: { slug: string; id: string; onBack: 
             >
               Cancel
             </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                if (detail !== null) {
-                  sendRefund(detail);
-                }
-              }}
-            >
-              {detail?.pendingRefund != null ? "Try again" : "Refund"}
-            </Button>
+            {writesOff ? null : (
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => {
+                  if (detail !== null) {
+                    sendRefund(detail);
+                  }
+                }}
+              >
+                {detail?.pendingRefund != null ? "Try again" : "Refund"}
+              </Button>
+            )}
           </>
         }
       >

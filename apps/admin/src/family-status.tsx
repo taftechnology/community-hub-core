@@ -17,6 +17,7 @@ import {
 } from "react";
 
 import { post } from "./api";
+import { refusalText } from "./writes-off";
 
 export type FamilyStatus = "active" | "inactive";
 export type StatusFilter = "" | FamilyStatus | "deleted";
@@ -36,7 +37,6 @@ export type HouseholdItem = {
 
 export const MESSAGE_CHANGED = "Someone else changed this family. Reload and try again.";
 export const MESSAGE_FAILED = "Unable to save. Try again.";
-const MESSAGE_READ_ONLY = "Read-only until billing is settled";
 // A refused delete says whether the child it found was hidden; only a Community Admin is told so.
 const MESSAGE_HAS_CHILDREN = "This family has a child.";
 const MESSAGE_HAS_HIDDEN_CHILD =
@@ -315,9 +315,12 @@ export function useFamilyListActions(params: ListActionParams) {
         refuse(MESSAGE_FAILED);
         return;
       }
-      if (response.status === 402) {
-        params.onPaymentRequired();
-        refuse(MESSAGE_READ_ONLY);
+      const words = refusalText(response.status);
+      if (words !== null) {
+        if (response.status === 402) {
+          params.onPaymentRequired();
+        }
+        refuse(words);
         return;
       }
       if (response.status === 409) {
@@ -388,9 +391,12 @@ export function useFamilyListActions(params: ListActionParams) {
         refuse(MESSAGE_FAILED);
         return;
       }
-      if (response.status === 402) {
-        params.onPaymentRequired();
-        refuse(MESSAGE_READ_ONLY);
+      const words = refusalText(response.status);
+      if (words !== null) {
+        if (response.status === 402) {
+          params.onPaymentRequired();
+        }
+        refuse(words);
         return;
       }
       if (response.status === 404) {
@@ -428,6 +434,8 @@ type DeleteParams = {
   panel: MutableRefObject<number>;
   onDone: () => void;
   onPaymentRequired: () => void;
+  // The write was refused because nothing can be changed now: the dialog has closed.
+  onRefused: (words: string) => void;
   focusFallback: () => void;
 };
 
@@ -519,9 +527,14 @@ export function useFamilyDelete(params: DeleteParams) {
         setError(MESSAGE_FAILED);
         return;
       }
-      if (response.status === 402) {
-        params.onPaymentRequired();
-        setError(MESSAGE_READ_ONLY);
+      const words = refusalText(response.status);
+      if (words !== null) {
+        if (response.status === 402) {
+          params.onPaymentRequired();
+        }
+        setOpen(false);
+        setRefocus(true);
+        params.onRefused(words);
         return;
       }
       if (response.status === 404) {

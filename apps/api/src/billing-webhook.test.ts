@@ -1284,7 +1284,7 @@ describe("billing-webhook", () => {
       });
     });
 
-    it("invoiced or missing organisation is ignored", async () => {
+    it("a client who pays by invoice is ignored, with the code BILLING_INVOICED_SUBSCRIPTION", async () => {
       billingRepo.recordReceived.mockResolvedValueOnce("received");
       billingRepo.linkSubscription.mockResolvedValueOnce("invoiced");
 
@@ -1303,7 +1303,7 @@ describe("billing-webhook", () => {
         })),
       });
 
-      const { deps } = createTestDeps({ port });
+      const { deps, loggedLines } = createTestDeps({ port });
       const routes = billingWebhookRoutes(deps);
       const route = routes.find((r) => r.pattern === "/v1/stripe/webhook")!;
 
@@ -1317,6 +1317,12 @@ describe("billing-webhook", () => {
         "evt_testCheckoutInv",
         "ignored",
       );
+      expect(loggedLines).toHaveLength(1);
+      expect(loggedLines[0]).toMatchObject({
+        organisationId: validOrgId,
+        outcome: "ignored",
+        errorCode: "BILLING_INVOICED_SUBSCRIPTION",
+      });
     });
 
     it("an invalid client_reference_id is ignored", async () => {

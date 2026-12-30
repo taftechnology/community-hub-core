@@ -647,8 +647,8 @@ describe("Event form", () => {
       [409, "stale", "This event was changed by someone else. Reload to see the latest."],
       [403, null, "You do not have permission to change events."],
       [404, null, "This event no longer exists."],
-      [402, null, "Your subscription is read-only, so the event was not saved."],
-      [423, null, "This community is suspended, so the event was not saved."],
+      [402, null, "Your subscription is read-only, so nothing was changed."],
+      [423, null, "This community is suspended, so nothing was changed."],
       [400, null, "The event could not be saved. Check the fields and try again."],
       [500, null, "The event could not be saved. Try again."],
     ])(

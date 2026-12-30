@@ -6,6 +6,7 @@ import { Button } from "@community-hub/ui";
 import { useEffect, useRef, useState } from "react";
 
 import { completeUpload, requestUpload, sendToStore, UPLOAD_FAILED } from "./file-upload";
+import { useWritesOff } from "./writes-off";
 
 export const PICTURE_PURPOSE = "mobile_home_picture";
 export const PICTURE_ERROR = "Use a PNG, JPEG or WebP picture up to 2 MB";
@@ -37,6 +38,7 @@ export function PictureField(props: {
   disabled?: boolean;
 }) {
   const { slug, label, value, onChange, hint, childHint, error, previewClass, disabled } = props;
+  const { writesOff, refused } = useWritesOff();
   const [uploading, setUploading] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -62,7 +64,12 @@ export function PictureField(props: {
     try {
       const asked = await requestUpload(slug, file, PICTURE_PURPOSE);
       if (asked.kind !== "ok") {
-        throw new Error(asked.kind === "rejected" ? asked.message : UPLOAD_FAILED);
+        if (asked.kind === "rejected") {
+          // A 402 reads billing again; the words are already the shared ones.
+          refused({ status: asked.status ?? 0 });
+          throw new Error(asked.message);
+        }
+        throw new Error(UPLOAD_FAILED);
       }
       const sent = await sendToStore(asked.data, file, () => undefined).result;
       if (sent !== "sent") {
@@ -70,7 +77,11 @@ export function PictureField(props: {
       }
       const done = await completeUpload(slug, asked.data.uploadId);
       if (done.kind !== "ok") {
-        throw new Error(done.kind === "rejected" ? done.message : UPLOAD_FAILED);
+        if (done.kind === "rejected") {
+          refused({ status: done.status ?? 0 });
+          throw new Error(done.message);
+        }
+        throw new Error(UPLOAD_FAILED);
       }
       if (mounted.current) {
         const url = typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : null;
@@ -117,7 +128,7 @@ export function PictureField(props: {
           }
         }}
       />
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2" hidden={writesOff}>
         <Button
           type="button"
           disabled={uploading || disabled === true}

@@ -19,6 +19,7 @@ import { EnquiryChildFields, valueText } from "./enquiry-child-field";
 import { formatInstant } from "./events-api";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
+import { useWritesOff } from "./writes-off";
 
 // One enquiry. Which one is open lives in the Enquiries screen's state, never in the address bar,
 // and nothing read here is written to the address, the page title or a message.
@@ -262,6 +263,8 @@ export function EnquiryView({
   const { slug, label, version } = useCommunity();
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [reloadKey, setReloadKey] = useState(0);
+  const { writesOff, refused } = useWritesOff();
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
@@ -346,6 +349,12 @@ export function EnquiryView({
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const words = refused(outcome);
+      if (words !== null) {
+        setAsking(false);
+        setRefusal(words);
+        return;
+      }
       setDialogError(failureText(outcome, TEXT.deleteFailed));
       return;
     }
@@ -369,7 +378,7 @@ export function EnquiryView({
             Print
           </Button>
         ) : null}
-        {data !== null ? (
+        {data !== null && !writesOff ? (
           <Button
             type="button"
             variant="outline"
@@ -382,6 +391,7 @@ export function EnquiryView({
           </Button>
         ) : null}
       </div>
+      {refusal !== null ? <Alert variant="destructive">{refusal}</Alert> : null}
 
       {load.kind === "loading" ? (
         <div role="status" aria-live="polite">

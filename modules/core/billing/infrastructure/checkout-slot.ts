@@ -24,7 +24,8 @@ export function isPendingClaim(sessionId: string): boolean {
 }
 
 /**
- * Takes the slot for `requestId`, or returns null when another request holds it. A `pending:`
+ * Takes the slot for `requestId`, or returns null when another request holds it, or when the client
+ * does not pay by card (they may have moved to invoice since the caller read the account). A `pending:`
  * claim lasts as long as the session it may create: its expiry is that session's expiry (35
  * minutes), so the slot stays held for exactly the window in which a session made under it can
  * be paid, even if the request times out or the process dies before the session is stored. A
@@ -55,6 +56,7 @@ export async function claimCheckoutSlot(
         checkout_session_expires_at = date_trunc('second', now() + interval '35 minutes')
     from prev
     where b.organisation_id = ${organisationId}::uuid
+      and b.mode = 'self_serve'
       and (b.checkout_session_expires_at is null or b.checkout_session_expires_at < now())
     returning b.checkout_session_expires_at as session_expires_at,
               prev.checkout_session_id as replaced_id,

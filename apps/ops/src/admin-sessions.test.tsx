@@ -15,6 +15,7 @@ import {
   TICKET_INVALID_MESSAGE,
   TICKET_LABEL,
 } from "./messages.js";
+import { noBillingRecord } from "./billing-test-support.js";
 import { renderAt, stubDeps, type StubRoutes } from "./test-support.js";
 
 const ORG_ID = "00000000-0000-4000-8000-0000000000a1";
@@ -66,7 +67,7 @@ function routes(me: StubRoutes[string], extra: StubRoutes = {}): StubRoutes {
     "GET /v1/ops/me": me,
     "POST /v1/ops/organisations/get": { status: 200, body: detail },
     "POST /v1/ops/community-types/list": { status: 200, body: [] },
-    "POST /v1/ops/billing/organisations/get": { status: 404, body: { error: "not_found" } },
+    "POST /v1/ops/billing/organisations/get": noBillingRecord,
     "POST /v1/ops/entitlements/organisations/get": {
       status: 200,
       body: {

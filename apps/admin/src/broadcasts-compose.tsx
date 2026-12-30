@@ -25,6 +25,7 @@ import {
   zoneName,
 } from "./broadcasts-api";
 import { codePoints } from "./notices-api";
+import { useWritesOff } from "./writes-off";
 
 // Communication -> Broadcast Messages: the compose form. The subject and message live in state and
 // nowhere else: not in the address, in storage or in the console.
@@ -98,6 +99,7 @@ export function BroadcastCompose({
   rsvpEvent,
   members = false,
 }: BroadcastComposeProps) {
+  const { writesOff, refused } = useWritesOff();
   const eventId = rsvpEvent?.id;
   const audienceName = members && eventId === undefined ? ("members" as const) : undefined;
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -179,6 +181,7 @@ export function BroadcastCompose({
     event.preventDefault();
     setSubmitted(true);
     if (
+      writesOff ||
       !sendingEnabled ||
       audience.kind !== "ready" ||
       audience.recipients === 0 ||
@@ -222,7 +225,7 @@ export function BroadcastCompose({
       onQueued(draft.schedule !== null);
       return;
     }
-    setProblem(createFailureText(outcome));
+    setProblem(refused(outcome) ?? createFailureText(outcome));
     if (outcome.kind === "failed" && outcome.error === "sending_off") {
       onSendingOff();
     }
@@ -349,7 +352,7 @@ export function BroadcastCompose({
           </div>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          {sendingEnabled && !nobody ? (
+          {sendingEnabled && !nobody && !writesOff ? (
             <Button type="submit" disabled={audience.kind !== "ready" || sending}>
               {scheduled ? "Schedule message" : "Send message"}
             </Button>

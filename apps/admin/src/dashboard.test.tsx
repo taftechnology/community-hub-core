@@ -1,7 +1,10 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DashboardPage } from "./dashboard";
+import { markCommunitySuspended, resetSuspendedCommunities } from "./suspended-communities";
 import { router } from "./shell";
 import { beginSupportSession } from "./support-session";
 import {
@@ -11,7 +14,7 @@ import {
 } from "./test-support/communities-list";
 import { TestShell } from "./test-support/test-shell";
 
-const WELCOME = "Welcome back. Here's what's happening at Community Hub.";
+const WELCOME = "Welcome back. Here's what's happening at Parish.";
 const NOTHING =
   "There is nothing to show here yet. Ask your administrator if you need access to more.";
 const CAPS = "/v1/access/capabilities";
@@ -43,7 +46,7 @@ const EVERYTHING_PERMS = [
 ];
 const EVERYTHING_ENTS = ["module.engagement", "module.forms", "module.giving", "people.directory"];
 
-type Caps = { perms?: string[]; ents?: string[]; suspended?: boolean };
+type Caps = { perms?: string[]; ents?: string[]; suspended?: boolean; hasPlan?: boolean };
 
 type Call = { path: string; body: Record<string, unknown> };
 type Answer = Response | Promise<Response> | undefined;
@@ -58,6 +61,7 @@ function capabilities(caps: Caps, session: boolean): Response {
     roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
     suspended: caps.suspended ?? false,
     supportRequests: false,
+    ...(caps.hasPlan === undefined ? {} : { hasPlan: caps.hasPlan }),
     ...(session ? { supportSession: { communityName: SUPPORT_NAME } } : {}),
   });
 }
@@ -688,6 +692,23 @@ describe("Quick Actions", () => {
     expect(screen.queryByRole("link", { name: "Add contact" })).toBeNull();
     expect(screen.getByRole("link", { name: "View all enquiries" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Update Mass Times" })).toBeTruthy();
+  });
+
+  it("dash pin 30e: the create actions go once a write here was refused as suspended", async () => {
+    serve({ grants: { parish: FULL } });
+    await openDashboard();
+    expect(await screen.findByRole("link", { name: "Create event" })).toBeTruthy();
+
+    act(() => {
+      markCommunitySuspended("parish");
+    });
+
+    expect(screen.queryByRole("link", { name: "Create event" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Post notice" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add bulletin" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add contact" })).toBeNull();
+    expect(screen.getByRole("link", { name: "View all enquiries" })).toBeTruthy();
+    resetSuspendedCommunities();
   });
 
   it("shows the create actions when billing cannot be read", async () => {
@@ -1469,5 +1490,209 @@ describe("the Messages this month card", () => {
     await screen.findByRole("group", { name: "Active events" });
     expect(screen.queryByRole("group", { name: "Messages this month" })).toBeNull();
     expect(pathCalls(MONTH)).toEqual([]);
+  });
+});
+
+const CHOOSE = "Choose a plan to start using Community Hub";
+const NOT_SET_UP = "Your plan isn't set up yet. Contact Community Hub support.";
+const ASK_OWNER = "Your organisation has no plan yet. Ask an organisation owner.";
+const NOT_CHECKED = "We couldn't check your billing. Refresh to try again.";
+
+function billingFor(state: string, canManage: boolean): Handler {
+  return (call) =>
+    call.path === BILLING
+      ? Response.json({ state, trial_end: null, grace_until: null, canView: canManage, canManage })
+      : undefined;
+}
+
+// Permissions that list modules in the menu by themselves, so a hidden item shows the rule.
+const NO_PLAN = { perms: ["bulletins.manage", "events.manage", "forms.manage"], hasPlan: false };
+
+// The panel's own words: the billing notice above the page uses one of them too.
+function dashboardMain(): HTMLElement {
+  return screen.getByRole("main");
+}
+
+describe("Dashboard greeting", () => {
+  it("names the community as the switcher shows it, and the next one after a switch", async () => {
+    serve({ grants: { parish: {}, other: {} } });
+    await openDashboard();
+    expect(screen.getByText(WELCOME)).toBeTruthy();
+
+    chooseCommunity("other");
+    expect(
+      await screen.findByText("Welcome back. Here's what's happening at Other Parish."),
+    ).toBeTruthy();
+  });
+
+  it("says only Welcome back while there is no name", () => {
+    render(
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Welcome back.")).toBeTruthy();
+  });
+
+  it("names the community in an admin session", async () => {
+    beginSupportSession(SUPPORT_TOKEN, { slug: "parish", name: SUPPORT_NAME });
+    serve({ grants: { parish: {} }, session: true });
+    await openDashboard();
+    expect(screen.getByText(WELCOME)).toBeTruthy();
+  });
+});
+
+describe("Dashboard without a plan", () => {
+  it("asks a billing manager who pays by card to choose a plan, with a way there", async () => {
+    serve({ grants: { parish: NO_PLAN }, handlers: [billingFor("none", true)] });
+    await openDashboard();
+    const link = await within(dashboardMain()).findByRole("link", {
+      name: "Choose a plan",
+      description: CHOOSE,
+    });
+
+    expect(link.getAttribute("href")).toBe("/settings/general");
+    expect(screen.queryByText(NOTHING)).toBeNull();
+    expect(screen.queryByRole("list", { name: "Quick Actions" })).toBeNull();
+    expect(pathCalls(EVENTS)).toHaveLength(0);
+    expect(pathCalls(BULLETINS)).toHaveLength(0);
+  });
+
+  it("tells a billing manager who pays by invoice to contact support", async () => {
+    serve({ grants: { parish: NO_PLAN }, handlers: [billingFor("invoiced", true)] });
+    await openDashboard();
+
+    expect(await screen.findByText(NOT_SET_UP)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Choose a plan" })).toBeNull();
+    expect(screen.queryByText(ASK_OWNER)).toBeNull();
+  });
+
+  it.each(["none", "invoiced"])(
+    "tells anyone else to ask an organisation owner (billing %s)",
+    async (state) => {
+      serve({ grants: { parish: NO_PLAN }, handlers: [billingFor(state, false)] });
+      await openDashboard();
+
+      expect(await screen.findByText(ASK_OWNER)).toBeTruthy();
+      expect(screen.queryByText(NOT_SET_UP)).toBeNull();
+    },
+  );
+
+  it("says only that billing could not be checked, and checks again on Refresh", async () => {
+    let fails = true;
+    serve({
+      grants: { parish: NO_PLAN },
+      handlers: [
+        (c) =>
+          c.path === BILLING
+            ? fails
+              ? new Response("{}", { status: 500 })
+              : billing("invoiced")
+            : undefined,
+      ],
+    });
+    await openDashboard();
+
+    const said = await screen.findByText(NOT_CHECKED);
+    expect(said.parentElement!.textContent).toBe(NOT_CHECKED);
+    expect(screen.queryByText(ASK_OWNER)).toBeNull();
+    fails = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText(NOT_SET_UP)).toBeTruthy();
+    expect(screen.queryByText(NOT_CHECKED)).toBeNull();
+  });
+
+  it("shows no panel text while billing is still loading", async () => {
+    const answer = deferred<Response>();
+    serve({
+      grants: { parish: NO_PLAN },
+      handlers: [(c) => (c.path === BILLING ? answer.promise : undefined)],
+    });
+    await openDashboard();
+    await screen.findByText("Loading the dashboard");
+
+    expect(screen.queryByText(ASK_OWNER)).toBeNull();
+    expect(screen.queryByText(NOT_SET_UP)).toBeNull();
+    expect(screen.queryByText(CHOOSE)).toBeNull();
+    expect(screen.queryByText(NOTHING)).toBeNull();
+    answer.resolve(billing("invoiced"));
+    expect(await screen.findByText(NOT_SET_UP)).toBeTruthy();
+  });
+
+  it("lists no module in the menu, and keeps the rest", async () => {
+    serve({ grants: { parish: NO_PLAN } });
+    await openDashboard();
+    await vi.waitFor(() => expect(screen.queryByText("Loading the dashboard")).toBeNull());
+    expect(screen.queryByRole("link", { name: "Bulletins" })).toBeNull();
+    expect(screen.queryByText("Engagement")).toBeNull();
+    expect(screen.queryByText("Forms")).toBeNull();
+    expect(screen.getAllByRole("link", { name: "Dashboard" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Settings").length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["a plan with every module off", { hasPlan: true }],
+    ["an answer without the field", {}],
+  ])("keeps today's page for %s", async (_name, extra) => {
+    serve({ grants: { parish: { perms: ["bulletins.manage"], ...extra } } });
+    await openDashboard();
+
+    expect(await screen.findByText(NOTHING)).toBeTruthy();
+    expect(screen.queryByText(ASK_OWNER)).toBeNull();
+    expect(screen.getAllByText("Engagement").length).toBeGreaterThan(0);
+  });
+
+  it("keeps today's page when access cannot be loaded", async () => {
+    serve({
+      grants: { parish: NO_PLAN },
+      handlers: [(c) => (c.path === CAPS ? new Response("{}", { status: 500 }) : undefined)],
+    });
+    await openDashboard();
+
+    expect(await screen.findByText(NOTHING)).toBeTruthy();
+    expect(screen.queryByText(ASK_OWNER)).toBeNull();
+  });
+
+  it("tells an admin session to ask an organisation owner", async () => {
+    beginSupportSession(SUPPORT_TOKEN, { slug: "parish", name: SUPPORT_NAME });
+    serve({
+      grants: { parish: NO_PLAN },
+      session: true,
+      handlers: [(c) => (c.path === BILLING ? new Response("{}", { status: 403 }) : undefined)],
+    });
+    await openDashboard();
+
+    expect(await screen.findByText(ASK_OWNER)).toBeTruthy();
+  });
+
+  it("says it once: the billing notice is left out while the panel says the same", async () => {
+    serve({ grants: { parish: NO_PLAN }, handlers: [billingFor("none", true)] });
+    await openDashboard();
+    await within(dashboardMain()).findByRole("link", { name: "Choose a plan" });
+
+    expect(screen.getAllByText(CHOOSE)).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Choose a plan" })).toHaveLength(1);
+  });
+
+  it("keeps the billing notice on every other page", async () => {
+    serve({ grants: { parish: NO_PLAN }, handlers: [billingFor("none", true)] });
+    await openDashboard();
+    await act(() => router.navigate("/settings/security"));
+
+    expect(await screen.findByText(CHOOSE)).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: "Choose a plan" })).toHaveLength(1);
+    await act(() => router.navigate("/"));
+  });
+
+  it("axe finds nothing on the panel", async () => {
+    serve({ grants: { parish: NO_PLAN }, handlers: [billingFor("none", true)] });
+    const container = await openDashboard();
+    await within(dashboardMain()).findByRole("link", {
+      name: "Choose a plan",
+      description: CHOOSE,
+    });
+
+    const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations).toEqual([]);
   });
 });

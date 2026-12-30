@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { post } from "./api";
 import { FreshCheck, useFreshCheckCalls } from "./fresh-check";
+import { useWritesOff } from "./writes-off";
 
 // Contact Details: the "Parish Hub app" line for a contact whose account signed in to the app. The
 // service answers only for an organisation owner or admin, and only for an account with a
@@ -110,10 +111,12 @@ export function ParishHubAppLine({
   personId: string;
   // The caller is an organisation owner or admin. Anyone else sends no request at all.
   allowed: boolean;
-  // False while billing is read-only: the state still shows, the buttons do not.
+  // False while a write would be refused (suspended, read-only or billing still loading). Blocking
+  // is let through then, so Block stays; Unblock and the passkey reset do not.
   canWrite: boolean;
   communityCount: number;
 }) {
+  const { refused } = useWritesOff();
   const [app, setApp] = useState<AppState | null>(null);
   const [asking, setAsking] = useState<"block" | "unblock" | null>(null);
   const [pending, setPending] = useState(false);
@@ -199,6 +202,12 @@ export function ParishHubAppLine({
       await load();
       return;
     }
+    const words = refused(response);
+    if (words !== null) {
+      setAsking(null);
+      setMessage({ kind: "error", text: words });
+      return;
+    }
     if (response.status === 403 || response.status === 404 || response.status === 422) {
       setAsking(null);
       setMessage({ kind: "error", text: APP_LINE_TEXT.cannot });
@@ -239,8 +248,14 @@ export function ParishHubAppLine({
       setResetStage("check");
       return;
     }
+    const words = refused(response);
+    if (words !== null) {
+      setMessage({ kind: "error", text: words });
+      closeReset("button");
+      return;
+    }
     // 200 is the answer for a person who is no app member any more.
-    if ([200, 402, 403, 404, 422].includes(response.status)) {
+    if ([200, 403, 404, 422].includes(response.status)) {
       setMessage({
         kind: "error",
         text: code === "recovery_session" ? APP_LINE_TEXT.recovery : APP_LINE_TEXT.cannot,
@@ -263,7 +278,7 @@ export function ParishHubAppLine({
         <StatusBadge tone={blocked ? "neutral" : "success"}>
           {blocked ? APP_LINE_TEXT.blocked : APP_LINE_TEXT.signedIn}
         </StatusBadge>
-        {canWrite ? (
+        {canWrite || !blocked ? (
           <Button
             type="button"
             variant={blocked ? "outline" : "destructive"}

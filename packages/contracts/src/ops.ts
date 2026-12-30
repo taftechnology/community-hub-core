@@ -230,12 +230,18 @@ export const opsCommunityCreateBody = z
       typeKey: shortText,
     }),
     ownerEmail: z.string().min(1).max(254).optional(),
+    // How a new client pays: by card (self_serve) or by invoice.
+    billingMode: z.enum(["self_serve", "invoiced"]).optional(),
     ticketReference,
     assertion: passkeyAuthenticateVerifyBody,
   })
   .refine((body) => "new" in body.organisation === (body.ownerEmail !== undefined), {
     message: "ownerEmail is required for a new organisation and refused for an existing one",
     path: ["ownerEmail"],
+  })
+  .refine((body) => "new" in body.organisation === (body.billingMode !== undefined), {
+    message: "billingMode is required for a new organisation and refused for an existing one",
+    path: ["billingMode"],
   });
 
 export type OpsCommunityCreateBody = z.infer<typeof opsCommunityCreateBody>;
@@ -244,6 +250,9 @@ export const opsCommunityCreateResponse = z.strictObject({
   organisationId: uuid,
   communityId: uuid,
   owner: z.enum(["marked", "none"]),
+  // For a new client, how it is set to pay. A create sent again keeps the mode already stored, so
+  // this can differ from the one sent.
+  billingMode: z.enum(["self_serve", "invoiced"]).optional(),
   // The community exists, but Stripe could not be brought in step. Reconcile billing repairs it.
   billing: z.literal("failed").optional(),
 });
@@ -609,6 +618,8 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   tax_settings_change: "GST settings changed",
   tax_rate_apply: "GST rate applied",
   setup_fee_mark_paid: "Setup fee marked paid",
+  billing_to_card: "Client changed to pay by card",
+  billing_to_invoice: "Client changed to pay by invoice",
   special_price_set: "Special pricing given",
   special_price_cancel: "Special pricing cancelled",
   special_price_end: "Special pricing ended early",
@@ -714,6 +725,17 @@ export const opsBillingOrganisationApplyTaxRateBody = z.strictObject({
 });
 
 export const opsBillingOrganisationSetupFeePaidBody = opsBillingOrganisationApplyTaxRateBody;
+
+// How a client pays: by card (`self_serve`) or by invoice.
+const opsBillingMode = z.enum(["self_serve", "invoiced"]);
+
+export const opsBillingOrganisationModeSetBody = z.strictObject({
+  organisationId: uuid,
+  mode: opsBillingMode,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+export type OpsBillingOrganisationModeSetBody = z.infer<typeof opsBillingOrganisationModeSetBody>;
 
 export type OpsBillingPricesTagBody = z.infer<typeof opsBillingPricesTagBody>;
 export type OpsBillingPricesCreateBody = z.infer<typeof opsBillingPricesCreateBody>;
@@ -844,6 +866,10 @@ export const opsBillingOrganisationApplyTaxRateResponse = z.strictObject({
 export const opsBillingOrganisationSetupFeePaidResponse = z.strictObject({
   setupFeePaid: z.literal(true),
 });
+export const opsBillingOrganisationModeSetResponse = z.strictObject({
+  mode: opsBillingMode,
+  state: opsBillingOrganisationGetResponse.shape.state,
+});
 
 // The error words the billing routes answer, as `{ "error": word }`. The console maps each to the
 // spec's message.
@@ -860,6 +886,10 @@ export const OPS_BILLING_ERROR_CODES = [
   "price_exists",
   "unsupported_price",
   "already_paid",
+  "live_subscription",
+  "checkout_open",
+  "open_change",
+  "unchanged",
   "no_active_price",
   "settings_missing",
   "not_linked",

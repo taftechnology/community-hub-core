@@ -85,6 +85,9 @@ export type PeopleAccess = {
   // True while the service has Help & Support switched on. Absent means off, so a caller built
   // before this fits, and the menu item and the screens stay away until the service says so.
   supportRequests?: boolean;
+  // False only when the service says the organisation has no plan. Absent means it has one, so a
+  // failed load or an older service changes nothing.
+  hasPlan?: boolean;
   // Present only in an admin session (ADR 0034): the community the operator is working in. Every
   // role is false and only the fixed support set of permissions is true.
   supportSession?: { communityName: string };
@@ -222,6 +225,7 @@ export function parseAccess(value: unknown): PeopleAccess {
     },
     suspended: value.suspended === true,
     supportRequests: value.supportRequests === true,
+    ...(value.hasPlan === false ? { hasPlan: false } : {}),
     ...(isRecord(value.supportSession) &&
     typeof value.supportSession.communityName === "string" &&
     value.supportSession.communityName !== ""

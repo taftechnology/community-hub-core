@@ -42,6 +42,7 @@ import { BroadcastView } from "./broadcasts-view";
 import { useCommunity } from "./community";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
+import { useWritesOff } from "./writes-off";
 
 // Communication -> Broadcast Messages: the history. Which screen is showing, and which message it
 // is about, lives in state and nowhere else: nothing about a message is written to the address.
@@ -185,6 +186,7 @@ function membersAsked(state: unknown): boolean {
 function History({ communitySlug }: { communitySlug: string }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { writesOff, refused } = useWritesOff();
   const [rsvpEvent, setRsvpEvent] = useState(() => rsvpEventOf(location.state));
   const [members, setMembers] = useState(() => membersAsked(location.state));
   const [mode, setMode] = useState<Mode>(() => ({
@@ -319,6 +321,12 @@ function History({ communitySlug }: { communitySlug: string }) {
     const outcome = await deleteBroadcast(communitySlug, doomed.id);
     setDeleting(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setDoomed(null);
+        setProblem(refusal);
+        return;
+      }
       setDialogError(failureText(outcome, "The message could not be deleted. Try again."));
       if (outcome.kind === "failed" && outcome.status === 404) {
         reload();
@@ -398,7 +406,7 @@ function History({ communitySlug }: { communitySlug: string }) {
           message={mode.message}
           timeZone={timeZone}
           onBack={backToList}
-          onDelete={() => void open(mode.message.id, askDelete)}
+          {...(writesOff ? {} : { onDelete: () => void open(mode.message.id, askDelete) })}
         />
         {confirmDialog}
       </div>
@@ -439,12 +447,16 @@ function History({ communitySlug }: { communitySlug: string }) {
                   setMode({ kind: "view", message });
                 }),
             },
-            { separator: true },
-            {
-              label: "Delete",
-              destructive: true,
-              onSelect: () => void open(row.id, askDelete),
-            },
+            ...(writesOff
+              ? []
+              : [
+                  { separator: true as const },
+                  {
+                    label: "Delete",
+                    destructive: true,
+                    onSelect: () => void open(row.id, askDelete),
+                  },
+                ]),
           ]}
         />
       ),
@@ -455,7 +467,7 @@ function History({ communitySlug }: { communitySlug: string }) {
   const pristineEmpty = data !== null && rows.length === 0 && unfiltered;
   // With sending switched off there is nothing to write for: the notice says why.
   const write =
-    data?.sendingEnabled === false ? null : (
+    writesOff || data?.sendingEnabled === false ? null : (
       <Button
         type="button"
         onClick={() => {

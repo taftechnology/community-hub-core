@@ -7,6 +7,8 @@ import {
   insertSettings,
   readCollectionState,
   reconcileCollection,
+  sydneyDate,
+  sydneyStartOfDay,
 } from "@community-hub/billing";
 import { currentPlan, setPlanBilling } from "@community-hub/entitlements";
 import { newId } from "@community-hub/db";
@@ -409,6 +411,202 @@ describe("special pricing at Checkout and in the webhook", () => {
     const schedule = await h.scheduleOf(t.orgId);
     expect(schedule?.phases[1]?.couponId).toBeTruthy();
     expect((await h.specialPrices(t.orgId))[0]?.state).toBe("scheduled");
+  });
+
+  describe("a price with a start date", () => {
+    // Payments move the clock on; the operator's session only lasts so long.
+    let startedAt: Date;
+    beforeEach(() => {
+      startedAt = h.clock.now;
+    });
+    afterEach(() => {
+      h.clock.now = startedAt;
+    });
+
+    const kinds = [
+      ["a percentage", { kind: "percent_off", percentOff: 20, amountMinor: null }],
+      ["an amount off", { kind: "amount_off", percentOff: null, amountMinor: 5000 }],
+      ["a custom price", { kind: "custom_price", percentOff: null, amountMinor: 9000 }],
+    ] as const;
+
+    const dayFrom = (days: number) =>
+      sydneyDate(new Date(h.clock.now.getTime() + days * 86_400_000));
+
+    // A waiting price for three months from tomorrow, on a client who has not paid.
+    async function dated(label: string, planKey: "starter" | "growth", price: object) {
+      const t = await tenant(label, planKey);
+      const startsOn = dayFrom(1);
+      const set = await h.write(
+        admin,
+        SET,
+        setBody(t.orgId, { ...price, starts: "on_date", startsOn }),
+      );
+      expect(set.status).toBe(200);
+      return { ...t, startsOn };
+    }
+
+    // The date arrives, without the operator's and the client's sessions running out.
+    const dateBegins = (orgId: string) => h.direct`
+      update platform.special_prices set starts_on = ${dayFrom(0)}::date
+      where organisation_id = ${orgId}::uuid
+    `;
+
+    const row = async (orgId: string) => (await h.specialPrices(orgId))[0]!;
+
+    async function replayWritesNothing(subscriptionId: string) {
+      const calls = [...h.stripe.calls];
+      const writes = h.stripe.scheduleWrites.length;
+      for (let i = 0; i < 2; i += 1) {
+        const status = await deliver({
+          id: `evt_${newId()}`,
+          type: "customer.subscription.created",
+          data: { object: { id: subscriptionId } },
+        });
+        expect(status).toBe(200);
+      }
+      expect(h.stripe.calls).toEqual(calls);
+      expect(h.stripe.scheduleWrites).toHaveLength(writes);
+    }
+
+    it.each(kinds)(
+      "%s whose date passed before Checkout is on the first invoice, for its full length",
+      async (_name, price) => {
+        const t = await dated("date-passed", "growth", price);
+        await dateBegins(t.orgId);
+        expect((await checkoutOf(tenantRoutes(), t.slug, "growth", t.token)).status).toBe(200);
+        const session = lastSession();
+        const custom = price.kind === "custom_price";
+        expect(session.priceId).toBe(
+          custom ? (await row(t.orgId)).stripe_price_id : h.listPriceIds.growth,
+        );
+        expect(session.discountCouponId ?? null).toBe(
+          custom ? null : (await row(t.orgId)).stripe_coupon_id,
+        );
+
+        h.stripe.calls = [];
+        const { status, subscription } = await payAndDeliver(t.orgId, session.id);
+        expect(status).toBe(200);
+        const after = await row(t.orgId);
+        expect(after).toMatchObject({ state: "active", starts_on: dayFrom(0) });
+        // Three months from the invoice just paid.
+        const end = new Date(h.clock.now);
+        end.setUTCMonth(end.getUTCMonth() + 3);
+        expect(after.ends_on).toBe(sydneyDate(end));
+        if (custom) {
+          // Only the return to the list Price is scheduled.
+          const phases = (await h.scheduleOf(t.orgId))!.phases;
+          expect(phases[0]?.priceId).toBe(after.stripe_price_id);
+          expect(phases[1]?.priceId).toBe(h.listPriceIds.growth);
+        } else {
+          expect(h.stripe.calls).toEqual([]);
+        }
+        await replayWritesNothing(subscription.id);
+      },
+    );
+
+    it.each(kinds)("%s with its date still ahead waits for it", async (_name, price) => {
+      const t = await dated("date-ahead", "growth", price);
+      expect((await checkoutOf(tenantRoutes(), t.slug, "growth", t.token)).status).toBe(200);
+      const session = lastSession();
+      expect(session.discountCouponId).toBeUndefined();
+      expect(session.priceId).toBe(h.listPriceIds.growth);
+
+      h.stripe.calls = [];
+      const { status, subscription } = await payAndDeliver(t.orgId, session.id);
+      expect(status).toBe(200);
+      const phases = (await h.scheduleOf(t.orgId))!.phases;
+      expect(phases[1]?.startDate.toISOString()).toBe(sydneyStartOfDay(t.startsOn).toISOString());
+      expect((await row(t.orgId)).state).toBe("scheduled");
+      await replayWritesNothing(subscription.id);
+    });
+
+    it.each(kinds)(
+      "%s whose date passes between Checkout and payment starts at the next invoice",
+      async (_name, price) => {
+        const t = await dated("date-between", "growth", price);
+        expect((await checkoutOf(tenantRoutes(), t.slug, "growth", t.token)).status).toBe(200);
+        const session = lastSession();
+        expect(session.discountCouponId).toBeUndefined();
+        expect(session.priceId).toBe(h.listPriceIds.growth);
+
+        h.clock.now = new Date(startedAt.getTime() + 2 * 86_400_000);
+        h.stripe.calls = [];
+        const { status, subscription } = await payAndDeliver(t.orgId, session.id);
+        expect(status).toBe(200);
+        const after = await row(t.orgId);
+        expect(after.state).toBe("scheduled");
+        if (price.kind === "custom_price") {
+          const phases = (await h.scheduleOf(t.orgId))!.phases;
+          expect(phases[0]?.priceId).toBe(h.listPriceIds.growth);
+          expect(phases[1]?.priceId).toBe(after.stripe_price_id);
+          expect(phases[1]?.startDate.toISOString()).toBe(
+            subscription.currentPeriodEnd.toISOString(),
+          );
+        } else {
+          expect(h.stripe.calls).toContain("setSubscriptionDiscount");
+          expect(subscription.couponId).toBe(after.stripe_coupon_id);
+          expect(subscription.scheduleId).toBeNull();
+        }
+        await replayWritesNothing(subscription.id);
+      },
+    );
+
+    it.each(kinds)(
+      "%s whose date passes between Checkout and payment, on a trial, starts when the trial ends",
+      async (_name, price) => {
+        const t = await dated("date-between-trial", "starter", price);
+        expect((await checkoutOf(tenantRoutes(), t.slug, "starter", t.token)).status).toBe(200);
+        const session = lastSession();
+        expect(session.trialDays).toBe(14);
+        expect(session.discountCouponId).toBeUndefined();
+        expect(session.priceId).toBe(h.listPriceIds.starter);
+
+        h.clock.now = new Date(h.clock.now.getTime() + 2 * 86_400_000);
+        const { status, subscription } = await payAndDeliver(t.orgId, session.id);
+        expect(status).toBe(200);
+        const after = await row(t.orgId);
+        expect(after.state).toBe("scheduled");
+        // The trial is kept, and the first paid invoice, at its end, has the special price.
+        const [trial, special] = (await h.scheduleOf(t.orgId))!.phases;
+        expect(trial?.couponId ?? null).toBeNull();
+        expect(trial?.trialEnd?.toISOString()).toBe(subscription.trialEnd?.toISOString());
+        expect(special?.startDate.toISOString()).toBe(subscription.trialEnd?.toISOString());
+        if (price.kind === "custom_price") {
+          expect(special?.priceId).toBe(after.stripe_price_id);
+        } else {
+          expect(special?.priceId).toBe(h.listPriceIds.starter);
+          expect(special?.couponId).toBe(after.stripe_coupon_id);
+        }
+        await replayWritesNothing(subscription.id);
+      },
+    );
+
+    it.each(kinds)("%s whose date passed starts when the trial ends", async (_name, price) => {
+      const t = await dated("date-trial", "starter", price);
+      await dateBegins(t.orgId);
+      expect((await checkoutOf(tenantRoutes(), t.slug, "starter", t.token)).status).toBe(200);
+      const session = lastSession();
+      const custom = price.kind === "custom_price";
+      expect(session.trialDays).toBe(14);
+      expect(session.discountCouponId).toBeUndefined();
+      expect(session.priceId).toBe(
+        custom ? (await row(t.orgId)).stripe_price_id : h.listPriceIds.starter,
+      );
+
+      const { status, subscription } = await payAndDeliver(t.orgId, session.id);
+      expect(status).toBe(200);
+      const after = await row(t.orgId);
+      expect(after.state).toBe("scheduled");
+      const end = new Date(subscription.trialEnd!);
+      end.setUTCMonth(end.getUTCMonth() + 3);
+      expect(after.ends_on).toBe(sydneyDate(end));
+      if (!custom) {
+        const phases = (await h.scheduleOf(t.orgId))!.phases;
+        expect(phases[1]?.couponId).toBe(after.stripe_coupon_id);
+        expect(phases[1]?.startDate.toISOString()).toBe(subscription.trialEnd?.toISOString());
+      }
+      await replayWritesNothing(subscription.id);
+    });
   });
 
   // A webhook whose schedule write fails, then Stripe delivering again.

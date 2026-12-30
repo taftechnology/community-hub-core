@@ -104,6 +104,8 @@ const ACTOR_IS_USER_ACTIONS = [
   "tax_settings_change",
   "tax_rate_apply",
   "setup_fee_mark_paid",
+  "billing_to_card",
+  "billing_to_invoice",
   "special_price_set",
   "special_price_cancel",
   "special_price_end",

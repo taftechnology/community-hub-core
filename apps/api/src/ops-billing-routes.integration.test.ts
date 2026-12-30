@@ -722,10 +722,12 @@ describe("the ops billing routes against Postgres", () => {
     const parsed = JSON.parse(known.text) as Record<string, unknown>;
     expect(Object.keys(parsed).sort()).toEqual([
       "currentPeriodEnd",
+      "hasBillingRecord",
       "listPriceMinor",
       "mode",
       "onCurrentPrice",
       "organisationId",
+      "planChoices",
       "planKey",
       "priceAmountMinor",
       "priceMove",

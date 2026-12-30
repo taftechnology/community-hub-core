@@ -189,7 +189,7 @@ export function billingTables(platform: PgSchema, refs: { organisationId: PgColu
       organisationId: uuid("organisation_id").notNull(),
       kind: text("kind").notNull(),
       percentOff: integer("percent_off"),
-      // The amount off, or the custom price per community, in AUD cents.
+      // The amount off each monthly bill, or the custom price per community, in AUD cents.
       amountMinor: integer("amount_minor"),
       planKey: text("plan_key").notNull(),
       duration: text("duration").notNull(),
