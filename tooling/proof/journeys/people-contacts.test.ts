@@ -199,3 +199,79 @@ describe("people-contacts, what a contact's screen gathers", () => {
     expect(fake.log).toContain(DELETE_FORM);
   });
 });
+
+describe("people-contacts, the list's own reads around the second contact", () => {
+  const ADD = 'click role(button,"Add contact",exact)';
+  const SAVE = 'click role(button,"Save contact",exact)';
+  const clicks = (log: readonly string[], entry: string) =>
+    log.filter((line) => line === entry).length;
+
+  const PUBLISH = 'click role(button,"Publish",exact)';
+
+  /** Keeps back the answer on `path` to each wait that is begun while `when` holds. */
+  function holdBack(fake: ReturnType<typeof setup>, path: string, when: () => boolean) {
+    let release = () => undefined as void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const waiting = fake.page.waitForResponse.bind(fake.page);
+    Object.assign(fake.page, {
+      waitForResponse: async (matches: (response: unknown) => boolean) => {
+        const response = {
+          url: () => `https://api.example.test${path}`,
+          status: () => 200,
+          json: async () => ({}),
+          request: () => ({ method: () => "POST" }),
+        };
+        if (when() && matches(response)) {
+          await gate;
+          return response;
+        }
+        return waiting(matches as never);
+      },
+    });
+    return () => release();
+  }
+
+  const settle = async () => {
+    for (let turn = 0; turn < 50; turn += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+
+  it.each(["/v1/people/list", "/v1/people/summary"])(
+    "lets %s answer the saved contact before it loads another page",
+    async (path) => {
+      const fake = setup();
+      // The waits for the save's own reads are begun after the second Add contact.
+      const release = holdBack(fake, path, () => clicks(fake.log, ADD) === 2);
+      const running = run(fake);
+      await settle();
+      const saved = fake.log.lastIndexOf(SAVE);
+      expect(clicks(fake.log, SAVE)).toBe(2);
+      expect(fake.log.slice(saved)).not.toContain("goto");
+      release();
+      await running;
+      expect(fake.log.slice(saved)).toContain("goto");
+    },
+  );
+
+  it.each(["/v1/people/list", "/v1/people/summary"])(
+    "lets %s answer the screen's first load before it adds the contact",
+    async (path) => {
+      const fake = setup();
+      // The contact history's part starts with its form.
+      const release = holdBack(
+        fake,
+        path,
+        () => clicks(fake.log, PUBLISH) === 1 && clicks(fake.log, ADD) === 1,
+      );
+      const running = run(fake);
+      await settle();
+      expect(clicks(fake.log, ADD)).toBe(1);
+      release();
+      await running;
+      expect(clicks(fake.log, ADD)).toBe(2);
+    },
+  );
+});

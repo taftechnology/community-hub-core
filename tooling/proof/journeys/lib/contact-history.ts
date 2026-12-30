@@ -85,15 +85,40 @@ async function publishMappedForm(page: Page, data: History): Promise<string> {
   return slug;
 }
 
+/**
+ * Call before the step that makes All Contacts read its list and its summary; the returned step
+ * waits for both answers. Another page loaded before them aborts them.
+ */
+function watchContactList(page: Page): () => Promise<void> {
+  const answered = Promise.all(
+    ["/v1/people/list", "/v1/people/summary"].map((path) =>
+      page.waitForResponse(
+        (response) => response.url().endsWith(path) && response.status() === 200,
+        { timeout: STEP_MS },
+      ),
+    ),
+  );
+  // Awaited later: a step that fails in between must not leave an unhandled rejection.
+  answered.catch(() => undefined);
+  return async () => {
+    await answered;
+  };
+}
+
 async function addContact(page: Page, data: History): Promise<void> {
+  const opened = watchContactList(page);
   await openNavScreen(page, "Contacts & Members", "All Contacts");
   await heading(page, "All Contacts");
+  // The first reads are let finish, so that the ones awaited below are the save's own.
+  await opened();
   await button(page, "Add contact").click();
   await page.getByLabel("Given name", { exact: true }).fill(data.given);
   await page.getByLabel("Family name", { exact: true }).fill(data.family);
   await page.getByLabel("Email", { exact: true }).fill(data.email);
+  const saved = watchContactList(page);
   await button(page, "Save contact").click();
   await button(page, "Save contact").waitFor({ state: "detached", timeout: STEP_MS });
+  await saved();
 }
 
 /**
