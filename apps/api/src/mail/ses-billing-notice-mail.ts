@@ -66,6 +66,12 @@ export function formatDate(date: string): string {
   return `${Number(match[3])} ${month} ${match[1]}`;
 }
 
+// A dated percentage or amount off starts with a bill, with nothing back for the days before it. A
+// custom price starts on its date, and the part period is credited (ADR 0036).
+function startsWithBill(notice: SpecialPricingSetNotice): boolean {
+  return notice.kind !== "custom_price";
+}
+
 function setBody(notice: SpecialPricingSetNotice): { subject: string; text: string } {
   let what: string;
   if (notice.kind === "percent_off") {
@@ -78,11 +84,14 @@ function setBody(notice: SpecialPricingSetNotice): { subject: string; text: stri
   const start =
     notice.startsOn === null
       ? "starting with your next paid invoice"
-      : `starting on ${formatDate(notice.startsOn)}`;
+      : startsWithBill(notice)
+        ? `starting with your first paid bill on or after ${formatDate(notice.startsOn)}`
+        : `starting on ${formatDate(notice.startsOn)}`;
   const months = notice.durationMonths ?? null;
-  // With a start date and no plan yet, the months count from that date, not from a paid invoice.
+  // With a start date, and either no plan yet or a discount, the months count from that start, not
+  // from the first paid invoice.
   const from =
-    notice.beforeFirstPlan === true && notice.startsOn !== null
+    notice.startsOn !== null && (notice.beforeFirstPlan === true || startsWithBill(notice))
       ? "from its start"
       : "from your first paid invoice";
   const end =
@@ -117,7 +126,9 @@ function beforeFirstPlanBody(
   const starting =
     notice.startsOn === null
       ? `It starts with your first paid invoice, after you choose the ${plan} ${where}`
-      : `It starts on ${formatDate(notice.startsOn)}, or with your first paid invoice if that is later. Choose the ${plan} ${where}`;
+      : startsWithBill(notice)
+        ? `It starts with your first paid bill on or after ${formatDate(notice.startsOn)}. Choose the ${plan} ${where}`
+        : `It starts on ${formatDate(notice.startsOn)}, or with your first paid invoice if that is later. Choose the ${plan} ${where}`;
   // An amount off comes off the bill once, not once for each community.
   const whose = {
     percent_off: "",

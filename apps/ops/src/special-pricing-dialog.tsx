@@ -131,8 +131,12 @@ export function SpecialPricingDialog({
         : f.duration === "months"
           ? `for ${f.durationMonths} months`
           : "with no end date";
-    const when =
-      f.startsOn === null ? "from the next invoice" : `from ${formatDate(f.startsOn, f.startsOn)}`;
+    let when = "from the next invoice";
+    if (f.startsOn !== null) {
+      const date = formatDate(f.startsOn, f.startsOn);
+      // A discount starts with a bill; a custom price starts on the date (ADR 0036).
+      when = f.kind === "custom_price" ? `from ${date}` : `from the first bill on or after ${date}`;
+    }
     const lines = specialReviewLines({
       what,
       words: cents === null ? undefined : amountInWords(cents),
