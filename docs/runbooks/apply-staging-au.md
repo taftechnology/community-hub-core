@@ -5384,7 +5384,7 @@ On 30 December 2026 a full rehearsal sent 67 emails by the end of `payments` and
 
 The 21 journeys, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `auth-reset`, `billing-readonly`, `billing-checkout`, `office`, `list-email`, `membership`, `shop`, `giving`, `payments`, `settings`, `people-contacts`, `people-family`, `people-children`, `pictures`, `engagement-mass-times`, `engagement-public`, `forms-public`, `app-member`. A failed journey is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed. `--only <name>` runs the owner journey, the named journey and the journey it needs.
 
-Before `payments`, `go` prints `emails sent in the last 24 hours:` with AWS's own count, also on a resume. Above about 80, expect the receipts and the alert to wait.
+Before `payments`, `go` prints `emails sent in the last 24 hours:` with AWS's own count, also on a resume. Above about 80, expect the receipts and the alert to wait. `go` only prints the count: it does not stop at a limit, as a rehearsal does.
 
 **The owner's part.** Before the first of `giving`, `payments` and `app-member` that runs, `go` prints `waiting for the owner:` with what is still missing, and how to add it. It checks every 15 seconds for at most 30 minutes.
 
@@ -5442,6 +5442,8 @@ First run only: open one received sign-in message from the inbox bucket and conf
 Paste the report table into the pull request body, and nothing else from the run. It holds journey names, results, durations, counts and a **Problems** list (axe rule, impact, count, screen path with ids as `:id`, up to three cleaned selectors, failed requests by method, path and status, and console errors by category). It holds no hostname, query, body, node HTML or page text. Failure screenshots mask inputs, code displays, matching text and every iframe whole.
 
 Never put these in the pull request, a log, a screenshot or this runbook: an email code, a TOTP secret or code, a backup code, the set-up code, a token, an invitation link, a hostname, a slug, an account id, an owner address. If a value of that kind appears, stop and tell the project owner.
+
+Before parking, while the service is still up, the owner cancels every open test subscription in the Stripe sandbox, and the assistant checks that their `customer.subscription.deleted` webhooks were answered, as in **Close-out** step 1.
 
 Then park: commit `enable_database = false` and `desired_count = 0`, with no `service_image` in any committed file, and apply as in **Unpark apply** from that commit. Check that the Plan line only destroys. Finish with a plan that shows no changes. Record the park SHA, its completion time and the hours the cost clock ran. Delete the evidence folder and unset the held variables:
 
