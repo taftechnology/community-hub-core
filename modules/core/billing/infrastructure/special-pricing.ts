@@ -553,6 +553,7 @@ export async function setSpecialPrice(
         input.duration === "forever" ? null : input.duration === "once" ? 1 : input.durationMonths,
       listPriceMinor: listPrice.amountMinor,
       quantity,
+      ...(context.planKey === null ? { beforeFirstPlan: true } : {}),
     });
     noticeSent = true;
     await deps.sql`

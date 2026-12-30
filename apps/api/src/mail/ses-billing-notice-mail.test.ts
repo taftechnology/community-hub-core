@@ -167,6 +167,120 @@ describe("createSesBillingNoticeMail", () => {
     expect(textOf(commands[0]).text).toContain("AUD 50 off each month");
   });
 
+  // A client who has a plan reads the same email as before, byte for byte.
+  it.each([
+    [
+      "a percentage from the next invoice with an end date",
+      { startsOn: null, endsOn: "2027-06-30", durationMonths: 6, quantity: 1 },
+      {
+        first: "starting with your next paid invoice.",
+        end: "It ends on 30 June 2027. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+    [
+      "a start date with no end",
+      { startsOn: "2027-02-01", endsOn: null, durationMonths: null, quantity: 2 },
+      {
+        first: "starting on 1 February 2027.",
+        end: "There is no end date.",
+        covers: "Your plan covers 2 communities.",
+      },
+    ],
+    [
+      "a length with no date yet",
+      { startsOn: null, endsOn: null, durationMonths: 1, quantity: 1, beforeFirstPlan: false },
+      {
+        first: "starting with your next paid invoice.",
+        end: "It runs for 1 month from your first paid invoice. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+  ])("says exactly what it did to a client with a plan: %s", async (_name, over, expected) => {
+    const { mail, commands } = setup();
+    await mail.sendSpecialPricingSet({
+      to,
+      planName: "Starter",
+      kind: "percent_off",
+      percentOff: 50,
+      amountMinor: null,
+      invoiceLabel: "Partner price",
+      listPriceMinor: 20000,
+      ...over,
+    });
+    expect(textOf(commands[0])).toEqual({
+      subject: "Special pricing on your Community Hub Starter plan",
+      text: [
+        `Your Community Hub Starter plan has special pricing: 50% off, shown on your invoices as "Partner price", ${expected.first}`,
+        expected.end,
+        `${expected.covers} All amounts are excluding GST. GST is added.`,
+        "Questions? Reply to this email or contact support.",
+      ].join("\n\n"),
+    });
+  });
+
+  describe("special pricing set before the client has a plan", () => {
+    const kinds = [
+      ["percent_off", { percentOff: 50, amountMinor: null }, "50% off"],
+      ["amount_off", { percentOff: null, amountMinor: 5000 }, "AUD 50 off each month"],
+      [
+        "custom_price",
+        { percentOff: null, amountMinor: 15000 },
+        "a special price of AUD 150 per community per month",
+      ],
+    ] as const;
+    const after =
+      "After that your price returns to AUD 200 per community per month. You will not get another notice.";
+    const durations = [
+      ["once", 1, `It runs for 1 month from your first paid invoice. ${after}`],
+      ["for 6 months", 6, `It runs for 6 months from your first paid invoice. ${after}`],
+      ["with no end", null, "There is no end date."],
+    ] as const;
+    const starts = [
+      ["no start date", null, "It starts when you choose the Starter plan and pay."],
+      [
+        "a start date",
+        "2027-02-01",
+        "It starts on 1 February 2027, once you have chosen the Starter plan and paid.",
+      ],
+    ] as const;
+    const cases = kinds.flatMap(([kind, amounts, what]) =>
+      durations.flatMap(([length, durationMonths, end]) =>
+        starts.map(([start, startsOn, starting]) => ({
+          name: `${kind}, ${length}, ${start}`,
+          notice: { kind, ...amounts, durationMonths, startsOn },
+          what,
+          starting,
+          end,
+        })),
+      ),
+    );
+
+    it.each(cases)("$name", async ({ notice, what, starting, end }) => {
+      const { mail, commands } = setup();
+      await mail.sendSpecialPricingSet({
+        to,
+        planName: "Starter",
+        invoiceLabel: "Partner price",
+        endsOn: null,
+        listPriceMinor: 20000,
+        quantity: 1,
+        beforeFirstPlan: true,
+        ...notice,
+      });
+      expect(textOf(commands[0])).toEqual({
+        subject: "Special pricing for you on the Community Hub Starter plan",
+        text: [
+          `We have set special pricing for you on the Community Hub Starter plan: ${what}, shown on your invoices as "Partner price".`,
+          `${starting} It applies to that plan only. Choose your plan in Community Hub, under Settings, General Settings.`,
+          end,
+          "The price is for each community. All amounts are excluding GST. GST is added.",
+          "Questions? Reply to this email or contact support.",
+        ].join("\n\n"),
+      });
+    });
+  });
+
   it("the cancelled and ending notices carry the amounts and no id", async () => {
     const { mail, commands } = setup();
     await mail.sendPriceMoveCancelled({ to, planName: "Starter" });

@@ -24,6 +24,8 @@ export interface SpecialPricingSetNotice {
   // The list price per community the client returns to, AUD cents.
   readonly listPriceMinor: number;
   readonly quantity: number;
+  // Set for a client who has no plan yet: the price waits for them to choose that plan and pay.
+  readonly beforeFirstPlan?: boolean;
 }
 
 export interface PriceMoveNotice {

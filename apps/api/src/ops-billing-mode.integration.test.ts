@@ -412,6 +412,7 @@ describe("changing how a client pays", () => {
     expect(h.notices.calls[0]?.notice).toMatchObject({
       planName: "Growth",
       listPriceMinor: PLAN_AMOUNTS.growth,
+      beforeFirstPlan: true,
     });
     expect(await currentPlan(h.platform, client.orgId)).toBeNull();
     expect((await account(client.orgId))?.plan_lookup_key).toBeNull();
