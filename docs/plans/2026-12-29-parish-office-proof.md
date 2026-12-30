@@ -25,7 +25,7 @@ Order (changed 29 December, after task 3's rehearsal sent 80 emails): `auth-rese
 - `tooling/local-stack/src/seed.ts` and the runbook's `plan starter` command gain `module.records`, `module.volunteers`, `module.membership` and `module.commerce`. The test that compares the two lists stays green.
 - `server.ts`: the six switches turn on. `apps/api/src/index.ts` gains three optional overrides, for the emails that have none: record reminder, volunteer reminder, and the membership emails. (Shop emails and both receipts already follow `givingReceiptMail`.) With no override the service is built exactly as today. Emails go to the mail sink, which counts each kind.
 - `giving-fake.ts` refuses the `kind` core now sends. It accepts `membership` one-time and repeating, `order` one-time only, and refuses anything else, as GivingJar does.
-- `rehearse` prints the count for the full run and for the resume apart, and fails when the full run alone is above 90.
+- `rehearse` prints the count for the full run and for the resume apart, and fails above the limits in the spec.
 - **Tests first:** the reminder, membership and shop emails reach the sink and not SES; with no override, the same adapters are built as today; the stand-in refuses an unknown `kind`, and a repeating order.
 
 ### 2. `auth-reset`, and the refusal in `auth-invite-passkey`
@@ -86,7 +86,7 @@ Each change is made once, seen to fail, and put back.
 | A set-up code and a backup code never reach the output        | Skip registering one                               |
 | `payments` left out or not set up is never reported as passed | Report `finished`                                  |
 | Staging accepts only Stripe's test checkout                   | Accept a live-mode address                         |
-| More than 90 emails in a full run fail the rehearsal          | Count only sign-in codes                           |
+| Too many emails in a full run fail the rehearsal              | Count only sign-in codes                           |
 | An order alert needs its setting                              | Skip turning it on                                 |
 | The volunteer reminder names nobody                           | Skip the check for the volunteer's name            |
 

@@ -5360,9 +5360,14 @@ Check two things in the Stripe sandbox before the unpark, because `billing-check
 
     pnpm proof rehearse [--only <journey>] [--keep]
 
-It needs Docker, `openssl` and the repository's dependencies, and no AWS or staging. It builds the API and its packages first (turbo, cached) and prints `build` if that fails. `go`, `run` and the other commands need no build. It starts a local stack (TLS Postgres, the real API and admin build, a mail sink and a fake Stripe Checkout, all on `.localhost` names), seeds billing, provisions an owner, adds the second parish, does the owner's part of giving with the stand-ins, runs every journey, then resumes from `people-family` against the state it just wrote, and tears the stack down. Its report is marked `target: local`. Fix every harness failure here before the unpark. A product finding (axe, console, requests) gets its own `fix/` pull request.
+It needs Docker, `openssl` and the repository's dependencies, and no AWS or staging. It builds the API and its packages first (turbo, cached) and prints `build` if that fails. `go`, `run` and the other commands need no build. It starts a local stack (TLS Postgres, the real API and admin build, a mail sink and a fake Stripe Checkout, all on `.localhost` names), seeds billing, provisions an owner, adds the second parish, does the owner's part of giving with the stand-ins, runs every journey, then resumes from `engagement-public` against the state it just wrote, and tears the stack down. Its report is marked `target: local`. Fix every harness failure here before the unpark. A product finding (axe, console, requests) gets its own `fix/` pull request.
 
-It prints `emails: <total>` by kind and fails above 90. Staging's SES sandbox sends 200 emails a day, and list email waits once 100 have gone out in 24 hours. So don't start a second full `go` on the same day: use `--resume`. A full rehearsal with its resume sent 79 on 25 December 2026.
+It prints two counts and fails above either limit:
+
+- `emails: <total>` by kind: at most 80 by the end of `payments`, and 140 for a full run. Staging's SES sandbox sends 200 emails a day. Membership emails, the shop's staff alert, list email and news wait once 100 have gone out in 24 hours. So the journeys that need them run early, and a second full `go` never starts on the same day: use `--resume`.
+- `invitations: <total>`: at most 20 with the resume, because the product allows 20 for one community in an hour. Journeys share staff users to stay within it.
+
+On 30 December 2026 a full rehearsal sent 67 emails by the end of `payments` and 96 in all, the resume 7 more, with 18 invitations.
 
 | Word printed       | Meaning and what to do                                                    |
 | ------------------ | ------------------------------------------------------------------------- |
@@ -5377,15 +5382,19 @@ It prints `emails: <total>` by kind and fails above 90. Staging's SES sandbox se
 
 `go` takes no typed values. It needs only the owner's AWS profile (ap-southeast-2). It derives the account, zone, URLs and inbox bucket, runs the pre-flight checks, makes the owner with a one-off, runs the journeys and sets the self-serve billing mode itself at the billing step. It prints only lengths, booleans and result words, for example `provision: created`, `secret deleted=true` and `mode: none`, then the journey table. The set-up code is made in memory, travels only in a short-lived encrypted secret, and is never printed or saved. The secret is force-deleted afterwards, on failure and on Ctrl-C too.
 
-The 15 journeys, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `billing-readonly`, `billing-checkout`, `list-email`, `settings`, `people-contacts`, `people-family`, `people-children`, `engagement-mass-times`, `engagement-public`, `forms-public`, `app-member`, `giving`. A failed journey is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed. `--only <name>` runs the owner journey, the named journey and the journey it needs.
+The 21 journeys, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `auth-reset`, `billing-readonly`, `billing-checkout`, `office`, `list-email`, `membership`, `shop`, `giving`, `payments`, `settings`, `people-contacts`, `people-family`, `people-children`, `pictures`, `engagement-mass-times`, `engagement-public`, `forms-public`, `app-member`. A failed journey is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed. `--only <name>` runs the owner journey, the named journey and the journey it needs.
 
-**The owner's part.** Before `app-member`, `go` prints `waiting for the owner:` with what is still missing, and how to add it. It checks every 15 seconds for at most 30 minutes.
+Before `payments`, `go` prints `emails sent in the last 24 hours:` with AWS's own count, also on a resume. Above about 80, expect the receipts and the alert to wait.
+
+**The owner's part.** Before the first of `giving`, `payments` and `app-member` that runs, `go` prints `waiting for the owner:` with what is still missing, and how to add it. It checks every 15 seconds for at most 30 minutes.
 
 - `second parish`: add a community to the run's organisation in the ops console, with exactly the slug `go` prints.
 - `giving set-up`: `go` opens Stripe's test set-up page in a window. The owner fills it in with Stripe's published test values. The window closes by itself, and opens again if the set-up is not finished.
 - `Stripe emails off`: the owner switches off Stripe's emails to donors for that account in Stripe, then an operator confirms it in the ops console.
 
-What is still missing after 30 minutes is reported as `needs set-up`, and the process exits non-zero. Add it, then resume from that journey. `--without giving` reports `giving` as `left out`, which is not a failure.
+What is still missing after 30 minutes is reported as `needs set-up`, and the process exits non-zero. Add it, then resume from that journey. `--without giving` reports `giving` and `payments` as `left out`, which is not a failure.
+
+**GivingJar.** `giving` and `payments` need its test service, a value in `ch-staging-giving`, and `membership_payments_enabled` and `shop_payments_enabled` on in `staging.tfvars`. Its first deployment is the owner's, by `docs/runbooks/deploy-test.md` in its own repository. Without it, use `--without giving`.
 
 If a journey fails, or the run is interrupted, the evidence folder is kept, with its `state.json`. Resume from the failed journey without making a new owner:
 
@@ -5414,11 +5423,11 @@ If a journey fails, or the run is interrupted, the evidence folder is kept, with
 
 ### The ops console sitting
 
-Ten steps, in the owner's Chrome, listed in `docs/specs/2026-12-24-day-one-proof.md` under **The ops console sitting**. The assistant fills in and clicks. The owner approves each passkey prompt. Write each step down as passed or failed in the pull request.
+The steps are listed under **The ops console sitting** in the spec of the proof being run, and are done in the owner's Chrome. The assistant fills in and clicks. The owner approves each passkey prompt. Write each step down as passed or failed in the pull request.
 
-- Step 1 (operators) can start as soon as staging is up.
-- Step 2 (the second parish, and Stripe's emails) comes after `billing-checkout` has passed, so that `go` finds both when it waits.
-- Step 10 (a refund made in Stripe) comes after `giving`.
+- The operator's own steps can start as soon as staging is up.
+- The second parish, and Stripe's emails, come after `billing-checkout` has passed, so that `go` finds both when it waits.
+- A refund made in Stripe comes after `giving`.
 
 ### Run (manual fallback)
 
