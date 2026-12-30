@@ -160,6 +160,9 @@ type Shared = {
   // Bumped when an admin session starts, so the list of open sessions reads again.
   adminSessionsKey: number;
   adminSessionsChanged: () => void;
+  // Bumped when how the client pays changes, so the Modules panel reads again.
+  modulesKey: number;
+  modulesChanged: () => void;
 };
 
 function nameOf(name: string | null, slug: string): string {
@@ -245,11 +248,23 @@ export function Organisation({ deps }: OrganisationProps) {
   const reload = useCallback(() => load(true), [load]);
   const [adminSessionsKey, setAdminSessionsKey] = useState(0);
   const adminSessionsChanged = useCallback(() => setAdminSessionsKey((key) => key + 1), []);
+  const [modulesKey, setModulesKey] = useState(0);
+  const modulesChanged = useCallback(() => setModulesKey((key) => key + 1), []);
 
   const title = state.status === "loaded" ? nameOf(state.detail.name, state.detail.slug) : "";
 
   const shared: Shared | undefined = sessionClient
-    ? { sessionClient, deps, say, reload, endSession, adminSessionsKey, adminSessionsChanged }
+    ? {
+        sessionClient,
+        deps,
+        say,
+        reload,
+        endSession,
+        adminSessionsKey,
+        adminSessionsChanged,
+        modulesKey,
+        modulesChanged,
+      }
     : undefined;
 
   return (
@@ -397,6 +412,7 @@ function Loaded({
                 deps={shared.deps}
                 say={shared.say}
                 endSession={shared.endSession}
+                onModeChanged={shared.modulesChanged}
               />
             )}
           </div>
@@ -405,6 +421,7 @@ function Loaded({
 
       {showModules && (
         <OrganisationModules
+          refreshKey={shared.modulesKey}
           organisationId={detail.id}
           deps={shared.deps}
           say={shared.say}

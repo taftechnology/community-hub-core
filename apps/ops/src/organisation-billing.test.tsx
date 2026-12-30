@@ -18,6 +18,8 @@ import {
   APPLY_GST_LABEL,
   BILLING_DIALOG_PASSKEY_LABEL,
   BILLING_ERROR_MESSAGES,
+  MODULES_SET_BY_BILLING,
+  MODULES_SET_PLAN_LABEL,
   ORG_BILLING_HEADING,
   ORG_BILLING_LOAD_ERROR_MESSAGE,
   ORG_BILLING_NOT_RECORDED,
@@ -563,6 +565,45 @@ describe("Organisation billing panel: how they pay", () => {
     send(dialog);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(words);
+  });
+
+  it("reads the Modules panel again, leaving the message and focus where they are", async () => {
+    const modules = {
+      organisationId: ORG_ID,
+      planKey: null,
+      billingSetsPlan: false,
+      plans: [{ key: "starter" }],
+      addOns: [],
+      exceptions: [],
+      entitledKeys: [],
+      communities: [],
+    };
+    const deps = stubDeps(
+      routes(
+        adminMe,
+        [
+          { status: 200, body: invoice },
+          { status: 200, body: card },
+        ],
+        {
+          "POST /v1/ops/entitlements/organisations/get": [
+            { status: 200, body: modules },
+            { status: 200, body: { ...modules, billingSetsPlan: true } },
+          ],
+          [`POST ${BILLING_PATHS.modeSet}`]: {
+            status: 200,
+            body: { mode: "self_serve", state: "none" },
+          },
+        },
+      ),
+    );
+    const { dialog } = await openChange(deps, "Change to paying by card");
+    await screen.findByText(MODULES_SET_PLAN_LABEL);
+    send(dialog);
+    const message = await screen.findByText("Done. This client now pays by card.");
+    await screen.findByText(MODULES_SET_BY_BILLING);
+    expect(screen.queryByRole("button", { name: MODULES_SET_PLAN_LABEL })).toBeNull();
+    expect(document.activeElement).toBe(message.closest('[role="status"]'));
   });
 
   it("puts focus back on the button when the dialog is cancelled", async () => {

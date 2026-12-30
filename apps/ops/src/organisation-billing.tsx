@@ -117,6 +117,8 @@ export type OrganisationBillingProps = {
   deps: OpsDeps;
   say: ReturnType<typeof useNotice>["say"];
   endSession: () => void;
+  // How the client pays decides what else on the page can be changed.
+  onModeChanged: () => void;
 };
 
 // The billing panel on an organisation's page (spec "An organisation's billing page"). The fields
@@ -126,6 +128,7 @@ export function OrganisationBilling({
   deps,
   say,
   endSession,
+  onModeChanged,
 }: OrganisationBillingProps) {
   const { sessionClient, canEditBilling } = useAuthState();
   const canEdit = canEditBilling === true;
@@ -193,6 +196,7 @@ export function OrganisationBilling({
     path: string,
     fields: Record<string, unknown>,
     done: (body: unknown) => string,
+    changed?: () => void,
   ) => {
     const result = await write(path, fields);
     if (result === undefined) {
@@ -205,6 +209,7 @@ export function OrganisationBilling({
       say(result.message, "error");
     } else {
       say(done(result.body), "success");
+      changed?.();
       await load(true);
     }
   };
@@ -217,7 +222,7 @@ export function OrganisationBilling({
     switch (action) {
       case "mode": {
         const mode = billing?.mode === "self_serve" ? "invoiced" : "self_serve";
-        return run(MODE_SET_PATH, { ...base, mode }, () => MODE_DONE_MESSAGES[mode]);
+        return run(MODE_SET_PATH, { ...base, mode }, () => MODE_DONE_MESSAGES[mode], onModeChanged);
       }
       case "apply":
         return run(APPLY_PATH, base, () => APPLY_GST_DONE_MESSAGE);
