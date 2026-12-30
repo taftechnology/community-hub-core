@@ -42,6 +42,7 @@ import {
   type RsvpStatus,
 } from "./events-api";
 import { usePeopleAccess } from "./people-access";
+import { useWritesOff } from "./writes-off";
 
 // The RSVP report of one event. It shows contact details, so it is only reachable by someone who
 // may read them. The status filter, the search and the pages are applied by the service; the
@@ -111,6 +112,7 @@ export interface RsvpReportProps {
 
 export function RsvpReport({ communitySlug, event, onBack }: RsvpReportProps) {
   const { access } = usePeopleAccess();
+  const { writesOff, refused } = useWritesOff();
   const maySend =
     access.permissions["broadcasts.send"] === true &&
     access.entitlements["communications.email"] === true;
@@ -253,6 +255,12 @@ export function RsvpReport({ communitySlug, event, onBack }: RsvpReportProps) {
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setAsked(null);
+        setProblem(refusal);
+        return;
+      }
       const missing = outcome.kind === "failed" && outcome.status === 404;
       setDialogError(missing ? TEXT.gone : failureText(outcome, TEXT.deleteFailed));
       if (missing) {
@@ -309,30 +317,34 @@ export function RsvpReport({ communitySlug, event, onBack }: RsvpReportProps) {
         </span>
       ),
     },
-    {
-      key: "action",
-      header: "Action",
-      srHeader: true,
-      render: (row) => (
-        <span data-rsvp-actions={row.id} className="inline-flex">
-          <DropdownMenu
-            triggerLabel={`Actions for ${nameOf(row)}`}
-            trigger={<span aria-hidden="true">&#8943;</span>}
-            items={[
-              {
-                label: "Delete",
-                destructive: true,
-                disabled: busy,
-                onSelect: () => {
-                  setDialogError(undefined);
-                  setAsked(row);
-                },
-              },
-            ]}
-          />
-        </span>
-      ),
-    },
+    ...(writesOff
+      ? []
+      : [
+          {
+            key: "action",
+            header: "Action",
+            srHeader: true,
+            render: (row: RsvpRow) => (
+              <span data-rsvp-actions={row.id} className="inline-flex">
+                <DropdownMenu
+                  triggerLabel={`Actions for ${nameOf(row)}`}
+                  trigger={<span aria-hidden="true">&#8943;</span>}
+                  items={[
+                    {
+                      label: "Delete",
+                      destructive: true,
+                      disabled: busy,
+                      onSelect: () => {
+                        setDialogError(undefined);
+                        setAsked(row);
+                      },
+                    },
+                  ]}
+                />
+              </span>
+            ),
+          },
+        ]),
   ];
 
   return (
@@ -346,18 +358,20 @@ export function RsvpReport({ communitySlug, event, onBack }: RsvpReportProps) {
         <p className="m-0 text-sm text-muted-foreground">{formatEventDays(shown) ?? "None"}</p>
       </Panel>
       <div className="flex flex-wrap gap-2">
-        <Button
-          ref={addRef}
-          type="button"
-          onClick={() => {
-            setMessage(null);
-            setProblem(null);
-            setAddSession((value) => value + 1);
-            setAdding(true);
-          }}
-        >
-          Add RSVP
-        </Button>
+        {writesOff ? null : (
+          <Button
+            ref={addRef}
+            type="button"
+            onClick={() => {
+              setMessage(null);
+              setProblem(null);
+              setAddSession((value) => value + 1);
+              setAdding(true);
+            }}
+          >
+            Add RSVP
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"
@@ -367,7 +381,7 @@ export function RsvpReport({ communitySlug, event, onBack }: RsvpReportProps) {
         >
           Export report
         </Button>
-        {maySend ? (
+        {maySend && !writesOff ? (
           // The event goes in the navigation state, never in the address.
           <Link
             to="/communication/broadcasts"

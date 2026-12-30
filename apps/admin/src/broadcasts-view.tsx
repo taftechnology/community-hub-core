@@ -19,7 +19,7 @@ export interface BroadcastViewProps {
   readonly message: BroadcastDetail;
   readonly timeZone: string;
   readonly onBack: () => void;
-  readonly onDelete: () => void;
+  readonly onDelete?: () => void;
 }
 
 export function BroadcastView({ message, timeZone, onBack, onDelete }: BroadcastViewProps) {
@@ -37,9 +37,11 @@ export function BroadcastView({ message, timeZone, onBack, onDelete }: Broadcast
         <Button type="button" variant="outline" onClick={onBack}>
           Back to messages
         </Button>
-        <Button type="button" variant="destructive" onClick={onDelete}>
-          Delete
-        </Button>
+        {onDelete === undefined ? null : (
+          <Button type="button" variant="destructive" onClick={onDelete}>
+            Delete
+          </Button>
+        )}
       </div>
       <Panel title="Message" headingRef={headingRef} headingTabIndex={-1}>
         <DescriptionList

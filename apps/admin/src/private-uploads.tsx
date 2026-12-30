@@ -1,7 +1,14 @@
 import { Button, Checkbox } from "@community-hub/ui";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { completeUpload, requestUpload, type Sending, sendToStore } from "./file-upload";
+import {
+  completeUpload,
+  requestUpload,
+  type Sending,
+  sendToStore,
+  type StepOutcome,
+} from "./file-upload";
+import { refusalText } from "./writes-off";
 import { PICTURE_SOURCE_TYPES, shrinkPicture } from "./picture-shrink";
 
 // The private pictures a form holds, for event pictures and life event photos: the uploads, the
@@ -31,6 +38,10 @@ export interface PictureWords {
   /** Said instead of `broken` for a picture this person is given no link to. */
   readonly hidden?: string;
 }
+
+/** The words for an upload refused because nothing can be changed now. */
+const refusedWords = (step: StepOutcome<unknown>): string | null =>
+  step.kind === "rejected" ? refusalText(step.status) : null;
 
 export function useUploads(options: {
   communitySlug: string;
@@ -91,7 +102,7 @@ export function useUploads(options: {
     }
     const presigned = await requestUpload(communitySlug, shrunk.file, purpose);
     if (presigned.kind !== "ok" || !wanted()) {
-      failed(failedMessage, source);
+      failed(refusedWords(presigned) ?? failedMessage, source);
       return;
     }
     const sending = sendToStore(presigned.data, shrunk.file, () => undefined);
@@ -104,7 +115,7 @@ export function useUploads(options: {
     }
     const done = await completeUpload(communitySlug, presigned.data.uploadId);
     if (done.kind !== "ok" || !wanted()) {
-      failed(failedMessage, source);
+      failed(refusedWords(done) ?? failedMessage, source);
       return;
     }
     let url: string | null = null;

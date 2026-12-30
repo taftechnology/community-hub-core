@@ -43,6 +43,7 @@ import {
 } from "./events-api";
 import { NoChildrenBox, PicturesStep, useEventPictures, usePrivateLinks } from "./event-pictures";
 import { isSupportSession } from "./support-session.js";
+import { useWritesOff } from "./writes-off";
 
 // Engagement -> Events: the create and edit form, in six steps. Which screen is showing lives in
 // the page's state, never in the address. The edit form reads the event with `get` (it counts no
@@ -72,8 +73,6 @@ const TEXT = {
   saveFailed: "The event could not be saved. Try again.",
   checkFields: "The event could not be saved. Check the fields and try again.",
   forbiddenSave: "You do not have permission to change events.",
-  readOnly: "Your subscription is read-only, so the event was not saved.",
-  suspended: "This community is suspended, so the event was not saved.",
 } as const;
 
 const ERRORS = {
@@ -453,16 +452,12 @@ function saveFailure(outcome: Failure): string {
   switch (outcome.status) {
     case 400:
       return TEXT.checkFields;
-    case 402:
-      return TEXT.readOnly;
     case 403:
       return TEXT.forbiddenSave;
     case 404:
       return EVENT_MESSAGES.gone;
     case 409:
       return outcome.error === "stale" ? EVENT_MESSAGES.stale : TEXT.saveFailed;
-    case 423:
-      return TEXT.suspended;
     default:
       return TEXT.saveFailed;
   }
@@ -491,6 +486,7 @@ export function EventForm({
   onCancel,
   timeZone,
 }: EventFormProps) {
+  const { writesOff, refused } = useWritesOff();
   const zone = timeZone ?? browserTimeZone();
   const prefix = useId();
   const idOf = (name: string) => `${prefix}${name}`;
@@ -643,7 +639,7 @@ export function EventForm({
   async function save(action: "draft" | "publish") {
     setSaveError(null);
     setCapacityRefused(null);
-    if (pictures.uploading) {
+    if (writesOff || pictures.uploading) {
       return;
     }
     if (!passes({ kind: action })) {
@@ -739,7 +735,7 @@ export function EventForm({
     if (outcome.kind === "failed" && outcome.error === "picture_invalid") {
       setStep(MEDIA_STEP);
     }
-    setSaveError(saveFailure(outcome));
+    setSaveError(refused(outcome) ?? saveFailure(outcome));
   }
 
   function refuseBox() {
@@ -1097,7 +1093,7 @@ export function EventForm({
             >
               Previous
             </Button>
-            {draftAllowed ? (
+            {draftAllowed && !writesOff ? (
               <Button
                 type="button"
                 variant="outline"
@@ -1118,7 +1114,7 @@ export function EventForm({
               >
                 Next
               </Button>
-            ) : (
+            ) : writesOff ? null : (
               <Button
                 key="publish"
                 type="button"

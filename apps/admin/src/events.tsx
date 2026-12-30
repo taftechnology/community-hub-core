@@ -51,6 +51,7 @@ import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 import { ZoneNote } from "./zone-note";
+import { useWritesOff } from "./writes-off";
 
 // Engagement -> Events: the list. Which screen is showing, and which event it is about, lives in
 // state and nowhere else: no event id is ever written to the address.
@@ -151,6 +152,7 @@ function plural(count: number): string {
 export function EventsPage() {
   const { access, loaded: accessLoaded } = usePeopleAccess();
   const { slug, version } = useCommunity();
+  const { writesOff, refused } = useWritesOff();
   const entitled = access.entitlements["module.engagement"];
   const permitted = access.permissions["events.manage"] === true;
   // The RSVP report shows contact details: it needs people.view and the people directory as well.
@@ -432,7 +434,7 @@ export function EventsPage() {
       reload();
       return;
     }
-    setProblem(failureText(outcome, fallback));
+    setProblem(refused(outcome) ?? failureText(outcome, fallback));
     if (outOfDate(outcome)) {
       // The reload takes the row away for a moment: focus comes back to it.
       focusWhenBack({ kind: "row", id: rowId });
@@ -465,6 +467,12 @@ export function EventsPage() {
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setAsked(null);
+        setProblem(refusal);
+        return;
+      }
       setDialogError(failureText(outcome, TEXT.duplicateFailed));
       return;
     }
@@ -489,6 +497,12 @@ export function EventsPage() {
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setAsked(null);
+        setProblem(refusal);
+        return;
+      }
       setDialogError(failureText(outcome, TEXT.deleteFailed));
       return;
     }
@@ -639,8 +653,12 @@ export function EventsPage() {
   }
 
   function menuFor(row: EventRow): DropdownMenuEntry[] {
+    const view = { label: "View", onSelect: () => void openView(row.id) };
+    if (writesOff) {
+      return [view];
+    }
     const entries: DropdownMenuEntry[] = [
-      { label: "View", onSelect: () => void openView(row.id) },
+      view,
       {
         label: "Edit",
         onSelect: () => {
@@ -780,7 +798,7 @@ export function EventsPage() {
       <ZoneNote zone={data?.timeZone ?? null} />
 
       <div className="flex flex-wrap gap-2">
-        {noEvents ? null : (
+        {noEvents || writesOff ? null : (
           <Button type="button" onClick={create}>
             Create event
           </Button>
@@ -928,9 +946,11 @@ export function EventsPage() {
         {noEvents ? (
           <div className="grid justify-items-center gap-2 py-4">
             <EmptyState message="No events yet" />
-            <Button type="button" onClick={create}>
-              Create event
-            </Button>
+            {writesOff ? null : (
+              <Button type="button" onClick={create}>
+                Create event
+              </Button>
+            )}
           </div>
         ) : null}
         {data !== null && !noEvents && rows.length === 0 ? (

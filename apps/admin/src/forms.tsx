@@ -41,6 +41,7 @@ import {
 import { FormOrigins } from "./form-origins";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
+import { useWritesOff } from "./writes-off";
 
 // Forms: the list. The search text, the status filter and everything else on this screen live in
 // state and nowhere else: nothing the person types, and no form id, is ever written to the address,
@@ -150,6 +151,7 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [installing, setInstalling] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const { writesOff, refused } = useWritesOff();
   const [problem, setProblem] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState<string | undefined>(undefined);
   const [focusTitle, setFocusTitle] = useState(false);
@@ -304,7 +306,7 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
       reload();
       return;
     }
-    setProblem(failureText(outcome, fallback));
+    setProblem(refused(outcome) ?? failureText(outcome, fallback));
     if (outOfDate(outcome)) {
       reload();
     }
@@ -326,6 +328,12 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setAsked(null);
+        setProblem(refusal);
+        return;
+      }
       setDialogError(failureText(outcome, TEXT.duplicateFailed));
       return;
     }
@@ -345,6 +353,12 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
     }
     setBusy(false);
     if (outcome.kind !== "ok") {
+      const refusal = refused(outcome);
+      if (refusal !== null) {
+        setAsked(null);
+        setProblem(refusal);
+        return;
+      }
       setDialogError(failureText(outcome, TEXT.deleteFailed));
       return;
     }
@@ -366,7 +380,7 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
     }
     setInstalling(false);
     if (outcome.kind !== "ok") {
-      setProblem(failureText(outcome, TEXT.installFailed));
+      setProblem(refused(outcome) ?? failureText(outcome, TEXT.installFailed));
       return;
     }
     setMessage(
@@ -404,6 +418,10 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
   }
 
   function menuFor(row: FormRow): DropdownMenuEntry[] {
+    const copy = { label: "Copy form key", onSelect: () => void copyKey(row) };
+    if (writesOff) {
+      return [copy];
+    }
     const entries: DropdownMenuEntry[] = [];
     if (onEdit !== undefined) {
       entries.push({
@@ -416,7 +434,7 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
       });
     }
     entries.push(
-      { label: "Copy form key", onSelect: () => void copyKey(row) },
+      copy,
       {
         label: "Install ready-made forms",
         disabled: busy || installing,
@@ -470,28 +488,33 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
     },
     { key: "submissions", header: "Submissions", render: (row) => number(row.submissionCount) },
     { key: "updated", header: "Updated", render: (row) => formatInstant(row.updatedAt) },
-    {
-      key: "active",
-      header: "Active",
-      render: (row) =>
-        row.status === "active" || row.status === "inactive" ? (
-          <Switch
-            label={<span className="sr-only">{`Active: ${row.title}`}</span>}
-            checked={row.status === "active"}
-            disabled={busy || switchingId === row.id}
-            onChange={() => {
-              void changeStatus(
-                row,
-                row.status === "active" ? "deactivate" : "activate",
-                "Saved",
-                TEXT.switchFailed,
-              );
-            }}
-          />
-        ) : (
-          <span className="text-muted-foreground">Not available</span>
-        ),
-    },
+    // The Status column still says whether a form is on when nothing can be switched.
+    ...(writesOff
+      ? []
+      : [
+          {
+            key: "active",
+            header: "Active",
+            render: (row: FormRow) =>
+              row.status === "active" || row.status === "inactive" ? (
+                <Switch
+                  label={<span className="sr-only">{`Active: ${row.title}`}</span>}
+                  checked={row.status === "active"}
+                  disabled={busy || switchingId === row.id}
+                  onChange={() => {
+                    void changeStatus(
+                      row,
+                      row.status === "active" ? "deactivate" : "activate",
+                      "Saved",
+                      TEXT.switchFailed,
+                    );
+                  }}
+                />
+              ) : (
+                <span className="text-muted-foreground">Not available</span>
+              ),
+          },
+        ]),
     {
       key: "actions",
       header: "Actions",
@@ -517,7 +540,7 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
     <div className="flex flex-col gap-4">
       <ScreenTitle ref={titleRef}>{TEXT.title}</ScreenTitle>
 
-      {onCreate !== undefined && !noForms ? (
+      {onCreate !== undefined && !noForms && !writesOff ? (
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={onCreate}>
             Create form
@@ -600,9 +623,11 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
         {noForms ? (
           <div className="grid justify-items-center gap-2 py-4">
             <EmptyState message="No forms yet" />
-            <Button type="button" disabled={installing} onClick={() => void install()}>
-              Install ready-made forms
-            </Button>
+            {writesOff ? null : (
+              <Button type="button" disabled={installing} onClick={() => void install()}>
+                Install ready-made forms
+              </Button>
+            )}
           </div>
         ) : null}
         {data !== null && !noForms && rows.length === 0 ? (

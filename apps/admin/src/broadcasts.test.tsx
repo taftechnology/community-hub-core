@@ -359,8 +359,6 @@ describe("Broadcast Messages: delete", () => {
   });
 
   it.each([
-    [402, "Your subscription is read-only, so the message was not deleted."],
-    [423, "This community is suspended, so the message was not deleted."],
     [403, "You do not have permission to do that."],
     [404, "This message no longer exists."],
     [500, "The message could not be deleted. Try again."],
@@ -368,6 +366,17 @@ describe("Broadcast Messages: delete", () => {
     const { dialog } = await open("sent", 0, () => json(status));
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(await within(dialog).findByText(text)).toBeTruthy();
+  });
+
+  // Nothing more can be done from the dialog, so it closes and the page says why.
+  it.each([
+    [402, "Your subscription is read-only, so nothing was changed."],
+    [423, "This community is suspended, so nothing was changed."],
+  ])("a %i on delete closes the dialog and is said on the page", async (status, text) => {
+    const { dialog } = await open("sent", 0, () => json(status));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("says when the message has already gone", async () => {
