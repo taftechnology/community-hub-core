@@ -58,9 +58,13 @@ Order (changed 29 December, after task 3's rehearsal sent 80 emails): `auth-rese
 - `go --without giving` also leaves out `payments`. The owner's pause doesn't change.
 - **Must see refused:** as in the spec's table.
 
+### 6b. A new client's first day (added 30 December)
+
+`billing-readonly` and `billing-checkout` follow what `new-client-readiness` changed, as the spec's additions say. **Must fail the journey when flipped:** a module in the menu without a plan; the product's name in place of the parish's; no way to choose a plan; the menu not back after paying.
+
 ### 7. Runbook, rehearsal and GivingJar (assistant, with the owner)
 
-1. "Milestone proof (harness)": 21 journeys, the eight steps of the sitting, the email count, and GivingJar's set-up. The section stays under about 180 lines.
+1. "Milestone proof (harness)": 21 journeys, the steps of the sitting, the email count, and GivingJar's set-up. The section stays under about 180 lines.
 2. `pnpm proof rehearse` green twice in a row, then the full gate.
 3. The independent check and the separate second review, before anything is applied.
 4. GivingJar with the owner: a pull request there with the database id and the web address, then its runbook. The smoke script passes in test mode. The assistant checks that `ch-staging-giving` holds a value without reading it.

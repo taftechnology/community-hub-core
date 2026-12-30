@@ -19,6 +19,7 @@ The last staging proof ran on 26 December 2026. Eleven chunks have merged since.
 | 193, 194     | Records; Volunteers                                      |
 | 195, 196     | Membership and the parish shop, both with online payment |
 | 180 to 182   | Fixes from the last proof, not seen on staging since     |
+| 198          | A new client's first day (merged on 30 December)         |
 
 None has met real S3, real email, real Stripe or the hosted admin's content policy. Giving was left out last time, because GivingJar's test service didn't exist. It still doesn't, so no payment of any kind has ever run on staging.
 
@@ -28,7 +29,7 @@ None has met real S3, real email, real Stripe or the hosted admin's content poli
 | --- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | D1  | Are payments part of this proof?            | **Yes, if GivingJar's test service is ready before the unpark.** Gifts, memberships and the shop all wait on it. The assistant prepares each step and the owner does it (below). If it isn't ready, the proof runs without payments, and they move to the phone proof. | Leave payments to the phone proof from the start.              |
 | D2  | How are the new screens checked?            | **By six new automated journeys, rehearsed locally first,** as last time. Later proofs run them again.                                                                                                                                                                 | By hand: no code to write, but all of it again at every proof. |
-| D3  | What is checked by hand in the ops console? | **Only what changed: eight steps.** The other steps passed last time, or failed on faults that are still open and listed under Out.                                                                                                                                    | All ten steps again, and the support reset.                    |
+| D3  | What is checked by hand in the ops console? | **Only what changed: ten steps.** The other steps passed last time, or failed on faults that are still open and listed under Out.                                                                                                                                      | All ten steps again, and the support reset.                    |
 | D4  | How long is staging up?                     | **Target 6 hours, hard stop 24.** At USD 0.0468 an hour that is about USD 0.28, and USD 1.12 at the hard stop.                                                                                                                                                         | A shorter hard stop, with more left open.                      |
 
 ## Scope
@@ -48,7 +49,6 @@ Out:
 - Any production apply, switch or value. Fixing the product: see "When a check fails".
 - The refund that waits a day (`old-refund-retry`). Its tests move the clock, and staging can't.
 - Emails that need days to pass: a membership that has expired and a volunteer check that has run out. Tests cover them.
-- Four faults from the last proof that nobody has fixed yet, so checking again would show nothing new: a special price for a client without a billing record, the menu of a client without a plan, save buttons while a community is suspended, and the parish's name on the Dashboard. They stay open in `docs/roadmap.md`.
 
 ## Behaviour
 
@@ -71,11 +71,12 @@ Each signs in as its own made-up staff user, checks accessibility and sideways s
 
 - `forms-public` runs again, since printing is fixed. It also checks printing an enquiry, an event banner's preview, and a file upload on the public form.
 - `people-contacts` checks a contact's family line, the forms they sent and their newsletter sign-up.
+- `billing-readonly` shows a new client's first day (added on 30 December, when `new-client-readiness` merged): the Dashboard names the parish and says to choose a plan, and the menu lists no module. `billing-checkout` then sees the menu come back.
 - `auth-invite-passkey` already accepts an invitation with its code. It gains the refusal without the code, and with a wrong one.
 
 ### The ops console sitting (D3)
 
-In the owner's Chrome, about 40 minutes. The assistant fills in and clicks; the owner approves each passkey prompt.
+In the owner's Chrome, about an hour. The assistant fills in and clicks; the owner approves each passkey prompt.
 
 1. The owner runs the operator one-off and enrols. The passkey is named by the operator, never by an email address.
 2. Add a second parish with the slug `go` asks for. **The number of parishes billed in Stripe goes from 1 to 2.**
@@ -85,6 +86,8 @@ In the owner's Chrome, about 40 minutes. The assistant fills in and clicks; the 
 6. Reset a made-up staff user's two-factor from the support screen. The code is shown once, and they can't set up again without it.
 7. Refund a gift in Stripe's own test dashboard, and see it in the ledger.
 8. Keep one staff tab in use for more than 15 minutes. It stays signed in.
+9. Create a made-up client that pays by invoice, change it to card, and give it a special price before it has a plan. The email arrives in the proof inbox. (Added on 30 December.)
+10. Suspend that client's parish. Its owner still sees everything, and no button that saves. (Added on 30 December.)
 
 ### Before the unpark
 
