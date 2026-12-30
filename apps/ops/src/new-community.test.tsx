@@ -116,6 +116,38 @@ function createCalls(deps: ReturnType<typeof stubDeps>) {
   return deps.calls.filter((c) => c.path === CREATE_PATH);
 }
 
+describe("New community screen: how the client pays", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  const question = () => screen.queryByRole("group", { name: "How will this client pay?" });
+  const choice = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
+
+  it("asks for a new client, with By card chosen, and starts again at By card", async () => {
+    const deps = stubDeps(routes(createdNew));
+    await openForm(deps);
+    expect(question()).not.toBeNull();
+    expect(choice("By card").checked).toBe(true);
+    expect(choice("By invoice").checked).toBe(false);
+    fillNew();
+    fireEvent.click(choice("By invoice"));
+    submit();
+    await screen.findByText(NEW_COMMUNITY_CREATED_NEW_MESSAGE);
+    expect(createCalls(deps)[0]!.body).toMatchObject({ billingMode: "invoiced" });
+    fireEvent.click(screen.getByRole("button", { name: NEW_COMMUNITY_HEADING }));
+    expect(choice("By card").checked).toBe(true);
+  });
+
+  it("doesn't ask when the community is added to an existing organisation", async () => {
+    await openForm(stubDeps(routes(createdNew)));
+    await screen.findByRole("option", { name: "Diocese One (diocese-one)" });
+    type(NEW_COMMUNITY_ORGANISATION_LABEL, ORG_ID);
+    expect(question()).toBeNull();
+  });
+});
+
 describe("New community screen", () => {
   afterEach(() => {
     history.replaceState(null, "", "#/");
@@ -306,6 +338,7 @@ describe("New community screen", () => {
     const body = createCalls(deps)[0]!.body as Record<string, unknown>;
     expect(body.organisation).toEqual({ existingId: ORG_ID });
     expect("ownerEmail" in body).toBe(false);
+    expect("billingMode" in body).toBe(false);
     expect(screen.queryByRole("link", { name: NEW_COMMUNITY_SETUP_LINK })).toBeNull();
     expect(screen.queryByText(NEW_COMMUNITY_BILLING_FAILED_NOTE)).toBeNull();
   });

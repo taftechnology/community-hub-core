@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { Alert, Button, Checkbox, Field, Input, Select } from "@community-hub/ui";
+import { Alert, Button, Checkbox, Field, Input, RadioCards, Select } from "@community-hub/ui";
 import type { OpsCommunityCreateBody } from "@community-hub/contracts/ops";
 
 import { useAuthState } from "./auth-state.js";
@@ -16,6 +16,7 @@ import {
   GENERIC_ERROR_MESSAGE,
   LOADING_MESSAGE,
   NEW_COMMUNITY_BILLING_FAILED_NOTE,
+  NEW_COMMUNITY_BILLING_MODE_LEGEND,
   NEW_COMMUNITY_CREATED_EXISTING_MESSAGE,
   NEW_COMMUNITY_CREATED_NEW_MESSAGE,
   NEW_COMMUNITY_EMAIL_HINT,
@@ -49,6 +50,7 @@ import {
   NEW_COMMUNITY_TYPE_UNKNOWN_MESSAGE,
   NEW_COMMUNITY_VIEW_ORGANISATION_LINK,
   NO_COMMUNITY_TYPES_MESSAGE,
+  ORG_BILLING_MODE_WORDS,
   PASSKEY_FAILED_MESSAGE,
   SLUG_WARNING,
   TICKET_HINT,
@@ -74,6 +76,7 @@ type FieldKey =
 type Loaded<T> = { status: "loading" } | { status: "loaded"; value: T } | { status: "failed" };
 
 type Done = { organisationId: string; owner: "marked" | "none" };
+type BillingMode = NonNullable<OpsCommunityCreateBody["billingMode"]>;
 
 function isCreateAnswer(value: unknown): value is { organisationId: string; owner: string } {
   return (
@@ -103,6 +106,7 @@ export function NewCommunity({ deps }: NewCommunityProps) {
   const [orgSlug, setOrgSlug] = useState("");
   const [orgSlugEdited, setOrgSlugEdited] = useState(false);
   const [several, setSeveral] = useState(false);
+  const [billingMode, setBillingMode] = useState<BillingMode>("self_serve");
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
@@ -197,6 +201,7 @@ export function NewCommunity({ deps }: NewCommunityProps) {
     setOrgSlug("");
     setOrgSlugEdited(false);
     setSeveral(false);
+    setBillingMode("self_serve");
     setName("");
     setSlug("");
     setSlugEdited(false);
@@ -269,7 +274,7 @@ export function NewCommunity({ deps }: NewCommunityProps) {
           ? { new: { name: orgName.trim(), slug: orgSlug.trim(), several } }
           : { existingId: organisation },
         community: { name: name.trim(), slug: slug.trim(), typeKey },
-        ...(isNew ? { ownerEmail: email.trim() } : {}),
+        ...(isNew ? { ownerEmail: email.trim(), billingMode } : {}),
         ticketReference: ticket.trim(),
         assertion: step.assertion,
       };
@@ -487,6 +492,17 @@ export function NewCommunity({ deps }: NewCommunityProps) {
                 checked={several}
                 disabled={isPending}
                 onChange={(e) => setSeveral(e.target.checked)}
+              />
+              <RadioCards
+                legend={NEW_COMMUNITY_BILLING_MODE_LEGEND}
+                name="billingMode"
+                value={billingMode}
+                disabled={isPending}
+                onChange={(value) => setBillingMode(value as BillingMode)}
+                options={(["self_serve", "invoiced"] as const).map((value) => ({
+                  value,
+                  label: ORG_BILLING_MODE_WORDS[value]!,
+                }))}
               />
             </>
           )}

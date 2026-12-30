@@ -595,3 +595,92 @@ describe("Cancel and end special pricing, setup fee override, price move", () =>
     expect((await axe.run(document.body, options)).violations).toEqual([]);
   }, 30_000);
 });
+
+describe("Special pricing for a client with no plan", () => {
+  const noPlan = {
+    ...base,
+    state: "none",
+    planKey: null,
+    quantity: null,
+    stripePriceId: null,
+    priceAmountMinor: null,
+    listPriceMinor: null,
+    onCurrentPrice: false,
+    planChoices: [
+      { planKey: "starter", listPriceMinor: 24_000 },
+      { planKey: "growth", listPriceMinor: null },
+    ],
+  };
+  const PLAN = "Plan this price is for";
+
+  function fill() {
+    field(SPECIAL_PERCENT_LABEL, "20");
+    field(SPECIAL_MONTHS_LABEL, "6");
+    field(SPECIAL_LABEL_LABEL, "Partner discount");
+    fillTicket();
+  }
+
+  it("asks which plan, shows that plan's price and sends the plan", async () => {
+    const deps = stubDeps(
+      routes(adminMe, noPlan, {
+        [`POST ${BILLING_PATHS.specialSet}`]: {
+          status: 200,
+          body: { specialPriceId: special.id, state: "waiting", noticeSent: true },
+        },
+      }),
+    );
+    const dialog = await openDialog(deps, SPECIAL_SET_LABEL, SPECIAL_DIALOG_TITLE);
+    const plan = within(dialog).getByLabelText(PLAN) as HTMLSelectElement;
+    expect(plan.value).toBe("");
+    expect([...plan.options].map((option) => [option.textContent, option.disabled])).toEqual([
+      ["Choose a plan", false],
+      ["Starter", false],
+      ["Growth (no recorded price)", true],
+    ]);
+    fill();
+    clickIn(dialog, BILLING_DIALOG_REVIEW_LABEL);
+    expect(within(dialog).getByRole("alert").textContent).toBe(
+      "Choose the plan this price is for.",
+    );
+    fireEvent.change(plan, { target: { value: "starter" } });
+    expect(
+      within(dialog).getByText("List price: AUD 240.00 a month, plus GST, for each community."),
+    ).not.toBeNull();
+    const results = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(results.violations).toEqual([]);
+    clickIn(dialog, BILLING_DIALOG_REVIEW_LABEL);
+    expect(
+      within(screen.getByRole("dialog")).getByText(
+        "For the Starter plan, listed at AUD 240.00 a month, plus GST, for each community. It is used when they buy that plan, and not if they buy the other one.",
+      ),
+    ).not.toBeNull();
+    clickIn(screen.getByRole("dialog"), BILLING_DIALOG_PASSKEY_LABEL);
+    await screen.findByText(SPECIAL_DONE_MESSAGE);
+    expect(callsTo(deps, BILLING_PATHS.specialSet)[0]!.body).toMatchObject({
+      planKey: "starter",
+      percentOff: 20,
+    });
+  });
+
+  it("offers no special price when no plan has a recorded price", async () => {
+    const deps = stubDeps(
+      routes(adminMe, {
+        ...noPlan,
+        planChoices: noPlan.planChoices.map((choice) => ({ ...choice, listPriceMinor: null })),
+      }),
+    );
+    const panel = within(await openPanel(deps));
+    await panel.findByRole("button", { name: "Change how they pay" });
+    expect(panel.queryByRole("button", { name: SPECIAL_SET_LABEL })).toBeNull();
+  });
+
+  it("says which plan a waiting special price is for", async () => {
+    const deps = stubDeps(
+      routes(adminMe, { ...noPlan, specialPricing: { ...special, state: "waiting" } }),
+    );
+    const panel = within(await openPanel(deps));
+    expect(panel.getByText("For the Starter plan.")).not.toBeNull();
+  });
+});

@@ -18,7 +18,6 @@ import {
   APPLY_GST_LABEL,
   BILLING_DIALOG_PASSKEY_LABEL,
   BILLING_ERROR_MESSAGES,
-  NO_BILLING_RECORD_MESSAGE,
   ORG_BILLING_HEADING,
   ORG_BILLING_LOAD_ERROR_MESSAGE,
   ORG_BILLING_NOT_RECORDED,
@@ -137,7 +136,8 @@ describe("Organisation billing panel: reading", () => {
     await openPage(deps);
     const found = within(await panel());
     expect(found.getByText("Paying")).not.toBeNull();
-    expect(found.getByText("Self-serve")).not.toBeNull();
+    expect(found.getByText("How they pay")).not.toBeNull();
+    expect(found.getByText("By card")).not.toBeNull();
     expect(found.getByText("Starter")).not.toBeNull();
     expect(found.getByText("3")).not.toBeNull();
     expect(found.getByText("AUD 200.00 a month, plus GST")).not.toBeNull();
@@ -234,26 +234,43 @@ describe("Organisation billing panel: reading", () => {
     expect(found.getByText("Invoiced, not collected through Stripe")).not.toBeNull();
   });
 
-  it("shows 'No billing record' for an organisation with no billing row", async () => {
-    const deps = stubDeps(routes(adminMe, { status: 404, body: { error: "not_found" } }));
+  const noRecord = {
+    ...billing,
+    mode: "invoiced",
+    state: "invoiced",
+    planKey: null,
+    quantity: null,
+    stripePriceId: null,
+    priceAmountMinor: null,
+    currentPeriodEnd: null,
+    listPriceMinor: null,
+    hasBillingRecord: false,
+  };
+
+  it("says how a client with no billing record pays, with no other rows", async () => {
+    const deps = stubDeps(routes(adminMe, { status: 200, body: noRecord }));
     await openPage(deps);
-    const found = within(await panel());
-    expect(found.getByText(NO_BILLING_RECORD_MESSAGE)).not.toBeNull();
-    expect(found.queryByRole("alert")).toBeNull();
-    expect(found.queryByRole("button")).toBeNull();
+    const found = await panel();
+    expect([...found.querySelectorAll("dt")].map((term) => term.textContent)).toEqual([
+      "How they pay",
+    ]);
+    expect(found.querySelector("dd")!.textContent).toBe("By invoice (not set yet)");
+    expect(
+      within(found)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Change how they pay"]);
+    const results = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(results.violations).toEqual([]);
   });
 
-  it("shows 'No billing record' when the answer says the client has none", async () => {
-    const deps = stubDeps(
-      routes(adminMe, {
-        status: 200,
-        body: { ...billing, mode: "invoiced", state: "invoiced", hasBillingRecord: false },
-      }),
-    );
+  it("shows the error banner when the organisation is not found", async () => {
+    const deps = stubDeps(routes(adminMe, { status: 404, body: { error: "not_found" } }));
     await openPage(deps);
-    const found = within(await panel());
-    expect(found.getByText(NO_BILLING_RECORD_MESSAGE)).not.toBeNull();
-    expect(found.queryByRole("button")).toBeNull();
+    const heading = await screen.findByRole("heading", { level: 2, name: ORG_BILLING_HEADING });
+    await within(heading.closest("section")!).findByText(ORG_BILLING_LOAD_ERROR_MESSAGE);
   });
 
   it("shows the error banner and tries again", async () => {
@@ -447,5 +464,120 @@ describe("Organisation billing date", () => {
     await openPage(deps);
     const found = within(await panel());
     expect(found.getByText("Paid on 7 Dec 2026")).not.toBeNull();
+  });
+});
+
+describe("Organisation billing panel: how they pay", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  const TO_CARD =
+    "Until this client chooses a plan and pays, their staff can see everything but can't change anything. The setup fee is charged with the first payment. If they have paid it already, or it is waived, set that here before they pay.";
+  const TO_INVOICE =
+    "This client keeps working without paying by card. You set their plan and modules here, and send the invoices yourself.";
+  const card = { ...billing, state: "none", mode: "self_serve" };
+  const invoice = { ...billing, state: "invoiced", mode: "invoiced", planKey: null };
+
+  async function openChange(deps: Deps, title: string) {
+    await openPage(deps);
+    const found = within(await panel());
+    const trigger = await found.findByRole("button", { name: "Change how they pay" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    return { trigger, dialog: await screen.findByRole("dialog", { name: title }) };
+  }
+
+  const send = (dialog: HTMLElement) => {
+    fillTicket();
+    fireEvent.click(within(dialog).getByRole("button", { name: BILLING_DIALOG_PASSKEY_LABEL }));
+  };
+
+  it.each([
+    ["card", "invoice", "self_serve", invoice, card, TO_CARD],
+    ["invoice", "card", "invoiced", card, invoice, TO_INVOICE],
+  ] as const)(
+    "changes to paying by %s from %s: says what happens, sends the mode and reloads",
+    async (to, _from, mode, before, after, words) => {
+      const deps = stubDeps(
+        routes(
+          adminMe,
+          [
+            { status: 200, body: before },
+            { status: 200, body: after },
+          ],
+          {
+            [`POST ${BILLING_PATHS.modeSet}`]: {
+              status: 200,
+              body: { mode, state: after.state },
+            },
+          },
+        ),
+      );
+      const { dialog } = await openChange(deps, `Change to paying by ${to}`);
+      expect(within(dialog).getByText(words)).not.toBeNull();
+      const results = await axe.run(document.body, {
+        rules: { "color-contrast": { enabled: false } },
+      });
+      expect(results.violations).toEqual([]);
+      send(dialog);
+      await screen.findByText(`Done. This client now pays by ${to}.`);
+      expect(callsTo(deps, BILLING_PATHS.modeSet)[0]!.body).toMatchObject({
+        organisationId: ORG_ID,
+        mode,
+        ticketReference: TICKET,
+        assertion: expect.anything(),
+      });
+      await waitFor(async () => expect(within(await panel()).getByText(`By ${to}`)).not.toBeNull());
+      expect(callsTo(deps, BILLING_PATHS.orgGet)).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    [
+      "live_subscription",
+      "This client has a live card subscription, so nothing was changed. Cancel it in Stripe first, then try again.",
+    ],
+    [
+      "checkout_open",
+      "A card payment is under way, so nothing was changed. Try again in a few minutes. If they have just paid, cancel the subscription in Stripe first.",
+    ],
+    [
+      "open_change",
+      "This client already has a special price or a price move open. Cancel or end it first.",
+    ],
+    [
+      "unchanged",
+      "This client already pays that way, so nothing was changed. Reload the page to see how they pay.",
+    ],
+  ])("says what to do when the change is refused as %s", async (code, words) => {
+    const deps = stubDeps(
+      routes(
+        adminMe,
+        { status: 200, body: card },
+        { [`POST ${BILLING_PATHS.modeSet}`]: { status: 409, body: { error: code } } },
+      ),
+    );
+    const { dialog } = await openChange(deps, "Change to paying by invoice");
+    send(dialog);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(words);
+  });
+
+  it("puts focus back on the button when the dialog is cancelled", async () => {
+    const deps = stubDeps(routes(adminMe, { status: 200, body: card }));
+    const { trigger, dialog } = await openChange(deps, "Change to paying by invoice");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(callsTo(deps, BILLING_PATHS.modeSet)).toHaveLength(0);
+  });
+
+  it("offers no change to an operator who may not edit billing", async () => {
+    const deps = stubDeps(routes(supportMe, { status: 200, body: card }));
+    await openPage(deps);
+    const found = within(await panel());
+    expect(found.getByText("By card")).not.toBeNull();
+    expect(found.queryByRole("button", { name: "Change how they pay" })).toBeNull();
   });
 });
