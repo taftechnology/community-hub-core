@@ -18,7 +18,7 @@ export const MINOR_VIEW_PATH = "/v1/people/minors/view";
 
 const STEP_MS = 30_000;
 
-async function createHousehold(page: Page, label: string): Promise<void> {
+export async function createHousehold(page: Page, label: string): Promise<void> {
   await page.getByRole("button", { name: "Create household", exact: true }).click();
   await page.getByLabel("Household name (optional)", { exact: true }).fill(label);
   await page.getByRole("button", { name: "Save household", exact: true }).click();

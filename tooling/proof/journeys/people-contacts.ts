@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import type { Journey } from "../src/journey.js";
 import { openAdmin } from "../src/screens.js";
 import { setCommunity } from "./lib/community.js";
+import { contactHistory } from "./lib/contact-history.js";
 import { startAsInvitee } from "./lib/invitee.js";
 import { openNavScreen } from "./lib/nav.js";
 import { waitForPlan } from "./lib/plan.js";
@@ -19,7 +20,11 @@ async function chooseStatus(page: Page, label: string): Promise<void> {
   await page.getByLabel("Status", { exact: true }).selectOption({ label });
 }
 
-/** Journey 8: All Contacts. Add an adult, delete, see it under Deleted, restore. */
+/**
+ * Journey 9: All Contacts. Add an adult, delete, see it under Deleted, restore. Then a second adult
+ * whose contact screen shows the family they are in, the form they sent and their newsletter
+ * sign-up (`lib/contact-history.ts`).
+ */
 export const peopleContacts: Journey = {
   name: "people-contacts",
   order: 9,
@@ -92,5 +97,7 @@ export const peopleContacts: Journey = {
     await setCommunity(page, ctx);
     await page.getByRole("heading", { name: "All Contacts" }).waitFor({ timeout: STEP_MS });
     await ctx.checkScreens(page);
+
+    await contactHistory(page, ctx);
   },
 };

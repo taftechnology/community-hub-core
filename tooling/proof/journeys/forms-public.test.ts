@@ -142,7 +142,12 @@ function setup(options: Setup = {}) {
     },
   });
   const admin = fakePage({
+    pageEvaluation: () => 1,
     ...options.admin,
+    visible: {
+      'role(button,"Back to enquiries",exact)': false,
+      ...options.admin?.visible,
+    },
     counts: { [CHILD_NAME_TEXT]: 0, [CHILD_DETAIL_TEXT]: 0, ...options.admin?.counts },
   });
 
@@ -232,7 +237,7 @@ describe("forms-public", () => {
   it("is a Community Admin journey that needs the plan, with a code for each of its two users", () => {
     expect(formsPublic).toMatchObject({
       name: "forms-public",
-      order: 14,
+      order: 15,
       needs: "billing-checkout",
       role: "community_admin",
       emailCodeBudget: 2,
@@ -389,5 +394,48 @@ describe("forms-public", () => {
     const fake = setup({ replies: { [`${PARISH} ${SUBMISSIONS}`]: { status: 500 } } });
     await expect(run(fake)).rejects.toThrow("the submission: expected 201");
     expect(fake.lines.join("\n")).toContain("staff cannot remove it");
+  });
+
+  it("previews a banner on the event, then prints the enquiry as its sheet alone", async () => {
+    const fake = setup();
+    await run(fake);
+    const log = fake.admin.log;
+    const entries = [
+      'setInputFiles label("Banner file",exact)',
+      'evaluate role(group,"Banner",exact) > role(img)',
+      'check label("I confirm that no child can be seen in these pictures.",exact)',
+      'click role(button,"Publish event",exact)',
+      'click role(button,"Print",exact)',
+      "emulateMedia print",
+      "waitFor text(/^Printed /)",
+      "emulateMedia null",
+    ];
+    let from = 0;
+    for (const entry of entries) {
+      const at = log.indexOf(entry, from);
+      expect(at, entry).toBeGreaterThanOrEqual(0);
+      from = at + 1;
+    }
+  });
+
+  it.each<[string, FakeOptions, string]>([
+    [
+      "the banner's preview can't be decoded",
+      { evaluations: { 'role(group,"Banner",exact) > role(img)': { width: 0, src: "" } } },
+      "the chosen banner is on the page",
+    ],
+    [
+      "printing would print the whole screen",
+      { visible: { 'role(button,"Back to enquiries",exact)': true } },
+      "would print the whole screen",
+    ],
+    ["Print opens no print window", { pageEvaluation: () => 0 }, "did not open the print window"],
+    [
+      "the sheet has no Printed line",
+      { rejectWaitFor: (target) => target === "text(/^Printed /)" },
+      "timed out",
+    ],
+  ])("fails when %s", async (_name, admin, message) => {
+    await expect(run(setup({ admin }))).rejects.toThrow(message);
   });
 });

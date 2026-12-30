@@ -519,6 +519,7 @@ describe("selectFrom", () => {
     expect(selectFrom(JOURNEYS, "people-family").map((j) => j.name)).toEqual([
       "people-family",
       "people-children",
+      "pictures",
       "engagement-mass-times",
       "engagement-public",
       "forms-public",

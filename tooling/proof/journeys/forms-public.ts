@@ -16,6 +16,7 @@ import {
   inviteReader,
   openChildAsAdmin,
   openEnquiryAndFile,
+  printEnquiry,
   readCommunityId,
   readSchema,
   rsvpFromWebsite,
@@ -26,9 +27,20 @@ import {
 } from "./lib/forms.js";
 import { startAsInvitee } from "./lib/invitee.js";
 import { openNavScreen } from "./lib/nav.js";
+import { card, shown } from "./lib/pictures.js";
 import { waitForPlan } from "./lib/plan.js";
-import { eventDetails } from "./lib/synthetic.js";
+import { eventDetails, pictureFile } from "./lib/synthetic.js";
 import { openWebsite, websiteOrigin } from "./lib/website.js";
+
+/** `apps/admin/src/event-pictures.tsx`. */
+const PICTURES_BOX = "I confirm that no child can be seen in these pictures.";
+
+/** A banner uploaded in the event's own form, which shows its preview before the event is saved. */
+async function addBanner(page: Page, ctx: JourneyContext): Promise<void> {
+  await page.getByLabel("Banner file", { exact: true }).setInputFiles(pictureFile(ctx.tryId, 5));
+  await shown(card(page, "Banner"), "the chosen banner");
+  await ctx.checkScreens(page);
+}
 
 /** The journey's context as its second staff user. */
 function asReader(ctx: JourneyContext): JourneyContext {
@@ -68,15 +80,16 @@ async function asSecondUser(
 const REFUSED = [{ path: CHILD_VIEW_PATH, status: 403, method: "POST" }];
 
 /**
- * Journey 13: a parish website's form. The website address is saved and a form with a rule and a
- * file is published. A visitor submits it with a real upload, and is refused from another website
- * and without a bot-check token. A child's submission opens only for the Community Admin after a
- * fresh second factor. A public RSVP reaches the event. Two email codes: the journey's user and a
- * second staff user who is not a Community Admin.
+ * Journey 15: a parish website's form. The website address is saved and a form with a rule and a
+ * file is published. An event takes a banner, with its preview. A visitor submits the form with a
+ * real upload, and is refused from another website and without a bot-check token. The enquiry
+ * prints as its sheet alone. A child's submission opens only for the Community Admin after a fresh
+ * second factor. A public RSVP reaches the event. Two email codes: the journey's user and a second
+ * staff user who is not a Community Admin.
  */
 export const formsPublic: Journey = {
   name: "forms-public",
-  order: 14,
+  order: 15,
   needs: "billing-checkout",
   identity: "forms",
   role: "community_admin",
@@ -111,7 +124,11 @@ export const formsPublic: Journey = {
       formMade = true;
       const slug = await buildForm(page, ctx, form);
       await openNavScreen(page, "Engagement", "Events");
-      await publishEvent(page, event, { requireRsvp: true });
+      await publishEvent(page, event, {
+        requireRsvp: true,
+        media: () => addBanner(page, ctx),
+        settings: () => page.getByLabel(PICTURES_BOX, { exact: true }).check(),
+      });
 
       const visitor = await page.context().newPage();
       const parish = await openWebsite(visitor, ctx);
@@ -134,6 +151,7 @@ export const formsPublic: Journey = {
       await rsvpFromWebsite(ctx, parish, community, event, form);
 
       await openEnquiryAndFile(page, ctx, reference, form);
+      await printEnquiry(page);
       try {
         // A non-admin's enquiry answer lists no fields, so the key is the published form's.
         await asSecondUser(page, ctx, childReference, form, sent.fields.key(form.nameLabel));

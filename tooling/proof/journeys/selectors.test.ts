@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+// What a contact's screen gathers afterwards is `people-contacts.test.ts`.
+vi.mock("./lib/contact-history.js", () => ({ contactHistory: async () => undefined }));
 vi.mock("../src/inbox.js", () => ({ readMessage: async () => "123456" }));
 vi.mock("../src/capture.js", () => ({
   captureTotpStart: async (

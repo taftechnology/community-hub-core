@@ -19,6 +19,7 @@ describe("the registered journeys", () => {
       "people-contacts",
       "people-family",
       "people-children",
+      "pictures",
       "engagement-mass-times",
       "engagement-public",
       "forms-public",
@@ -60,7 +61,7 @@ describe("the registered journeys", () => {
 
   it("order the journeys by their order number, starting at 1 with no gaps", () => {
     expect(JOURNEYS.map((journey) => journey.order)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
     ]);
   });
 
@@ -75,6 +76,7 @@ describe("the registered journeys", () => {
       "people-contacts",
       "people-family",
       "people-children",
+      "pictures",
       "engagement-mass-times",
       "engagement-public",
       "forms-public",
@@ -105,6 +107,7 @@ describe("the registered journeys", () => {
       "people-contacts",
       "people-family",
       "people-children",
+      "pictures",
       "engagement-mass-times",
       "engagement-public",
       "forms-public",
@@ -148,6 +151,7 @@ describe("the registered journeys", () => {
       "people-family",
       "engagement-mass-times",
       "engagement-public",
+      "pictures",
     ]) {
       expect(byName(name)?.emailCodeBudget).toBe(1);
     }
@@ -189,6 +193,13 @@ describe("the registered journeys", () => {
     });
     expect(byName("people-children")?.allow).toEqual(refusals(["/v1/people/minors/view"]));
     expect(byName("forms-public")?.allow).toEqual(refusals(["/v1/enquiries/child-field/view"]));
+    const unconfirmed = ["/v1/engagement/events/create", "/v1/people/life-events/create"].map(
+      (path) => ({ path, status: 422 }),
+    );
+    expect(byName("pictures")?.allow).toEqual({
+      console: unconfirmed,
+      requests: unconfirmed.map((refusal) => ({ ...refusal, method: "POST" })),
+    });
     expect(byName("giving")?.allow).toEqual(
       refusals([
         "/v1/giving/settings/onboarding-link",
@@ -215,6 +226,7 @@ describe("the registered journeys", () => {
       "people-children",
       "billing-checkout",
       "settings",
+      "pictures",
       "forms-public",
       "giving",
     ];

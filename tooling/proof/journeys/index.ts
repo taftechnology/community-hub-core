@@ -14,6 +14,7 @@ import { listEmail } from "./list-email.js";
 import { peopleChildren } from "./people-children.js";
 import { peopleContacts } from "./people-contacts.js";
 import { peopleFamily } from "./people-family.js";
+import { pictures } from "./pictures.js";
 import { settings } from "./settings.js";
 
 /**
@@ -33,6 +34,7 @@ export const JOURNEYS: readonly Journey[] = [
   peopleContacts,
   peopleFamily,
   peopleChildren,
+  pictures,
   engagementMassTimes,
   engagementPublic,
   formsPublic,

@@ -4,6 +4,8 @@
 // A child's made-up given name and date of birth are told to the output filter as they are made,
 // so that nothing the harness prints or writes can hold them.
 
+import { crc32, deflateSync } from "node:zlib";
+
 import { registerSecretValue } from "../../src/filter.js";
 
 function capital(text: string): string {
@@ -123,5 +125,60 @@ export function settingsDetails(runId: string, email: string) {
     timeZone: "Australia/Darwin",
     accountName: `Proof Staff ${capital(runId)}`,
     newEmail: newAddress(email),
+  };
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const check = Buffer.alloc(4);
+  check.writeUInt32BE(crc32(body));
+  return Buffer.concat([length, body, check]);
+}
+
+/**
+ * A PNG drawn in memory: four blocks of colour taken from the run id and the picture's number, so
+ * no two are alike and none shows a person.
+ */
+export function pictureFile(
+  runId: string,
+  number: number,
+): { name: string; mimeType: "image/png"; buffer: Buffer } {
+  const width = 640;
+  const height = 360;
+  let seed = number + 1;
+  for (const char of runId) {
+    seed = (seed * 31 + char.charCodeAt(0)) % 16_777_216;
+  }
+  const colour = (block: number) =>
+    [16, 8, 0].map((shift) => ((seed * (block * 2 + 3)) >> shift) & 0xff);
+  const rows = Buffer.alloc(height * (1 + width * 3));
+  for (let y = 0; y < height; y += 1) {
+    // The first byte of a row is its filter: none.
+    let at = y * (1 + width * 3) + 1;
+    for (let x = 0; x < width; x += 1) {
+      const block = (x < width / 2 ? 0 : 1) + (y < height / 2 ? 0 : 2);
+      for (const value of colour(block)) {
+        rows[at] = value;
+        at += 1;
+      }
+    }
+  }
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  // Eight bits a channel, red, green and blue.
+  header[8] = 8;
+  header[9] = 2;
+  return {
+    name: `proof-${runId}-${String(number)}.png`,
+    mimeType: "image/png",
+    buffer: Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      pngChunk("IHDR", header),
+      pngChunk("IDAT", deflateSync(rows)),
+      pngChunk("IEND", Buffer.alloc(0)),
+    ]),
   };
 }

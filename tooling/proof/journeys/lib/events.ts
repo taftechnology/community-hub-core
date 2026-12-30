@@ -11,7 +11,13 @@ const STEP_MS = 30_000;
 export async function publishEvent(
   page: Page,
   event: ReturnType<typeof eventDetails>,
-  options: { requireRsvp?: boolean } = {},
+  options: {
+    requireRsvp?: boolean;
+    /** Runs on the Media step, to add pictures. */
+    media?: () => Promise<void>;
+    /** Runs on Publish Settings, before "Publish event" is pressed. */
+    settings?: () => Promise<void>;
+  } = {},
 ): Promise<void> {
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const fill = (label: string, value: string) =>
@@ -40,7 +46,9 @@ export async function publishEvent(
     await page.getByLabel("Require RSVP", { exact: true }).check();
   }
   await nextStep("Media");
+  await options.media?.();
   await nextStep("Publish Settings");
+  await options.settings?.();
   await button("Publish event").click();
   await page
     .getByRole("status")

@@ -62,6 +62,7 @@ describe("planInvitees", () => {
       "people-contacts",
       "people-family",
       "people-children",
+      "pictures",
       "engagement-mass-times",
       "engagement-public",
       "forms-public",
@@ -72,9 +73,9 @@ describe("planInvitees", () => {
       "staff",
       "staff",
       "org_admin",
-      ...Array.from({ length: 10 }, () => "community_admin"),
+      ...Array.from({ length: 11 }, () => "community_admin"),
     ]);
-    expect(new Set(invitees.map((i) => i.email)).size).toBe(13);
+    expect(new Set(invitees.map((i) => i.email)).size).toBe(14);
     expect(invitees.every((i) => i.email.endsWith(`@inbox.${ZONE}`))).toBe(true);
   });
 

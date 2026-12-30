@@ -340,6 +340,7 @@ describe("planResume", () => {
     expect(plan.journeys.map((journey) => journey.name)).toEqual([
       "people-family",
       "people-children",
+      "pictures",
       "engagement-mass-times",
       "engagement-public",
       "forms-public",

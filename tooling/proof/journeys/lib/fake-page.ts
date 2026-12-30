@@ -29,7 +29,14 @@ export interface FakeOptions {
   answers?: Record<string, FakeAnswer | readonly FakeAnswer[]>;
   /** The API paths a click on a target sends a request to, told to `page.on("request")`. */
   requestsOnClick?: Record<string, readonly string[]>;
+  /** What a locator's `evaluate` answers, by target description. Default: a decoded stored picture. */
+  evaluations?: Record<string, unknown>;
+  /** What the page's `evaluate` answers. Default: undefined. */
+  pageEvaluation?: () => unknown;
 }
+
+/** A picture the browser decoded, read from a store. */
+export const DECODED = { width: 640, src: "https://private.example.invalid/signed" };
 
 export interface FakeAnswer {
   status?: number;
@@ -134,6 +141,11 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       selectOption: async () => void log.push(`select ${target}`),
       press: async (key: string) => void log.push(`press ${key} ${target}`),
       setInputFiles: async () => void log.push(`setInputFiles ${target}`),
+      scrollIntoViewIfNeeded: async () => undefined,
+      evaluate: async () => {
+        log.push(`evaluate ${target}`);
+        return options.evaluations?.[target] ?? DECODED;
+      },
       waitFor: async () => {
         log.push(`waitFor ${target}`);
         if (options.rejectWaitFor?.(target) === true) {
@@ -171,7 +183,13 @@ export function fakePage(options: FakeOptions = {}): FakePage {
     url: () => currentUrl,
     reload: async () => void log.push("reload"),
     route: async (pattern: string) => void log.push(`route ${pattern}`),
-    evaluate: async () => void log.push("evaluate"),
+    evaluate: async () => {
+      log.push("evaluate");
+      return options.pageEvaluation?.();
+    },
+    unroute: async (pattern: string) => void log.push(`unroute ${pattern}`),
+    emulateMedia: async (media: { media?: string | null }) =>
+      void log.push(`emulateMedia ${String(media.media)}`),
     // A wait for a path in `answers`, or for the accept request, which is answered with success,
     // is neither logged nor held.
     waitForResponse: async (matches?: (response: unknown) => boolean) => {

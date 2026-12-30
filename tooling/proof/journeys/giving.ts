@@ -286,7 +286,7 @@ const REFUSED = [ONBOARDING_PATH, CANCEL_PATH, REFUND_PATH, EXPORT_PATH].map((pa
  */
 export const giving: Journey = {
   name: "giving",
-  order: 16,
+  order: 17,
   needs: "billing-checkout",
   identity: "giving",
   role: "community_admin",

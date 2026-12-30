@@ -394,6 +394,16 @@ describe("a published file, fetched with no session", () => {
     expect(await target.publicFile(PDF)).toEqual({ status: 404, text: "" });
   });
 
+  it("locally gives the same file as bytes, for a picture, and 404 once removed", async () => {
+    const publicObjects = new Map(stored);
+    const target = createLocalTarget({ sink: noSink, publicObjects });
+    const held = await target.publicBytes(PDF);
+    expect(held.status).toBe(200);
+    expect(Buffer.from(held.bytes).toString("utf8")).toBe("%PDF-1.4");
+    publicObjects.clear();
+    expect(await target.publicBytes(PDF)).toEqual({ status: 404, bytes: new Uint8Array() });
+  });
+
   it("locally refuses another files address, and a run that was given no bucket", async () => {
     const target = createLocalTarget({ sink: noSink, publicObjects: stored });
     await expect(target.publicFile("https://files.example.invalid/p/x.pdf")).rejects.toThrow(
@@ -407,6 +417,9 @@ describe("a published file, fetched with no session", () => {
   it("on staging fetches https only", async () => {
     await expect(
       createStagingTarget().publicFile("http://files.example.invalid/a"),
+    ).rejects.toThrow("https");
+    await expect(
+      createStagingTarget().publicBytes("http://files.example.invalid/a"),
     ).rejects.toThrow("https");
   });
 });
