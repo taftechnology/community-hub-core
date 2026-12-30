@@ -33,6 +33,12 @@ The regional service has no scheduler. Architecture §6 says SQS and EventBridge
 - The production restricted key needs Coupons write and Subscription schedules write.
 - Operators must not add schedules in the Stripe Dashboard to clients who have a Community Hub change open. The runbook says so.
 
+## Amendment, 2026-12-30: a discount starts with a bill
+
+A percentage or an amount off that starts on a date inside a billing period starts with the first paid bill on or after that date. Nothing is given back for the days before that bill (project owner). Stripe's test sandbox showed that it credits no part period for a coupon, because the plan's price doesn't change. A custom price is a price change, so Stripe credits the part period as before. Both then run for their full number of months.
+
+The alternative was a credit of our own for the part period: new payment code for a few days' discount.
+
 ## Alternatives
 
 - **An EventBridge Scheduler rule and a job in the regional service.** This would add a new AWS service and something to operate. Stripe would still need a change at a billing boundary to avoid proration, which a schedule does natively.
