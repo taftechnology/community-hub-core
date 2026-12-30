@@ -55,7 +55,7 @@ In:
 
 - **Special pricing per organisation:**
   - percentage off, fixed amount off per invoice, or custom monthly price per community;
-  - for one month, N months, or forever. "N months" means N full billing periods; a special price that starts on a date mid-period also covers the rest of that first period;
+  - for one month, N months, or forever. "N months" means N full billing periods; a custom price that starts on a date mid-period also covers the rest of that first period (corrected on 2026-12-30: a percentage or an amount off starts with the next paid bill, ADR 0036, amendment);
   - starting at the next paid invoice or on a date;
   - with a reason, a ticket and an invoice label;
   - cancel before it starts;
@@ -413,7 +413,7 @@ ADR 0036 records this. Community Hub schedules nothing itself. Stripe applies ea
 - **The last phase** of every schedule lasts one billing period (an explicit `end_date` at the next billing date) and has `end_behavior: release`. Stripe releases the schedule when that phase ends. The subscription keeps the last phase's settings, and the webhook or reconcile clears `stripe_schedule_id`.
 - **`ch_managed`** can't be set when a schedule is created `from_subscription`. It is set by the schedule update that writes the phases, and a schedule without it is treated as foreign.
 - **Replays.** Before writing a schedule, the code reads `billing_accounts.stripe_schedule_id` and the change's state in the same transaction. A replayed webhook or retried request finds the schedule already recorded and writes nothing. Idempotency keys only last 24 hours, and Stripe retries webhooks for longer.
-- **On-date special prices** start on the operator's date. The client is then billed pro rata for the rest of that period, with `proration_behavior: create_prorations`, as Stripe does for any mid-period price change. A lower price makes that a credit. (Corrected on 2026-12-30: that is true of a custom price only. A percentage or an amount off starts with the first paid bill on or after the date: ADR 0036, amendment.)
+- **An on-date custom price** starts on the operator's date. The client is then billed pro rata for the rest of that period, with `proration_behavior: create_prorations`, as Stripe does for any mid-period price change. A lower price makes that a credit. A percentage or an amount off starts with the first paid bill on or after the date (corrected on 2026-12-30: ADR 0036, amendment).
 - **Custom Prices** are created on the plan Product, monthly, with `tax_behavior: exclusive` and no lookup key. Their metadata holds the tags ADR 0030 requires on every platform Price (`ch_plan_key` set to the plan, `starter` or `growth`), plus the organisation and special price ids. That way `apply.ts` resolves the plan, and a custom-price subscription never answers `unknown_price`.
 
 ## Cost
