@@ -700,7 +700,12 @@ describe("the ops community routes (create, edit and the type list) against Post
       communityId: string;
       owner: string;
     };
-    expect(Object.keys(body).sort()).toEqual(["communityId", "organisationId", "owner"]);
+    expect(Object.keys(body).sort()).toEqual([
+      "billingMode",
+      "communityId",
+      "organisationId",
+      "owner",
+    ]);
     expect(body.owner).toBe("marked");
 
     const rows = await platformRows(slugs);
@@ -1247,7 +1252,10 @@ describe("the ops community routes (create, edit and the type list) against Post
       expect(await paysBy(id)).toEqual({ mode: "self_serve", state: "none" });
       await setMode(platform, id, "invoiced");
 
-      expect((await create(admin, input)).status).toBe(200);
+      const again = await create(admin, input);
+      expect(again.status).toBe(200);
+      // The answer says what is stored, not what the second form asked for.
+      expect(JSON.parse(again.text)).toMatchObject({ billingMode: "invoiced" });
       expect(await paysBy(id)).toEqual({ mode: "invoiced", state: "invoiced" });
     });
 
@@ -1267,7 +1275,9 @@ describe("the ops community routes (create, edit and the type list) against Post
       expect(refused.status).toBe(400);
       expect((await platformRows(next)).communities).toHaveLength(0);
 
-      expect((await create(admin, add)).status).toBe(200);
+      const added = await create(admin, add);
+      expect(added.status).toBe(200);
+      expect(JSON.parse(added.text)).not.toHaveProperty("billingMode");
       expect(await paysBy(id)).toEqual({ mode: "self_serve", state: "none" });
     });
   });

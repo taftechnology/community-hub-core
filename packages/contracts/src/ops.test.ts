@@ -793,10 +793,16 @@ describe("ops support set-up code schemas", () => {
       ).toBe(false);
     });
 
-    it("the create answer holds ids and the owner state only", () => {
+    it("the create answer holds ids, the owner state and how a new client pays", () => {
       const answer = { organisationId: ORG, communityId: COMMUNITY, owner: "marked" };
       expect(opsCommunityCreateResponse.safeParse(answer).success).toBe(true);
       expect(opsCommunityCreateResponse.safeParse({ ...answer, owner: "none" }).success).toBe(true);
+      for (const billingMode of ["self_serve", "invoiced"]) {
+        expect(opsCommunityCreateResponse.safeParse({ ...answer, billingMode }).success).toBe(true);
+      }
+      expect(opsCommunityCreateResponse.safeParse({ ...answer, billingMode: "card" }).success).toBe(
+        false,
+      );
       // The one thing a create says about billing is that it could not be updated.
       expect(opsCommunityCreateResponse.safeParse({ ...answer, billing: "failed" }).success).toBe(
         true,

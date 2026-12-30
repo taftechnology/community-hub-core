@@ -379,6 +379,9 @@ export const NEW_COMMUNITY_EXISTING_BILLING_HINT =
   "If this organisation pays by subscription, this community is added to what it is billed for.";
 export const NEW_COMMUNITY_BILLING_FAILED_NOTE =
   "Billing may not have been updated. Check the organisation page, and use Reconcile billing if it shows a mismatch.";
+/** A create sent again keeps the stored way of paying, whatever the second form chose. */
+export const newCommunityModeKeptNote = (stored: "self_serve" | "invoiced") =>
+  `This client is already set to pay by ${stored === "self_serve" ? "card" : "invoice"}, so that wasn't changed. You can change it on the client's page.`;
 export const NEW_COMMUNITY_SETUP_LINK = "Go to the set-up code screen";
 export const NEW_COMMUNITY_SETUP_LINK_HINT = "A platform_security operator issues the code.";
 export const NEW_COMMUNITY_VIEW_ORGANISATION_LINK = "View the organisation";

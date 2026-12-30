@@ -269,18 +269,22 @@ export async function changeMode(
 
 /**
  * How a new client pays, written when the client is created. It only ever makes the record: a mode
- * already there stays, so a create sent again never undoes a later change.
+ * already there stays, so a create sent again never undoes a later change. Answers the stored mode.
  */
 export async function setInitialMode(
   sql: Sql,
   organisationId: string,
   mode: BillingMode,
-): Promise<void> {
+): Promise<BillingMode> {
   await sql`
     insert into platform.billing_accounts (organisation_id, mode)
     values (${organisationId}::uuid, ${mode})
     on conflict (organisation_id) do nothing
   `;
+  const rows = await sql<{ mode: BillingMode }[]>`
+    select mode from platform.billing_accounts where organisation_id = ${organisationId}::uuid
+  `;
+  return rows[0]!.mode;
 }
 
 export async function setMode(

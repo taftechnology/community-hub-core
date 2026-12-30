@@ -140,6 +140,36 @@ describe("New community screen: how the client pays", () => {
     expect(choice("By card").checked).toBe(true);
   });
 
+  it.each([
+    ["By invoice", "self_serve", "card"],
+    ["By card", "invoiced", "invoice"],
+  ])("says the stored way was kept when %s was sent", async (chosen, stored, word) => {
+    const deps = stubDeps(
+      routes({ status: 200, body: { ...createdNew.body, billingMode: stored } }),
+    );
+    await openForm(deps);
+    fillNew();
+    fireEvent.click(choice(chosen));
+    submit();
+    await screen.findByText(NEW_COMMUNITY_CREATED_NEW_MESSAGE);
+    expect(
+      screen.getByText(
+        `This client is already set to pay by ${word}, so that wasn't changed. You can change it on the client's page.`,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("says nothing more when the stored way is the one sent", async () => {
+    const deps = stubDeps(
+      routes({ status: 200, body: { ...createdNew.body, billingMode: "self_serve" } }),
+    );
+    await openForm(deps);
+    fillNew();
+    submit();
+    await screen.findByText(NEW_COMMUNITY_CREATED_NEW_MESSAGE);
+    expect(screen.queryByText(/already set to pay/)).toBeNull();
+  });
+
   it("doesn't ask when the community is added to an existing organisation", async () => {
     await openForm(stubDeps(routes(createdNew)));
     await screen.findByRole("option", { name: "Diocese One (diocese-one)" });

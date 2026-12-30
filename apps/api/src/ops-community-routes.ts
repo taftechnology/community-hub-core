@@ -424,7 +424,7 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
               // The contract refuses this shape, so it cannot happen. Fail closed.
               return empty(400);
             }
-            await deps.checkout("platform", (sql) =>
+            const storedMode = await deps.checkout("platform", (sql) =>
               setInitialMode(sql as unknown as PlatformSql, resolved.organisationId, billingMode),
             );
 
@@ -452,6 +452,7 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
               organisationId: resolved.organisationId,
               communityId: resolved.communityId,
               owner: "marked",
+              billingMode: storedMode,
             };
             return jsonResponse(200, answer);
           }

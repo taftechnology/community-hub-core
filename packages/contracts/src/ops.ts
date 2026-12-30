@@ -250,6 +250,9 @@ export const opsCommunityCreateResponse = z.strictObject({
   organisationId: uuid,
   communityId: uuid,
   owner: z.enum(["marked", "none"]),
+  // For a new client, how it is set to pay. A create sent again keeps the mode already stored, so
+  // this can differ from the one sent.
+  billingMode: z.enum(["self_serve", "invoiced"]).optional(),
   // The community exists, but Stripe could not be brought in step. Reconcile billing repairs it.
   billing: z.literal("failed").optional(),
 });

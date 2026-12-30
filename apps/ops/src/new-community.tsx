@@ -16,6 +16,7 @@ import {
   GENERIC_ERROR_MESSAGE,
   LOADING_MESSAGE,
   NEW_COMMUNITY_BILLING_FAILED_NOTE,
+  newCommunityModeKeptNote,
   NEW_COMMUNITY_BILLING_MODE_LEGEND,
   NEW_COMMUNITY_CREATED_EXISTING_MESSAGE,
   NEW_COMMUNITY_CREATED_NEW_MESSAGE,
@@ -299,12 +300,21 @@ export function NewCommunity({ deps }: NewCommunityProps) {
         resetForm();
         setDone(result);
         const billingFailed = (res.body as { billing?: unknown }).billing === "failed";
+        const stored = (res.body as { billingMode?: unknown }).billingMode;
+        const keptNote =
+          isNew && (stored === "self_serve" || stored === "invoiced") && stored !== billingMode
+            ? newCommunityModeKeptNote(stored)
+            : null;
+        const detail = [
+          ...(billingFailed ? [NEW_COMMUNITY_BILLING_FAILED_NOTE] : []),
+          ...(keptNote === null ? [] : [keptNote]),
+        ];
         say(
           result.owner === "marked"
             ? NEW_COMMUNITY_CREATED_NEW_MESSAGE
             : NEW_COMMUNITY_CREATED_EXISTING_MESSAGE,
           billingFailed ? "error" : "success",
-          billingFailed ? { detail: [NEW_COMMUNITY_BILLING_FAILED_NOTE] } : undefined,
+          detail.length > 0 ? { detail } : undefined,
         );
         void loadOrganisations();
         return;

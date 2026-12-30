@@ -253,7 +253,7 @@ beforeEach(() => {
   mListTypes.mockResolvedValue([]);
   mBootstrap.mockResolvedValue("created");
   mAllocate.mockResolvedValue([COMMUNITY]);
-  mMode.mockResolvedValue(undefined);
+  mMode.mockResolvedValue("self_serve");
   mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: false });
   mSuspend.mockResolvedValue({ ok: true, organisationId: ORG });
   mUnsuspend.mockResolvedValue({ ok: true, organisationId: ORG });
@@ -563,9 +563,11 @@ describe("create: a new organisation", () => {
       organisationId: ORG,
       communityId: COMMUNITY,
       owner: "marked",
+      billingMode: "self_serve",
     });
     expect(answer.text).not.toContain(OWNER_EMAIL);
     expect(Object.keys(JSON.parse(answer.text) as object).sort()).toEqual([
+      "billingMode",
       "communityId",
       "organisationId",
       "owner",
@@ -760,6 +762,16 @@ describe("create: how a new client pays", () => {
     });
     expect(refused.status).toBe(400);
     expect(mMode).not.toHaveBeenCalled();
+  });
+
+  it("answers with the mode that is stored, which may not be the one sent", async () => {
+    mMode.mockResolvedValue("invoiced");
+    const answer = await call("/v1/ops/communities/create", {
+      ...NEW_BODY,
+      billingMode: "self_serve",
+    });
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toMatchObject({ billingMode: "invoiced" });
   });
 
   it("answers 503 and goes no further when that step fails, so the same form completes it", async () => {
