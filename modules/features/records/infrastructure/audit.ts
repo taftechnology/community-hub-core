@@ -12,6 +12,7 @@ export const AUDIT = {
   childFieldViewed: "certifications.request.child_field_viewed",
   childPdfOpened: "certifications.request.child_pdf_opened",
   denied: "certifications.permission.denied",
+  purged: "certifications.request.purged",
   childViewPurpose: "certifications.child_view.field",
 } as const;
 
@@ -35,6 +36,8 @@ defineAuditAction("certifications.request.child_field_viewed");
 defineAuditPurpose("certifications.request.child_field_viewed");
 defineAuditAction("certifications.request.child_pdf_opened");
 defineAuditPurpose("certifications.request.child_pdf_opened");
+defineAuditAction("certifications.request.purged");
+defineAuditPurpose("certifications.request.purged");
 defineAuditAction("certifications.permission.denied");
 defineAuditPurpose("certifications.permission.denied");
 defineAuditPurpose("certifications.child_view.field");
