@@ -1,7 +1,7 @@
 # Spec: Gifts by hand, donors as contacts, and the yearly statement
 
 Slug: gifts-by-hand
-Status: draft
+Status: approved (2026-12-31, Abdus Salam)
 Architecture refs: §12.1, §12.2.1, §12.4, §14.3, ADR 0020, ADR 0040, ADR 0055 (proposed with this spec)
 
 ## Problem
@@ -145,6 +145,8 @@ Empty: "No gifts in this year." Errors: a plain message, and what was typed stay
 Before production, the accountant who checks the receipts also checks the statement's words. The tax office asks that a receipt for a deductible gift names the organisation, gives its ABN and says it is for a gift. It has no form for a yearly statement by the receiver, so this one repeats receipts and doesn't replace them. No new vendor, AWS service or monthly cost.
 
 ## Decisions for the project owner
+
+All six were approved as recommended on 2026-12-31.
 
 - **G1. Record cash, cheque and bank transfer gifts,** with numbered receipts in the same series. Recommended.
 - **G2. No editing.** Delete and add again. Recommended: a receipt that was given out never changes silently.

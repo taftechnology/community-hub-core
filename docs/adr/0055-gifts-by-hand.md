@@ -1,6 +1,6 @@
 # ADR 0055: Gifts by hand in the payment ledger, and how a donor is linked
 
-- Status: proposed
+- Status: accepted (2026-12-31, Abdus Salam)
 - Date: 2026-12-31
 - Spec: docs/specs/2026-12-31-gifts-by-hand.md
 - Plan: docs/plans/2026-12-31-gifts-by-hand.md

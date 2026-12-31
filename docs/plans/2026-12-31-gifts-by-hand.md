@@ -1,7 +1,7 @@
 # Plan: Gifts by hand, donors as contacts, and the yearly statement
 
 Spec: docs/specs/2026-12-31-gifts-by-hand.md
-Status: draft
+Status: approved (2026-12-31, Abdus Salam)
 Slug: gifts-by-hand
 
 Each task is one commit, test first. Existing code to follow: `modules/features/giving/infrastructure/ledger.ts`, `donations.ts` and `receipts.ts`; the adult trigger and contact picker of Volunteers (0072) and Membership; the printed page of the shop's orders if there is one.
