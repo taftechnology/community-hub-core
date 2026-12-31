@@ -214,7 +214,8 @@ describe("access grant tables", () => {
     );
     expect(match).not.toBeNull();
     const permissionsInCheck = [...(match?.[1] ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1]);
-    expect(permissionsInCheck).toHaveLength(32);
+    expect(permissionsInCheck).toHaveLength(33);
+    expect(permissionsInCheck).toContain("people.pastoral_notes");
     expect(permissionsInCheck).toContain("membership.manage");
     expect(permissionsInCheck).toContain("commerce.manage");
     expect(permissionsInCheck).toContain("volunteers.manage");

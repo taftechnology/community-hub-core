@@ -8,6 +8,7 @@ import { post } from "./api";
 // doesn't wait for it. Drawn only for staff who may see family names, so nobody else asks.
 
 const FAILED = "The family could not be loaded.";
+export const FAMILY_NOTES_LINE = "Notes about the whole family are on the family's page.";
 
 function isFamily(value: unknown): value is PersonFamilyResponse {
   if (typeof value !== "object" || value === null) {
@@ -38,9 +39,12 @@ type Load = { key: string } & (
 export function FamilyLine({
   communitySlug,
   personId,
+  notesElsewhere = false,
 }: {
   communitySlug: string;
   personId: string;
+  // Said to someone who may read pastoral notes, when the contact is in a family.
+  notesElsewhere?: boolean;
 }) {
   const key = `${communitySlug}|${personId}`;
   const [read, setRead] = useState<Load | null>(null);
@@ -93,7 +97,12 @@ export function FamilyLine({
           </Button>
         </Alert>
       ) : (
-        <p className="m-0 [overflow-wrap:anywhere]">{sentence(current.family)}</p>
+        <>
+          <p className="m-0 [overflow-wrap:anywhere]">{sentence(current.family)}</p>
+          {notesElsewhere && current.family !== null ? (
+            <p className="m-0 text-muted-foreground">{FAMILY_NOTES_LINE}</p>
+          ) : null}
+        </>
       )}
     </div>
   );

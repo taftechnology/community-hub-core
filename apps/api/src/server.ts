@@ -37,6 +37,8 @@ const WEBHOOK_BODY_MAX_BYTES = 262_144;
 const CONTENT_BODY_MAX_BYTES = 131_072;
 const BULLETIN_BODY_MAX_BYTES = 1_048_576;
 const SUPPORT_BODY_MAX_BYTES = 32_768;
+// A pastoral note: up to 5,000 characters of up to four bytes each, plus the envelope.
+const PASTORAL_NOTE_BODY_MAX_BYTES = 32_768;
 const NOTICE_BODY_MAX_BYTES = 262_144;
 const EVENT_BODY_MAX_BYTES = 65_536;
 // A campaign: a description of up to 10,000 characters and up to eight splits.
@@ -257,6 +259,12 @@ export function startServer(options: {
                 pathname === OPS_SUPPORT_ANSWER))
           ) {
             maxBytes = SUPPORT_BODY_MAX_BYTES;
+            isLargeBody = true;
+          } else if (
+            matchingRoute?.largeBody === "pastoral-note" &&
+            presentedHost === options.env.API_HOSTNAME.toLowerCase()
+          ) {
+            maxBytes = PASTORAL_NOTE_BODY_MAX_BYTES;
             isLargeBody = true;
           } else if (
             matchingRoute?.largeBody === "notice" &&

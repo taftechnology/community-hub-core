@@ -27,7 +27,8 @@ export type GateRoute = {
     | "event"
     | "giving"
     | "forms"
-    | "broadcast";
+    | "broadcast"
+    | "pastoral-note";
   static?: true;
   // Served on the API hostname only: the gate refuses it on the auth, webhooks and ops hostnames.
   // Only the App Registry's three public directory reads and the four member routes carry it
@@ -238,6 +239,10 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
           (route.pattern === "/v1/support/requests/create" ||
             route.pattern === "/v1/support/requests/reply" ||
             (route.pattern === OPS_SUPPORT_ANSWER && route.surface === "ops"))) ||
+        (route.largeBody === "pastoral-note" &&
+          route.method === "POST" &&
+          (route.pattern === "/v1/pastoral-notes/create" ||
+            route.pattern === "/v1/pastoral-notes/update")) ||
         (route.largeBody === "notice" &&
           route.method === "POST" &&
           (route.pattern === "/v1/engagement/notices/create" ||

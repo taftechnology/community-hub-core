@@ -113,6 +113,8 @@ export function peopleTables(
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
+        // The target of the pastoral notes composite foreign keys, here and on persons.
+        unique("households_org_community_id_unique").on(t.orgId, t.communityId, t.id),
         index("households_deleted_idx")
           .on(t.orgId, t.communityId, t.deletedAt)
           .where(sql`${t.deletedAt} is not null`),
@@ -194,6 +196,7 @@ export function peopleTables(
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
+        unique("persons_org_community_id_unique").on(t.orgId, t.communityId, t.id),
         foreignKey({
           columns: [t.orgId, t.householdId],
           foreignColumns: [households.orgId, households.id],
@@ -477,6 +480,47 @@ export function peopleTables(
     )
     .enableRLS();
 
+  const pastoralNotes = app
+    .table(
+      "pastoral_notes",
+      {
+        id: uuid("id").notNull(),
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        // Exactly one of householdId and personId: a family's note or an adult's.
+        householdId: uuid("household_id"),
+        personId: uuid("person_id"),
+        version: integer("version").notNull().default(1),
+        // Null only for a note brought from the old site.
+        authorUserId: uuid("author_user_id"),
+        body: requiredEncrypted.encryptedColumn("body", { label: "people.pastoral_note" }),
+        createdAt: tz("created_at").notNull(),
+        updatedAt: tz("updated_at").notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.householdId],
+          foreignColumns: [households.orgId, households.communityId, households.id],
+          name: "pastoral_notes_household_fk",
+        }).onDelete("restrict"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.personId],
+          foreignColumns: [persons.orgId, persons.communityId, persons.id],
+          name: "pastoral_notes_person_fk",
+        }).onDelete("restrict"),
+        index("pastoral_notes_household_idx").on(t.orgId, t.householdId, t.createdAt, t.id),
+        index("pastoral_notes_person_idx").on(t.orgId, t.personId, t.createdAt, t.id),
+        check("pastoral_notes_owner_one", sql`num_nonnulls(${t.householdId}, ${t.personId}) = 1`),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
   return {
     organisationKeys,
     communityKeys,
@@ -488,6 +532,7 @@ export function peopleTables(
     personTagLinks,
     personActivity,
     lifeEvents,
+    pastoralNotes,
   };
 }
 
