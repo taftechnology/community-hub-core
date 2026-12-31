@@ -9,10 +9,17 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
-import { updateOwnName } from "@community-hub/identity";
+import {
+  claimSupportHandoff,
+  findOrCreateUserByEmail,
+  readSupportSession,
+  startSupportSession,
+  updateOwnName,
+} from "@community-hub/identity";
 import { createHousehold, createPerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { createSession } from "../../../modules/core/identity/infrastructure/session.js";
 import { pastoralNotesRoutes } from "./pastoral-notes-routes.js";
 import { SUPPORT_SESSION_ROUTES } from "./support-actor.js";
 import {
@@ -68,6 +75,7 @@ describe("the pastoral notes routes", { timeout: 300_000 }, () => {
   let householdId: string;
   let personId: string;
   let childId: string;
+  let supportUserId: string | undefined;
 
   const call = async (
     route: string,
@@ -157,6 +165,49 @@ describe("the pastoral notes routes", { timeout: 300_000 }, () => {
   const writer = (label: string) =>
     t.withRole(w.scope, owner, label, { permissions: ["people.view", "people.pastoral_notes"] });
 
+  // A real admin session of an operator, bound to the community (ADR 0034).
+  async function supportSession(world: World): Promise<Session> {
+    const identity = t.identity;
+    const now = CLOCK;
+    const { userId } = await findOrCreateUserByEmail(identity, t.kms, arn(), {
+      email: `pn-support-${newId().slice(-8)}@example.test`,
+      now,
+    });
+    supportUserId = userId;
+    const past = new Date(now.getTime() - 3_600_000).toISOString();
+    await t.direct`
+      insert into identity.operator_grants (
+        id, user_id, role_key, enrolment_code_hash, granted_at,
+        enrolment_expires_at, activated_at, revoked_at
+      ) values (
+        ${newId()}, ${userId}, 'platform_support', ${Buffer.from(newId())},
+        ${past}::timestamptz, ${past}::timestamptz, ${past}::timestamptz, ${null}
+      )
+    `;
+    await createSession(identity, t.kms, arn(), {
+      userId,
+      now,
+      kind: "operator",
+      absoluteExpiresAt: new Date(now.getTime() + 8 * 3_600_000),
+    });
+    const operator = await t.direct<{ refresh_family: string }[]>`
+      select refresh_family::text as refresh_family from identity.sessions
+      where user_id = ${userId}::uuid and kind = 'operator' order by id desc limit 1
+    `;
+    const started = await startSupportSession(identity, t.kms, arn(), {
+      operatorFamily: operator[0]!.refresh_family,
+      operatorUserId: userId,
+      orgId: world.scope.orgId,
+      communityId: world.scope.communityId,
+      now,
+    });
+    const claimed = await claimSupportHandoff(identity, t.kms, arn(), {
+      code: started.handoffCode,
+      now,
+    });
+    return { userId, accessToken: claimed!.accessToken };
+  }
+
   beforeAll(async () => {
     t = await createEnquiriesHarness(PORT, lib, ({ staffDeps }) =>
       pastoralNotesRoutes({ ...staffDeps, checkout: staffDeps.checkout as never }),
@@ -182,6 +233,15 @@ describe("the pastoral notes routes", { timeout: 300_000 }, () => {
   }, 300_000);
 
   afterAll(async () => {
+    // The harness removes only the users it signed in itself.
+    if (supportUserId !== undefined) {
+      const uid = supportUserId;
+      await t.direct`delete from identity.support_handoffs where session_id in (select id from identity.sessions where user_id = ${uid}::uuid)`;
+      await t.direct`delete from identity.operator_events where user_id = ${uid}::uuid`;
+      await t.direct`delete from identity.operator_grants where user_id = ${uid}::uuid`;
+      await t.identity`delete from identity.sessions where user_id = ${uid}::uuid`;
+      await t.identity`delete from identity.users where id = ${uid}::uuid`;
+    }
     await t?.stop();
   });
 
@@ -338,6 +398,23 @@ describe("the pastoral notes routes", { timeout: 300_000 }, () => {
     for (const route of ROUTES) {
       expect(SUPPORT_SESSION_ROUTES.has(`POST ${BASE}${route}`), route).toBe(false);
     }
+  });
+
+  it("refuses a support session on every route", async () => {
+    const support = await supportSession(w);
+    expect(
+      await readSupportSession(t.identity, t.kms, arn(), {
+        accessToken: support.accessToken,
+        now: CLOCK,
+      }),
+    ).toMatchObject({ orgId: w.scope.orgId });
+    const before = await noteCount();
+    for (const [route, body] of bodies({ householdId })) {
+      const answer = await call(route, support, body);
+      expect(answer.status, route).toBe(401);
+      expect(answer.text, route).not.toContain(MARKER);
+    }
+    expect(await noteCount()).toBe(before);
   });
 
   it("refuses a write without the confirmation, and a child's id as an unknown one", async () => {
