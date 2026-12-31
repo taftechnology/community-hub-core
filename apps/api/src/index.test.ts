@@ -1001,7 +1001,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(486);
+    expect(routes).toHaveLength(490);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1347,6 +1347,10 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/records/documents/add", "write"],
         ["POST /v1/records/documents/open", "read"],
         ["POST /v1/records/documents/remove", "write"],
+        ["POST /v1/pastoral-notes/list", "read"],
+        ["POST /v1/pastoral-notes/create", "write"],
+        ["POST /v1/pastoral-notes/update", "write"],
+        ["POST /v1/pastoral-notes/delete", "write"],
         ["POST /v1/volunteers/list", "read"],
         ["POST /v1/volunteers/read", "read"],
         ["POST /v1/volunteers/create", "write"],
@@ -1509,6 +1513,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
       "POST /v1/engagement/bulletins/save": "bulletin",
       "POST /v1/engagement/notices/create": "notice",
       "POST /v1/engagement/notices/update": "notice",
+      "POST /v1/pastoral-notes/create": "pastoral-note",
+      "POST /v1/pastoral-notes/update": "pastoral-note",
       "POST /v1/broadcasts/create": "broadcast",
       "POST /v1/engagement/events/create": "event",
       "POST /v1/engagement/events/update": "event",
@@ -1535,6 +1541,9 @@ describe("api boot wiring of the billing adapter and logger", () => {
             !["/v1/engagement/notices/create", "/v1/engagement/notices/update"].includes(
               r.pattern,
             ))) ||
+        (r.largeBody === "pastoral-note" &&
+          (r.method !== "POST" ||
+            !["/v1/pastoral-notes/create", "/v1/pastoral-notes/update"].includes(r.pattern))) ||
         (r.largeBody === "broadcast" &&
           (r.method !== "POST" || r.pattern !== "/v1/broadcasts/create")) ||
         (r.largeBody === "event" &&

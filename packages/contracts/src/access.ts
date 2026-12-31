@@ -201,6 +201,7 @@ export const CAPABILITIES_PERMISSIONS = [
   "volunteers.manage",
   "membership.manage",
   "commerce.manage",
+  "people.pastoral_notes",
 ] as const;
 
 export const CAPABILITIES_ENTITLEMENTS = [
@@ -259,6 +260,7 @@ export const capabilitiesResponse = z
         "volunteers.manage": z.boolean(),
         "membership.manage": z.boolean(),
         "commerce.manage": z.boolean(),
+        "people.pastoral_notes": z.boolean(),
       })
       .strict(),
     entitlements: z

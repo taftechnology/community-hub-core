@@ -191,6 +191,13 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   ],
   readLinkedContacts: ["checked", "a minor is absent, or { minor: true } for a Community Admin"],
   createLifeEvent: ["writer", "returns an id and a version"],
+  listPastoralNotes: ["minor-refused", "a child's id gets the same not_found as an unknown id"],
+  createPastoralNote: ["minor-refused", "a child's id gets the same not_found as an unknown id"],
+  updatePastoralNote: ["minor-refused", "a child's id gets the same not_found as an unknown id"],
+  deletePastoralNote: ["minor-refused", "a child's id gets the same not_found as an unknown id"],
+  PASTORAL_NOTE_LIMIT: ["type-or-constant", "a number"],
+  PASTORAL_NOTE_MAX: ["type-or-constant", "a number"],
+  PASTORAL_NOTE_PAGE_SIZE: ["type-or-constant", "a number"],
   listLifeEvents: ["checked", "a minor's events are ids only, for a Community Admin only"],
   updateLifeEvent: ["writer", "returns a version only"],
   listFamilyLifeEvents: ["checked", "the family's and its adults' events; never a minor's"],
@@ -1205,6 +1212,43 @@ add("restoreHousehold", false, "", (x) =>
 );
 add("purgeDeletedPersons", false, "", (x) => people.purgeDeletedPersons(x.tx, 10));
 add("purgeDeletedHouseholds", false, "", (x) => people.purgeDeletedHouseholds(x.tx, 10));
+
+// Pastoral notes: on each child's id, and on the family that holds them.
+const NOTE_ID = "99999999-9999-4999-8999-999999999999";
+addForEachChild("listPastoralNotes", false, (x, child) =>
+  people.listPastoralNotes(x.tx, x.kms, KEY_ARN, { personId: child.id, actorUserId: x.actor! }),
+);
+add("listPastoralNotes", false, "family", (x) =>
+  people.listPastoralNotes(x.tx, x.kms, KEY_ARN, {
+    householdId: x.t.householdId,
+    actorUserId: x.actor!,
+  }),
+);
+addForEachChild("createPastoralNote", false, (x, child) =>
+  people.createPastoralNote(x.tx, x.kms, KEY_ARN, {
+    personId: child.id,
+    body: "A visit.",
+    actorUserId: x.actor!,
+    now: NOW,
+  }),
+);
+addForEachChild("updatePastoralNote", false, (x, child) =>
+  people.updatePastoralNote(x.tx, x.kms, KEY_ARN, {
+    personId: child.id,
+    noteId: NOTE_ID,
+    version: 1,
+    body: "A visit.",
+    actorUserId: x.actor!,
+    now: NOW,
+  }),
+);
+addForEachChild("deletePastoralNote", false, (x, child) =>
+  people.deletePastoralNote(x.tx, {
+    personId: child.id,
+    noteId: NOTE_ID,
+    actorUserId: x.actor!,
+  }),
+);
 
 // JSON for the leak search. A Map and a Set would otherwise serialise as {}.
 function serialise(value: unknown): string {

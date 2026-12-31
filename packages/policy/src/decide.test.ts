@@ -33,7 +33,7 @@ const GIVING = [
 const FORMS = ["forms.manage", "enquiries.view", "enquiries.export"] as const;
 
 describe("catalogue", () => {
-  it("lists the twenty-eight permissions in order", () => {
+  it("lists the catalogue permissions in order", () => {
     expect(catalogue()).toEqual([
       "access.users.view",
       "access.users.manage",
@@ -67,6 +67,7 @@ describe("catalogue", () => {
       "volunteers.manage",
       "membership.manage",
       "commerce.manage",
+      "people.pastoral_notes",
     ]);
   });
 
@@ -300,6 +301,25 @@ describe("bundle", () => {
       "member",
     ]) {
       expect(bundle(role) ?? [], role).not.toContain("commerce.manage");
+    }
+  });
+
+  // people.pastoral_notes (ADR 0053): the three admin roles, and no other built-in role.
+  it("grants people.pastoral_notes to org_owner, org_admin and community_admin only", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      expect(bundle(role) ?? [], role).toContain("people.pastoral_notes");
+    }
+    for (const role of [
+      "org_billing",
+      "org_auditor",
+      "staff",
+      "finance",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+      "content_editor",
+      "member",
+    ]) {
+      expect(bundle(role) ?? [], role).not.toContain("people.pastoral_notes");
     }
   });
 

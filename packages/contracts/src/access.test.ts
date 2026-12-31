@@ -143,6 +143,7 @@ describe("access bodies", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       };
       const entitlements = {
         "people.directory": true,
@@ -229,6 +230,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": true,
@@ -292,6 +294,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": true,
@@ -397,6 +400,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": true,
@@ -450,6 +454,7 @@ describe("access bodies", () => {
           "volunteers.manage",
           "membership.manage",
           "commerce.manage",
+          "people.pastoral_notes",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
@@ -495,6 +500,7 @@ describe("access bodies", () => {
         "volunteers.manage",
         "membership.manage",
         "commerce.manage",
+        "people.pastoral_notes",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
@@ -736,6 +742,7 @@ describe("access bodies", () => {
             "volunteers.manage",
             "membership.manage",
             "commerce.manage",
+            "people.pastoral_notes",
             ...keys,
           ].map((key) => [key, key === "giving.refund"]),
         ),
@@ -807,6 +814,7 @@ describe("access bodies", () => {
             "volunteers.manage",
             "membership.manage",
             "commerce.manage",
+            "people.pastoral_notes",
             ...keys,
           ].map((key) => [key, key === "enquiries.view"]),
         ),
@@ -879,6 +887,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": false,
@@ -952,6 +961,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": false,
@@ -1030,6 +1040,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": false,

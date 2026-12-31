@@ -276,6 +276,7 @@ const peopleAdmin: PeopleAccess = {
     "people.manage": true,
     "people.restricted.read": true,
     "people.delete": true,
+    "people.pastoral_notes": true,
     "groups.manage": true,
     "groups.export": true,
   },
@@ -363,6 +364,16 @@ const lifeEvent = {
   firstPhotoUrl: null,
 };
 
+const pastoralNote = {
+  noteId: "00000000-0000-4000-8000-0000000000c1",
+  version: 1,
+  body: "A visit.",
+  writer: { kind: "member", name: "Sam Example" },
+  createdAt: DATE,
+  editedAt: null,
+  mine: true,
+};
+
 function familyApi(more: Handlers = {}) {
   return events.installApi({
     "/v1/households/list": () => json(200, { items: [familyRow], nextCursor: null }),
@@ -375,6 +386,8 @@ function familyApi(more: Handlers = {}) {
       }),
     "/v1/people/life-events/list": () => json(200, { items: [lifeEvent] }),
     "/v1/people/list": () => json(200, { items: [], nextCursor: null }),
+    "/v1/pastoral-notes/list": () =>
+      json(200, { notes: [pastoralNote], nextCursor: null, timeZone: "Australia/Sydney" }),
     ...more,
   });
 }
@@ -1197,6 +1210,18 @@ const ROWS: readonly Row[] = [
     kept: [button("View name for Child 1"), button("Back to list")],
   },
   {
+    screen: "a family's pastoral notes",
+    files: ["pastoral-notes.tsx"],
+    async show(mode) {
+      await showFamily(mode);
+      press("Show notes");
+      await ready("button", "Hide notes");
+      await screen.findByText("A visit.");
+    },
+    writes: [button("Add note"), button(/^Edit note/), button(/^Delete note/)],
+    kept: [button("Hide notes")],
+  },
+  {
     screen: "a family's emergency contacts",
     files: ["emergency-contacts-panel.tsx"],
     async show(mode) {
@@ -1375,9 +1400,11 @@ const ROWS: readonly Row[] = [
     writes: [
       button("Send invitation"),
       button("Resend"),
+      // An invitation's, then a role's, which names its role and its person.
       button("Revoke"),
-      button("Edit"),
-      button("Delete custom role"),
+      button(/^Revoke .+ from /),
+      button(/^Edit /),
+      button(/^Delete custom role /),
       button("Create custom role"),
       button("Grant"),
       button("Link"),
@@ -1942,6 +1969,18 @@ const REFUSALS: readonly Refusal[] = [
     kept: () => expect(screen.queryByRole("dialog")).toBeNull(),
   },
   {
+    form: "a pastoral note",
+    async send(answer) {
+      await showFamily("normal", { "/v1/pastoral-notes/create": answer });
+      press("Show notes");
+      await screen.findByText("A visit.");
+      fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Typed words" } });
+      fireEvent.click(screen.getByLabelText("This note holds no child's details."));
+      press("Add note");
+    },
+    kept: () => expect(screen.getByDisplayValue("Typed words")).toBeTruthy(),
+  },
+  {
     form: "emergency contacts",
     async send(answer) {
       await showFamily("normal", { "/v1/households/emergency-contacts/save": answer });
@@ -2237,7 +2276,7 @@ const REFUSALS: readonly Refusal[] = [
     async send(answer) {
       usersApi({ "/v1/access/custom-roles/update": answer });
       await openUsers("normal");
-      press("Edit");
+      press(/^Edit /);
       const dialog = await screen.findByRole("dialog");
       fireEvent.change(within(dialog).getByLabelText("Name"), {
         target: { value: "Typed name" },

@@ -670,7 +670,7 @@ describe("Users & Roles on a narrow screen", () => {
 
   it("lets the message that names a role wrap", async () => {
     await open();
-    const edits = await screen.findAllByRole("button", { name: "Edit" });
+    const edits = await screen.findAllByRole("button", { name: /^Edit / });
     fireEvent.click(edits[0] as HTMLElement);
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Description"), {

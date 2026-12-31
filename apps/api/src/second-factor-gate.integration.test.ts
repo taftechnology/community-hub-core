@@ -1425,6 +1425,41 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       body: { communitySlug: slug, id: ZERO_UUID, field: "person" },
     },
   ],
+  [
+    "POST /v1/pastoral-notes/list",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, householdId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/pastoral-notes/create",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, householdId: ZERO_UUID, body: "A visit.", noChildDetails: true },
+    },
+  ],
+  [
+    "POST /v1/pastoral-notes/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        householdId: ZERO_UUID,
+        noteId: ZERO_UUID,
+        version: 1,
+        body: "A visit.",
+        noChildDetails: true,
+      },
+    },
+  ],
+  [
+    "POST /v1/pastoral-notes/delete",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, householdId: ZERO_UUID, noteId: ZERO_UUID },
+    },
+  ],
   ["POST /v1/records/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/records/read",

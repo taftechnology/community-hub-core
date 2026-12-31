@@ -75,6 +75,10 @@
       "types": "./dist/giving.d.ts",
       "import": "./dist/giving.js"
     },
+    "./pastoral-notes": {
+      "types": "./dist/pastoral-notes.d.ts",
+      "import": "./dist/pastoral-notes.js"
+    },
     "./records": {
       "types": "./dist/records.d.ts",
       "import": "./dist/records.js"

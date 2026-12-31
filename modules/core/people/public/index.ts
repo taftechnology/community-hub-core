@@ -78,6 +78,15 @@ defineAuditPurpose("people.minor.restored");
 defineAuditAction("people.minor.guardian_viewed");
 defineAuditPurpose("people.minor.guardian_viewed");
 defineAuditPurpose("people.minor.guardian_removed");
+defineAuditPurpose("people.pastoral_note.access");
+defineAuditAction("people.pastoral_note.listed");
+defineAuditPurpose("people.pastoral_note.listed");
+defineAuditAction("people.pastoral_note.created");
+defineAuditPurpose("people.pastoral_note.created");
+defineAuditAction("people.pastoral_note.updated");
+defineAuditPurpose("people.pastoral_note.updated");
+defineAuditAction("people.pastoral_note.deleted");
+defineAuditPurpose("people.pastoral_note.deleted");
 defineAuditAction("people.family.member_added");
 defineAuditPurpose("people.family.member_added");
 defineAuditAction("people.family.member_removed");
@@ -370,3 +379,21 @@ export {
   type SaveEmergencyContactsInput,
   type SaveEmergencyContactsResult,
 } from "../infrastructure/emergency-contacts.js";
+export {
+  createPastoralNote,
+  deletePastoralNote,
+  listPastoralNotes,
+  updatePastoralNote,
+  type CreatePastoralNoteInput,
+  type DeletePastoralNoteInput,
+  type ListPastoralNotesInput,
+  type ListPastoralNotesResult,
+  type PastoralNote,
+  type PastoralNoteOwner,
+  type UpdatePastoralNoteInput,
+} from "../infrastructure/pastoral-notes.js";
+export {
+  PASTORAL_NOTE_LIMIT,
+  PASTORAL_NOTE_MAX,
+  PASTORAL_NOTE_PAGE_SIZE,
+} from "../domain/pastoral-note.js";

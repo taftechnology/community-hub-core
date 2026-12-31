@@ -98,6 +98,7 @@ export const personTags = peopleRows.personTags;
 export const personTagLinks = peopleRows.personTagLinks;
 export const personActivity = peopleRows.personActivity;
 export const lifeEvents = peopleRows.lifeEvents;
+export const pastoralNotes = peopleRows.pastoralNotes;
 
 rememberPersonKey(persons);
 const accessRows = accessTables(appNamespace);
