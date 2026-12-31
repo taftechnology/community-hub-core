@@ -1,6 +1,6 @@
 # ADR 0054: One timer deletes what has passed its time
 
-- Status: proposed
+- Status: accepted (2026-12-31, Abdus Salam)
 - Date: 2026-12-31
 - Spec: docs/specs/2026-12-31-automatic-deletion.md
 - Plan: docs/plans/2026-12-31-automatic-deletion.md

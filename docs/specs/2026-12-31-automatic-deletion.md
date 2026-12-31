@@ -1,7 +1,7 @@
 # Spec: Automatic deletion
 
 Slug: automatic-deletion
-Status: draft
+Status: approved (2026-12-31, Abdus Salam)
 Architecture refs: §6.3, §12.3, §12.4; ADR 0020, ADR 0021, ADR 0030, ADR 0031, ADR 0035, ADR 0042, ADR 0047; new ADR 0054; AGENTS.md §1 rules 2, 4 and 5
 Row: `Enquiries retention job`, widened to every period that is already decided
 
@@ -58,7 +58,6 @@ No new table or column. Migration 0081 adds two functions and one grant:
 
 - `app.due_retention_communities(p_limit, p_after)`: organisation and community ids that hold something past its time. Ids only.
 - `app.purge_closed_support_requests(p_limit)`: the `app` role has no `DELETE` on these two tables, and keeps none.
-
 - `DELETE` on `identity.email_changes` for the identity role, which it was refused until a period existed (ADR 0030).
 
 Both functions are `SECURITY DEFINER` with a fixed `search_path`, like the ones beside them. Enquiries and certificate requests are deleted by the `app` role under RLS, as when staff delete one.
@@ -105,7 +104,9 @@ Staging: the milestone proof after the one that is ready now.
 
 ## Decisions for the project owner
 
+All four were approved as recommended on 2026-12-31.
+
 - **R1. Certificate requests go 24 months after they are closed.** The Certifications spec left this for you to confirm. Recommended: the same as support requests. The certificate itself is with the person who asked.
-- **R2. A suspended or read-only community's data goes too.** Recommended: the people in it were promised a time, and a parish that stopped paying shouldn't keep their data longer. Today a read-only community's deleted contacts wait, and ADR 0014 asks every background job to stop there. It also says that data is never deleted for non-payment. This keeps that promise: nothing goes sooner because a parish stopped paying. If you'd rather keep the rule as it is, the timer skips read-only communities until they pay again.
+- **R2. A suspended or read-only community's data goes too.** Recommended: the people in it were promised a time, and a parish that stopped paying shouldn't keep their data longer. Today a read-only community's deleted contacts wait, and ADR 0014 asks every background job to stop there. It also says that data is never deleted for non-payment. This keeps that promise: nothing goes sooner because a parish stopped paying.
 - **R3. Staff are told on the three screens.** Recommended: nobody should be surprised by a missing enquiry.
 - **R4. Sign-in codes and email changes go after 30 days.** Recommended: they are of no use after an hour, and 30 days leaves time to look into a problem.

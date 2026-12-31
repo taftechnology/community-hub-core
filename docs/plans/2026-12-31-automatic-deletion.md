@@ -1,7 +1,7 @@
 # Plan: Automatic deletion
 
 Spec: docs/specs/2026-12-31-automatic-deletion.md
-Status: draft
+Status: approved (2026-12-31, Abdus Salam)
 Slug: automatic-deletion
 
 Each task is one commit, test first. Existing code to follow: `apps/api/src/shop-timer.ts` and its integration test for the timer; `app.due_shop_communities` (0077) and `app.purge_deleted_persons` (0078) for the functions; `apps/api/src/contact-sweep.ts` and `family-sweep.ts` for what follows a purge.
