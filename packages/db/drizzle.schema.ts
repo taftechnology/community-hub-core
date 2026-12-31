@@ -11,6 +11,7 @@ import { platformTables } from "../../modules/core/tenancy/db/schema.js";
 import { usageTables } from "../../modules/core/usage/db/schema.js";
 import { communicationsTables } from "../../modules/features/communications/db/schema.js";
 import { commerceTables } from "../../modules/features/commerce/db/schema.js";
+import { websiteTables } from "../../modules/features/website/db/schema.js";
 import { communityInfoTables } from "../../modules/features/community-info/db/schema.js";
 import { engagementTables } from "../../modules/features/engagement/db/schema.js";
 import { formsTables } from "../../modules/features/forms/db/schema.js";
@@ -228,3 +229,5 @@ export const announcements = communicationsRows.announcements;
 export const newsletterSignUps = communicationsRows.newsletterSignUps;
 export const pushDevices = communicationsRows.pushDevices;
 export const pushRecipients = communicationsRows.pushRecipients;
+
+export const websites = websiteTables(appNamespace).websites;

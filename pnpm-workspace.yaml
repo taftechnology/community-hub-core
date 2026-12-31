@@ -24,5 +24,6 @@ packages:
   - "modules/features/volunteers"
   - "modules/features/membership"
   - "modules/features/commerce"
+  - "modules/features/website"
   - "modules/features/communications"
   - "modules/verticals/faith-church"

@@ -202,6 +202,8 @@ export const CAPABILITIES_PERMISSIONS = [
   "membership.manage",
   "commerce.manage",
   "people.pastoral_notes",
+  "website.manage",
+  "website.edit",
 ] as const;
 
 export const CAPABILITIES_ENTITLEMENTS = [
@@ -215,6 +217,7 @@ export const CAPABILITIES_ENTITLEMENTS = [
   "module.volunteers",
   "module.membership",
   "module.commerce",
+  "website.jellycube",
   "communications.email",
   "communications.push",
 ] as const;
@@ -261,6 +264,8 @@ export const capabilitiesResponse = z
         "membership.manage": z.boolean(),
         "commerce.manage": z.boolean(),
         "people.pastoral_notes": z.boolean(),
+        "website.manage": z.boolean(),
+        "website.edit": z.boolean(),
       })
       .strict(),
     entitlements: z
@@ -275,6 +280,7 @@ export const capabilitiesResponse = z
         "module.volunteers": z.boolean(),
         "module.membership": z.boolean(),
         "module.commerce": z.boolean(),
+        "website.jellycube": z.boolean(),
         "communications.email": z.boolean(),
         "communications.push": z.boolean(),
       })

@@ -89,8 +89,11 @@
     "@community-hub/commerce#test": {
       "dependsOn": ["^build", "@community-hub/membership#test"]
     },
-    "@community-hub/communications#test": {
+    "@community-hub/website#test": {
       "dependsOn": ["^build", "@community-hub/commerce#test"]
+    },
+    "@community-hub/communications#test": {
+      "dependsOn": ["^build", "@community-hub/website#test"]
     },
     "build": {
       "dependsOn": ["^build"],

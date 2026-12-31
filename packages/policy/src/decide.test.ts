@@ -68,6 +68,8 @@ describe("catalogue", () => {
       "membership.manage",
       "commerce.manage",
       "people.pastoral_notes",
+      "website.manage",
+      "website.edit",
     ]);
   });
 
@@ -121,6 +123,7 @@ describe("bundle", () => {
       "notices.manage",
       "events.manage",
       "forms.manage",
+      "website.edit",
     ]);
     expect(bundle("member")).toEqual([]);
   });
@@ -301,6 +304,29 @@ describe("bundle", () => {
       "member",
     ]) {
       expect(bundle(role) ?? [], role).not.toContain("commerce.manage");
+    }
+  });
+
+  // The website: the three admin roles manage it, and a content editor may edit it.
+  it("grants website.manage to the admin roles, and website.edit to content_editor too", () => {
+    const others = [
+      "org_billing",
+      "org_auditor",
+      "staff",
+      "finance",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+      "member",
+    ];
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      expect(bundle(role) ?? [], role).toContain("website.manage");
+      expect(bundle(role) ?? [], role).toContain("website.edit");
+    }
+    expect(bundle("content_editor")).toContain("website.edit");
+    expect(bundle("content_editor")).not.toContain("website.manage");
+    for (const role of others) {
+      expect(bundle(role) ?? [], role).not.toContain("website.manage");
+      expect(bundle(role) ?? [], role).not.toContain("website.edit");
     }
   });
 

@@ -32,6 +32,8 @@ const CATALOGUE = [
   "membership.manage",
   "commerce.manage",
   "people.pastoral_notes",
+  "website.manage",
+  "website.edit",
 ] as const;
 
 const BILLING = ["billing.view", "billing.manage"] as const;
@@ -54,6 +56,7 @@ const BUNDLES: Record<string, readonly string[]> = {
     "notices.manage",
     "events.manage",
     "forms.manage",
+    "website.edit",
   ],
   member: EMPTY,
 };

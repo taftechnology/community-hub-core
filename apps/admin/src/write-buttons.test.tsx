@@ -277,6 +277,8 @@ const peopleAdmin: PeopleAccess = {
     "people.restricted.read": true,
     "people.delete": true,
     "people.pastoral_notes": true,
+    "website.manage": true,
+    "website.edit": true,
     "groups.manage": true,
     "groups.export": true,
   },

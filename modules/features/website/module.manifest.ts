@@ -1,0 +1,30 @@
+import { defineModule } from "@community-hub/kernel/module";
+
+export default defineModule({
+  key: "website",
+  version: 1,
+  requires: ["core.access"],
+  publishes: [],
+  subscribes: [],
+  ports: ["WebsiteProvider"],
+  features: ["website.jellycube"],
+  permissions: ["website.manage", "website.edit"],
+  dataClasses: {
+    "websites.org_id": "internal",
+    "websites.community_id": "internal",
+    "websites.site_ref": "internal",
+    "websites.site_id": "internal",
+    "websites.label": "public",
+    "websites.address": "public",
+    "websites.state": "internal",
+    "websites.problem": "internal",
+    "websites.percent": "internal",
+    "websites.stage": "internal",
+    "websites.first_published_at": "internal",
+    "websites.last_published_at": "internal",
+    "websites.requested_by_user_id": "internal",
+    "websites.created_at": "internal",
+    "websites.updated_at": "internal",
+    "websites.checked_at": "internal",
+  },
+});

@@ -484,6 +484,8 @@ describe("access routes", () => {
       "membership.manage",
       "commerce.manage",
       "people.pastoral_notes",
+      "website.manage",
+      "website.edit",
     ]);
     expect(body.grants).toEqual([
       {
@@ -1182,6 +1184,8 @@ describe("access routes", () => {
           "membership.manage": true,
           "commerce.manage": true,
           "people.pastoral_notes": true,
+          "website.manage": true,
+          "website.edit": true,
         },
         entitlements: {
           "people.directory": true,
@@ -1194,6 +1198,7 @@ describe("access routes", () => {
           "module.volunteers": true,
           "module.membership": true,
           "module.commerce": true,
+          "website.jellycube": true,
           "communications.email": true,
           "communications.push": true,
         },
@@ -1440,6 +1445,8 @@ describe("access routes", () => {
         "membership.manage": false,
         "commerce.manage": false,
         "people.pastoral_notes": false,
+        "website.manage": false,
+        "website.edit": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
@@ -1452,6 +1459,7 @@ describe("access routes", () => {
         "module.volunteers": true,
         "module.membership": true,
         "module.commerce": true,
+        "website.jellycube": true,
         "communications.email": true,
         "communications.push": true,
       });
@@ -1565,6 +1573,8 @@ describe("access routes", () => {
         "membership.manage": false,
         "commerce.manage": false,
         "people.pastoral_notes": false,
+        "website.manage": false,
+        "website.edit": false,
       });
 
       // only people.manage
@@ -1609,6 +1619,8 @@ describe("access routes", () => {
         "membership.manage": false,
         "commerce.manage": false,
         "people.pastoral_notes": false,
+        "website.manage": false,
+        "website.edit": false,
       });
 
       // only people.restricted.read
@@ -1653,6 +1665,8 @@ describe("access routes", () => {
         "membership.manage": false,
         "commerce.manage": false,
         "people.pastoral_notes": false,
+        "website.manage": false,
+        "website.edit": false,
       });
 
       // only service_times.manage
@@ -1697,6 +1711,8 @@ describe("access routes", () => {
         "membership.manage": false,
         "commerce.manage": false,
         "people.pastoral_notes": false,
+        "website.manage": false,
+        "website.edit": false,
       });
 
       // only people.delete
@@ -1741,6 +1757,8 @@ describe("access routes", () => {
         "membership.manage": false,
         "commerce.manage": false,
         "people.pastoral_notes": false,
+        "website.manage": false,
+        "website.edit": false,
       });
 
       // only groups.manage
@@ -1785,6 +1803,8 @@ describe("access routes", () => {
         "membership.manage": false,
         "commerce.manage": false,
         "people.pastoral_notes": false,
+        "website.manage": false,
+        "website.edit": false,
       });
 
       // only groups.export
@@ -1829,6 +1849,8 @@ describe("access routes", () => {
         "membership.manage": false,
         "commerce.manage": false,
         "people.pastoral_notes": false,
+        "website.manage": false,
+        "website.edit": false,
       });
 
       // only notices.manage (a content editor), then only notices.approve
@@ -1874,6 +1896,8 @@ describe("access routes", () => {
           "membership.manage": false,
           "commerce.manage": false,
           "people.pastoral_notes": false,
+          "website.manage": false,
+          "website.edit": false,
         });
       }
 
@@ -1919,6 +1943,8 @@ describe("access routes", () => {
         "membership.manage": false,
         "commerce.manage": false,
         "people.pastoral_notes": false,
+        "website.manage": false,
+        "website.edit": false,
       });
 
       // Entitlements toggles
@@ -1947,6 +1973,7 @@ describe("access routes", () => {
         "module.volunteers": false,
         "module.membership": false,
         "module.commerce": false,
+        "website.jellycube": false,
         "communications.email": false,
         "communications.push": false,
       });
@@ -1975,6 +2002,7 @@ describe("access routes", () => {
         "module.volunteers": false,
         "module.membership": false,
         "module.commerce": false,
+        "website.jellycube": false,
         "communications.email": false,
         "communications.push": false,
       });
@@ -2003,6 +2031,7 @@ describe("access routes", () => {
         "module.volunteers": false,
         "module.membership": false,
         "module.commerce": false,
+        "website.jellycube": false,
         "communications.email": false,
         "communications.push": false,
       });
@@ -2031,6 +2060,7 @@ describe("access routes", () => {
         "module.volunteers": false,
         "module.membership": false,
         "module.commerce": false,
+        "website.jellycube": false,
         "communications.email": false,
         "communications.push": false,
       });
@@ -2058,6 +2088,7 @@ describe("access routes", () => {
         "module.volunteers": false,
         "module.membership": false,
         "module.commerce": false,
+        "website.jellycube": false,
         "communications.email": false,
         "communications.push": false,
       });

@@ -18,6 +18,8 @@ export type PeopleAccess = {
     "people.manage": boolean;
     "people.restricted.read": boolean;
     "people.pastoral_notes"?: boolean;
+    "website.manage"?: boolean;
+    "website.edit"?: boolean;
     "people.delete": boolean;
     "service_times.manage": boolean;
     "bulletins.manage": boolean;
@@ -67,6 +69,7 @@ export type PeopleAccess = {
     "module.volunteers"?: boolean;
     "module.membership"?: boolean;
     "module.commerce"?: boolean;
+    "website.jellycube"?: boolean;
   };
   // The caller's own user id, as the service answers it, so a list can tell which row is theirs.
   // Null when it is missing: whatever needs it then stays hidden. It is never written to the
@@ -100,6 +103,8 @@ export const defaultAccess: PeopleAccess = {
     "people.manage": false,
     "people.restricted.read": false,
     "people.pastoral_notes": false,
+    "website.manage": false,
+    "website.edit": false,
     "people.delete": false,
     "service_times.manage": false,
     "bulletins.manage": false,
@@ -137,6 +142,7 @@ export const defaultAccess: PeopleAccess = {
     "module.volunteers": false,
     "module.membership": false,
     "module.commerce": false,
+    "website.jellycube": false,
   },
   userId: null,
   roles: {
@@ -183,6 +189,8 @@ export function parseAccess(value: unknown): PeopleAccess {
       "people.manage": perms["people.manage"] === true,
       "people.restricted.read": perms["people.restricted.read"] === true,
       "people.pastoral_notes": perms["people.pastoral_notes"] === true,
+      "website.manage": perms["website.manage"] === true,
+      "website.edit": perms["website.edit"] === true,
       "people.delete": perms["people.delete"] === true,
       "service_times.manage": perms["service_times.manage"] === true,
       "bulletins.manage": perms["bulletins.manage"] === true,
@@ -220,6 +228,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "module.volunteers": ents["module.volunteers"] === true,
       "module.membership": ents["module.membership"] === true,
       "module.commerce": ents["module.commerce"] === true,
+      "website.jellycube": ents["website.jellycube"] === true,
     },
     roles: {
       communityAdmin: roles.communityAdmin === true,
