@@ -78,6 +78,7 @@ defineAuditPurpose("people.minor.restored");
 defineAuditAction("people.minor.guardian_viewed");
 defineAuditPurpose("people.minor.guardian_viewed");
 defineAuditPurpose("people.minor.guardian_removed");
+defineAuditPurpose("people.pastoral_note.access");
 defineAuditAction("people.pastoral_note.listed");
 defineAuditPurpose("people.pastoral_note.listed");
 defineAuditAction("people.pastoral_note.created");

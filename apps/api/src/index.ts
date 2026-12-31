@@ -136,6 +136,7 @@ import type { SweepDeps } from "./contact-sweep.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
 import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
 import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
+import { pastoralNotesRoutes, type PastoralNotesRouteDeps } from "./pastoral-notes-routes.js";
 import { volunteersRoutes, type VolunteersRouteDeps } from "./volunteers-routes.js";
 import { storedZoneIn } from "./community-zone.js";
 import { createMembershipPayments } from "@community-hub/membership";
@@ -482,6 +483,7 @@ export type BoundServices = {
   certifications: CertificationsRouteDeps;
   certificationsChildView: CertificationsChildViewRouteDeps;
   records: RecordsRouteDeps;
+  pastoralNotes: PastoralNotesRouteDeps;
   volunteers: VolunteersRouteDeps;
   memberships: MembershipsRouteDeps;
   shop: ShopRouteDeps;
@@ -1718,6 +1720,19 @@ export function bindServices(
           ? undefined
           : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
     },
+    pastoralNotes: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+    },
     records: {
       checkout: shared.checkout,
       get kms() {
@@ -2327,6 +2342,7 @@ export function buildRoutes(
     ...certificationsRoutes(bound.certifications),
     ...certificationsChildViewRoutes(bound.certificationsChildView),
     ...recordsRoutes(bound.records),
+    ...pastoralNotesRoutes(bound.pastoralNotes),
     ...volunteersRoutes(bound.volunteers),
     ...membershipsRoutes(bound.memberships),
     ...shopRoutes(bound.shop),
