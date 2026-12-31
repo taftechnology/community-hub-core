@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { blindIndexColumn, encryptedColumn, labelOf } from "@community-hub/db";
 import { getTableColumns } from "drizzle-orm";
-import { pgSchema } from "drizzle-orm/pg-core";
+import { pgSchema, uuid } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
 import givingModule from "../module.manifest.js";
@@ -25,7 +25,13 @@ const APP_TABLES = [
 ] as const;
 
 function tables() {
-  return givingTables(pgSchema("app"), { encryptedColumn, blindIndexColumn });
+  const app = pgSchema("app");
+  const persons = app.table("persons", {
+    orgId: uuid("org_id"),
+    communityId: uuid("community_id"),
+    id: uuid("id"),
+  });
+  return givingTables(app, { persons, encryptedColumn, blindIndexColumn });
 }
 
 function columnsByTable(): Record<(typeof APP_TABLES)[number], string[]> {
@@ -102,11 +108,13 @@ describe("giving manifest", () => {
     ]);
   });
 
-  it("holds the donor's name and email as the only confidential columns", () => {
+  it("holds the donor's name and email and the note as the only confidential columns", () => {
     const classes = givingModule.dataClasses ?? {};
     expect(classes["donations.donor_name"]).toBe("confidential");
     expect(classes["donations.donor_email"]).toBe("confidential-blind");
     expect(classes["donations.donor_email_bidx"]).toBe("confidential-blind");
+    expect(classes["donations.note"]).toBe("confidential");
+    expect(classes["donations.person_id"]).toBe("internal");
     const sensitive = Object.entries(classes)
       .filter(([, value]) => value.startsWith("confidential") || value === "restricted")
       .map(([key]) => key)
@@ -115,6 +123,7 @@ describe("giving manifest", () => {
       "donations.donor_email",
       "donations.donor_email_bidx",
       "donations.donor_name",
+      "donations.note",
     ]);
   });
 
@@ -152,6 +161,8 @@ describe("giving schema", () => {
     expect(t.donations.donorEmailBidx.getSQLType()).toBe("bytea");
     expect(labelOf(t.donations.donorName)).toBe("giving.donations.donor_name");
     expect(labelOf(t.donations.donorEmail)).toBe("giving.donations.donor_email");
+    expect(t.donations.note.getSQLType()).toBe("bytea");
+    expect(labelOf(t.donations.note)).toBe("giving.donations.note");
   });
 
   it("gives payment_events no payload column and no payload hash", () => {

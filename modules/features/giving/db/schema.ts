@@ -27,6 +27,11 @@ function communityPredicate(orgId: PgColumn, communityId: PgColumn): SQL {
 }
 
 export interface GivingSchemaRefs {
+  readonly persons: {
+    readonly orgId: PgColumn;
+    readonly communityId: PgColumn;
+    readonly id: PgColumn;
+  };
   readonly encryptedColumn: typeof encryptedColumn;
   readonly blindIndexColumn: typeof blindIndexColumn;
 }
@@ -129,7 +134,8 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
     )
     .enableRLS();
 
-  // The payment ledger (architecture 14.3). A recurring gift has one row per paid PaymentIntent.
+  // The payment ledger (architecture 14.3). A recurring gift has one row per paid PaymentIntent. A
+  // gift added by hand has the provider `manual` and nothing of a provider (ADR 0055).
   const payments = app
     .table(
       "payments",
@@ -143,7 +149,7 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
         amountCents: integer("amount_cents").notNull(),
         currency: text("currency").notNull().default("aud"),
         provider: text("provider").notNull().default("givingjar"),
-        providerAccountId: text("provider_account_id").notNull(),
+        providerAccountId: text("provider_account_id"),
         checkoutSessionId: text("checkout_session_id"),
         paymentIntentId: text("payment_intent_id"),
         status: text("status").notNull(),
@@ -174,7 +180,16 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
         check("payments_purpose", sql`${t.purpose} in ('donation', 'membership', 'order')`),
         check("payments_amount", sql`${t.amountCents} between 100 and 10000000`),
         check("payments_currency", sql`${t.currency} = 'aud'`),
-        check("payments_provider", sql`${t.provider} = 'givingjar'`),
+        check("payments_provider", sql`${t.provider} in ('givingjar', 'manual')`),
+        check(
+          "payments_provider_account",
+          sql`${t.provider} = 'manual' or ${t.providerAccountId} is not null`,
+        ),
+        // A gift added by hand is paid when it is made and never reaches a provider.
+        check(
+          "payments_manual",
+          sql`${t.provider} <> 'manual' or (${t.providerAccountId} is null and ${t.checkoutSessionId} is null and ${t.paymentIntentId} is null and ${t.status} = 'paid' and ${t.refundedCents} = 0 and ${t.purpose} = 'donation')`,
+        ),
         check(
           "payments_status",
           sql`${t.status} in ('pending', 'paid', 'failed', 'expired', 'review', 'disputed', 'dispute_lost')`,
@@ -342,6 +357,14 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
         }),
         deletedAt: tz("deleted_at"),
         deletedBy: uuid("deleted_by"),
+        method: text("method").notNull().default("card"),
+        // The adult contact staff linked, or null. Clear, because the list by contact looks it up
+        // (ADR 0055). A trigger in the migration refuses anyone else.
+        personId: uuid("person_id"),
+        note: refs.encryptedColumn("note", { label: "giving.donations.note" }),
+        // Who added a gift by hand and when. Null for online gifts.
+        enteredBy: uuid("entered_by"),
+        enteredAt: tz("entered_at"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -362,6 +385,12 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
           foreignColumns: [givingRecurring.orgId, givingRecurring.communityId, givingRecurring.id],
           name: "donations_recurring_fk",
         }).onDelete("restrict"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.personId],
+          foreignColumns: [refs.persons.orgId, refs.persons.communityId, refs.persons.id],
+          name: "donations_person_fk",
+        }).onDelete("restrict"),
+        index("donations_person_idx").on(t.orgId, t.communityId, t.personId),
         index("donations_campaign_idx").on(t.orgId, t.communityId, t.campaignId),
         index("donations_email_idx")
           .on(t.orgId, t.communityId, t.donorEmailBidx)
@@ -380,6 +409,8 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
           sql`${t.donorEmailBidx} is null or octet_length(${t.donorEmailBidx}) = 32`,
         ),
         check("donations_deleted", sql`(${t.deletedAt} is null) = (${t.deletedBy} is null)`),
+        check("donations_method", sql`${t.method} in ('card', 'cash', 'cheque', 'bank')`),
+        check("donations_entered", sql`(${t.enteredAt} is null) = (${t.enteredBy} is null)`),
         pgPolicy("community_isolation", {
           for: "all",
           using: communityPredicate(t.orgId, t.communityId),
@@ -413,7 +444,8 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
         unique("giving_receipts_payment_unique").on(t.orgId, t.paymentId),
         unique("giving_receipts_number_unique").on(t.communityId, t.number),
         check("giving_receipts_number_len", sql`char_length(${t.number}) between 1 and 40`),
-        check("giving_receipts_status", sql`${t.status} in ('pending', 'sent', 'failed')`),
+        // `held` is a receipt that was not emailed.
+        check("giving_receipts_status", sql`${t.status} in ('pending', 'sent', 'failed', 'held')`),
         check("giving_receipts_sent_at", sql`(${t.status} = 'sent') = (${t.sentAt} is not null)`),
         check("giving_receipts_attempts", sql`${t.attempts} >= 0`),
         pgPolicy("community_isolation", {
