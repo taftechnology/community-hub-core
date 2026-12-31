@@ -91,7 +91,7 @@ export function DateRangeFilter({ label, value, onApply, className }: DateRangeF
                 onChange={(event) => setDraft({ ...draft, from: event.target.value })}
               />
             </Field>
-            <Field label="To" {...(error ? { error } : {})}>
+            <Field label="To" announceError={false} {...(error ? { error } : {})}>
               <Input
                 type="date"
                 value={draft.to}

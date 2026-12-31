@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Field } from "./field.js";
 
@@ -101,5 +101,112 @@ describe("Field", () => {
     );
     const inputValid = screen.getByRole("textbox", { name: "Pre-valid" });
     expect(inputValid.hasAttribute("aria-invalid")).toBe(false);
+  });
+});
+
+describe("Field error announcement", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  const announced = () =>
+    Array.from(document.querySelectorAll('[aria-live="polite"]'))
+      .map((node) => node.textContent)
+      .join("");
+
+  function Form({ error, announce }: { error?: string; announce?: boolean }) {
+    return (
+      <>
+        <button type="button">Save</button>
+        <Field
+          label="Name"
+          {...(error === undefined ? {} : { error })}
+          {...(announce === undefined ? {} : { announceError: announce })}
+        >
+          <input />
+        </Field>
+      </>
+    );
+  }
+
+  it("announces an error that appears while focus is elsewhere, once, without moving focus", () => {
+    const { rerender } = render(<Form />);
+    const button = screen.getByRole("button", { name: "Save" });
+    button.focus();
+    expect(document.querySelector('[aria-live="polite"]')).not.toBeNull();
+
+    rerender(<Form error="Enter a name" />);
+    wait(200);
+    expect(announced()).toBe("Name: Enter a name");
+    expect(document.activeElement).toBe(button);
+
+    // The copy is removed, so reading the page finds the error once.
+    wait(2000);
+    expect(announced()).toBe("");
+    rerender(<Form error="Enter a name" />);
+    wait(200);
+    expect(announced()).toBe("");
+  });
+
+  it("announces a changed error", () => {
+    const { rerender } = render(<Form error="Enter a name" />);
+    wait(2000);
+    rerender(<Form error="Name is too long" />);
+    wait(200);
+    expect(announced()).toBe("Name: Name is too long");
+  });
+
+  // A silent case passes with no announcement at all, so each first shows this setup announcing.
+  type Rerender = ReturnType<typeof render>["rerender"];
+  function announcesThenClears(rerender: Rerender) {
+    rerender(<Form error="Enter a name" />);
+    wait(200);
+    expect(announced()).toBe("Name: Enter a name");
+    wait(2000);
+    rerender(<Form />);
+    wait(1000);
+    expect(announced()).toBe("");
+  }
+
+  it.each(["before", "after"])(
+    "says nothing when focus goes to the control just %s the error is drawn",
+    (when) => {
+      const { rerender } = render(<Form />);
+      announcesThenClears(rerender);
+      const input = screen.getByRole("textbox", { name: "Name" });
+      if (when === "before") {
+        fireEvent.focus(input);
+        input.focus();
+      }
+      rerender(<Form error="Enter a name" />);
+      if (when === "after") {
+        act(() => input.focus());
+      }
+      wait(200);
+      expect(announced()).toBe("");
+    },
+  );
+
+  it("announces an error that appears while focus has been on the control", () => {
+    const { rerender } = render(<Form />);
+    act(() => screen.getByRole("textbox", { name: "Name" }).focus());
+    wait(1000);
+    rerender(<Form error="Enter a name" />);
+    wait(200);
+    expect(announced()).toBe("Name: Enter a name");
+  });
+
+  it("says nothing when the screen announces the error itself", () => {
+    const { rerender } = render(<Form />);
+    announcesThenClears(rerender);
+    rerender(<Form error="Enter a name" announce={false} />);
+    wait(200);
+    expect(announced()).toBe("");
   });
 });

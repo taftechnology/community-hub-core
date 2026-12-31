@@ -1400,9 +1400,11 @@ const ROWS: readonly Row[] = [
     writes: [
       button("Send invitation"),
       button("Resend"),
+      // An invitation's, then a role's, which names its role and its person.
       button("Revoke"),
-      button("Edit"),
-      button("Delete custom role"),
+      button(/^Revoke .+ from /),
+      button(/^Edit /),
+      button(/^Delete custom role /),
       button("Create custom role"),
       button("Grant"),
       button("Link"),
@@ -2274,7 +2276,7 @@ const REFUSALS: readonly Refusal[] = [
     async send(answer) {
       usersApi({ "/v1/access/custom-roles/update": answer });
       await openUsers("normal");
-      press("Edit");
+      press(/^Edit /);
       const dialog = await screen.findByRole("dialog");
       fireEvent.change(within(dialog).getByLabelText("Name"), {
         target: { value: "Typed name" },

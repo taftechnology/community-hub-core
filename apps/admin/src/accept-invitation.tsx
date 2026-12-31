@@ -250,7 +250,11 @@ export function AcceptInvitation() {
             void accept(event);
           }}
         >
-          <Field label="Invitation code" {...(codeError === undefined ? {} : { error: codeError })}>
+          <Field
+            label="Invitation code"
+            announceError={false}
+            {...(codeError === undefined ? {} : { error: codeError })}
+          >
             <Input
               ref={codeField}
               className="font-mono"
