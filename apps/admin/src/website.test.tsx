@@ -57,9 +57,11 @@ describe("Website & CMS", () => {
     expect(unplanned.count(GET)).toBe(0);
   });
 
-  it("says that a website isn't ready, and offers nothing to press or fill in", async () => {
+  it("says that a website is coming soon, and offers nothing to press or fill in", async () => {
     const service = open(() => json(200, NONE));
-    expect(await screen.findByText(/^Your website isn't ready yet/)).toBeTruthy();
+    expect(
+      await screen.findByText("Your website is coming soon. It will show here when it's ready."),
+    ).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(service.bodies(GET)).toEqual([{ communitySlug: SLUG }]);
@@ -105,7 +107,7 @@ describe("Website & CMS", () => {
   });
 
   it.each([
-    ["no website", NONE, /isn't ready yet/],
+    ["no website", NONE, /coming soon/],
     ["a built website", website(), "Not published yet"],
     ["a public website", website({ publishedAt: PUBLISHED }), "Public"],
   ])("has no accessibility violation with %s", async (_name, body, words) => {

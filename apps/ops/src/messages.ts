@@ -999,6 +999,71 @@ export const GIVING_EMAILS_DIALOG_DESCRIPTION =
 export const GIVING_EMAILS_DONE_MESSAGE =
   "Done. The community can now be told its payments are ready.";
 
+// A community's website (spec 2026-12-31-jellycube-host-adapter, part 1)
+export const WEBSITE_HEADING = "Website";
+export const WEBSITE_LOAD_ERROR_MESSAGE = "Could not load the website.";
+export const WEBSITE_NOT_SET_UP_MESSAGE = "Websites aren't set up here yet.";
+export const WEBSITE_NONE_MESSAGE =
+  "No website yet. The community sees that its website is coming soon.";
+export const WEBSITE_PUBLIC_LABEL = "Public";
+export const WEBSITE_NOT_PUBLISHED_LABEL = "Not published yet";
+export const WEBSITE_SUSPENDED_LABEL = "Suspended";
+export const WEBSITE_ASSIGN_LABEL = "Assign a website";
+export const WEBSITE_CHOOSE_LABEL = "Available websites";
+export const WEBSITE_CHOOSE_OPTION = "Choose a website";
+export const WEBSITE_CHOOSE_MISSING_MESSAGE = "Choose a website.";
+export const WEBSITE_NONE_AVAILABLE_MESSAGE =
+  "No website is available. Build one in the Jellycube workspace, or remove one from another community.";
+export const WEBSITE_ASSIGN_SUBMIT_LABEL = "Assign website";
+export const WEBSITE_ASSIGNED_MESSAGE = "Website assigned.";
+export const WEBSITE_FOUND_MESSAGE = "This community already has a website. It is shown now.";
+export const WEBSITE_REMOVE_LABEL = "Remove website";
+export const WEBSITE_REMOVE_CONFIRM_LABEL = "Remove website";
+export const WEBSITE_REMOVED_MESSAGE = "Website removed. It can be assigned again.";
+export const WEBSITE_LOST_MESSAGE =
+  "We couldn't confirm the result. Wait a minute, then try again: it is safe to repeat.";
+
+export function websiteOptionLabel(name: string, made: string, published: boolean): string {
+  return `${name} (made ${made}, ${published ? "published" : "not published yet"})`;
+}
+
+export function websiteAssignTitle(name: string, community: string): string {
+  return `Assign ${name} to ${community}?`;
+}
+
+export function websiteAssignDescription(community: string, published: boolean): string {
+  return `${community} sees this website under Website & CMS, and it moves to the community's own address. ${
+    published ? "It is published, so it is public there straight away" : "It isn't public yet"
+  }. It can't be edited in the Jellycube workspace while it is assigned.`;
+}
+
+export function websiteRemoveTitle(community: string): string {
+  return `Remove the website from ${community}?`;
+}
+
+export function websiteRemoveDescription(community: string): string {
+  return `The website stops working at its address straight away, and ${community} sees that its website is coming soon. Its pages and images are kept, and it goes back to the Jellycube workspace.`;
+}
+
+export const WEBSITE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  not_set_up: WEBSITE_NOT_SET_UP_MESSAGE,
+  has_website: "This community already has a website. Remove it first.",
+  changed: "This community's website has changed since the page was loaded. Nothing was removed.",
+  site_gone: "That website isn't available any more. Choose another one.",
+  site_held:
+    "Another community's record still names that website. Nothing was assigned. Try again in 15 minutes.",
+  address_taken: "Another website already uses this community's address. Nothing was assigned.",
+  address_not_allowed:
+    "This community's slug can't be a website address. It needs 3 to 63 letters, digits or single hyphens, and can't be a reserved word.",
+  busy: "The website is being built or published. Nothing was changed. Try again in a few minutes.",
+  own_domain: "That website has its own domain in Jellycube. Remove the domain there first.",
+  suspended: "This website is suspended at Jellycube, so nothing was changed.",
+  messages:
+    "Visitors sent messages through this website's forms. They must be deleted before it can be removed.",
+  hidden_pages: "Jellycube took down a page of this website, so it can't be removed.",
+  unavailable: WEBSITE_LOST_MESSAGE,
+};
+
 // Modules per community (spec 2026-12-14-ops-modules, "Behaviour")
 export const MODULES_HEADING = "Modules";
 export const MODULES_LOADING_MESSAGE = "Loading modules.";

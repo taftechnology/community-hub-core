@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@community-hub/contracts": "workspace:*",
-    "@jellycube/server": "1.0.0-alpha.10"
+    "@jellycube/server": "1.0.0-alpha.11"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",

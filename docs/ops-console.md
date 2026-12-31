@@ -65,6 +65,7 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 - `POST /v1/ops/community-types/list` and `/create`.
 - `POST /v1/ops/communities/lifecycle/options`, `/suspend` and `/unsuspend`.
 - `POST /v1/ops/organisations/billing/reconcile`: sets Stripe collection to match the communities.
+- `POST /v1/ops/websites/list`, `/available`, `/assign` and `/unassign`: the website of each community. The **Website** part of a community's card assigns a website that the team built in Jellycube, or removes it, after a confirmation. Seeing it needs `ops.communities.view`, and changing it `ops.communities.edit`, with no ticket and no fresh passkey, like the other community edits. Spec [`docs/specs/2026-12-31-jellycube-host-adapter.md`](specs/2026-12-31-jellycube-host-adapter.md), part 1.
 
 **Permissions.**
 

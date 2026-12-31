@@ -63,6 +63,7 @@ import { opsEntitlementRoutes } from "./ops-entitlement-routes.js";
 import { opsGivingRoutes } from "./ops-giving-routes.js";
 import { opsAppRoutes } from "./ops-app-routes.js";
 import { opsCommunityRoutes } from "./ops-community-routes.js";
+import { opsWebsiteRoutes, type OpsWebsiteDeps } from "./ops-website-routes.js";
 import { opsOperatorRoutes } from "./ops-operator-routes.js";
 import { opsSupportRoutes } from "./ops-support-routes.js";
 import {
@@ -193,6 +194,8 @@ export type OpsDeps = {
   // Billing notices for special pricing and price moves. Without it those routes answer
   // `mail_unavailable` before anything is written (fail closed).
   billingNotices?: BillingNotices | undefined;
+  // Unset where Jellycube's settings are unset: the website routes then say so.
+  websites?: OpsWebsiteDeps["service"];
 };
 
 export function opsRoutes(deps: OpsDeps): GateRoute[] {
@@ -907,6 +910,23 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get log() {
           return deps.log;
+        },
+      },
+      guard,
+    ),
+    ...opsWebsiteRoutes(
+      {
+        get checkout() {
+          return deps.checkout;
+        },
+        get now() {
+          return deps.now;
+        },
+        get log() {
+          return deps.log;
+        },
+        get service() {
+          return deps.websites;
         },
       },
       guard,

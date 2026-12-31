@@ -93,6 +93,30 @@ export async function saveState(
   `;
 }
 
+/**
+ * Keeps the website a community was given. Null when the community has one, or another community's
+ * row still names it.
+ */
+export async function insertWebsite(
+  tx: AppTransaction,
+  scope: WebsiteScope,
+  siteId: string,
+  input: { readonly site: ProviderState; readonly now: Date },
+): Promise<WebsiteRecord | null> {
+  const { site, now } = input;
+  return one(
+    await tx<Row[]>`
+    insert into app.websites
+      (org_id, community_id, site_id, address, state, first_published_at, last_published_at,
+       created_at, updated_at, checked_at)
+    values (${scope.orgId}, ${scope.communityId}, ${siteId}, ${site.address}, ${site.state},
+      ${site.publishedAt}, ${site.publishedAt}, ${now}, ${now}, ${now})
+    on conflict do nothing
+    returning ${columns(tx)}
+  `,
+  );
+}
+
 export async function deleteWebsite(
   tx: AppTransaction,
   scope: WebsiteScope,

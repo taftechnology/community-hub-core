@@ -132,6 +132,8 @@ const ACTOR_IS_USER_ACTIONS = [
   "app_create",
   "app_update",
   "app_listing_set",
+  "website_assign",
+  "website_unassign",
 ];
 
 const supportMe = { status: 200, body: { roles: ["platform_support"] } };

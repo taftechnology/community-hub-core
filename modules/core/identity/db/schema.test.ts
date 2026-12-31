@@ -337,6 +337,8 @@ const PLATFORM_ACTIONS = {
   entitlements_allocation_add: [true, true, true],
   entitlements_allocation_remove: [true, true, true],
   entitlements_allocate_all: [true, false, true],
+  website_assign: [true, true, false],
+  website_unassign: [true, true, false],
 } as const;
 
 // The actions that name one plan, add-on or entitlement key in subject_key.

@@ -105,9 +105,11 @@ export type PlatformOperatorAction =
   | "price_move_run"
   | "app_create"
   | "app_update"
-  | "app_listing_set";
+  | "app_listing_set"
+  | "website_assign"
+  | "website_unassign";
 
-// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041, 0043, 0046, 0050 and 0079).
+// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041, 0043, 0046, 0050, 0079 and 0082).
 const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
   "organisation_update",
@@ -151,6 +153,8 @@ const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "app_create",
   "app_update",
   "app_listing_set",
+  "website_assign",
+  "website_unassign",
 ]);
 const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -184,6 +188,8 @@ const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperato
   "setup_fee_override",
   "price_move",
   "price_move_cancel",
+  "website_assign",
+  "website_unassign",
 ]);
 const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -200,6 +206,8 @@ const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAc
   "admin_session_started",
   "admin_session_ended",
   "app_listing_set",
+  "website_assign",
+  "website_unassign",
 ]);
 // The actions that name an app (the operator_events_target_app check, migration 0050).
 const APP_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([

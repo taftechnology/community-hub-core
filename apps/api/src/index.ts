@@ -2303,6 +2303,7 @@ export function bindServices(
       now: shared.now,
       opsHostname: env.OPS_HOSTNAME,
       permissions: DEFAULT_OPS_PERMISSIONS,
+      websites: websiteService,
       log: (message: string) => {
         logger.info(message);
       },

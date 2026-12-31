@@ -126,6 +126,11 @@ import { errorProp, NoticeAlert, useNotice } from "./notice.js";
 import { OrganisationAudit } from "./organisation-audit.js";
 import { OrganisationBilling } from "./organisation-billing.js";
 import { OrganisationModules } from "./organisation-modules.js";
+import {
+  CommunityWebsite,
+  useWebsites,
+  type WebsitesOfOrganisation,
+} from "./organisation-website.js";
 import { errorCode, TICKET_PATTERN } from "./operator-form.js";
 import { GivingStripeEmails } from "./giving-stripe-emails.js";
 import { runPasskeyStep } from "./passkey-step.js";
@@ -371,6 +376,7 @@ function Loaded({
   const everyCommunitySuspended =
     detail.communities.length > 0 && detail.communities.every((c) => c.suspendedAt !== null);
   const { canOpenAdmin, operatorCaps } = useAuthState();
+  const websites = useWebsites(detail.id, shared.sessionClient, shared.endSession);
 
   const hasBilling = detail.billingCollection !== null || showBilling;
   return (
@@ -466,6 +472,7 @@ function Loaded({
                 payingThroughStripe={detail.billingCollection !== null}
                 everyCommunitySuspended={everyCommunitySuspended}
                 organisationId={detail.id}
+                websites={websites}
               />
             </li>
           ))}
@@ -770,6 +777,7 @@ type CardProps = {
   payingThroughStripe: boolean;
   everyCommunitySuspended: boolean;
   organisationId: string;
+  websites: WebsitesOfOrganisation;
 };
 
 function CommunityCard({
@@ -781,6 +789,7 @@ function CommunityCard({
   payingThroughStripe,
   everyCommunitySuspended,
   organisationId,
+  websites,
 }: CardProps) {
   const label = nameOf(community.name, community.slug);
   const suspended = community.suspendedAt !== null;
@@ -828,6 +837,16 @@ function CommunityCard({
           onChanged={shared.adminSessionsChanged}
         />
       )}
+      <CommunityWebsite
+        organisationId={organisationId}
+        communityId={community.id}
+        label={label}
+        websites={websites}
+        canEdit={caps.edit}
+        sessionClient={shared.sessionClient}
+        say={shared.say}
+        endSession={shared.endSession}
+      />
       {caps.edit && (
         <CommunityEditForm
           key={`${community.id}:${community.name ?? ""}:${community.typeKey}:${community.verticalPack}`}

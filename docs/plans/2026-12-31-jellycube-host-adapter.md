@@ -10,7 +10,7 @@ Existing code to follow: `membership` and `commerce` for a module, its routes an
 
 ## Part 1: Assign the website
 
-**Changed 2027-01-01:** the Community Hub team builds websites in Jellycube and assigns them. Creating one from the admin, and the template library in the ops console, were built and taken out again. Tasks 3 to 5 say what is left. Assigning gets its own task before it is built.
+**Changed 2027-01-01:** the Community Hub team builds websites in Jellycube and assigns them. Creating one from the admin, and the template library in the ops console, were built and taken out again. Tasks 3 to 5 say what is left, and task 5b is the assigning.
 
 ### Task 1: Bring `main` into the branch
 
@@ -37,6 +37,11 @@ Existing code to follow: `membership` and `commerce` for a module, its routes an
 
 - **Files:** `apps/admin/src/website.tsx`, `website-api.ts`, `nav.tsx`, `routes.ts`, `shell.tsx`, the permission labels in the role editor.
 - **Test first:** each state in the spec's table; the menu shows only with one of the permissions; nothing on it creates or removes a website.
+
+### Task 5b: Assign and remove a website in the ops console
+
+- **Files:** `packages/contracts/src/website.ts`; `@jellycube/server` 1.0.0-alpha.11 and the adapter's `sites.ts`; the module's `service.ts` and `websites.ts`; `apps/api/src/ops-website-routes.ts`; migration 0082 with the two operator events; `apps/ops/src/organisation-website.tsx`.
+- **Test first:** an answer that got lost, for both changes; two operators at once, on one community and on one website; a page that is out of date; a community of another organisation; each role; a change that can't be recorded isn't made; nothing is sent before the confirmation; every refusal has words.
 
 ## Part 2: Sign-in, roles and the editor
 

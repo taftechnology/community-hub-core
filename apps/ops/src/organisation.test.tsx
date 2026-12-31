@@ -160,6 +160,8 @@ function routes(
         communities: [],
       },
     },
+    // The Website part of each card: no community has one.
+    "POST /v1/ops/websites/list": { status: 200, body: { setUp: true, websites: [] } },
     ...extra,
   };
 }

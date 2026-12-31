@@ -186,6 +186,20 @@ describe("website migration 0081", () => {
     }
   });
 
+  it("records an operator giving out and taking back a website", async () => {
+    const add = (action: string, community: string | null) => sql`
+      insert into identity.operator_events
+        (id, user_id, action, occurred_at, target_organisation_id, target_community_id)
+      values (${newId()}, ${newId()}, ${action}, now(), ${newId()}, ${community})
+    `;
+    for (const action of ["website_assign", "website_unassign"]) {
+      await add(action, newId());
+      expect((await failureOf(() => add(action, null))).constraint_name).toBe(
+        "operator_events_target_community",
+      );
+    }
+  });
+
   it("lets a custom role hold the two website permissions", async () => {
     const [row] = await sql<{ def: string }[]>`
       select pg_get_constraintdef(oid) as def from pg_constraint

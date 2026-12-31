@@ -425,6 +425,10 @@ POST /v1/ops/organisations/billing/reconcile ops exempt
 POST /v1/ops/organisations/update ops exempt
 POST /v1/ops/communities/update ops exempt
 POST /v1/ops/community-types/create ops exempt
+POST /v1/ops/websites/list ops exempt
+POST /v1/ops/websites/available ops exempt
+POST /v1/ops/websites/assign ops exempt
+POST /v1/ops/websites/unassign ops exempt
 POST /v1/ops/apps/list ops exempt
 POST /v1/ops/apps/get ops exempt
 POST /v1/ops/apps/create ops exempt

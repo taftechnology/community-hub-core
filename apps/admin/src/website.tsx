@@ -16,7 +16,7 @@ const TEXT = {
   plan: "Website & CMS is not included in your plan. Upgrade your plan to use Website & CMS.",
   community: "Choose a community to see its website.",
   notSetUp: "Websites aren't set up yet.",
-  none: "Your website isn't ready yet. It will show here when it is.",
+  none: "Your website is coming soon. It will show here when it's ready.",
   heading: "Your website",
   readyBadge: "Not published yet",
   ready: "The website is built. Nobody else can see it until it is published.",

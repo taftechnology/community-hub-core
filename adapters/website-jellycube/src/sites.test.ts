@@ -120,3 +120,124 @@ describe("createWebsiteSites", () => {
     expect(signal).toBeInstanceOf(AbortSignal);
   });
 });
+
+const listed = (over: object = {}) => ({
+  siteId: "site-1",
+  name: "Synthetic website",
+  assigned: false,
+  tenantRef: null,
+  siteRef: null,
+  status: "active",
+  address: null,
+  createdAt: 1,
+  live: true,
+  publishedAt: 1,
+  ...over,
+});
+
+describe("the websites that can be assigned", () => {
+  it("reads every page, and leaves out the ones that aren't finished", async () => {
+    const pages = [
+      { items: [listed(), listed({ siteId: "site-2", status: "creating" })], nextCursor: "next" },
+      {
+        items: [
+          listed({ siteId: "site-3", assigned: true, tenantRef: COMMUNITY, live: false }),
+          listed({ siteId: "site-4", status: "suspended" }),
+        ],
+        nextCursor: null,
+      },
+    ];
+    const urls: string[] = [];
+    const sites = createWebsiteSites({
+      ...OPTIONS,
+      fetch: (input) => {
+        urls.push(new Request(input).url);
+        return Promise.resolve(Response.json(pages[urls.length - 1]));
+      },
+    });
+    const one = { name: "Synthetic website", createdAt: new Date(1) };
+    expect(await sites.list({ communityId: COMMUNITY })).toEqual({
+      ok: true,
+      value: [
+        { ...one, siteId: "site-1", published: true, communityId: null },
+        { ...one, siteId: "site-3", published: false, communityId: COMMUNITY },
+      ],
+    });
+    expect(urls).toHaveLength(2);
+    expect(urls[1]).toContain("cursor=next");
+  });
+
+  it("gives no part of a list that fails or never ends", async () => {
+    let calls = 0;
+    const endless = createWebsiteSites({
+      ...OPTIONS,
+      fetch: () => {
+        calls += 1;
+        return Promise.resolve(Response.json({ items: [listed()], nextCursor: "more" }));
+      },
+    });
+    expect(await endless.list({ communityId: COMMUNITY })).toEqual({
+      ok: false,
+      errorCode: "LIST_TOO_LONG",
+    });
+    expect(calls).toBe(40);
+    expect(await problem(500, "internal_error").list({ communityId: COMMUNITY })).toMatchObject({
+      ok: false,
+    });
+  });
+});
+
+describe("assigning and unassigning", () => {
+  const LABELLED = { ...SITE, label: "st-anne" };
+
+  it("names the community, its address and its own id as the reference", async () => {
+    const { sites, sent } = against(200, site({ live: true, publishedAt: 5 }));
+    expect(await sites.assign(LABELLED)).toEqual({
+      ok: true,
+      value: { state: "ready", address: "https://st-anne.example.test", publishedAt: new Date(5) },
+    });
+    expect(new URL(sent[0]?.url ?? "").pathname).toMatch(/\/sites\/site-1\/assign$/);
+    expect(await sent[0]?.json()).toEqual({ siteRef: COMMUNITY, label: "st-anne" });
+    expect([...(sent[0]?.headers.values() ?? [])]).toContain(COMMUNITY);
+  });
+
+  it("takes a website back, also when the community doesn't have it", async () => {
+    const { sites, sent } = against(200, { siteId: "site-1", status: "unassigned" });
+    expect(await sites.unassign(SITE)).toEqual({ ok: true, value: null });
+    expect(new URL(sent[0]?.url ?? "").pathname).toMatch(/\/sites\/site-1\/unassign$/);
+    expect(await problem(404, "site_not_found").unassign(SITE)).toEqual({ ok: true, value: null });
+  });
+
+  it.each([
+    [409, "site_assigned", undefined, "site_gone"],
+    [404, "site_not_found", undefined, "site_gone"],
+    [409, "address_taken", undefined, "address_taken"],
+    [422, "address_reserved", undefined, "address_not_allowed"],
+    [422, "address_invalid", undefined, "address_not_allowed"],
+    [409, "site_not_ready", "publishing", "busy"],
+    [409, "site_not_ready", "building", "busy"],
+    [409, "site_not_ready", "own_domain", "own_domain"],
+    [409, "site_not_ready", "suspended", "suspended"],
+    [409, "site_not_ready", "messages", "messages"],
+    [409, "site_not_ready", "hidden_pages", "hidden_pages"],
+  ])("reads %i %s %s as a refusal", async (status, code, reason, refusal) => {
+    const body = { type: "about:blank", title: "T", detail: "D", status, code, reason };
+    const answer = await against(status, body, "application/problem+json").sites.assign(LABELLED);
+    expect(answer).toMatchObject({ ok: false, refusal });
+  });
+
+  it.each([
+    [500, "internal_error", undefined],
+    [401, "signature_invalid", undefined],
+    [409, "site_not_ready", "no_workspace"],
+    [409, "site_not_ready", undefined],
+    [400, "constructor", undefined],
+  ])("never takes %i %s %s for a refusal", async (status, code, reason) => {
+    const body = { type: "about:blank", title: "T", detail: "D", status, code, reason };
+    const { sites } = against(status, body, "application/problem+json");
+    for (const answer of [await sites.assign(LABELLED), await sites.unassign(SITE)]) {
+      expect(answer).toMatchObject({ ok: false });
+      expect(answer).not.toHaveProperty("refusal");
+    }
+  });
+});

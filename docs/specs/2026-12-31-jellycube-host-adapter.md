@@ -37,13 +37,22 @@ Out:
 
 **Changed 2027-01-01.** The Community Hub team builds each website inside its own Jellycube workspace and then assigns it to a community in the ops console. A community doesn't create, choose or remove a website, and nobody uploads templates to Jellycube from Community Hub.
 
-**Assigning isn't built yet.** Its screen, routes and audit events are specified when it is.
+**In the ops console,** each community on its organisation's page has a **Website** part. Every operator who may see the page sees the website there. A `platform_admin` can change it:
+
+- **Assign a website** lists the finished websites in the workspace that no community has, by name, date made, and published or not. Choosing one asks for confirmation first.
+- **Remove website** asks for confirmation too. The website goes back to the workspace with its pages and images, its address stops working at once, and it can be assigned again.
+- The website's address is the community's slug on the default domain. A website that was already published is public there straight away.
+- While it is assigned, a website can't be edited in the workspace. **Until part 2 is built, nobody can edit an assigned website:** remove it, edit it, and assign it again.
+- A community that has a website must lose it before it gets another one.
+- Assigning doesn't check the plan. Without `website.jellycube`, the community still sees the upgrade prompt.
+
+When nothing could be changed, the console says why in plain words: another website has the address, the slug can't be an address, the website is being published, it has its own domain in Jellycube, visitors' messages have to be deleted first, or Jellycube couldn't be reached.
 
 **Website & CMS** shows the community its website:
 
 | State             | The screen shows                                                            |
 | ----------------- | --------------------------------------------------------------------------- |
-| No website        | "Your website isn't ready yet. It will show here when it is."               |
+| No website        | "Your website is coming soon. It will show here when it's ready."           |
 | Built, not public | "Not published yet" and the address, not as a link                          |
 | Public            | The address as a link, and when it was last published                       |
 | Suspended         | "This website is suspended. Contact support."                               |
@@ -100,7 +109,7 @@ An admin types a domain, with or without `www`. Core shows the two DNS records t
 | The plan no longer has `website.jellycube`           | Shows "unavailable" within a few minutes. Nothing is deleted                             |
 | The plan has it again                                | Comes back as it was, and reads all content again                                        |
 | Jellycube's own team took it down or removed content | The screen says so, with the reason Jellycube gave                                       |
-| It was deleted at Jellycube                          | The screen says the website isn't ready yet                                              |
+| It was deleted at Jellycube                          | The screen says the website is coming soon                                               |
 
 ### 6. Edit in Community Hub
 
@@ -128,7 +137,7 @@ One migration wave, additive only. Nothing here is personal data.
 - **No personal data in URLs (§1 rule 5).** A page address is made from the title of an item that is already public. A title can hold a person's name, as in a funeral notice. Laravel has readable addresses too. It still needs the project owner's word, because the rule says "ever". Core's logs keep the route's pattern, never the address.
 - **Children (§1 rule 4).** Nothing new is sent. Photos added in the editor follow ADR 0052 point 9.
 - **Entitlement:** `website.jellycube`. **Permissions:** `website.manage` and `website.edit`, new.
-- **Audit:** website assigned and unassigned, domain added, domain removed, taken down, brought back. Edits and publishes are in Jellycube's own history.
+- **Audit:** website assigned and unassigned, as an operator event (`website_assign`, `website_unassign`, written before the change) and in the organisation's own audit (`website.site.assigned`, `website.site.unassigned`). Domain added, domain removed, taken down, brought back. Edits and publishes are in Jellycube's own history.
 - **Secrets:** the key secret and the sign-in key are in Secrets Manager in Sydney. The admin gets only the host id and the editor's address, which aren't secret.
 
 ## Contracts
@@ -139,6 +148,17 @@ One migration wave, additive only. Nothing here is personal data.
 | -------------------------------- | ---------------------------------- |
 | Read the website's state         | `website.edit` or `website.manage` |
 | Set, check and remove the domain | `website.manage`                   |
+
+**Ops routes,** on the ops hostname, each a `POST` with ids in the body only:
+
+| Route                        | Does                                                              | Permission             |
+| ---------------------------- | ----------------------------------------------------------------- | ---------------------- |
+| `/v1/ops/websites/list`      | The websites of one organisation's communities, as known here     | `ops.communities.view` |
+| `/v1/ops/websites/available` | The websites that can be assigned. It names no other community    | `ops.communities.edit` |
+| `/v1/ops/websites/assign`    | Gives one to a community. The body names the website              | `ops.communities.edit` |
+| `/v1/ops/websites/unassign`  | Takes it back. The body names it, so an old page removes no other | `ops.communities.edit` |
+
+Like the other community edits, a change takes no ticket and no fresh passkey. Repeating one is safe. When Jellycube's answer gets lost, the next look at the list finds the website and keeps it here.
 
 **Routes for Jellycube and the editor,** added to the three in `public-content-api`, all on the API hostname and answered by the SDK's handler:
 
@@ -174,7 +194,7 @@ One migration wave, additive only. Nothing here is personal data.
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Someone opens another parish's website             | Permission checked in the community's own transaction, and the community's own row must name the website. Tests with two communities, a person in both, and a person in one |
 | Someone keeps editing after losing their role      | The session is ended at once, and ends by itself within 15 minutes                                                                                                          |
-| Two websites for one community, or one for two     | Both are unique in the database                                                                                                                                             |
+| Two websites for one community, or one for two     | Both are unique in the database, and at Jellycube. A second one that slips through is given back                                                                            |
 | A webhook in the wrong order leaves a wrong state  | The current state is read each time, and the timer checks it again                                                                                                          |
 | Forms stop working on a new domain                 | The address is saved before the answer. A test fails if the order changes                                                                                                   |
 | A page address changes after people shared it      | Never changed after it's set. A test renames a published event                                                                                                              |
