@@ -44,6 +44,7 @@ const API = { host: "au.api.example.test" };
 describe("reads outside pastoral notes", { timeout: 240_000 }, () => {
   let w: Awaited<ReturnType<typeof h.world>>;
   let staffToken: string;
+  let staffUserId: string | undefined;
   let appAuth: Record<string, string>;
   let householdId: string;
   let personId: string;
@@ -101,6 +102,7 @@ describe("reads outside pastoral notes", { timeout: 240_000 }, () => {
       new Date(),
     );
     staffToken = staff.accessToken;
+    staffUserId = staff.userId;
     const email = h.address();
     await inTenant(async (tx) => {
       const now = new Date();
@@ -151,6 +153,13 @@ describe("reads outside pastoral notes", { timeout: 240_000 }, () => {
   }, 240_000);
 
   afterAll(async () => {
+    // Another file that empties identity.users would stop on this user's second factor.
+    if (staffUserId !== undefined) {
+      await h.identity`delete from identity.backup_codes where user_id = ${staffUserId}::uuid`;
+      await h.identity`delete from identity.totp_credentials where user_id = ${staffUserId}::uuid`;
+      await h.identity`delete from identity.sessions where user_id = ${staffUserId}::uuid`;
+      await h.identity`delete from identity.users where id = ${staffUserId}::uuid`;
+    }
     await h.stop();
   });
 
