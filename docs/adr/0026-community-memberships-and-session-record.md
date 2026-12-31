@@ -7,6 +7,7 @@
 - Extends: [ADR 0023](0023-staff-2fa-recovery.md) point 6 and the repository scan of its pin 40
 - Definer precedent: [ADR 0020](0020-contact-deletion-definer-purge.md), [ADR 0021](0021-family-deletion-household-key-purge.md) and [ADR 0023](0023-staff-2fa-recovery.md)
 - Amends: architecture §11.1 ("Sessions" and "Organisation membership")
+- See also: [ADR 0054](0054-automatic-deletion.md) (session events stay: no period is decided)
 
 ## Context
 

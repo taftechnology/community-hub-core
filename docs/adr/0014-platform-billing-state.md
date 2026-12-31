@@ -5,6 +5,7 @@
 - Spec: `docs/specs/2026-10-17-stripe-billing.md`
 - Amends: ADR 0012
 - Amended by: [ADR 0030](0030-plan-prices-and-setup-fee.md) (B3: GST exclusive; B7: a local price history and the plan found from the Price's tag)
+- See also: [ADR 0054](0054-automatic-deletion.md) (automatic deletion runs in a read-only community too; nothing goes sooner because a client stopped paying)
 
 ## Context
 

@@ -61,6 +61,8 @@ const TEXT = {
   emptyHelp: "Enquiries sent through your forms appear here.",
   noMatch: "No enquiries match these filters",
   childNote: "Child submissions are never exported.",
+  deletedAfter:
+    "Enquiries are deleted 24 months after they arrive. Export them if you need to keep them longer.",
 } as const;
 
 type LoadState =
@@ -495,6 +497,7 @@ export function EnquiriesPage() {
     <div className="flex flex-col gap-4">
       <ScreenTitle>{TEXT.title}</ScreenTitle>
       <ZoneNote zone={data?.timeZone ?? null} />
+      <p className="m-0 text-sm text-muted-foreground">{TEXT.deletedAfter}</p>
 
       <div role="status" aria-live="polite" className="text-sm font-medium text-primary-ink">
         {message}

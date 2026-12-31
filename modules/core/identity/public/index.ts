@@ -353,3 +353,4 @@ export {
   type StartSupportSessionInput,
   type SupportSessionRead,
 } from "../infrastructure/support-session.js";
+export { purgeOldChallenges } from "../infrastructure/retention.js";

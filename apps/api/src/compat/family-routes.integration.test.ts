@@ -44,7 +44,12 @@ const UNAUTHORIZED = { success: false, message: "Unauthorized" };
 const NOT_IN_FAMILY = { success: false, message: "Member not found in your family" };
 const NO_FAMILY = { success: false, message: "Family not found" };
 const CONTACT_PARISH = "Please contact your parish to add this person.";
-const THIS_YEAR = new Date().getFullYear();
+// The server's year is Sydney's, which is ahead of this machine's around New Year.
+const THIS_YEAR = Number(
+  new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", year: "numeric" }).format(
+    new Date(),
+  ),
+);
 const CHILD_YEAR = THIS_YEAR - 8;
 
 async function inTenant<T>(w: W, run: (tx: AppTransaction) => Promise<T>): Promise<T> {

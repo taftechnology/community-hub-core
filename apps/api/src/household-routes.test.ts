@@ -45,11 +45,6 @@ const people = vi.hoisted(() => ({
   listDeletedChildren: vi.fn(),
 }));
 
-const sweeps = vi.hoisted(() => ({
-  households: vi.fn(async () => undefined),
-  contacts: vi.fn(async () => undefined),
-}));
-
 const entitlements = vi.hoisted(() => ({
   readSnapshot: vi.fn(),
 }));
@@ -112,15 +107,6 @@ vi.mock("@community-hub/people", async () => {
     restoreMinor: people.restoreMinor,
     listDeletedChildren: people.listDeletedChildren,
   };
-});
-
-vi.mock("./family-sweep.js", () => ({
-  sweepDeletedHouseholds: sweeps.households,
-}));
-
-vi.mock("./contact-sweep.js", async () => {
-  const actual = await vi.importActual<typeof import("./contact-sweep.js")>("./contact-sweep.js");
-  return { ...actual, sweepDeletedContacts: sweeps.contacts };
 });
 
 vi.mock("@community-hub/entitlements", () => ({
@@ -194,7 +180,6 @@ describe("household read routes (Task 9: list and read)", () => {
       keyArn: KEY_ARN,
       now: () => FIXED_NOW,
       apiHostname: API_HOSTNAME,
-      files: undefined,
       log: (message, fields) => {
         logCalls.push(fields !== undefined ? { message, fields } : { message });
       },
@@ -336,8 +321,6 @@ describe("household read routes (Task 9: list and read)", () => {
     });
     people.restoreMinor.mockResolvedValue({ version: 3 });
     people.listDeletedChildren.mockResolvedValue([]);
-    sweeps.households.mockClear();
-    sweeps.contacts.mockClear();
   });
 
   describe("Route registration and properties", () => {
@@ -2512,56 +2495,6 @@ describe("household read routes (Task 9: list and read)", () => {
       const nonAdminDelete = await call("/v1/households/delete", deleteBody);
       expect(nonAdminDelete.status).toBe(409);
       expect(await nonAdminDelete.json()).toEqual({ code: "household_has_children" });
-    });
-
-    it("pin 45: the sweeps run after a child delete, a child restore and a household read that answers 200, and not after a refusal", async () => {
-      access.isCommunityAdmin.mockResolvedValue(true);
-      const sweptBy = [
-        "/v1/households/members/minor/delete",
-        "/v1/households/members/minor/restore",
-        "/v1/households/read",
-      ] as const;
-      for (const pathName of sweptBy) {
-        sweeps.households.mockClear();
-        sweeps.contacts.mockClear();
-        const body =
-          pathName === "/v1/households/read"
-            ? { communitySlug: SLUG, householdId: HOUSEHOLD_ID }
-            : childBody(pathName);
-        const res = await call(pathName, body);
-        expect(res.status, pathName).toBe(200);
-        expect(sweeps.households, pathName).toHaveBeenCalledTimes(1);
-        expect(sweeps.contacts, pathName).toHaveBeenCalledTimes(1);
-      }
-
-      access.isCommunityAdmin.mockResolvedValue(false);
-      sweeps.households.mockClear();
-      sweeps.contacts.mockClear();
-      const refused = await call(
-        "/v1/households/members/minor/delete",
-        childBody("/v1/households/members/minor/delete"),
-      );
-      expect(refused.status).toBe(403);
-      expect(sweeps.households).not.toHaveBeenCalled();
-      expect(sweeps.contacts).not.toHaveBeenCalled();
-    });
-
-    it("FU-72 the household routes hand releaseFiles to the contact sweep, which runs after a 200", async () => {
-      access.isCommunityAdmin.mockResolvedValue(true);
-      const releaseFiles = () => ({ releaseFiles: () => Promise.resolve(0) });
-      sweeps.contacts.mockClear();
-      const res = await call(
-        "/v1/households/read",
-        { communitySlug: SLUG, householdId: HOUSEHOLD_ID },
-        undefined,
-        API_HOSTNAME,
-        makeDeps({ releaseFiles: releaseFiles as HouseholdDeps["releaseFiles"] }),
-      );
-      expect(res.status).toBe(200);
-      expect(sweeps.contacts).toHaveBeenCalledTimes(1);
-      const sweepDeps = (sweeps.contacts.mock.calls as unknown[][])[0]?.[0] as
-        { releaseFiles?: unknown } | undefined;
-      expect(sweepDeps?.releaseFiles).toBe(releaseFiles);
     });
 
     it("pin 59: statusForMinorWrites answers the six codes as JSON, not_found as an empty 404, and every other code as statusForHouseholds does", async () => {

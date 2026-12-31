@@ -80,6 +80,7 @@ const TEXT = {
   newest: `Showing the newest ${String(LIST_LIMIT)} requests.`,
   deletedContact: "Deleted contact",
   hidden: "Hidden",
+  deletedAfter: "Requests are deleted 24 months after they are closed.",
 } as const;
 
 const TONES: Readonly<Record<CertificationStatus, StatusBadgeTone>> = {
@@ -736,6 +737,7 @@ export function CertificationsPage() {
       <ScreenTitle>{TEXT.title}</ScreenTitle>
       <p className="m-0 text-sm text-muted-foreground">{TEXT.subtitle}</p>
       <ZoneNote zone={zone} />
+      <p className="m-0 text-sm text-muted-foreground">{TEXT.deletedAfter}</p>
 
       <div role="status" aria-live="polite" className="text-sm font-medium text-primary-ink">
         {message}

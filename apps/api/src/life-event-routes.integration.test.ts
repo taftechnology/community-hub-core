@@ -1481,6 +1481,7 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       const { householdId } = await family();
       const eventId = await eventOf({ householdId });
       await expectEmpty(await change("delete", eventId, 1, orgAdmin), 204);
+      expect(await ids({ householdId, deleted: true }, orgAdmin)).toContain(eventId);
       // The trigger takes only now() or null, so it is off while the hide is back-dated.
       await directSql.begin(async (tx) => {
         await tx`alter table app.life_events disable trigger life_events_guard_deleted_update`;
@@ -1492,6 +1493,8 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
       });
 
       await expectEmpty(await change("restore", eventId, 2, orgAdmin), 404);
+      // Not listed either, though nothing has erased it yet.
+      expect(await ids({ householdId, deleted: true }, orgAdmin)).not.toContain(eventId);
       expect(await stored(eventId)).toEqual({ version: 2, hidden: true });
     });
 

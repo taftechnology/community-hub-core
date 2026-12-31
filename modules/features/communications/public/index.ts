@@ -159,3 +159,4 @@ export {
   type PushSender,
   type PushSenderDeps,
 } from "../infrastructure/push-sender.js";
+export { purgeSenderRows, SENDER_PURGE_SIZE, type SenderPurge } from "../infrastructure/purge.js";

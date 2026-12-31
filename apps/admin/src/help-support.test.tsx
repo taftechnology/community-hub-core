@@ -638,6 +638,23 @@ describe("Help & Support screen", () => {
     ]);
   });
 
+  it("says when requests are deleted, on a list with rows and on an empty one", async () => {
+    const line = "Requests are deleted 24 months after they are closed.";
+    installSupportApi({ handlers: { [LIST_PATH]: listAnswer([summary()]) } });
+    await renderHelp();
+    expect(await screen.findByRole("table")).toBeTruthy();
+    expect(screen.getAllByText(line)).toHaveLength(1);
+    cleanup();
+    vi.restoreAllMocks();
+
+    installSupportApi({
+      handlers: { [LIST_PATH]: () => json(200, { requests: [], nextCursor: null }) },
+    });
+    await renderHelp();
+    expect(await screen.findByText("You haven't sent a request yet.")).toBeTruthy();
+    expect(screen.getAllByText(line)).toHaveLength(1);
+  });
+
   it("an empty list says so, a failed list shows an error panel with Retry, and Show more failing says so", async () => {
     let attempt = 0;
     installSupportApi({

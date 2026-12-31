@@ -87,6 +87,7 @@ export const SUPPORT_TEXT = {
   answered: "Answered",
   closed: "Closed",
   subjectRemoved: "Subject removed",
+  deletedAfter: "Requests are deleted 24 months after they are closed.",
 } as const;
 
 export function categoryLabel(category: SupportCategory): string {
@@ -602,6 +603,7 @@ function RequestsPanel({ reloadKey }: { reloadKey: number }) {
 
   return (
     <Panel title={SUPPORT_TEXT.listTitle} level={2}>
+      <p className="m-0 text-sm text-muted-foreground">{SUPPORT_TEXT.deletedAfter}</p>
       {state.kind === "loading" ? (
         <div>
           <Skeleton />

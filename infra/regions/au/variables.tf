@@ -144,6 +144,12 @@ variable "record_reminders_enabled" {
   description = "Turns the email to staff before a record is due on for the service task (RECORD_REMINDERS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
 }
 
+variable "retention_job_enabled" {
+  type        = bool
+  default     = true
+  description = "Runs the hourly timer that deletes what is past its retention time (RETENTION_JOB_ENABLED, ADR 0054). On in staging and production; false stops it."
+}
+
 variable "volunteer_reminders_enabled" {
   type        = bool
   default     = false

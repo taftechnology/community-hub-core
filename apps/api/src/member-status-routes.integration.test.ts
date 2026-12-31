@@ -219,7 +219,6 @@ describe("member status routes (deactivate, reactivate, users/list status)", () 
         keyArn: KEY_ARN,
         now: () => now,
         apiHostname: API_HOSTNAME,
-        files: undefined,
         log: () => undefined,
         guardLog: () => undefined,
       }),

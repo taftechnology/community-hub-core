@@ -6,6 +6,7 @@
 - Plan: docs/plans/2026-12-09-profile-settings.md
 - Related: [ADR 0017](0017-childrens-data-access.md) (minor data access), [ADR 0022](0022-second-factor-for-staff.md) (fresh second factor and recovery sessions), [ADR 0026](0026-community-memberships-and-session-record.md) (`identity.session_events` and billing-exempt account routes), [ADR 0029](0029-member-status-and-removal.md) (dropped admin edit of another user's email)
 - Amends: `architecture.md` §11.1 ("Identity", "Sessions"), §12.2.1 ("Encryption versus queryability"), §12.4 ("Retention and privacy requests")
+- Amended by: [ADR 0054](0054-automatic-deletion.md) (point 9: rows of `identity.email_changes` and `identity.otp_challenges` are deleted 30 days after they expired, and `identity` may delete from `email_changes`)
 
 ## Context
 

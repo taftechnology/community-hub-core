@@ -276,10 +276,17 @@ describe("membership payments, migration 0076", () => {
 
     it("gives migrator no read of every contact", async () => {
       // A definer function that runs inside one community must go on seeing that community only.
-      const policies = await sql`
-        select policyname from pg_policies where schemaname = 'app' and tablename = 'persons'
+      const policies = await sql<{ policyname: string; qual: string }[]>`
+        select policyname, qual from pg_policies
+        where schemaname = 'app' and tablename = 'persons'
+        order by policyname
       `;
-      expect([...policies]).toEqual([{ policyname: "community_isolation" }]);
+      expect(policies.map((p) => p.policyname)).toEqual([
+        "community_isolation",
+        "persons_definer_read",
+      ]);
+      // The second (0081) applies in the retention scan's nil scope only, never inside a community.
+      expect(policies[1]?.qual).toContain("00000000-0000-0000-0000-000000000000");
     });
 
     it("keeps another community and another organisation from reading or writing a row", async () => {

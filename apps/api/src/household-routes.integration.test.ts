@@ -221,7 +221,6 @@ describe("household routes real-database integration (finding 4)", () => {
       keyArn: KEY_ARN,
       now: () => now,
       apiHostname: API_HOSTNAME,
-      files: undefined,
       log: (() => undefined) as HouseholdLog,
       guardLog: () => undefined,
     });

@@ -38,7 +38,8 @@ import type { Role } from "./checkout.js";
 import { createLifeEventFilesPort } from "./life-event-files-port.js";
 import { lifeEventRoutes } from "./life-event-routes.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
-import { householdRoutes, type HouseholdDeps, type HouseholdLog } from "./household-routes.js";
+import { householdRoutes, type HouseholdLog } from "./household-routes.js";
+import { runRetention, type RetentionDeps } from "./retention-timer.js";
 import { peopleRoutes } from "./people-routes.js";
 import { startServer } from "./server.js";
 
@@ -232,7 +233,7 @@ describe("family parity routes against a real database", () => {
     kms = createLocalKmsPort();
     await identity`delete from identity.identity_keys`;
 
-    const deps: HouseholdDeps = {
+    const deps = {
       checkout,
       kms,
       keyArn: KEY_ARN,
@@ -1214,13 +1215,9 @@ describe("family parity routes against a real database", () => {
   });
 
   // Pin 68
-  it("the family sweep does not run in a read-only community", async () => {
+  it("household writes are refused in a read-only community, and reads answer", async () => {
     const org = await createOrg("sweep-ro", { billing: "read_only" });
     const family = await createFamily(org);
-
-    // Age an existing family past 720 hours
-    const agedFam = await createFamily(org, "AgedRoFamily");
-    await ageFamily(org, agedFam.householdId, 721);
 
     const rowBefore = await getHousehold(org, family.householdId);
 
@@ -1280,31 +1277,6 @@ describe("family parity routes against a real database", () => {
       org.owner.accessToken,
     );
     expect(resList.status).toBe(200);
-
-    // The sweep does not run: aged family is still present
-    const agedRow = await getHousehold(org, agedFam.householdId);
-    expect(agedRow).not.toBeNull();
-    expect(agedRow?.deleted_at).not.toBeNull();
-  });
-
-  // Spec D3, setting 10: a suspension stops staff writes, never the retention purge.
-  it("the family sweep still runs in a suspended community", async () => {
-    const org = await createOrg("sweep-suspended");
-    const agedFam = await createFamily(org, "AgedSuspendedFamily");
-    await ageFamily(org, agedFam.householdId, 721);
-    await platform`
-      update platform.communities
-      set suspended_at = now(), suspended_reason = 'abuse'
-      where id = ${org.communityId}::uuid
-    `;
-
-    const resList = await post(
-      "/v1/households/list",
-      { communitySlug: org.slug },
-      org.owner.accessToken,
-    );
-    expect(resList.status).toBe(200);
-    expect(await getHousehold(org, agedFam.householdId)).toBeNull();
   });
 
   it("stale version on delete, restore, status and save answers 409 with an empty body", async () => {
@@ -1652,402 +1624,6 @@ describe("family parity routes against a real database", () => {
       },
     );
     expect(emptyListedEvents).toHaveLength(1);
-  });
-
-  // Pin 85, 85b, 85c
-  it("a family past 720 hours is purged after a list, a delete and a restore", async () => {
-    const org = await createOrg("sweep-triggers");
-
-    // Helper to fetch purged events
-    async function purgedEvents(): Promise<
-      Array<{ action: string; actor_kind: string; target_ids: string[] }>
-    > {
-      return withAppTransaction(
-        app,
-        { orgId: org.orgId, communityId: org.communityId },
-        async (tx) => {
-          return tx<Array<{ action: string; actor_kind: string; target_ids: string[] }>>`
-          select action, actor_kind, target_ids
-          from app.audit_events
-          where action = 'people.household.purged'
-          order by id desc
-        `;
-        },
-      );
-    }
-
-    // 1. Sweep after list
-    const f1 = await createFamily(org, "PurgeFamilyList");
-    await ageFamily(org, f1.householdId, 721);
-
-    const resList = await post(
-      "/v1/households/list",
-      { communitySlug: org.slug },
-      org.owner.accessToken,
-    );
-    expect(resList.status).toBe(200);
-
-    const row1 = await getHousehold(org, f1.householdId);
-    expect(row1).toBeNull(); // Purged!
-
-    const eventsAfterList = await purgedEvents();
-    expect(eventsAfterList).toHaveLength(1);
-    expect(eventsAfterList[0]!.actor_kind).toBe("system");
-    expect(eventsAfterList[0]!.target_ids).toEqual([f1.householdId]);
-
-    // 2. Sweep after delete
-    const f2 = await createFamily(org, "PurgeFamilyDelete");
-    await ageFamily(org, f2.householdId, 721);
-
-    const fActive = await createFamily(org, "ActiveToDelete");
-    const resDel = await post(
-      "/v1/households/delete",
-      { communitySlug: org.slug, householdId: fActive.householdId, version: fActive.version },
-      org.owner.accessToken,
-    );
-    expect(resDel.status).toBe(200);
-
-    const row2 = await getHousehold(org, f2.householdId);
-    expect(row2).toBeNull(); // Purged!
-
-    const eventsAfterDel = await purgedEvents();
-    expect(eventsAfterDel).toHaveLength(2);
-    expect(eventsAfterDel[0]!.actor_kind).toBe("system");
-    expect(eventsAfterDel[0]!.target_ids).toEqual([f2.householdId]);
-
-    // 3. Sweep after restore
-    const f3 = await createFamily(org, "PurgeFamilyRestore");
-    await ageFamily(org, f3.householdId, 721);
-
-    const fHiddenToRestore = await createFamily(org, "HiddenToRestore");
-    const hiddenRes = await hideFamily(org, fHiddenToRestore.householdId, fHiddenToRestore.version);
-
-    const resRestore = await post(
-      "/v1/households/restore",
-      {
-        communitySlug: org.slug,
-        householdId: fHiddenToRestore.householdId,
-        version: hiddenRes.version,
-      },
-      org.owner.accessToken,
-    );
-    expect(resRestore.status).toBe(200);
-
-    const row3 = await getHousehold(org, f3.householdId);
-    expect(row3).toBeNull(); // Purged!
-
-    const eventsAfterRestore = await purgedEvents();
-    expect(eventsAfterRestore).toHaveLength(3);
-    expect(eventsAfterRestore[0]!.actor_kind).toBe("system");
-    expect(eventsAfterRestore[0]!.target_ids).toEqual([f3.householdId]);
-
-    // Add: the sweep does NOT run after status, emergency contacts read, and emergency contacts save
-    const fNoSweep = await createFamily(org, "NoSweepFamily");
-    await ageFamily(org, fNoSweep.householdId, 721);
-
-    const famForWrites = await createFamily(org, "FamForWrites");
-
-    // After status
-    const resStatus = await post(
-      "/v1/households/status",
-      {
-        communitySlug: org.slug,
-        householdId: famForWrites.householdId,
-        version: famForWrites.version,
-        status: "inactive",
-      },
-      org.owner.accessToken,
-    );
-    expect(resStatus.status).toBe(200);
-    expect(await getHousehold(org, fNoSweep.householdId)).not.toBeNull();
-    expect(await purgedEvents()).toHaveLength(3);
-
-    // After emergency contacts read
-    const resEcRead = await post(
-      "/v1/households/emergency-contacts/read",
-      { communitySlug: org.slug, householdId: famForWrites.householdId },
-      org.owner.accessToken,
-    );
-    expect(resEcRead.status).toBe(200);
-    expect(await getHousehold(org, fNoSweep.householdId)).not.toBeNull();
-    expect(await purgedEvents()).toHaveLength(3);
-
-    // After emergency contacts save
-    const resEcSave = await post(
-      "/v1/households/emergency-contacts/save",
-      { communitySlug: org.slug, householdId: famForWrites.householdId, version: 2, contacts: [] },
-      org.owner.accessToken,
-    );
-    expect(resEcSave.status).toBe(200);
-    expect(await getHousehold(org, fNoSweep.householdId)).not.toBeNull();
-    expect(await purgedEvents()).toHaveLength(3);
-  });
-
-  // Pin 69b, 69c, 69d
-  it("the family sweep does not run after a refusal", async () => {
-    const org = await createOrg("sweep-refusal");
-
-    async function purgedEvents(): Promise<
-      Array<{ action: string; actor_kind: string; target_ids: string[] }>
-    > {
-      return withAppTransaction(
-        app,
-        { orgId: org.orgId, communityId: org.communityId },
-        async (tx) => {
-          return tx<Array<{ action: string; actor_kind: string; target_ids: string[] }>>`
-            select action, actor_kind, target_ids
-            from app.audit_events
-            where action = 'people.household.purged'
-            order by id desc
-          `;
-        },
-      );
-    }
-
-    const familyToPurge = await createFamily(org, "FamilyToPurge");
-    await ageFamily(org, familyToPurge.householdId, 721);
-
-    const otherFamily = await createFamily(org, "OtherFamily");
-    const hiddenFamily = await createFamily(org, "HiddenFamily");
-    const hiddenFamilyRes = await hideFamily(org, hiddenFamily.householdId, hiddenFamily.version);
-
-    // Callers:
-    // a role without people.view
-    const callerNoView = await customCaller(org, [
-      "people.delete",
-      "people.restricted.read",
-      "people.manage",
-    ]);
-
-    // a role with people.view only
-    const callerViewOnly = await customCaller(org, ["people.view"]);
-
-    // 1. delete refused with 403 (a role without people.view)
-    const resDel403 = await post(
-      "/v1/households/delete",
-      {
-        communitySlug: org.slug,
-        householdId: otherFamily.householdId,
-        version: otherFamily.version,
-      },
-      callerNoView.accessToken,
-    );
-    expect(resDel403.status).toBe(403);
-    expect(await getHousehold(org, familyToPurge.householdId)).not.toBeNull();
-    expect(await purgedEvents()).toHaveLength(0);
-
-    // 2. restore refused with 403 (a role without people.view)
-    const resRestore403 = await post(
-      "/v1/households/restore",
-      {
-        communitySlug: org.slug,
-        householdId: hiddenFamily.householdId,
-        version: hiddenFamilyRes.version,
-      },
-      callerNoView.accessToken,
-    );
-    expect(resRestore403.status).toBe(403);
-    expect(await getHousehold(org, familyToPurge.householdId)).not.toBeNull();
-    expect(await purgedEvents()).toHaveLength(0);
-
-    // 3. list refused with 403 (a role without people.view)
-    const resList403 = await post(
-      "/v1/households/list",
-      { communitySlug: org.slug },
-      callerNoView.accessToken,
-    );
-    expect(resList403.status).toBe(403);
-    expect(await getHousehold(org, familyToPurge.householdId)).not.toBeNull();
-    expect(await purgedEvents()).toHaveLength(0);
-
-    // 4. the Deleted filter refused with 400 (a role with people.view only)
-    const resDeleted400 = await post(
-      "/v1/households/list",
-      { communitySlug: org.slug, status: "deleted" },
-      callerViewOnly.accessToken,
-    );
-    expect(resDeleted400.status).toBe(400);
-    expect(await getHousehold(org, familyToPurge.householdId)).not.toBeNull();
-    expect(await purgedEvents()).toHaveLength(0);
-
-    // 5. the existing 409 on delete
-    const resDel409 = await post(
-      "/v1/households/delete",
-      { communitySlug: org.slug, householdId: otherFamily.householdId, version: 999 },
-      org.owner.accessToken,
-    );
-    expect(resDel409.status).toBe(409);
-    expect(await getHousehold(org, familyToPurge.householdId)).not.toBeNull();
-    expect(await purgedEvents()).toHaveLength(0);
-
-    // At the end a permitted list answers 200 and purges it, so the test shows that the sweep could have run.
-    const resList200 = await post(
-      "/v1/households/list",
-      { communitySlug: org.slug },
-      org.owner.accessToken,
-    );
-    expect(resList200.status).toBe(200);
-    expect(await getHousehold(org, familyToPurge.householdId)).toBeNull();
-    const finalPurged = await purgedEvents();
-    expect(finalPurged).toHaveLength(1);
-    expect(finalPurged[0]!.target_ids).toEqual([familyToPurge.householdId]);
-  });
-
-  it("the family sweep purges a due life event and audits its id only, in its own community", async () => {
-    const org = await createOrg("sweep-life");
-    const other = await createOrg("sweep-life-other");
-
-    async function familyEvent(target: Org, householdId: string, hours: number): Promise<string> {
-      const scope = { orgId: target.orgId, communityId: target.communityId };
-      const { eventId } = await withRequest({ requestId: REQUEST_ID }, () =>
-        withAppTransaction(app, scope, (tx) =>
-          createLifeEvent(tx, kms, KEY_ARN, {
-            householdId,
-            title: "House blessing",
-            type: "other",
-            date: "2020-02-02",
-            actorUserId: null,
-            now,
-          }),
-        ),
-      );
-      await withAppTransaction(migrator, scope, async (tx) => {
-        await tx.unsafe("ALTER TABLE app.life_events DISABLE TRIGGER USER");
-        await tx`
-          update app.life_events
-          set deleted_at = now() - (${hours} * interval '1 hour'),
-              deleted_by = ${target.owner.userId}::uuid
-          where id = ${eventId}::uuid
-        `;
-        await tx.unsafe("ALTER TABLE app.life_events ENABLE TRIGGER USER");
-      });
-      return eventId;
-    }
-    const eventIds = async (target: Org) => {
-      const rows = await migrator<{ id: string }[]>`
-        select id::text as id from app.life_events where org_id = ${target.orgId}::uuid order by id
-      `;
-      return rows.map((row) => row.id);
-    };
-    const purgeAudits = async (target: Org) =>
-      migrator<{ actor_kind: string; target_ids: string[] }[]>`
-        select actor_kind, target_ids::text[] as target_ids from app.audit_events
-        where org_id = ${target.orgId}::uuid and action = 'people.life_event.purged'
-      `;
-    const list = () =>
-      post("/v1/households/list", { communitySlug: org.slug }, org.owner.accessToken);
-
-    const family = await createFamily(org, "SweepLifeFamily");
-    const otherFamily = await createFamily(other, "SweepLifeOther");
-    const inside = await familyEvent(org, family.householdId, 719);
-    const otherDue = await familyEvent(other, otherFamily.householdId, 721);
-
-    // Nothing due: no audit row.
-    expect((await list()).status).toBe(200);
-    expect(await eventIds(org)).toEqual([inside]);
-    expect(await purgeAudits(org)).toEqual([]);
-
-    const due = await familyEvent(org, family.householdId, 721);
-    expect((await list()).status).toBe(200);
-    expect(await eventIds(org)).toEqual([inside]);
-    expect(await purgeAudits(org)).toEqual([{ actor_kind: "system", target_ids: [due] }]);
-    // The other organisation's due event is left by those sweeps, and goes on its own sweep.
-    expect(await eventIds(other)).toEqual([otherDue]);
-    expect(await purgeAudits(other)).toEqual([]);
-    const otherList = await post(
-      "/v1/households/list",
-      { communitySlug: other.slug },
-      other.owner.accessToken,
-    );
-    expect(otherList.status).toBe(200);
-    expect(await eventIds(other)).toEqual([]);
-    expect(await purgeAudits(other)).toEqual([{ actor_kind: "system", target_ids: [otherDue] }]);
-    expect(await eventIds(org)).toEqual([inside]);
-  });
-
-  // Pin 69
-  it("a failing family sweep does not change the answer and logs the class only", async () => {
-    const org = await createOrg("sweep-fail");
-    const family = await createFamily(org);
-    await ageFamily(org, family.householdId, 721);
-
-    // Revoke EXECUTE on app.purge_deleted_households from app to force sweep failure
-    const privsBeforePurge = await readPrivileges("purge");
-    await migrator`revoke execute on function app.purge_deleted_households(integer) from app`;
-    try {
-      // 1. Run for list
-      capturedLogs.length = 0;
-      const listRes = await post(
-        "/v1/households/list",
-        { communitySlug: org.slug },
-        org.owner.accessToken,
-      );
-      expect(listRes.status).toBe(200);
-
-      const listFailLog = capturedLogs.filter((l) => l.message === "family_sweep_failed");
-      expect(listFailLog).toHaveLength(1);
-      expect(listFailLog[0]!.fields).toEqual({
-        errorClass: expect.stringMatching(/^[A-Za-z][A-Za-z0-9_]{0,63}$/),
-        path: "/v1/households/list",
-      });
-
-      // 2. Run for delete
-      capturedLogs.length = 0;
-      const fToDel = await createFamily(org, "ToDelSweepFail");
-      const delRes = await post(
-        "/v1/households/delete",
-        { communitySlug: org.slug, householdId: fToDel.householdId, version: fToDel.version },
-        org.owner.accessToken,
-      );
-      expect(delRes.status).toBe(200);
-
-      const delFailLog = capturedLogs.filter((l) => l.message === "family_sweep_failed");
-      expect(delFailLog).toHaveLength(1);
-      expect(delFailLog[0]!.fields).toEqual({
-        errorClass: expect.stringMatching(/^[A-Za-z][A-Za-z0-9_]{0,63}$/),
-        path: "/v1/households/delete",
-      });
-
-      // 3. Run for restore
-      capturedLogs.length = 0;
-      const fToRestore = await createFamily(org, "ToRestoreSweepFail");
-      const hToRestore = await hideFamily(org, fToRestore.householdId, fToRestore.version);
-      const restoreRes = await post(
-        "/v1/households/restore",
-        {
-          communitySlug: org.slug,
-          householdId: fToRestore.householdId,
-          version: hToRestore.version,
-        },
-        org.owner.accessToken,
-      );
-      expect(restoreRes.status).toBe(200);
-
-      const restoreFailLog = capturedLogs.filter((l) => l.message === "family_sweep_failed");
-      expect(restoreFailLog).toHaveLength(1);
-      expect(restoreFailLog[0]!.fields).toEqual({
-        errorClass: expect.stringMatching(/^[A-Za-z][A-Za-z0-9_]{0,63}$/),
-        path: "/v1/households/restore",
-      });
-
-      // Assert the audit table has no purged event
-      const purgedEvents = await withAppTransaction(
-        app,
-        { orgId: org.orgId, communityId: org.communityId },
-        async (tx) => {
-          return tx`select * from app.audit_events where action = 'people.household.purged'`;
-        },
-      );
-      expect(purgedEvents).toHaveLength(0);
-
-      // The aged family is still there
-      const row = await getHousehold(org, family.householdId);
-      expect(row).not.toBeNull();
-    } finally {
-      await migrator`grant execute on function app.purge_deleted_households(integer) to app`;
-    }
-    const privsAfterPurge = await readPrivileges("purge");
-    expect(privsAfterPurge).toEqual(privsBeforePurge);
   });
 
   // Pin 86
@@ -2486,14 +2062,14 @@ describe("family parity routes against a real database", () => {
       });
     }
 
-    async function listFamilies(org: Org): Promise<void> {
-      const res = await post(
-        "/v1/households/list",
-        { communitySlug: org.slug },
-        org.owner.accessToken,
-      );
-      expect(res.status).toBe(200);
-    }
+    const pass = () =>
+      runRetention({
+        checkout: checkout as unknown as RetentionDeps["checkout"],
+        now: () => now,
+        log,
+        files: filesFor,
+        releaseFiles: undefined,
+      });
 
     async function fileRows(org: Org): Promise<number> {
       const rows = await withAppTransaction(
@@ -2516,7 +2092,7 @@ describe("family parity routes against a real database", () => {
       expect(res.status).toBe(204);
       expect(objectsOf(made.fileId)).not.toEqual([]);
       await age(org, "life_events", made.eventId);
-      await listFamilies(org);
+      await pass();
       expect(objectsOf(made.fileId)).toEqual([]);
       expect(await fileRows(org)).toBe(0);
     });
@@ -2527,13 +2103,13 @@ describe("family parity routes against a real database", () => {
       const made = await eventWithPhoto(org, { householdId: family.householdId });
       await hideFamily(org, family.householdId, family.version);
       await ageFamily(org, family.householdId, 721);
-      await listFamilies(org);
+      await pass();
       expect(await getHousehold(org, family.householdId)).toBeNull();
       expect(objectsOf(made.fileId)).toEqual([]);
       expect(await fileRows(org)).toBe(0);
     });
 
-    it("when a deleted contact is purged, through the contacts list", async () => {
+    it("when a deleted contact is purged", async () => {
       const org = await createOrg("photo-contact");
       const family = await createFamily(org);
       const personId = await createAdultMember(org, family.householdId);
@@ -2545,12 +2121,7 @@ describe("family parity routes against a real database", () => {
       );
       expect(res.status).toBeLessThan(300);
       await age(org, "persons", personId);
-      const list = await post(
-        "/v1/people/list",
-        { communitySlug: org.slug },
-        org.owner.accessToken,
-      );
-      expect(list.status).toBe(200);
+      await pass();
       expect(objectsOf(made.fileId)).toEqual([]);
       expect(await fileRows(org)).toBe(0);
     });
@@ -2563,26 +2134,26 @@ describe("family parity routes against a real database", () => {
       await age(org, "life_events", first.eventId);
       store.failOn.add("delete");
       try {
-        await listFamilies(org);
+        await pass();
       } finally {
         store.failOn.delete("delete");
       }
       expect(objectsOf(first.fileId)).not.toEqual([]);
       expect(await fileRows(org)).toBe(2);
       await age(org, "life_events", second.eventId);
-      await listFamilies(org);
+      await pass();
       expect([...objectsOf(first.fileId), ...objectsOf(second.fileId)]).toEqual([]);
       expect(await fileRows(org)).toBe(0);
     });
 
-    it("waits in a read-only community", async () => {
+    it("goes in a read-only community too", async () => {
       const org = await createOrg("photo-ro", { billing: "read_only" });
       const family = await createFamily(org);
       const made = await eventWithPhoto(org, { householdId: family.householdId });
       await age(org, "life_events", made.eventId);
-      await listFamilies(org);
-      expect(objectsOf(made.fileId)).not.toEqual([]);
-      expect(await fileRows(org)).toBe(1);
+      await pass();
+      expect(objectsOf(made.fileId)).toEqual([]);
+      expect(await fileRows(org)).toBe(0);
     });
   });
 });

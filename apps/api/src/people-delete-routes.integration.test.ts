@@ -30,19 +30,13 @@ import {
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const { armed } = vi.hoisted(() => ({
-  armed: { purgeSecret: "", deadlock: false },
+  armed: { deadlock: false },
 }));
 
 vi.mock("@community-hub/people", async (importActual) => {
   const actual = await importActual<typeof import("@community-hub/people")>();
   return {
     ...actual,
-    purgeDeletedPersons: async (...args: Parameters<typeof actual.purgeDeletedPersons>) => {
-      if (armed.purgeSecret !== "") {
-        throw new Error(`purge failure carrying secret: ${armed.purgeSecret}`);
-      }
-      return actual.purgeDeletedPersons(...args);
-    },
     hidePerson: async (...args: Parameters<typeof actual.hidePerson>) => {
       if (armed.deadlock) {
         throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
@@ -361,24 +355,6 @@ describe("contact delete routes against a real database", () => {
           userId: session.userId,
           roleKey: null,
           customRoleId: role.customRoleId,
-          actorUserId: org.owner.userId,
-        });
-      }),
-    );
-    return session;
-  }
-
-  async function memberCaller(org: Org): Promise<Session> {
-    counter += 1;
-    const session = await signIn(`member-${counter}-${org.orgId.slice(-8)}@example.test`);
-    await withRequest({ requestId: REQUEST_ID }, () =>
-      withAppTransaction(app, { orgId: org.orgId, communityId: org.communityId }, async (tx) => {
-        await addMember(tx, session.userId);
-        await grantRole(tx, {
-          now,
-          userId: session.userId,
-          roleKey: "member",
-          customRoleId: null,
           actorUserId: org.owner.userId,
         });
       }),
@@ -1299,205 +1275,82 @@ describe("contact delete routes against a real database", () => {
     expect(active.status).toBe(200);
   });
 
-  it("the sweep runs after the adult list, the Deleted list, delete and restore", async () => {
-    const calls: {
-      name: string;
-      run: (org: Org) => Promise<Response>;
-    }[] = [
-      { name: "adult list", run: (org) => list(org, org.owner.accessToken) },
-      {
-        name: "Deleted list",
-        run: (org) => list(org, org.owner.accessToken, { status: "deleted" }),
-      },
-      {
-        name: "delete",
-        run: async (org) => {
-          const target = await addAdult(org, "Target");
-          return del(org, org.owner.accessToken, target, 1);
-        },
-      },
-      {
-        name: "restore",
-        run: async (org) => {
-          const target = await addAdult(org, "Target");
-          const hidden = await hide(org, target);
-          return restore(org, org.owner.accessToken, target, hidden.version);
-        },
-      },
-    ];
-
-    for (const call of calls) {
-      const org = await createOrg("sweeps");
-      const aged = await agedContact(org);
-      const young = await addAdult(org, "Young");
-      await hide(org, young);
-
-      const res = await call.run(org);
-      expect(res.status, `${call.name} answers 200`).toBe(200);
-
-      expect((await stateOf(org, aged)).exists, `${call.name} purges the aged contact`).toBe(false);
-      expect((await stateOf(org, young)).exists, `${call.name} keeps a young hidden one`).toBe(
-        true,
-      );
-      const purged = await auditRows(org, "people.person.purged");
-      expect(purged).toHaveLength(1);
-      expect(purged[0]!.actorKind).toBe("system");
-      expect(purged[0]!.actorId).toBeNull();
-      expect(purged[0]!.ids).toEqual([aged]);
-    }
-  });
-
-  it("the sweep does not run after the minors list, the summary or a read", async () => {
-    const org = await createOrg("nosweep");
-    const aged = await agedContact(org);
-    const visible = await addAdult(org, "Visible");
-
-    const minors = await list(org, org.owner.accessToken, { kind: "minors" });
-    expect(minors.status).toBe(200);
-    const summary = await post(
-      "/v1/people/summary",
-      { communitySlug: org.slug, addedSince: "2026-01-01T00:00:00.000Z" },
-      org.owner.accessToken,
-    );
-    expect(summary.status).toBe(200);
-    const read = await post(
-      "/v1/people/read",
-      { communitySlug: org.slug, personId: visible },
-      org.owner.accessToken,
-    );
-    expect(read.status).toBe(200);
-
-    expect((await stateOf(org, aged)).exists).toBe(true);
-    expect(await auditRows(org, "people.person.purged")).toHaveLength(0);
-
-    // Control: the adult list does sweep the same community.
-    const adults = await list(org, org.owner.accessToken);
-    expect(adults.status).toBe(200);
-    expect((await stateOf(org, aged)).exists).toBe(false);
-  });
-
-  it("a refused list does not purge", async () => {
-    const org = await createOrg("pin81");
-    const aged = await agedContact(org);
-    const member = await memberCaller(org);
-    const viewer = await customCaller(org, ["people.view"]);
-
-    const forbidden = await list(org, member.accessToken);
-    expect(forbidden.status).toBe(403);
-    expect(await forbidden.text()).toBe("");
-    expect((await stateOf(org, aged)).exists).toBe(true);
-
-    const refused = await list(org, viewer.accessToken, { status: "deleted" });
-    expect(refused.status).toBe(400);
-    expect(await refused.text()).toBe("");
-    expect((await stateOf(org, aged)).exists).toBe(true);
-
-    const minorsDenied = await list(org, viewer.accessToken, { kind: "minors" });
-    expect(minorsDenied.status).toBe(403);
-    expect((await stateOf(org, aged)).exists).toBe(true);
-    expect(await auditRows(org, "people.person.purged")).toHaveLength(0);
-
-    // Control: the owner's list sweeps in the same community.
-    const permitted = await list(org, org.owner.accessToken);
-    expect(permitted.status).toBe(200);
-    expect((await stateOf(org, aged)).exists).toBe(false);
-  });
-
-  it("a delete or restore that is refused does not purge", async () => {
-    const org = await createOrg("refused-writes");
-    const aged = await agedContact(org);
-    const visible = await addAdult(org, "Visible");
-
-    const stale = await del(org, org.owner.accessToken, visible, 9);
-    expect(stale.status).toBe(409);
-    const unknown = await restore(org, org.owner.accessToken, newId(), 1);
-    expect(unknown.status).toBe(404);
-
-    expect((await stateOf(org, aged)).exists).toBe(true);
-    expect(await auditRows(org, "people.person.purged")).toHaveLength(0);
-  });
-
-  it("a read-only community is not swept", async () => {
-    const org = await createOrg("pin82", { billing: "read_only" });
-    const aged = await agedContact(org);
-
-    const res = await list(org, org.owner.accessToken);
-    expect(res.status).toBe(200);
-    expect((await stateOf(org, aged)).exists).toBe(true);
-    expect(await auditRows(org, "people.person.purged")).toHaveLength(0);
+  // Automatic deletion (spec 2026-12-31): the hourly timer erases, and no route does.
+  it("no list, delete or restore route erases, and a contact past 720 hours is not listed or restored", async () => {
+    const org = await createOrg("noerase");
+    const aged = await addAdult(org, "Aged");
+    const { version } = await hide(org, aged);
+    await age(org, aged);
+    const young = await addAdult(org, "Young");
+    await hide(org, young);
 
     const deleted = await list(org, org.owner.accessToken, { status: "deleted" });
     expect(deleted.status).toBe(200);
+    const listed = deletedPeopleListResponse.parse(await deleted.json());
+    expect(listed.items.map((item) => item.id)).toEqual([young]);
+
+    expect((await list(org, org.owner.accessToken)).status).toBe(200);
+    const target = await addAdult(org, "Target");
+    expect((await del(org, org.owner.accessToken, target, 1)).status).toBe(200);
+    expect((await restore(org, org.owner.accessToken, aged, version)).status).toBe(404);
+    const targetState = await stateOf(org, target);
+    expect((await restore(org, org.owner.accessToken, target, targetState.version!)).status).toBe(
+      200,
+    );
+
     expect((await stateOf(org, aged)).exists).toBe(true);
     expect(await auditRows(org, "people.person.purged")).toHaveLength(0);
   });
 
-  // Spec D3, setting 10: a suspension stops staff writes, never the retention purge.
-  it("a suspended community is still swept, and still not swept when billing is read-only too", async () => {
-    const org = await createOrg("suspended-sweep");
-    const aged = await agedContact(org);
-    await platform`
-      update platform.communities
-      set suspended_at = now(), suspended_reason = 'other'
-      where id = ${org.communityId}::uuid
-    `;
-
-    const res = await list(org, org.owner.accessToken);
-    expect(res.status).toBe(200);
-    expect((await stateOf(org, aged)).exists).toBe(false);
-    expect(await auditRows(org, "people.person.purged")).toHaveLength(1);
-
-    // Billing read-only still stops the sweep, suspended or not (the guard answers 402 first).
-    const readOnly = await createOrg("suspended-ro", { billing: "read_only" });
-    const keptAged = await agedContact(readOnly);
-    await platform`
-      update platform.communities
-      set suspended_at = now(), suspended_reason = 'non_payment'
-      where id = ${readOnly.communityId}::uuid
-    `;
-    const kept = await list(readOnly, readOnly.owner.accessToken);
-    expect(kept.status).toBe(200);
-    expect((await stateOf(readOnly, keptAged)).exists).toBe(true);
-  });
-
-  it("a failing sweep keeps the 200 and logs the error class only", async () => {
-    const org = await createOrg("pin83");
-    const aged = await agedContact(org);
-    const visible = await addAdult(org, "Visible");
-    const planted = `planted-secret-${newId()}`;
-
-    capturedLogs.length = 0;
-    armed.purgeSecret = planted;
-    try {
-      const listed = await list(org, org.owner.accessToken);
-      expect(listed.status).toBe(200);
-      const body = (await listed.json()) as { items: { personId: string }[]; nextCursor: unknown };
-      expect(body.items.map((item) => item.personId)).toContain(visible);
-      expect(body.nextCursor).toBeNull();
-
-      const deletedList = await list(org, org.owner.accessToken, { status: "deleted" });
-      expect(deletedList.status).toBe(200);
-      deletedPeopleListResponse.parse(await deletedList.json());
-
-      const res = await del(org, org.owner.accessToken, visible, 1);
+  it("a family past 720 hours is not listed or restored, and no family route erases it", async () => {
+    const org = await createOrg("noerase-family");
+    const post721 = async (hours: number) => {
+      const householdId = await addHousehold(org);
+      const res = await post(
+        "/v1/households/delete",
+        { communitySlug: org.slug, householdId, version: 1 },
+        org.owner.accessToken,
+      );
       expect(res.status).toBe(200);
-      personDeleteResponse.parse(await res.json());
-    } finally {
-      armed.purgeSecret = "";
-    }
+      const body = (await res.json()) as { version: number };
+      await withAppTransaction(
+        migrator,
+        { orgId: org.orgId, communityId: org.communityId },
+        async (tx) => {
+          await tx.unsafe("ALTER TABLE app.households DISABLE TRIGGER USER");
+          await tx`
+            update app.households
+            set deleted_at = now() - (${hours} * interval '1 hour')
+            where id = ${householdId}::uuid
+          `;
+          await tx.unsafe("ALTER TABLE app.households ENABLE TRIGGER USER");
+        },
+      );
+      return { householdId, version: body.version };
+    };
+    const aged = await post721(721);
+    const young = await post721(719);
 
-    const text = JSON.stringify(capturedLogs);
-    expect(text).not.toContain(planted);
-    expect(text).not.toContain("purge failure");
-    const failures = capturedLogs.filter((entry) => entry.message === "contact_sweep_failed");
-    expect(failures).toHaveLength(3);
-    for (const failure of failures) {
-      expect(failure.fields?.errorClass).toBe("Error");
-      expect(Object.keys(failure.fields ?? {}).sort()).toEqual(["errorClass", "path"]);
-    }
-    // The failed sweep wrote nothing: the aged contact is still there and no purge event exists.
-    expect((await stateOf(org, aged)).exists).toBe(true);
-    expect(await auditRows(org, "people.person.purged")).toHaveLength(0);
+    const res = await post(
+      "/v1/households/list",
+      { communitySlug: org.slug, status: "deleted" },
+      org.owner.accessToken,
+    );
+    expect(res.status).toBe(200);
+    const listed = (await res.json()) as { items: { householdId: string }[] };
+    expect(listed.items.map((item) => item.householdId)).toEqual([young.householdId]);
+
+    const restored = await post(
+      "/v1/households/restore",
+      { communitySlug: org.slug, householdId: aged.householdId, version: aged.version },
+      org.owner.accessToken,
+    );
+    expect(restored.status).toBe(404);
+    expect(await auditRows(org, "people.household.purged")).toHaveLength(0);
+    const rows = await migrator<{ n: number }[]>`
+      select count(*)::int as n from app.households where id = ${aged.householdId}::uuid
+    `;
+    expect(rows[0]!.n).toBe(1);
   });
 
   it("create and update answer 409 duplicate_deleted for a hidden holder", async () => {

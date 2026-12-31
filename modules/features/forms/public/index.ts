@@ -22,6 +22,8 @@ defineAuditAction("forms.submission.read_restricted");
 defineAuditPurpose("forms.submission.read_restricted");
 defineAuditAction("forms.submission.deleted");
 defineAuditPurpose("forms.submission.deleted");
+defineAuditAction("forms.submission.purged");
+defineAuditPurpose("forms.submission.purged");
 defineAuditAction("forms.submissions.exported");
 defineAuditPurpose("forms.submissions.exported");
 defineAuditAction("forms.child_field.viewed");
@@ -179,3 +181,4 @@ export {
   type FormFiles,
   type TokenInput,
 } from "../infrastructure/form-files.js";
+export { purgeOldSubmissions, type PurgedSubmissions } from "../infrastructure/retention.js";

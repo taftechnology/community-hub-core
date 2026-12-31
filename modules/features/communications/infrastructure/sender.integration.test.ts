@@ -24,6 +24,7 @@ import {
   type BulkMailMessage,
   type BulkMailResult,
   type CommunityBlock,
+  purgeSenderRows,
 } from "../public/index.js";
 import { KEY_ARN, openHarness, type Harness, type Scope } from "../test/fixtures/harness.js";
 
@@ -909,7 +910,7 @@ describe("shutting down", () => {
   });
 });
 
-describe("the hourly purge", () => {
+describe("the sender purges", () => {
   async function oldSignUp(scope: Scope) {
     await h.directSql`
       insert into app.newsletter_sign_ups
@@ -931,16 +932,7 @@ describe("the hourly purge", () => {
   it("removes newsletter sign-ups never confirmed", async () => {
     const scope = await h.newScope();
     await oldSignUp(scope);
-    expect(await sender(mailbox()).purge()).toBeGreaterThanOrEqual(1);
-    expect(await signUps(scope)).toBe(0);
-  });
-
-  it("runs the second purge when the first fails, and says one failed", async () => {
-    const scope = await h.newScope();
-    await oldSignUp(scope);
-    const db = database();
-    db.failAt = 1;
-    await expect(sender(mailbox(), { app: db.run }).purge()).rejects.toThrow("synthetic stop");
+    expect(await purgeSenderRows(database().run, "newsletter_sign_ups")).toBeGreaterThanOrEqual(1);
     expect(await signUps(scope)).toBe(0);
   });
 
@@ -953,7 +945,7 @@ describe("the hourly purge", () => {
       update app.broadcast_recipients set attempted_at = now() - interval '366 days'
       where broadcast_id = ${id}::uuid
     `;
-    expect(await s.purge()).toBeGreaterThanOrEqual(1);
+    expect(await purgeSenderRows(database().run, "broadcast_recipients")).toBeGreaterThanOrEqual(1);
     expect(await recipients(id)).toEqual([]);
   });
 });
