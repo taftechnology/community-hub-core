@@ -19,6 +19,7 @@ import {
   createContext,
   type FormEvent,
   type ReactNode,
+  type Ref,
   useCallback,
   useContext,
   useEffect,
@@ -226,7 +227,7 @@ function writerName(writer: PastoralNoteView["writer"]): string | null {
   if (writer.kind === "imported") {
     return null;
   }
-  return writer.name ?? "No contact linked";
+  return writer.name ?? "A staff member";
 }
 
 function timeText(instant: string, timeZone: string): string {
@@ -256,7 +257,9 @@ function ConfirmBox({
   checked,
   error,
   onChange,
+  boxRef,
 }: {
+  boxRef: Ref<HTMLInputElement>;
   checked: boolean;
   error: boolean;
   onChange: (checked: boolean) => void;
@@ -266,6 +269,7 @@ function ConfirmBox({
     <div className="grid gap-1">
       <div>
         <Checkbox
+          ref={boxRef}
           label={CONFIRM_LABEL}
           checked={checked}
           aria-invalid={error ? true : undefined}
@@ -329,23 +333,27 @@ export function usePastoralNotes(params: PastoralNotesParams): {
   const heading = useRef<HTMLElement | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
-  const focusPlan = useRef<"heading" | "toggle" | { edit: string } | null>(null);
+  const addText = useRef<HTMLTextAreaElement>(null);
+  const addBox = useRef<HTMLInputElement>(null);
+  const addAlert = useRef<HTMLDivElement>(null);
+  const editText = useRef<HTMLTextAreaElement>(null);
+  const editBox = useRef<HTMLInputElement>(null);
+  const editAlert = useRef<HTMLDivElement>(null);
+  // Where focus goes once that is on the page.
+  const focusPlan = useRef<(() => HTMLElement | null | undefined) | null>(null);
   useEffect(() => {
-    const plan = focusPlan.current;
-    if (plan === null) {
-      return;
-    }
-    const element =
-      plan === "heading"
-        ? heading.current
-        : plan === "toggle"
-          ? toggle.current
-          : editButtons.current.get(plan.edit);
+    const element = focusPlan.current?.();
     if (element?.isConnected) {
       focusPlan.current = null;
       element.focus();
     }
   });
+  const focusHeading = () => {
+    focusPlan.current = () => heading.current;
+  };
+  const focusEditButton = (noteId: string) => {
+    focusPlan.current = () => editButtons.current.get(noteId);
+  };
 
   // A change that belongs to a closed panel or another family or contact does nothing.
   function patch(run: number, change: (previous: State) => Partial<State>) {
@@ -377,10 +385,13 @@ export function usePastoralNotes(params: PastoralNotesParams): {
       return false;
     }
     if (current.current === run) {
+      // Set now, so nothing still on its way for the closed panel acts.
+      current.current = ++runs.current;
       setState({
-        ...closed(ownerKey, ++runs.current),
+        ...closed(ownerKey, current.current),
         phase: code === "recovery_session" ? "recovery" : "denied",
       });
+      focusHeading();
     }
     return true;
   }
@@ -435,7 +446,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
 
   function hide() {
     setState(closed(ownerKey, ++runs.current));
-    focusPlan.current = "toggle";
+    focusPlan.current = () => toggle.current;
   }
 
   function show() {
@@ -463,6 +474,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
     const draftError = textError(state.draft);
     if (draftError !== null || !state.confirmed) {
       patch(run, () => ({ draftError, confirmError: !state.confirmed, notice: null }));
+      focusPlan.current = () => (draftError !== null ? addText : addBox).current;
       return;
     }
     patch(run, () => ({ saving: true, draftError: null, confirmError: false, notice: null }));
@@ -470,7 +482,10 @@ export function usePastoralNotes(params: PastoralNotesParams): {
     if (current.current !== run) {
       return;
     }
-    const fail = (notice: string) => patch(run, () => ({ saving: false, notice }));
+    const fail = (notice: string) => {
+      patch(run, () => ({ saving: false, notice }));
+      focusPlan.current = () => addAlert.current;
+    };
     if (response === "unavailable") {
       fail(MESSAGE_SAVE_FAILED);
       return;
@@ -498,7 +513,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
       confirmed: false,
       ...(page === null ? { phase: "failed" as const, notes: [] } : page),
     }));
-    focusPlan.current = "heading";
+    focusHeading();
   }
 
   function startEdit(note: Note) {
@@ -525,7 +540,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
   }
   function cancelEdit(noteId: string) {
     patch(state.run, () => ({ editing: null }));
-    focusPlan.current = { edit: noteId };
+    focusEditButton(noteId);
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -537,6 +552,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
     const error = textError(editing.text);
     if (error !== null || !editing.confirmed) {
       patchEditing(run, { error, confirmError: !editing.confirmed, notice: null });
+      focusPlan.current = () => (error !== null ? editText : editBox).current;
       return;
     }
     patch(run, () => ({ saving: true }));
@@ -554,6 +570,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
     const fail = (notice: string) => {
       patch(run, () => ({ saving: false }));
       patchEditing(run, { notice });
+      focusPlan.current = () => editAlert.current;
     };
     if (response === "unavailable") {
       fail(MESSAGE_SAVE_FAILED);
@@ -571,11 +588,21 @@ export function usePastoralNotes(params: PastoralNotesParams): {
       return;
     }
     if (response.status === 409) {
-      const cursor = state.notes.find((note) => note.noteId === noteId)?.cursor;
-      const page = await readPage(run, cursor);
-      const now = page?.notes.find((note) => note.noteId === noteId);
+      // Notes added since can have pushed this one onto a later page. It is gone only when the
+      // list ends without it.
+      let cursor = state.notes.find((note) => note.noteId === noteId)?.cursor;
+      let page = await readPage(run, cursor);
+      let now = page?.notes.find((note) => note.noteId === noteId);
+      while (now === undefined && page !== null && page.nextCursor !== null) {
+        cursor = page.nextCursor;
+        page = await readPage(run, cursor);
+        now = page?.notes.find((note) => note.noteId === noteId);
+      }
+      if (current.current !== run) {
+        return;
+      }
       if (now === undefined) {
-        fail(MESSAGE_CONFLICT);
+        fail(page === null ? MESSAGE_CONFLICT : MESSAGE_GONE);
         return;
       }
       patch(run, (previous) => ({
@@ -589,6 +616,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
         original: now.body,
         savedNow: now.body,
       });
+      focusPlan.current = () => editAlert.current;
       return;
     }
     const answer =
@@ -609,7 +637,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
           : note,
       ),
     }));
-    focusPlan.current = { edit: noteId };
+    focusEditButton(noteId);
   }
 
   async function remove() {
@@ -637,7 +665,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
         editing: previous.editing?.noteId === target.noteId ? null : previous.editing,
         notes: previous.notes.filter((note) => note.noteId !== target.noteId),
       }));
-      focusPlan.current = "heading";
+      focusHeading();
       return;
     }
     const words = response === "unavailable" ? null : writeRefusal(response.status);
@@ -650,7 +678,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
     return (
       <form className="grid gap-3" noValidate onSubmit={(event) => void save(event)}>
         {open.notice !== null ? (
-          <Alert variant="destructive" live="assertive">
+          <Alert ref={editAlert} tabIndex={-1} variant="destructive" live="assertive">
             <span>{open.notice}</span>
           </Alert>
         ) : null}
@@ -662,6 +690,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
         ) : null}
         <Field label="Edit note" help={HELP} error={open.error ?? ""}>
           <Textarea
+            ref={editText}
             autoFocus
             rows={5}
             autoComplete="off"
@@ -671,6 +700,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
           />
         </Field>
         <ConfirmBox
+          boxRef={editBox}
           checked={open.confirmed}
           error={open.confirmError}
           onChange={(confirmed) => patchEditing(state.run, { confirmed, confirmError: false })}
@@ -801,6 +831,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
               <form className="grid gap-3" noValidate onSubmit={(event) => void add(event)}>
                 <Field label="Note" help={HELP} error={state.draftError ?? ""}>
                   <Textarea
+                    ref={addText}
                     rows={4}
                     autoComplete="off"
                     disabled={state.saving}
@@ -812,6 +843,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
                   />
                 </Field>
                 <ConfirmBox
+                  boxRef={addBox}
                   checked={state.confirmed}
                   error={state.confirmError}
                   onChange={(confirmed) =>
@@ -829,7 +861,7 @@ export function usePastoralNotes(params: PastoralNotesParams): {
             ) : null}
 
             {state.notice !== null ? (
-              <Alert variant="destructive" live="assertive">
+              <Alert ref={addAlert} tabIndex={-1} variant="destructive" live="assertive">
                 <span>{state.notice}</span>
               </Alert>
             ) : null}

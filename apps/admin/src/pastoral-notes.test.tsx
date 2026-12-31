@@ -226,7 +226,7 @@ describe("pastoral notes panel", () => {
     ).toEqual([]);
   });
 
-  it("says when there are none, names a member with no contact, and reads further pages", async () => {
+  it("says when there are none, names a member with no name, and reads further pages", async () => {
     await family({ api: { [LIST]: () => page([]) } });
     press("Show notes");
     expect(await screen.findByText("No notes yet")).toBeTruthy();
@@ -241,7 +241,7 @@ describe("pastoral notes panel", () => {
             : page([note({ noteId: NOTE_2, body: "Older note" })]),
       },
     });
-    expect(screen.getByText("No contact linked")).toBeTruthy();
+    expect(screen.getByText("A staff member")).toBeTruthy();
     press("Show more notes");
     expect(await screen.findByText("Older note")).toBeTruthy();
     expect(view.api.bodies(LIST)[1]).toMatchObject({ cursor: "next-page" });
@@ -363,6 +363,114 @@ describe("pastoral notes panel", () => {
       "Edited 6 Mar 2027",
     );
     expect(document.activeElement).toBe(button(/^Edit note/));
+  });
+
+  const focusedAlert = (words: string) => {
+    expect(document.activeElement?.getAttribute("role")).toBe("alert");
+    expect(document.activeElement?.textContent).toContain(words);
+  };
+
+  it("puts focus on the first field with an error", async () => {
+    await opened();
+    press("Add note");
+    expect(document.activeElement).toBe(screen.getByLabelText("Note"));
+    type("Note", "Words");
+    press("Add note");
+    expect(document.activeElement).toBe(screen.getByLabelText(CONFIRM_LABEL));
+    type("Note", "");
+
+    press(/^Edit note/);
+    type("Edit note", "");
+    press("Save note");
+    expect(document.activeElement).toBe(screen.getByLabelText("Edit note"));
+    type("Edit note", "Words");
+    press("Save note");
+    const form = screen.getByLabelText("Edit note").closest("form")!;
+    expect(document.activeElement).toBe(within(form).getByLabelText(CONFIRM_LABEL));
+  });
+
+  it.each([
+    [500, "Unable to save. Try again."],
+    [409, "No more notes can be added. 500 is the most."],
+  ])("puts focus on the message after a failed add (%s)", async (status, words) => {
+    await opened({ api: { [CREATE]: () => json(status) } });
+    type("Note", "One more");
+    tick();
+    press("Add note");
+    await screen.findByText(words);
+    await waitFor(() => focusedAlert(words));
+  });
+
+  it.each([
+    [500, "Unable to save. Try again."],
+    [403, "Only the writer can change this note."],
+    [404, "This note is no longer there."],
+  ])("puts focus on the message after a failed save (%s)", async (status, words) => {
+    const body = status === 403 ? { code: "not_note_writer" } : undefined;
+    await opened({ api: { [UPDATE]: () => json(status, body) } });
+    press(/^Edit note/);
+    type("Edit note", "Changed");
+    tickIn("Edit note");
+    press("Save note");
+    await screen.findByText(words);
+    await waitFor(() => focusedAlert(words));
+  });
+
+  it.each(["Add note", "Save note"])(
+    "moves focus to the heading when %s is refused",
+    async (name) => {
+      const refusal = () => json(403, { error: "recovery_session" });
+      await opened({ api: { [CREATE]: refusal, [UPDATE]: refusal } });
+      if (name === "Save note") {
+        press(/^Edit note/);
+        type("Edit note", "Changed");
+        tickIn("Edit note");
+      } else {
+        type("Note", "One more");
+        tick();
+      }
+      press(name);
+      await screen.findByText(
+        "Sign in with your authenticator app or passkey to open pastoral notes.",
+      );
+      await waitFor(() => expect(document.activeElement).toBe(heading()));
+    },
+  );
+
+  const saveAfterConflict = async (list: Handler) => {
+    const view = await opened({
+      api: { [LIST]: list, [UPDATE]: () => json(409, { code: "conflict" }) },
+    });
+    press(/^Edit note/);
+    type("Edit note", `${MARKER} mine`);
+    tickIn("Edit note");
+    press("Save note");
+    return view;
+  };
+
+  it("says when the note was deleted meanwhile, and keeps the words", async () => {
+    let calls = 0;
+    await saveAfterConflict(() => page(++calls === 1 ? [note()] : []));
+    expect(await screen.findByText("This note is no longer there.")).toBeTruthy();
+    expect(screen.queryByText("Someone else changed this note")).toBeNull();
+    expect(screen.getByLabelText("Edit note")).toHaveProperty("value", `${MARKER} mine`);
+  });
+
+  it("looks on the next page before saying a changed note is gone", async () => {
+    let calls = 0;
+    const newer = note({ noteId: NOTE_2, body: "Newer note", mine: false });
+    const view = await saveAfterConflict((body) => {
+      if (++calls === 1) {
+        return page([note()]);
+      }
+      return body.cursor === undefined
+        ? page([newer], "next-page")
+        : page([note({ version: 2, body: "Changed elsewhere" })]);
+    });
+    expect(await screen.findByText("Someone else changed this note")).toBeTruthy();
+    expect(screen.getByText("Changed elsewhere")).toBeTruthy();
+    expect(screen.queryByText("This note is no longer there.")).toBeNull();
+    expect(view.api.bodies(LIST)[2]).toMatchObject({ cursor: "next-page" });
   });
 
   it("deletes after asking", async () => {
