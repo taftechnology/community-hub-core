@@ -19,6 +19,7 @@ import {
 import {
   readCollectionState,
   reconcileCollection,
+  setInitialMode,
   type ReconcileOutcome,
   type StripeBilling,
 } from "@community-hub/billing";
@@ -304,8 +305,8 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
       // The order of the checks:
       //   1 Origin  2 session, role, permission  3 body, address format  4 passkey
       //   5 role read again  6 read the slugs (platform only)  7 operator event
-      //   8 platform rows, then the community's modules  9 the tenant audit row (existing
-      //   organisation) or the first owner (new)
+      //   8 platform rows, then the community's modules, then (new organisation) how it pays
+      //   9 the tenant audit row (existing organisation) or the first owner (new)
       // Steps 1 to 8 answer 503 when they fail. Step 9 answers 500 incomplete: the organisation and
       // community exist, and the same form sent again finishes the job.
       handle: async (request) => {
@@ -415,6 +416,18 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
           );
 
           if ("new" in body.organisation) {
+            // How the client pays. A separate write, because billing owns its table. It only
+            // ever makes the record, so a resumed create keeps a mode changed since.
+            stage = "billing";
+            const billingMode = body.billingMode;
+            if (billingMode === undefined) {
+              // The contract refuses this shape, so it cannot happen. Fail closed.
+              return empty(400);
+            }
+            const storedMode = await deps.checkout("platform", (sql) =>
+              setInitialMode(sql as unknown as PlatformSql, resolved.organisationId, billingMode),
+            );
+
             stage = "owner";
             if (ownerEmail === undefined) {
               // The contract refuses this shape, so it cannot happen. Fail closed.
@@ -439,6 +452,7 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
               organisationId: resolved.organisationId,
               communityId: resolved.communityId,
               owner: "marked",
+              billingMode: storedMode,
             };
             return jsonResponse(200, answer);
           }

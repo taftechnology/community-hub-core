@@ -317,6 +317,10 @@ POST /v1/records/documents/list tenant read
 POST /v1/records/documents/add tenant write
 POST /v1/records/documents/open tenant read
 POST /v1/records/documents/remove tenant write
+POST /v1/pastoral-notes/list tenant read
+POST /v1/pastoral-notes/create tenant write
+POST /v1/pastoral-notes/update tenant write
+POST /v1/pastoral-notes/delete tenant write
 POST /v1/volunteers/list tenant read
 POST /v1/volunteers/read tenant read
 POST /v1/volunteers/create tenant write
@@ -439,6 +443,7 @@ POST /v1/ops/billing/settings/change ops exempt
 POST /v1/ops/billing/organisations/get ops exempt
 POST /v1/ops/billing/organisations/apply-tax-rate ops exempt
 POST /v1/ops/billing/organisations/setup-fee-paid ops exempt
+POST /v1/ops/billing/organisations/mode/set ops exempt
 POST /v1/ops/billing/organisations/special-price/set ops exempt
 POST /v1/ops/billing/organisations/special-price/cancel ops exempt
 POST /v1/ops/billing/organisations/special-price/end ops exempt

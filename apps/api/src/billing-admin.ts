@@ -6,6 +6,7 @@ import {
   changeTaxSettings,
   currentSettings,
   deriveState,
+  hasLiveSubscription,
   insertSettings,
   readAccount,
   setAccountTaxRate,
@@ -272,13 +273,9 @@ export async function runBillingAdmin(deps: BillingAdminDeps): Promise<BillingAd
 
         // Security pin 28 (D12 guard): mode invoiced refuses a live subscription without the flag
         if (targetMode === "invoiced") {
-          const hasLiveSubscription =
-            account?.stripeSubscriptionId != null &&
-            account.stripeStatus != null &&
-            account.stripeStatus !== "canceled" &&
-            account.stripeStatus !== "incomplete_expired";
+          const live = account !== null && hasLiveSubscription(account);
 
-          if (hasLiveSubscription && !hasCancelledFlag) {
+          if (live && !hasCancelledFlag) {
             return failed("refused\n");
           }
         }

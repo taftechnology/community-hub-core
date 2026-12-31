@@ -1,4 +1,4 @@
-import type * as React from "react";
+import * as React from "react";
 import { Menu } from "@base-ui/react/menu";
 
 import { cn } from "./lib/utils.js";
@@ -26,6 +26,10 @@ export interface DropdownMenuProps {
 const TRIGGER_CLASSES =
   "inline-flex shrink-0 items-center justify-center rounded-md border border-transparent text-sm font-medium text-foreground hover:bg-secondary-hover transition-colors outline-hidden select-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring h-(--ch-size-control) touch:h-(--ch-size-touch) min-w-(--ch-size-control) px-2";
 
+// The popup is drawn inside the page's main landmark when its trigger is there. Anywhere else,
+// a dialog for one, the library's own place is kept.
+const POPUP_HOST = "main";
+
 const ITEM_CLASSES =
   "h-(--ch-size-control) touch:min-h-(--ch-size-touch) px-3 flex items-center text-sm font-medium rounded-md cursor-pointer hover:bg-secondary-hover data-[highlighted]:bg-secondary-hover data-[disabled]:cursor-not-allowed data-[disabled]:text-muted-foreground focus:outline-none transition-colors select-none";
 
@@ -36,16 +40,24 @@ export function DropdownMenu({
   align = "end",
   className,
 }: DropdownMenuProps) {
+  // Undefined, outside any of these, leaves the library's own place: the end of the body.
+  const [host, setHost] = React.useState<HTMLElement>();
+  const findHost = React.useCallback((element: HTMLElement | null) => {
+    setHost(element?.closest<HTMLElement>(POPUP_HOST) ?? undefined);
+  }, []);
+
   return (
     <Menu.Root>
       <Menu.Trigger
+        ref={findHost}
         data-slot="dropdown-menu-trigger"
         aria-label={triggerLabel}
         className={cn(TRIGGER_CLASSES, className)}
       >
         {trigger ?? triggerLabel}
       </Menu.Trigger>
-      <Menu.Portal>
+      {/* "contents": the wrapper takes no space, so it adds no gap to a flex or grid host. */}
+      <Menu.Portal container={host} className="contents">
         <Menu.Positioner align={align} sideOffset={6} className="z-50">
           <Menu.Popup
             data-slot="dropdown-menu"

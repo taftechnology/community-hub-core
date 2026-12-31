@@ -89,7 +89,7 @@ describe("the billing panel's special pricing and price change lines", () => {
         percentOff: null,
         amountMinor: 5_000,
       }),
-    ).toBe("Partner discount, AUD 50.00 off per community per month until 30 June 2027.");
+    ).toBe("Partner discount, AUD 50.00 off each month until 30 June 2027.");
     expect(
       specialPricingLine({
         ...special,

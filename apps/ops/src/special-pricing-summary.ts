@@ -7,14 +7,17 @@ import { MOVE_STATE_WORDS, SPECIAL_REASON_OPTIONS, SPECIAL_STATE_WORDS } from ".
 export const OPEN_SPECIAL_STATES = ["waiting", "scheduled", "active", "ending"];
 export const OPEN_MOVE_STATES = ["queued", "noticing", "noticed", "scheduled"];
 
-/** "20 percent off" or "AUD 50.00 off each community" or "A price of AUD 150.00 ...". */
+/**
+ * "20 percent off" or "AUD 50.00 off each month" or "A price of AUD 150.00 for each community a
+ * month". An amount off comes off the bill once; a custom price is for each community.
+ */
 export function specialWhat(view: OpsSpecialPriceView): string {
   if (view.kind === "percent_off") {
     return `${view.percentOff} percent off`;
   }
   const amount = formatAud(view.amountMinor ?? 0);
   return view.kind === "amount_off"
-    ? `${amount} off each community a month`
+    ? `${amount} off each month`
     : `A price of ${amount} for each community a month`;
 }
 
@@ -34,7 +37,13 @@ export function specialLines(view: OpsSpecialPriceView, basis: GstBasis | undefi
     `${SPECIAL_STATE_WORDS[view.state] ?? view.state}: ${specialWhat(view)}, ${specialDuration(view)}.`,
   ];
   if (view.starts === "on_date" && view.startsOn !== null) {
-    lines.push(`Starts ${formatDate(view.startsOn, view.startsOn)}.`);
+    const date = formatDate(view.startsOn, view.startsOn);
+    // A discount starts with a bill; a custom price starts on the date (ADR 0036).
+    lines.push(
+      view.kind === "custom_price"
+        ? `Starts ${date}.`
+        : `Starts with the first paid bill on or after ${date}.`,
+    );
   }
   if (view.endsOn !== null) {
     lines.push(`Ends ${formatDate(view.endsOn, view.endsOn)}.`);

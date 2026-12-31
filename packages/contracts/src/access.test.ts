@@ -143,6 +143,7 @@ describe("access bodies", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       };
       const entitlements = {
         "people.directory": true,
@@ -168,6 +169,7 @@ describe("access bodies", () => {
           roles,
           suspended: false,
           supportRequests: false,
+          hasPlan: true,
         }).success,
       ).toBe(true);
       expect(CAPABILITIES_ALLOW_LIST.permissions).toContain("people.delete");
@@ -182,6 +184,7 @@ describe("access bodies", () => {
           roles,
           suspended: false,
           supportRequests: false,
+          hasPlan: true,
         }).success,
       ).toBe(false);
       expect(
@@ -192,6 +195,7 @@ describe("access bodies", () => {
           roles,
           suspended: false,
           supportRequests: false,
+          hasPlan: true,
         }).success,
       ).toBe(false);
     });
@@ -226,6 +230,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": true,
@@ -243,7 +248,7 @@ describe("access bodies", () => {
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
       };
-      const withSupport = { ...base, supportRequests: false };
+      const withSupport = { ...base, supportRequests: false, hasPlan: true };
       expect(capabilitiesResponse.safeParse({ ...withSupport, suspended: true }).success).toBe(
         true,
       );
@@ -289,6 +294,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": true,
@@ -307,8 +313,9 @@ describe("access bodies", () => {
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
       };
-      expect(capabilitiesResponse.safeParse({ ...base, supportRequests: true }).success).toBe(true);
-      expect(capabilitiesResponse.safeParse({ ...base, supportRequests: false }).success).toBe(
+      const rest = { ...base, hasPlan: true };
+      expect(capabilitiesResponse.safeParse({ ...rest, supportRequests: true }).success).toBe(true);
+      expect(capabilitiesResponse.safeParse({ ...rest, supportRequests: false }).success).toBe(
         true,
       );
       expect(capabilitiesResponse.safeParse(base).success).toBe(false);
@@ -318,6 +325,25 @@ describe("access bodies", () => {
       expect(capabilitiesResponse.safeParse({ ...base, supportRequests: null }).success).toBe(
         false,
       );
+    });
+
+    it("capabilities response carries hasPlan as a required boolean", () => {
+      const base = {
+        userId: "00000000-0000-4000-8000-000000000002",
+        permissions: Object.fromEntries(
+          CAPABILITIES_ALLOW_LIST.permissions.map((key) => [key, false]),
+        ),
+        entitlements: Object.fromEntries(
+          CAPABILITIES_ALLOW_LIST.entitlements.map((key) => [key, false]),
+        ),
+        roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+        suspended: false,
+        supportRequests: false,
+      };
+      expect(capabilitiesResponse.safeParse({ ...base, hasPlan: true }).success).toBe(true);
+      expect(capabilitiesResponse.safeParse({ ...base, hasPlan: false }).success).toBe(true);
+      expect(capabilitiesResponse.safeParse(base).success).toBe(false);
+      expect(capabilitiesResponse.safeParse({ ...base, hasPlan: "true" }).success).toBe(false);
     });
 
     it("capabilities response carries supportSession only as a named community, and nothing else", () => {
@@ -332,6 +358,7 @@ describe("access bodies", () => {
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       };
       expect(capabilitiesResponse.safeParse(base).success).toBe(true);
       expect(
@@ -373,6 +400,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": true,
@@ -391,6 +419,7 @@ describe("access bodies", () => {
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       };
 
       const parsed = capabilitiesResponse.safeParse(validResponse);
@@ -425,6 +454,7 @@ describe("access bodies", () => {
           "volunteers.manage",
           "membership.manage",
           "commerce.manage",
+          "people.pastoral_notes",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
@@ -470,6 +500,7 @@ describe("access bodies", () => {
         "volunteers.manage",
         "membership.manage",
         "commerce.manage",
+        "people.pastoral_notes",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
@@ -711,6 +742,7 @@ describe("access bodies", () => {
             "volunteers.manage",
             "membership.manage",
             "commerce.manage",
+            "people.pastoral_notes",
             ...keys,
           ].map((key) => [key, key === "giving.refund"]),
         ),
@@ -731,6 +763,7 @@ describe("access bodies", () => {
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       };
       const parsed = capabilitiesResponse.safeParse(base);
       expect(parsed.success).toBe(true);
@@ -781,6 +814,7 @@ describe("access bodies", () => {
             "volunteers.manage",
             "membership.manage",
             "commerce.manage",
+            "people.pastoral_notes",
             ...keys,
           ].map((key) => [key, key === "enquiries.view"]),
         ),
@@ -801,6 +835,7 @@ describe("access bodies", () => {
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       };
       const parsed = capabilitiesResponse.safeParse(base);
       expect(parsed.success).toBe(true);
@@ -852,6 +887,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": false,
@@ -870,6 +906,7 @@ describe("access bodies", () => {
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       };
       const parsed = capabilitiesResponse.safeParse(base);
       expect(parsed.success).toBe(true);
@@ -924,6 +961,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": false,
@@ -942,6 +980,7 @@ describe("access bodies", () => {
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       };
 
       expect(capabilitiesResponse.safeParse(base).success).toBe(true);
@@ -1001,6 +1040,7 @@ describe("access bodies", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": false,
@@ -1019,6 +1059,7 @@ describe("access bodies", () => {
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       };
       const parsed = capabilitiesResponse.safeParse(base);
       expect(parsed.success).toBe(true);

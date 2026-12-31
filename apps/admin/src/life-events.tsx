@@ -37,6 +37,7 @@ import {
   useLifeEventViewer,
 } from "./life-event-photos";
 import type { PrivateLinks } from "./private-uploads";
+import { useWritesOff } from "./writes-off";
 
 export type LifeEventsPanelProps = {
   // Person mode: one person's events, under their name.
@@ -180,6 +181,7 @@ export function LifeEventsPanel({
   child = false,
 }: LifeEventsPanelProps) {
   const { slug } = useCommunity();
+  const { writesOff, refused } = useWritesOff();
   const family = householdId !== undefined;
   const subjectId = householdId ?? personId;
 
@@ -462,7 +464,7 @@ export function LifeEventsPanel({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!slug || !subjectId) return;
+    if (isReadOnly || writesOff || !slug || !subjectId) return;
 
     clearMessages();
     // Counted in code points, as the service counts them, not in UTF-16 units.
@@ -528,6 +530,11 @@ export function LifeEventsPanel({
     }
     setSubmitting(false);
 
+    const words = response === "unavailable" ? null : refused(response);
+    if (words !== null) {
+      setActionError(words);
+      return;
+    }
     if (response !== "unavailable" && response.status === 409) {
       if (formMode === "add") {
         setActionError("There are already 50 life events. Delete one to add another.");
@@ -612,7 +619,14 @@ export function LifeEventsPanel({
         version: target.version,
       });
       if (scope.current !== mine) return;
-      if (response !== "unavailable" && response.status === 204) {
+      const words = response === "unavailable" ? null : refused(response);
+      if (words !== null) {
+        // The dialog only asks: it closes, and the sentence shows on the page.
+        setDeleteTarget(null);
+        setActionError(words);
+        setFocusPending(true);
+        void loadEvents();
+      } else if (response !== "unavailable" && response.status === 204) {
         setDeleteTarget(null);
         closeForm();
         finishChange("Life event deleted");
@@ -639,6 +653,12 @@ export function LifeEventsPanel({
       if (scope.current !== mine) return;
       if (response === "unavailable") {
         setActionError("Failed to restore life event");
+        setFocusPending(true);
+        return;
+      }
+      const words = refused(response);
+      if (words !== null) {
+        setActionError(words);
         setFocusPending(true);
         return;
       }
@@ -673,8 +693,8 @@ export function LifeEventsPanel({
 
   // One level below the panel's own heading.
   const FormHeading = child ? "h6" : family ? "h4" : "h5";
-  const canWrite = canManage && !isReadOnly;
-  const canRemove = canDelete && !isReadOnly;
+  const canWrite = canManage && !isReadOnly && !writesOff;
+  const canRemove = canDelete && !isReadOnly && !writesOff;
   const shown = loaded !== null && loaded.deleted === deletedView ? loaded : null;
   const events = shown?.events ?? [];
   const childRows = shown?.childRows ?? [];
@@ -1052,7 +1072,12 @@ export function LifeEventsPanel({
             ) : null}
 
             {child ? null : (
-              <LifeEventPhotosField key={photos.form} photos={photos} boxId={photosBoxId} />
+              <LifeEventPhotosField
+                key={photos.form}
+                photos={photos}
+                boxId={photosBoxId}
+                locked={isReadOnly || writesOff}
+              />
             )}
 
             <p aria-live="polite" className="m-0 text-sm text-muted-foreground empty:hidden">
@@ -1060,9 +1085,15 @@ export function LifeEventsPanel({
             </p>
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting || photos.uploading} focusableWhenDisabled>
-                {formMode === "add" ? "Save life event" : "Save changes"}
-              </Button>
+              {isReadOnly || writesOff ? null : (
+                <Button
+                  type="submit"
+                  disabled={submitting || photos.uploading}
+                  focusableWhenDisabled
+                >
+                  {formMode === "add" ? "Save life event" : "Save changes"}
+                </Button>
+              )}
               <Button type="button" variant="outline" onClick={cancelForm}>
                 Cancel
               </Button>

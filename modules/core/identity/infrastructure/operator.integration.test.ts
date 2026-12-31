@@ -4277,6 +4277,8 @@ describe("recordPlatformOperatorEvent", () => {
     { action: "tax_settings_change", org: false, community: false, ticket: true },
     { action: "tax_rate_apply", org: true, community: false, ticket: true },
     { action: "setup_fee_mark_paid", org: true, community: false, ticket: true },
+    { action: "billing_to_card", org: true, community: false, ticket: true },
+    { action: "billing_to_invoice", org: true, community: false, ticket: true },
     { action: "special_price_set", org: true, community: false, ticket: true },
     { action: "special_price_cancel", org: true, community: false, ticket: true },
     { action: "special_price_end", org: true, community: false, ticket: true },

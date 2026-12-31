@@ -365,6 +365,7 @@ describe("access flow", () => {
           "volunteers.manage": true,
           "membership.manage": true,
           "commerce.manage": true,
+          "people.pastoral_notes": true,
         },
         entitlements: {
           "people.directory": true,
@@ -383,6 +384,7 @@ describe("access flow", () => {
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       });
 
       // Second community in the same organisation has households toggled off
@@ -428,6 +430,7 @@ describe("access flow", () => {
           "volunteers.manage": true,
           "membership.manage": true,
           "commerce.manage": true,
+          "people.pastoral_notes": true,
         },
         entitlements: {
           "people.directory": true,
@@ -449,6 +452,7 @@ describe("access flow", () => {
         roles: { communityAdmin: false, orgOwner: true, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       });
 
       // Finding 2: caller with member role grant (no people permissions) gets 200 with all permissions false
@@ -494,6 +498,7 @@ describe("access flow", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         },
         entitlements: {
           "people.directory": true,
@@ -512,6 +517,7 @@ describe("access flow", () => {
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       });
 
       // Asking for the role writes no audit row, as the admin screens do on every load

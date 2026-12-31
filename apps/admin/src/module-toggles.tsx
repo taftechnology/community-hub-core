@@ -1,5 +1,5 @@
 import { catalogueEntry } from "@community-hub/contracts/entitlements";
-import { Alert, Panel, Switch } from "@community-hub/ui";
+import { Alert, Panel, StatusBadge, Switch } from "@community-hub/ui";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
@@ -8,6 +8,7 @@ import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { directoryOrigins, readAccessToken } from "./directory";
 import { ScreenTitle } from "./screen-title";
+import { useWritesOff } from "./writes-off";
 
 type ModuleKey = {
   key: string;
@@ -62,16 +63,18 @@ function outcomeOf(response: Response | "unavailable"): Outcome {
 export function ModuleTogglesPage() {
   const [token, setToken] = useState(() => readAccessToken());
   const { slug, version } = useCommunity();
-  const { status, readiness, refresh } = useBillingStatus();
+  const { readiness } = useBillingStatus();
+  const { readOnly, writesOff, refused } = useWritesOff();
   const [readOnlyBlocked, setReadOnlyBlocked] = useState(false);
   const [modules, setModules] = useState<ModuleKey[] | undefined>(undefined);
   const [canManage, setCanManage] = useState(false);
   const [notice, setNotice] = useState<Notice | undefined>(undefined);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const origins = directoryOrigins();
   const generation = useRef(0);
 
-  const isReadOnly = status?.state === "none" || status?.state === "read_only" || readOnlyBlocked;
-  const hideWrites = readiness === "loading" || isReadOnly;
+  const isReadOnly = readOnly || readOnlyBlocked;
+  const hideWrites = readiness === "loading" || writesOff || readOnlyBlocked;
 
   function show(outcome: Notice | "signed-out"): void {
     if (outcome === "signed-out") {
@@ -121,6 +124,7 @@ export function ModuleTogglesPage() {
     setModules(undefined);
     setCanManage(false);
     setNotice(undefined);
+    setRefusal(null);
     setReadOnlyBlocked(false);
     if (slug) {
       void load(slug, () => generation.current === mine);
@@ -137,18 +141,23 @@ export function ModuleTogglesPage() {
     if (generation.current !== mine) {
       return;
     }
-    const outcome = outcomeOf(response);
-    if (outcome === "payment-required") {
-      setReadOnlyBlocked(true);
+    const words = response === "unavailable" ? null : refused(response);
+    if (words !== null && response !== "unavailable") {
+      if (response.status === 402) {
+        setReadOnlyBlocked(true);
+      }
       setNotice(undefined);
-      void refresh();
+      setRefusal(words);
       return;
     }
+    const outcome = outcomeOf(response);
     if (outcome !== "ok") {
-      show(outcome);
+      // A 402 was answered above.
+      show(outcome === "payment-required" ? "unavailable" : outcome);
       return;
     }
     setNotice(undefined);
+    setRefusal(null);
     setModules((current) => current?.map((row) => (row.key === key ? { key, enabled } : row)));
   }
 
@@ -180,6 +189,7 @@ export function ModuleTogglesPage() {
           <Link to="/settings/general">General Settings</Link>
         </Alert>
       ) : null}
+      {refusal === null ? null : <Alert variant="destructive">{refusal}</Alert>}
       {notice === "forbidden" ? <p>You cannot manage modules</p> : null}
       {notice === "rejected" ? <p>That change was rejected</p> : null}
       {notice === "unavailable" ? <p>Directory unavailable</p> : null}
@@ -204,7 +214,13 @@ export function ModuleTogglesPage() {
                       }}
                     />
                   ) : (
-                    name
+                    // The switch is gone, so its setting is said in words.
+                    <>
+                      {name}{" "}
+                      <StatusBadge tone={row.enabled ? "success" : "neutral"}>
+                        {row.enabled ? "On" : "Off"}
+                      </StatusBadge>
+                    </>
                   )}
                   {known ? <p id={descriptionId}>{known.description}</p> : null}
                 </li>

@@ -96,17 +96,75 @@ describe("specialWindow", () => {
     expect(window.midPeriod).toBe(false);
   });
 
-  it("starts on the operator's date inside a period, and that part period is the first month", () => {
+  // Base periods end on the 15th. A start on 20 February leaves a part period to 15 March.
+  it.each([
+    ["once", "once", null, "2027-04-15", "2027-05-15"],
+    ["1 month", "months", 1, "2027-04-15", "2027-05-15"],
+    ["6 months", "months", 6, "2027-09-15", "2027-10-15"],
+  ] as const)(
+    "covers the rest of the period and then the full periods, from a date inside one (%s)",
+    (_name, duration, durationMonths, end, last) => {
+      const window = specialWindow({
+        ...base,
+        starts: "on_date",
+        startsOn: "2027-02-20",
+        duration,
+        durationMonths,
+      });
+      expect(iso(window.startAt)).toBe("2027-02-19T13:00:00.000Z");
+      expect(window.midPeriod).toBe(true);
+      expect(iso(window.endAt)).toBe(`${end}T03:00:00.000Z`);
+      expect(iso(window.lastPhaseEnd)).toBe(`${last}T03:00:00.000Z`);
+    },
+  );
+
+  it("covers the part period and then N full periods with an anchor on the 31st", () => {
+    const window = specialWindow({
+      anchor: at("2026-12-31T03:00:00Z"),
+      currentPeriodEnd: at("2027-01-31T03:00:00Z"),
+      trialEnd: null,
+      now: at("2027-01-10T00:00:00Z"),
+      starts: "on_date",
+      startsOn: "2027-02-10",
+      duration: "months",
+      durationMonths: 2,
+    });
+    // The rest of the period to 28 February, then March and April in full.
+    expect(iso(window.endAt)).toBe("2027-04-30T03:00:00.000Z");
+    expect(iso(window.lastPhaseEnd)).toBe("2027-05-31T03:00:00.000Z");
+  });
+
+  it.each([
+    ["once", null, "2027-04-15"],
+    ["months", 6, "2027-09-15"],
+  ] as const)(
+    "gives N full periods from a start date that is a billing date (%s)",
+    (duration, durationMonths, end) => {
+      // The date begins in Sydney some hours before that day's billing time.
+      const window = specialWindow({
+        ...base,
+        starts: "on_date",
+        startsOn: "2027-03-15",
+        duration,
+        durationMonths,
+      });
+      expect(iso(window.startAt)).toBe("2027-03-14T13:00:00.000Z");
+      expect(iso(window.endAt)).toBe(`${end}T03:00:00.000Z`);
+    },
+  );
+
+  it("counts from the trial end when the trial ends after the start date", () => {
     const window = specialWindow({
       ...base,
+      trialEnd: at("2027-02-15T03:00:00Z"),
       starts: "on_date",
-      startsOn: "2027-02-20",
-      duration: "once",
-      durationMonths: null,
+      startsOn: "2027-02-01",
+      duration: "months",
+      durationMonths: 6,
     });
-    expect(iso(window.startAt)).toBe("2027-02-19T13:00:00.000Z");
-    expect(window.midPeriod).toBe(true);
-    expect(iso(window.endAt)).toBe("2027-03-15T03:00:00.000Z");
+    expect(iso(window.startAt)).toBe("2027-02-15T03:00:00.000Z");
+    expect(window.midPeriod).toBe(false);
+    expect(iso(window.endAt)).toBe("2027-08-15T03:00:00.000Z");
   });
 
   it("clamps to a short month and returns to the anchor day (anchor on the 31st)", () => {

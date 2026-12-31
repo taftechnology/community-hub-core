@@ -14,7 +14,13 @@ describe("core.people manifest", () => {
       subscribes: [],
       ports: [],
       features: ["people.directory", "people.households", "people.custom_fields"],
-      permissions: ["people.view", "people.manage", "people.restricted.read", "people.delete"],
+      permissions: [
+        "people.view",
+        "people.manage",
+        "people.restricted.read",
+        "people.delete",
+        "people.pastoral_notes",
+      ],
       dataClasses: {
         "organisation_keys.id": "internal",
         "organisation_keys.org_id": "internal",
@@ -117,6 +123,16 @@ describe("core.people manifest", () => {
         "life_event_photos.no_children_confirmed_at": "internal",
         "life_event_photos.no_children_confirmed_by_user_id": "internal",
         "life_event_photos.created_at": "internal",
+        "pastoral_notes.id": "internal",
+        "pastoral_notes.org_id": "internal",
+        "pastoral_notes.community_id": "internal",
+        "pastoral_notes.household_id": "internal",
+        "pastoral_notes.person_id": "internal",
+        "pastoral_notes.version": "internal",
+        "pastoral_notes.author_user_id": "internal",
+        "pastoral_notes.body": "restricted",
+        "pastoral_notes.created_at": "internal",
+        "pastoral_notes.updated_at": "internal",
       },
     });
     expect(peopleModule).not.toHaveProperty("website");

@@ -66,6 +66,12 @@ export function formatDate(date: string): string {
   return `${Number(match[3])} ${month} ${match[1]}`;
 }
 
+// A dated percentage or amount off starts with a bill, with nothing back for the days before it. A
+// custom price starts on its date, and the part period is credited (ADR 0036).
+function startsWithBill(notice: SpecialPricingSetNotice): boolean {
+  return notice.kind !== "custom_price";
+}
+
 function setBody(notice: SpecialPricingSetNotice): { subject: string; text: string } {
   let what: string;
   if (notice.kind === "percent_off") {
@@ -78,20 +84,67 @@ function setBody(notice: SpecialPricingSetNotice): { subject: string; text: stri
   const start =
     notice.startsOn === null
       ? "starting with your next paid invoice"
-      : `starting on ${formatDate(notice.startsOn)}`;
+      : startsWithBill(notice)
+        ? `starting with your first paid bill on or after ${formatDate(notice.startsOn)}`
+        : `starting on ${formatDate(notice.startsOn)}`;
   const months = notice.durationMonths ?? null;
+  // With a start date, a discount's months count from the bill it starts with. A custom price set
+  // before the client has a plan counts from its own start.
+  let from = "from your first paid invoice";
+  if (notice.startsOn !== null && startsWithBill(notice)) {
+    from = "from that bill";
+  } else if (notice.startsOn !== null && notice.beforeFirstPlan === true) {
+    from = "from its start";
+  }
   const end =
     notice.endsOn === null && months === null
       ? "There is no end date."
       : notice.endsOn === null
-        ? `It runs for ${months} ${months === 1 ? "month" : "months"} from your first paid invoice. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`
+        ? `It runs for ${months} ${months === 1 ? "month" : "months"} ${from}. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`
         : `It ends on ${formatDate(notice.endsOn)}. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`;
+  if (notice.beforeFirstPlan === true) {
+    return beforeFirstPlanBody(notice, what, end);
+  }
   return {
     subject: `Special pricing on your Community Hub ${notice.planName} plan`,
     text: [
       `Your Community Hub ${notice.planName} plan has special pricing: ${what}, shown on your invoices as "${notice.invoiceLabel}", ${start}.`,
       end,
       `Your plan covers ${notice.quantity} ${notice.quantity === 1 ? "community" : "communities"}. All amounts are excluding GST. GST is added.`,
+      QUESTIONS,
+    ].join("\n\n"),
+  };
+}
+
+// A client with no plan yet: nothing has started and there is no invoice or plan to speak of.
+function beforeFirstPlanBody(
+  notice: SpecialPricingSetNotice,
+  what: string,
+  end: string,
+): { subject: string; text: string } {
+  const plan = `${notice.planName} plan`;
+  // A dated discount starts with a paid bill. A dated custom price starts on its date, or with the
+  // first paid invoice if a trial or a late payment puts that later.
+  const where = "in Community Hub, under Settings, General Settings. It applies to that plan only.";
+  const starting =
+    notice.startsOn === null
+      ? `It starts with your first paid invoice, after you choose the ${plan} ${where}`
+      : startsWithBill(notice)
+        ? `It starts with your first paid bill on or after ${formatDate(notice.startsOn)}. Choose the ${plan} ${where}`
+        : `It starts on ${formatDate(notice.startsOn)}, or with your first paid invoice if that is later. Choose the ${plan} ${where}`;
+  // An amount off comes off the bill once, not once for each community.
+  const whose = {
+    percent_off: "",
+    amount_off: "The amount comes off your whole monthly bill, not off each community. ",
+    custom_price: "The price is for each community. ",
+  }[notice.kind];
+  return {
+    subject: `Special pricing for you on the Community Hub ${plan}`,
+    text: [
+      `We have set special pricing for you on the Community Hub ${plan}: ${what}, shown on your invoices as "${notice.invoiceLabel}".`,
+      starting,
+      end,
+      `${whose}All amounts are excluding GST. GST is added.`,
       QUESTIONS,
     ].join("\n\n"),
   };

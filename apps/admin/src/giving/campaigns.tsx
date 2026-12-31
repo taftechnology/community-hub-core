@@ -18,6 +18,7 @@ import { type FormEvent, useRef, useState } from "react";
 
 import { ScreenTitle } from "../screen-title";
 import { usePeopleAccess } from "../people-access";
+import { useWritesOff } from "../writes-off";
 import {
   call,
   type CampaignDetail,
@@ -122,7 +123,8 @@ function CampaignList({
   onOpen: (id: string) => void;
 }) {
   const { access } = usePeopleAccess();
-  const canManage = holds(access, "giving.manage");
+  const { writesOff } = useWritesOff();
+  const canManage = holds(access, "giving.manage") && !writesOff;
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
@@ -304,18 +306,30 @@ function CampaignView({
   onEdit: (detail: CampaignDetail) => void;
 }) {
   const { access } = usePeopleAccess();
-  const canManage = holds(access, "giving.manage");
+  const { writesOff, refused } = useWritesOff();
+  const canManage = holds(access, "giving.manage") && !writesOff;
   const { state, reload } = useCall(`${BASE}/get`, { communitySlug: slug, id }, isCampaignDetail);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [refusal, setRefusal] = useState<string | null>(null);
 
   async function remove(): Promise<void> {
+    if (writesOff) {
+      return;
+    }
     setBusy(true);
     const outcome = await call(`${BASE}/delete`, { communitySlug: slug, id }, isDeletedCampaign);
     setBusy(false);
     if (outcome.kind === "ok") {
       onBack();
+      return;
+    }
+    const words = outcome.kind === "failed" ? refused(outcome) : null;
+    if (words !== null) {
+      // The dialog only asks to confirm, so it closes and the page says why.
+      setConfirming(false);
+      setRefusal(words);
       return;
     }
     const code = outcome.kind === "failed" ? outcome.error : null;
@@ -348,6 +362,7 @@ function CampaignView({
               variant="destructive"
               onClick={() => {
                 setProblem(undefined);
+                setRefusal(null);
                 setConfirming(true);
               }}
             >
@@ -356,6 +371,7 @@ function CampaignView({
           </>
         ) : null}
       </div>
+      {refusal === null ? null : <Alert variant="destructive">{refusal}</Alert>}
       {state.kind === "loading" ? <LoadingBlock label="Loading campaign" /> : null}
       <LoadProblem state={state} failedText="The campaign could not be loaded" onRetry={reload} />
       {detail !== null ? (
@@ -460,9 +476,13 @@ function CampaignForm({
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const { writesOff, refused } = useWritesOff();
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    if (writesOff) {
+      return;
+    }
     const found: Record<string, string> = {};
     if (title.trim() === "") {
       found.title = "Enter a title.";
@@ -536,7 +556,8 @@ function CampaignForm({
     }
     const code = outcome.kind === "failed" ? outcome.error : null;
     setProblem(
-      (code !== null ? CODE_TEXT[code] : undefined) ??
+      (outcome.kind === "failed" ? refused(outcome) : null) ??
+        (code !== null ? CODE_TEXT[code] : undefined) ??
         failureText(outcome, "The campaign could not be saved. Check the details and try again."),
     );
   }
@@ -701,9 +722,11 @@ function CampaignForm({
             ) : null}
           </fieldset>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy}>
-              {editing === null ? "Create campaign" : "Save campaign"}
-            </Button>
+            {writesOff ? null : (
+              <Button type="submit" disabled={busy}>
+                {editing === null ? "Create campaign" : "Save campaign"}
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"

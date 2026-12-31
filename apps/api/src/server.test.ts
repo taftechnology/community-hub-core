@@ -806,6 +806,54 @@ describe("startServer", () => {
     expect(calls).toBe(callsBeforeOffHost);
   });
 
+  it("a pastoral note create or update takes 32,768 bytes, 32,769 gets 413, and list and delete keep the 4 KiB cap", async () => {
+    const env = envFor(18557);
+    let calls = 0;
+    const note = (name: string, large: boolean): GateRoute => ({
+      method: "POST",
+      pattern: `/v1/pastoral-notes/${name}`,
+      surface: "tenant",
+      billing: large ? "write" : "read",
+      ...(large ? { largeBody: "pastoral-note" as const } : {}),
+      handle: async (request) => {
+        calls += 1;
+        await request.text();
+        return new Response(null, { status: 204 });
+      },
+    });
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        note("create", true),
+        note("update", true),
+        note("list", false),
+        note("delete", false),
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+    const post = (name: string, size: number) =>
+      fetch(`http://127.0.0.1:18557/v1/pastoral-notes/${name}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-community-hub-hostname": env.API_HOSTNAME,
+        },
+        body: "a".repeat(size),
+      });
+
+    for (const name of ["create", "update"]) {
+      expect((await post(name, 32_768)).status, name).toBe(204);
+      expect((await post(name, 32_769)).status, name).toBe(413);
+    }
+    for (const name of ["list", "delete"]) {
+      expect((await post(name, 4097)).status, name).toBe(400);
+      expect((await post(name, 4096)).status, name).toBe(204);
+    }
+    expect(calls).toBe(4);
+  });
+
   it("only a broadcast create takes 65,536 bytes; 65,537 gets 413, and the other broadcast routes keep the 4 KiB cap", async () => {
     const env = envFor(18770);
     let calls = 0;

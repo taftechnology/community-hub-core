@@ -17,7 +17,10 @@ function isTrialEndingSoon(trialEnd: string | null | undefined): boolean {
   return diff > 0 && diff <= sevenDaysMs;
 }
 
-export function BillingBanner() {
+export function BillingBanner(props: {
+  /** The page under it says to choose a plan already, so the notice for no plan is left out. */
+  planSaidBelow?: boolean;
+}) {
   const { slug, version } = useCommunity();
   const { status, returnMessage } = useBillingStatus();
   const communityKey = `${slug ?? ""}|${version}`;
@@ -81,7 +84,7 @@ export function BillingBanner() {
     let variant: "default" | "warning" = "default";
     let live: "polite" | "assertive" = "polite";
 
-    if (status.state === "none") {
+    if (status.state === "none" && !(props.planSaidBelow && status.canManage)) {
       text = "Choose a plan to start using Community Hub";
       action = <Link to="/settings/general">Choose a plan</Link>;
       variant = "default";

@@ -53,6 +53,7 @@ import {
 } from "./forms-api";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
+import { useWritesOff } from "./writes-off";
 
 // Forms: the form builder. A palette adds fields, the canvas lists them in order with Move up and
 // Move down (no drag), and a panel edits the selected one. Everything is state in this screen, never
@@ -239,6 +240,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   const [leaveAsk, setLeaveAsk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const { writesOff, refused } = useWritesOff();
   const [problem, setProblem] = useState<string | null>(null);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Readonly<Record<string, FieldError>>>({});
@@ -548,7 +550,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       setProblem(TEXT.duplicateTitle);
       return null;
     }
-    setProblem(failureText(outcome, TEXT.saveFailed));
+    setProblem(refused(outcome) ?? failureText(outcome, TEXT.saveFailed));
     return null;
   }
 
@@ -615,7 +617,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       showRefusal(outcome.error, outcome.fields);
       return;
     }
-    setProblem(failureText(outcome, TEXT.publishFailed));
+    setProblem(refused(outcome) ?? failureText(outcome, TEXT.publishFailed));
   }
 
   function goToError(key: string, code: string) {
@@ -747,7 +749,11 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
 
       <Panel title="Form details" level={2}>
         <div className="grid gap-3">
-          <Field label="Form title" {...(titleError === null ? {} : { error: titleError })}>
+          <Field
+            label="Form title"
+            announceError={false}
+            {...(titleError === null ? {} : { error: titleError })}
+          >
             <Input
               id="form-title"
               value={title}
@@ -912,14 +918,16 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
         </div>
       )}
 
-      <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-card p-3">
-        <Button type="button" variant="outline" disabled={busy} onClick={() => void saveDraft()}>
-          Save draft
-        </Button>
-        <Button type="button" disabled={busy} onClick={() => void publish()}>
-          Publish
-        </Button>
-      </div>
+      {writesOff ? null : (
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-card p-3">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => void saveDraft()}>
+            Save draft
+          </Button>
+          <Button type="button" disabled={busy} onClick={() => void publish()}>
+            Publish
+          </Button>
+        </div>
+      )}
 
       <ConfirmDialog
         open={deleteKey !== null}

@@ -19,6 +19,7 @@ import {
   type MobileOutcome,
 } from "./mobile-home-api";
 import { NO_PICTURE, PictureField, type PictureValue } from "./mobile-home-picture";
+import { useWritesOff } from "./writes-off";
 
 export const POSTS_TEXT = {
   heading: "Community Feed",
@@ -47,6 +48,8 @@ function dateText(value: string): string {
 
 /** The community feed: list, create and edit in a dialog, delete after a confirmation. */
 export function PostsPanel({ slug }: { slug: string }) {
+  const { writesOff, refused } = useWritesOff();
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [editing, setEditing] = useState<MobilePost | "new" | null>(null);
   const [deleting, setDeleting] = useState<MobilePost | null>(null);
@@ -75,7 +78,7 @@ export function PostsPanel({ slug }: { slug: string }) {
   }, []);
 
   async function remove() {
-    if (deleting === null || deleteBusy) {
+    if (deleting === null || deleteBusy || writesOff) {
       return;
     }
     setDeleteBusy(true);
@@ -85,9 +88,16 @@ export function PostsPanel({ slug }: { slug: string }) {
     if (outcome.kind === "ok" || outcome.kind === "not_found") {
       setDeleting(null);
       reload();
-    } else {
-      setDeleteError(POSTS_TEXT.deleteFailed);
+      return;
     }
+    const words = outcome.kind === "failed" ? refused(outcome) : null;
+    if (words !== null) {
+      // The dialog only asks to confirm, so it closes and the page says why.
+      setDeleting(null);
+      setRefusal(words);
+      return;
+    }
+    setDeleteError(POSTS_TEXT.deleteFailed);
   }
 
   return (
@@ -96,17 +106,21 @@ export function PostsPanel({ slug }: { slug: string }) {
       description={POSTS_TEXT.help}
       level={2}
       actions={
-        <Button
-          ref={addRef}
-          type="button"
-          onClick={() => {
-            setEditing("new");
-          }}
-        >
-          New post
-        </Button>
+        writesOff ? null : (
+          <Button
+            ref={addRef}
+            type="button"
+            onClick={() => {
+              setRefusal(null);
+              setEditing("new");
+            }}
+          >
+            New post
+          </Button>
+        )
       }
     >
+      {refusal === null ? null : <Alert variant="destructive">{refusal}</Alert>}
       {load.kind === "loading" && <p role="status">Loading posts</p>}
       {load.kind === "failed" && (
         <div className="grid gap-3">
@@ -146,7 +160,7 @@ export function PostsPanel({ slug }: { slug: string }) {
                 </p>
                 <p className="m-0 text-[13px] text-muted-foreground">{dateText(post.createdAt)}</p>
               </div>
-              <div className="flex flex-wrap items-start gap-2">
+              <div className="flex flex-wrap items-start gap-2" hidden={writesOff}>
                 <Button
                   type="button"
                   variant="outline"
@@ -163,6 +177,7 @@ export function PostsPanel({ slug }: { slug: string }) {
                   aria-label={`Delete ${post.title}`}
                   onClick={() => {
                     setDeleteError(null);
+                    setRefusal(null);
                     setDeleting(post);
                   }}
                 >
@@ -224,6 +239,7 @@ function PostDialog(props: {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { writesOff, refused } = useWritesOff();
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -233,7 +249,7 @@ function PostDialog(props: {
   }, []);
 
   async function submit() {
-    if (busy) {
+    if (busy || writesOff) {
       return;
     }
     setBusy(true);
@@ -256,7 +272,7 @@ function PostDialog(props: {
     } else if (outcome.kind === "too_many_posts") {
       setMessage(POSTS_TEXT.tooMany);
     } else {
-      setMessage(POSTS_TEXT.saveFailed);
+      setMessage((outcome.kind === "failed" ? refused(outcome) : null) ?? POSTS_TEXT.saveFailed);
     }
   }
 
@@ -275,15 +291,17 @@ function PostDialog(props: {
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              void submit();
-            }}
-          >
-            Save post
-          </Button>
+          {writesOff ? null : (
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                void submit();
+              }}
+            >
+              Save post
+            </Button>
+          )}
         </>
       }
     >

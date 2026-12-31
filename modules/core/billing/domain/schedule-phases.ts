@@ -51,9 +51,11 @@ export interface SpecialWindowInput extends BoundaryInput {
 }
 
 export interface SpecialWindow {
-  // When the special price starts to apply: the first paid invoice, or the operator's date.
+  // When the special price's phase starts: the first paid invoice, or the operator's date. A dated
+  // discount first lowers the next paid bill, not the days before it.
   readonly startAt: Date;
-  // True when it starts inside a billing period, so Stripe prorates the rest of that period.
+  // True when it starts inside a billing period, so the phase asks Stripe to prorate. Only a custom
+  // price changes what the rest of that period costs.
   readonly midPeriod: boolean;
   // When the price returns to the list price, or null for a special price with no end.
   readonly endAt: Date | null;
@@ -102,7 +104,10 @@ export function specialWindow(input: SpecialWindowInput): SpecialWindow {
       lastPhaseEnd: exact ? boundary(first + 1) : boundary(first),
     };
   }
-  const endK = exact ? first + months : first + months - 1;
+  // `first` is the first billing date at or after the start. The months are full periods counted from
+  // it. From a start inside a period the phase also spans the rest of that period, which changes the
+  // price for a custom price only.
+  const endK = first + months;
   return {
     startAt,
     midPeriod: !exact,

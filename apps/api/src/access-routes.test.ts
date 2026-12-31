@@ -105,6 +105,15 @@ vi.mock("@community-hub/access", () => ({
   readAppOnlyMembers: () => Promise.resolve(new Set<string>()),
 }));
 
+const entitlementReads = vi.hoisted(() => ({ hasPlan: vi.fn() }));
+
+vi.mock("@community-hub/entitlements", async () => {
+  const actual = await vi.importActual<typeof import("@community-hub/entitlements")>(
+    "@community-hub/entitlements",
+  );
+  return { ...actual, hasPlan: entitlementReads.hasPlan };
+});
+
 vi.mock("./entitlement-guard.js", async () => {
   const actual =
     await vi.importActual<typeof import("./entitlement-guard.js")>("./entitlement-guard.js");
@@ -310,6 +319,8 @@ describe("access routes", () => {
     entitlementGuard.checkEntitlement.mockResolvedValue(true);
     billing.assertWritable.mockReset();
     billing.assertWritable.mockResolvedValue("ok");
+    entitlementReads.hasPlan.mockReset();
+    entitlementReads.hasPlan.mockResolvedValue(true);
     db.withAppTransaction.mockReset();
     db.appendAuditEvent.mockReset();
     db.withAppTransaction.mockImplementation(
@@ -472,6 +483,7 @@ describe("access routes", () => {
       "volunteers.manage",
       "membership.manage",
       "commerce.manage",
+      "people.pastoral_notes",
     ]);
     expect(body.grants).toEqual([
       {
@@ -1169,6 +1181,7 @@ describe("access routes", () => {
           "volunteers.manage": true,
           "membership.manage": true,
           "commerce.manage": true,
+          "people.pastoral_notes": true,
         },
         entitlements: {
           "people.directory": true,
@@ -1187,6 +1200,7 @@ describe("access routes", () => {
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
         suspended: false,
         supportRequests: false,
+        hasPlan: true,
       });
 
       // Pin 17: response key set equals the constant allow-list
@@ -1238,6 +1252,30 @@ describe("access routes", () => {
       expect((await ask({ ...deps(), supportRequestsEnabled: true })).supportRequests).toBe(true);
       expect((await ask({ ...deps(), supportRequestsEnabled: false })).supportRequests).toBe(false);
       expect((await ask(deps())).supportRequests).toBe(false);
+    });
+
+    it("answers hasPlan for the organisation in view", async () => {
+      access.holdsPermission.mockResolvedValue(true);
+      const ask = async () => {
+        const res = await route("/v1/access/capabilities", deps()).handle(
+          request(
+            "/v1/access/capabilities",
+            API_HOSTNAME,
+            { communitySlug: "parish" },
+            `Bearer ${TOKEN}`,
+          ),
+        );
+        return (await res.json()) as CapabilitiesResponse;
+      };
+      entitlementReads.hasPlan.mockResolvedValueOnce(false);
+      expect((await ask()).hasPlan).toBe(false);
+      entitlementReads.hasPlan.mockResolvedValueOnce(true);
+      expect((await ask()).hasPlan).toBe(true);
+      expect(entitlementReads.hasPlan).toHaveBeenLastCalledWith(
+        expect.anything(),
+        ORG,
+        expect.any(Date),
+      );
     });
 
     it("answers suspended: true for a member of a suspended community, asking about that community only (spec D3)", async () => {
@@ -1401,6 +1439,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
@@ -1525,6 +1564,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only people.manage
@@ -1568,6 +1608,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only people.restricted.read
@@ -1611,6 +1652,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only service_times.manage
@@ -1654,6 +1696,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only people.delete
@@ -1697,6 +1740,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only groups.manage
@@ -1740,6 +1784,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only groups.export
@@ -1783,6 +1828,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only notices.manage (a content editor), then only notices.approve
@@ -1827,6 +1873,7 @@ describe("access routes", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         });
       }
 
@@ -1871,6 +1918,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // Entitlements toggles

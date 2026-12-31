@@ -547,6 +547,20 @@
       "when": 1798520228893,
       "tag": "0078_commerce_contact_erasure",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798614723770,
+      "tag": "0079_billing_mode_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1798665059773,
+      "tag": "0080_pastoral_notes",
+      "breakpoints": true
     }
   ]
 }

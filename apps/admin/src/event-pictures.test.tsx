@@ -1,9 +1,12 @@
+import { type ReactNode, useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EventForm } from "./event-form";
 import { type EventDetail, type EventPicture, getEvent } from "./events-api";
+import { BillingStatusContext } from "./billing-status";
+import { PeopleAccessContext, usePeopleAccess } from "./people-access";
 import { shrinkPicture } from "./picture-shrink";
 import { beginSupportSession } from "./support-session";
 import { FakeXhr } from "./test-support/bulletins-harness";
@@ -94,6 +97,38 @@ async function added(label: "Banner file" | "Gallery files", count = 1) {
   await arrive();
 }
 
+let stopWriting: (mode: "suspended" | "read_only") => void = () => undefined;
+const billingRefresh = vi.fn(async () => {});
+
+/** Lets a test stop writing while the form is open. */
+function Writes({ children }: { children: ReactNode }) {
+  const [mode, setMode] = useState<"ok" | "suspended" | "read_only">("ok");
+  stopWriting = setMode;
+  const people = usePeopleAccess();
+  return (
+    <PeopleAccessContext.Provider
+      value={{ ...people, access: { ...people.access, suspended: mode === "suspended" } }}
+    >
+      <BillingStatusContext.Provider
+        value={{
+          status: {
+            state: mode === "read_only" ? "read_only" : "ok",
+            trial_end: null,
+            grace_until: null,
+            canView: true,
+            canManage: true,
+          },
+          readiness: "ready",
+          refresh: billingRefresh,
+          returnMessage: null,
+        }}
+      >
+        {children}
+      </BillingStatusContext.Provider>
+    </PeopleAccessContext.Provider>
+  );
+}
+
 /** A stored event, opened at the Media step. */
 async function open(over: Partial<EventDetail> = {}, handlers: Record<string, Handler> = {}) {
   const detail: EventDetail = {
@@ -107,13 +142,15 @@ async function open(over: Partial<EventDetail> = {}, handlers: Record<string, Ha
     ...handlers,
   });
   const view = render(
-    <EventForm
-      communitySlug={SLUG}
-      editingId={detail.id}
-      onSaved={vi.fn()}
-      onCancel={vi.fn()}
-      timeZone="Australia/Sydney"
-    />,
+    <Writes>
+      <EventForm
+        communitySlug={SLUG}
+        editingId={detail.id}
+        onSaved={vi.fn()}
+        onCancel={vi.fn()}
+        timeZone="Australia/Sydney"
+      />
+    </Writes>,
   );
   await screen.findByDisplayValue(detail.title);
   for (let step = 0; step < 4; step += 1) {
@@ -184,6 +221,42 @@ describe("Event pictures", () => {
     await waitFor(() => expect(api.count(UPDATE)).toBe(1));
     expect(api.bodies(UPDATE)[0]).not.toHaveProperty("banner");
     expect(api.bodies(UPDATE)[0]).not.toHaveProperty("gallery");
+  });
+
+  it.each(["suspended", "read_only"] as const)(
+    "locks the pictures of an open form when %s",
+    async (mode) => {
+      await open({ status: "draft", banner: picture(1), gallery: [picture(2)] });
+      await added("Gallery files");
+      choose("Gallery files");
+      await arrive(500);
+      fireEvent.change(altOf("Picture 2"), { target: { value: "Typed words" } });
+      act(() => {
+        stopWriting(mode);
+      });
+      for (const name of [/^Add pictures$/, /banner$/i, /^Remove/, /^Move/, /^Try again/]) {
+        expect(screen.queryAllByRole("button", { name }), String(name)).toHaveLength(0);
+      }
+      expect(screen.queryByLabelText("Gallery files")).toBeNull();
+      expect(screen.getByRole("group", { name: "Banner" })).toBeTruthy();
+      expect(order()).toEqual(["Picture 2 words", "Typed words", ""]);
+      expect(screen.getAllByRole("img").length).toBeGreaterThanOrEqual(3);
+    },
+  );
+
+  it.each([
+    [423, UPLOADS, "This community is suspended, so nothing was changed.", 0],
+    [402, UPLOADS, "Your subscription is read-only, so nothing was changed.", 1],
+    [423, COMPLETE, "This community is suspended, so nothing was changed.", 0],
+    [402, COMPLETE, "Your subscription is read-only, so nothing was changed.", 1],
+  ])("says why an upload was refused with %i at %s", async (status, path, words, reads) => {
+    billingRefresh.mockClear();
+    await open({ status: "draft" }, { [path]: () => json(status, { error: "refused" }) });
+    await added("Gallery files");
+    const card = screen.getByRole("group", { name: "Picture 1" });
+    expect(within(card).getByRole("alert").textContent).toBe(words);
+    expect(screen.queryByRole("button", { name: /^Try again/ })).toBeNull();
+    expect(billingRefresh).toHaveBeenCalledTimes(reads);
   });
 
   it("removes a banner", async () => {

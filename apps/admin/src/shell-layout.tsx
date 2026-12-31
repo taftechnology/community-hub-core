@@ -299,7 +299,11 @@ function ShellLayoutInner() {
         ) : (
           <>
             {/* The accept screen stays mounted when its own answer fills the list. */}
-            {showAccept || support ? null : <BillingBanner />}
+            {showAccept || support ? null : (
+              <BillingBanner
+                planSaidBelow={location.pathname === "/" && access.hasPlan === false}
+              />
+            )}
             {showAccept ? null : <SuspendedBanner />}
             {support && !SUPPORT_SCREEN_PATHS.has(location.pathname) ? (
               <SupportClosedPage />

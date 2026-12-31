@@ -6032,7 +6032,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       fireEvent.click(switchEl);
 
       const alert = await screen.findByRole("alert");
-      expect(alert.textContent).toContain("Unable to update contact status");
+      expect(alert.textContent).toContain(
+        "Your subscription is read-only, so nothing was changed.",
+      );
 
       await waitFor(() => {
         const billingCallsAfter = calls.filter((c) => c.path === "/v1/billing/status").length;
@@ -6427,7 +6429,9 @@ describe("Contact delete on All Contacts (Task 9)", () => {
     fireEvent.click(confirmButton(dialog));
     await screen.findByText(/Read-only until billing is settled/i);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByText("Unable to delete contact")).toBeTruthy();
+    expect(
+      screen.getByText("Your subscription is read-only, so nothing was changed."),
+    ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Delete / })).toBeNull();
     await waitFor(() =>
       expect(callsTo(first.calls, "/v1/billing/status").length).toBeGreaterThan(billingBefore),
@@ -6438,7 +6442,9 @@ describe("Contact delete on All Contacts (Task 9)", () => {
     await showDeleted();
     fireEvent.click(screen.getByRole("button", { name: "Restore Ada Lovelace" }));
     await screen.findByText(/Read-only until billing is settled/i);
-    expect(screen.getByText("Unable to restore contact")).toBeTruthy();
+    expect(
+      screen.getByText("Your subscription is read-only, so nothing was changed."),
+    ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Restore/ })).toBeNull();
     expect(callsTo(second.calls, "/v1/people/restore")).toHaveLength(1);
   });

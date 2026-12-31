@@ -1,4 +1,5 @@
 import { post } from "./api";
+import { refusalText } from "./writes-off";
 
 export const PDF_MAX_BYTES = 52_428_800;
 export const BULLETIN_PDF_PURPOSE = "bulletin_pdf";
@@ -43,7 +44,7 @@ export interface Presigned {
 
 export type StepOutcome<T> =
   | { readonly kind: "ok"; readonly data: T }
-  | { readonly kind: "rejected"; readonly message: string }
+  | { readonly kind: "rejected"; readonly message: string; readonly status?: number }
   | { readonly kind: "error" };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -67,6 +68,10 @@ async function step<T>(
   }
   if (response.status === 422 && isRecord(parsed) && parsed.error === "file_rejected") {
     return { kind: "rejected", message: rejectionMessage(parsed.reason) };
+  }
+  const refusal = refusalText(response.status);
+  if (refusal !== null) {
+    return { kind: "rejected", message: refusal, status: response.status };
   }
   if (response.status !== 200) {
     return { kind: "error" };

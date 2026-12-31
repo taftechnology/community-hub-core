@@ -403,6 +403,7 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/billing/organisations/get",
   "POST /v1/ops/billing/organisations/apply-tax-rate",
   "POST /v1/ops/billing/organisations/setup-fee-paid",
+  "POST /v1/ops/billing/organisations/mode/set",
   "POST /v1/ops/billing/organisations/special-price/set",
   "POST /v1/ops/billing/organisations/special-price/cancel",
   "POST /v1/ops/billing/organisations/special-price/end",
@@ -1422,6 +1423,41 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     {
       hostname: API_HOSTNAME,
       body: { communitySlug: slug, id: ZERO_UUID, field: "person" },
+    },
+  ],
+  [
+    "POST /v1/pastoral-notes/list",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, householdId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/pastoral-notes/create",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, householdId: ZERO_UUID, body: "A visit.", noChildDetails: true },
+    },
+  ],
+  [
+    "POST /v1/pastoral-notes/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        householdId: ZERO_UUID,
+        noteId: ZERO_UUID,
+        version: 1,
+        body: "A visit.",
+        noChildDetails: true,
+      },
+    },
+  ],
+  [
+    "POST /v1/pastoral-notes/delete",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, householdId: ZERO_UUID, noteId: ZERO_UUID },
     },
   ],
   ["POST /v1/records/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],

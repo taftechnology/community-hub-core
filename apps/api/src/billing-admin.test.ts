@@ -615,6 +615,23 @@ describe("billing-admin", () => {
       expect(result.stdout).toBe("invoiced\n");
     });
 
+    // One rule for "live" with the console's change: a linked subscription with no status counts.
+    it("mode invoiced refuses a linked subscription whose status is not recorded", async () => {
+      tenancy.findOrganisationBySlug.mockResolvedValueOnce({
+        id: "44444444-4444-4444-8444-444444444444",
+        slug: "st-peters",
+      });
+      billing.readAccount.mockResolvedValueOnce({
+        stripeSubscriptionId: "sub_test1",
+        stripeStatus: null,
+      });
+
+      const result = await runBillingAdmin(deps(["mode", "st-peters", "invoiced"]));
+
+      expect(result.stderr).toBe("refused\n");
+      expect(billing.setMode).not.toHaveBeenCalled();
+    });
+
     it.each(["trialing", "active", "past_due", "unpaid", "incomplete", "paused"])(
       "mode invoiced on live status %s refuses without --subscription-cancelled-in-stripe and succeeds with it",
       async (status) => {

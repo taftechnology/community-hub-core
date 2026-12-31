@@ -143,6 +143,7 @@ export function opsSpecialPricingRoutes(
                 startsOn: body.startsOn,
                 reason: body.reason,
                 invoiceLabel: body.invoiceLabel,
+                planKey: body.planKey ?? null,
               }),
             );
             if (!result.ok) {

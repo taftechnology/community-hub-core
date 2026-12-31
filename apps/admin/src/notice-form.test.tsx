@@ -546,8 +546,8 @@ describe("Notice form", () => {
     it.each([
       [403, "You do not have permission to change notices."],
       [404, "This notice no longer exists."],
-      [402, "Your subscription is read-only, so the notice was not saved."],
-      [423, "This community is suspended, so the notice was not saved."],
+      [402, "Your subscription is read-only, so nothing was changed."],
+      [423, "This community is suspended, so nothing was changed."],
       [400, "The notice could not be saved. Check the fields and try again."],
       [500, "The notice could not be saved. Try again."],
     ])(

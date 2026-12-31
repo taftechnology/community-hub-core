@@ -92,6 +92,7 @@ function renderAction(
     onDone: () => void;
     onClose: () => void;
     onPaymentRequired: () => void;
+    onRefused: (words: string) => void;
     households: {
       householdId: string;
       version: number;
@@ -105,6 +106,7 @@ function renderAction(
     onDone: vi.fn(),
     onClose: vi.fn(),
     onPaymentRequired: vi.fn(),
+    onRefused: vi.fn(),
   };
   const view = render(
     <ChildActionDialog
@@ -115,6 +117,7 @@ function renderAction(
       onDone={props.onDone ?? handlers.onDone}
       onClose={props.onClose ?? handlers.onClose}
       onPaymentRequired={props.onPaymentRequired ?? handlers.onPaymentRequired}
+      onRefused={props.onRefused ?? handlers.onRefused}
     />,
   );
   return { view, ...handlers };
@@ -303,6 +306,7 @@ describe("Edit child dialog", () => {
           onDone={onDone}
           onClose={vi.fn()}
           onPaymentRequired={vi.fn()}
+          onRefused={vi.fn()}
         />
       </StrictMode>,
     );
@@ -327,6 +331,7 @@ describe("Edit child dialog", () => {
         onDone={onDone}
         onClose={vi.fn()}
         onPaymentRequired={vi.fn()}
+        onRefused={vi.fn()}
       />,
     );
     fireEvent.change(screen.getByLabelText("Given name"), { target: { value: "Mira" } });
@@ -341,6 +346,7 @@ describe("Edit child dialog", () => {
         onDone={onDone}
         onClose={vi.fn()}
         onPaymentRequired={vi.fn()}
+        onRefused={vi.fn()}
       />,
     );
     answer.resolve(json(200, { version: 4 }));
@@ -439,6 +445,7 @@ describe("Move child dialog", () => {
         onDone={vi.fn()}
         onClose={vi.fn()}
         onPaymentRequired={vi.fn()}
+        onRefused={vi.fn()}
       />,
     );
     fireEvent.change(screen.getByLabelText("Family to move to"), {
@@ -454,6 +461,7 @@ describe("Move child dialog", () => {
         onDone={vi.fn()}
         onClose={vi.fn()}
         onPaymentRequired={vi.fn()}
+        onRefused={vi.fn()}
       />,
     );
     read.resolve(targetRead() as Response);
@@ -505,6 +513,7 @@ describe("Delete child dialog", () => {
         onDone={onDone}
         onClose={vi.fn()}
         onPaymentRequired={vi.fn()}
+        onRefused={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Delete child" }));
@@ -517,6 +526,7 @@ describe("Delete child dialog", () => {
         onDone={onDone}
         onClose={vi.fn()}
         onPaymentRequired={vi.fn()}
+        onRefused={vi.fn()}
       />,
     );
     answer.resolve(json(200, {}));

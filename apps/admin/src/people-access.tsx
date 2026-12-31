@@ -17,6 +17,7 @@ export type PeopleAccess = {
     "people.view": boolean;
     "people.manage": boolean;
     "people.restricted.read": boolean;
+    "people.pastoral_notes"?: boolean;
     "people.delete": boolean;
     "service_times.manage": boolean;
     "bulletins.manage": boolean;
@@ -85,6 +86,9 @@ export type PeopleAccess = {
   // True while the service has Help & Support switched on. Absent means off, so a caller built
   // before this fits, and the menu item and the screens stay away until the service says so.
   supportRequests?: boolean;
+  // False only when the service says the organisation has no plan. Absent means it has one, so a
+  // failed load or an older service changes nothing.
+  hasPlan?: boolean;
   // Present only in an admin session (ADR 0034): the community the operator is working in. Every
   // role is false and only the fixed support set of permissions is true.
   supportSession?: { communityName: string };
@@ -95,6 +99,7 @@ export const defaultAccess: PeopleAccess = {
     "people.view": false,
     "people.manage": false,
     "people.restricted.read": false,
+    "people.pastoral_notes": false,
     "people.delete": false,
     "service_times.manage": false,
     "bulletins.manage": false,
@@ -177,6 +182,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "people.view": perms["people.view"] === true,
       "people.manage": perms["people.manage"] === true,
       "people.restricted.read": perms["people.restricted.read"] === true,
+      "people.pastoral_notes": perms["people.pastoral_notes"] === true,
       "people.delete": perms["people.delete"] === true,
       "service_times.manage": perms["service_times.manage"] === true,
       "bulletins.manage": perms["bulletins.manage"] === true,
@@ -222,6 +228,7 @@ export function parseAccess(value: unknown): PeopleAccess {
     },
     suspended: value.suspended === true,
     supportRequests: value.supportRequests === true,
+    ...(value.hasPlan === false ? { hasPlan: false } : {}),
     ...(isRecord(value.supportSession) &&
     typeof value.supportSession.communityName === "string" &&
     value.supportSession.communityName !== ""

@@ -62,6 +62,11 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
     reason:
       'Maps user_links author user ids to person names for bulletin and notice display; minors and unresolved links read "Unknown".',
   },
+  "apps/api/src/pastoral-notes-routes.ts": {
+    classification: "display or data",
+    reason:
+      "Names the writers of pastoral notes: an active membership with a role grant tells a member from a former one, and user_links gives the contact name; a minor is never named. Access is decided by holdsPermission.",
+  },
   "apps/api/src/people-routes.ts": {
     classification: "display or data",
     reason: "Maps user_links actor user ids to person names for person activity display.",

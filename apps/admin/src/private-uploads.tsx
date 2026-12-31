@@ -1,7 +1,15 @@
 import { Button, Checkbox } from "@community-hub/ui";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { completeUpload, requestUpload, type Sending, sendToStore } from "./file-upload";
+import { useBillingStatus } from "./billing-status";
+import {
+  completeUpload,
+  requestUpload,
+  type Sending,
+  sendToStore,
+  type StepOutcome,
+} from "./file-upload";
+import { refusalText } from "./writes-off";
 import { PICTURE_SOURCE_TYPES, shrinkPicture } from "./picture-shrink";
 
 // The private pictures a form holds, for event pictures and life event photos: the uploads, the
@@ -40,6 +48,7 @@ export function useUploads(options: {
   arrived: (key: string, fileId: string, url: string | null) => void;
 }) {
   const { communitySlug, purpose, failedMessage, setUpload, arrived } = options;
+  const { refresh } = useBillingStatus();
   const sends = useRef(new Map<string, Sending>());
   const gone = useRef(new Set<string>());
   const previews = useRef<string[]>([]);
@@ -72,6 +81,17 @@ export function useUploads(options: {
 
   useEffect(() => freePreviews, []);
 
+  // The words for an upload refused because nothing can be changed now; a 402 reads billing again.
+  function refusedWords(step: StepOutcome<unknown>): string | null {
+    if (step.kind !== "rejected") {
+      return null;
+    }
+    if (step.status === 402) {
+      void refresh();
+    }
+    return refusalText(step.status);
+  }
+
   async function send(key: string, source: File) {
     const mine = generation.current;
     const wanted = () => mounted.current && generation.current === mine && !gone.current.has(key);
@@ -91,7 +111,8 @@ export function useUploads(options: {
     }
     const presigned = await requestUpload(communitySlug, shrunk.file, purpose);
     if (presigned.kind !== "ok" || !wanted()) {
-      failed(failedMessage, source);
+      const refusal = refusedWords(presigned);
+      failed(refusal ?? failedMessage, refusal === null ? source : null);
       return;
     }
     const sending = sendToStore(presigned.data, shrunk.file, () => undefined);
@@ -104,7 +125,8 @@ export function useUploads(options: {
     }
     const done = await completeUpload(communitySlug, presigned.data.uploadId);
     if (done.kind !== "ok" || !wanted()) {
-      failed(failedMessage, source);
+      const refusal = refusedWords(done);
+      failed(refusal ?? failedMessage, refusal === null ? source : null);
       return;
     }
     let url: string | null = null;
@@ -335,6 +357,8 @@ export function UploadList<T extends UploadItem>(props: {
   addLabel: string;
   chooserLabel: string;
   addDisabled?: boolean;
+  /** Nothing can be changed now: the pictures are shown, with no button to change them. */
+  locked?: boolean;
   setFocus: SetFocus;
   onFiles: (files: File[]) => void;
   onRetry: (key: string, source: File) => void;
@@ -404,32 +428,40 @@ export function UploadList<T extends UploadItem>(props: {
         <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2">
           {items.map((item, index) => (
             <li key={item.key}>
-              {props.card(item, `${Noun} ${String(index + 1)}`, actions(item, index))}
+              {props.card(
+                item,
+                `${Noun} ${String(index + 1)}`,
+                props.locked ? null : actions(item, index),
+              )}
             </li>
           ))}
         </ul>
       ) : null}
-      <div ref={root}>
-        <FileChooser
-          label={props.chooserLabel}
-          several
-          onFiles={(files) => {
-            props.onFiles(files.slice(0, max - items.length));
-          }}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          data-focus="add"
-          disabled={full || props.addDisabled === true}
-          onClick={() => {
-            openChooser(root.current, props.chooserLabel);
-          }}
-        >
-          {props.addLabel}
-        </Button>
-      </div>
-      {full ? <p className="m-0 text-[13px] text-muted-foreground">{props.fullText}</p> : null}
+      {props.locked ? null : (
+        <div ref={root}>
+          <FileChooser
+            label={props.chooserLabel}
+            several
+            onFiles={(files) => {
+              props.onFiles(files.slice(0, max - items.length));
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            data-focus="add"
+            disabled={full || props.addDisabled === true}
+            onClick={() => {
+              openChooser(root.current, props.chooserLabel);
+            }}
+          >
+            {props.addLabel}
+          </Button>
+        </div>
+      )}
+      {full && !props.locked ? (
+        <p className="m-0 text-[13px] text-muted-foreground">{props.fullText}</p>
+      ) : null}
     </>
   );
 }

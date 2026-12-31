@@ -24,7 +24,7 @@ The regional service has no scheduler. Architecture §6 says SQS and EventBridge
 4. **Quantity and tax rate changes** go through the schedule while one is attached, so a later phase can't restore an old value.
 5. **Discounts are Stripe coupons**, one per special price, limited to the plan Products. They never apply to the setup fee. A custom price is a Stripe Price for that client on the plan Product.
 6. **Notices are email** through SES from the regional service, to the organisation's `billing.manage` holders. The 30 days count from a successful send. A move or early ending is refused if no notice can be sent. For a time-limited special price, the email sent when it is set is the notice for its end (E1).
-7. **Moves start on a billing date**, with no proration. On-date special prices start on the operator's date, with Stripe's usual proration.
+7. **Moves start on a billing date**, with no proration. On-date special prices start on the operator's date, with Stripe's usual proration. (Amended below on 2026-12-30: a percentage or an amount off starts with a bill.)
 
 ## Consequences
 
@@ -32,6 +32,12 @@ The regional service has no scheduler. Architecture §6 says SQS and EventBridge
 - Each change's timing is whatever Stripe applies, and the webhook records it (`customer.subscription.updated`). If Stripe fails to apply a phase, the subscription keeps its old price, which costs the client nothing. The reconcile route shows the drift.
 - The production restricted key needs Coupons write and Subscription schedules write.
 - Operators must not add schedules in the Stripe Dashboard to clients who have a Community Hub change open. The runbook says so.
+
+## Amendment, 2026-12-30: a discount starts with a bill
+
+A percentage or an amount off that starts on a date inside a billing period starts with the first paid bill on or after that date. Nothing is given back for the days before that bill (project owner). Stripe's test sandbox showed that it credits no part period for a coupon, because the plan's price doesn't change. A custom price is a price change, so Stripe credits the part period as before. Both then run for their full number of months.
+
+The alternative was a credit of our own for the part period: new payment code for a few days' discount.
 
 ## Alternatives
 

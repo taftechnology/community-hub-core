@@ -22,7 +22,11 @@ export {
   upsertAddOn,
   upsertPlan,
 } from "../infrastructure/writes.js";
-export { readOrganisationModules, type OrganisationModules } from "../infrastructure/overview.js";
+export {
+  hasPlan,
+  readOrganisationModules,
+  type OrganisationModules,
+} from "../infrastructure/overview.js";
 export { readSnapshot } from "../infrastructure/snapshot.js";
 export { listEntitledCommunities, type CommunityPair } from "../infrastructure/batch.js";
 export { setToggle } from "../infrastructure/toggle.js";

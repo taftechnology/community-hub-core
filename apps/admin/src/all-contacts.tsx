@@ -37,11 +37,13 @@ import {
 } from "./contact-fields";
 import { duplicateDeletedMessage, readErrorCode } from "./duplicate-deleted";
 import { FamilyLine } from "./family-line";
+import { PastoralNotesLeave, usePastoralNotes } from "./pastoral-notes";
 import { TONE_CHIP, TONE_DOT } from "./groups";
 import { NewsletterStatus } from "./newsletter-status";
 import { isSupportSession } from "./support-session";
 import { ParishHubAppLine } from "./parish-hub-app-line";
 import { ScreenTitle } from "./screen-title";
+import { useWritesOff } from "./writes-off";
 
 export const PERSON_SOURCES = [
   "manual",
@@ -389,6 +391,7 @@ function ContactGroupsPanel({
   const [adding, setAdding] = useState(false);
   const addingRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const { writesOff, refused } = useWritesOff();
   const [removeTarget, setRemoveTarget] = useState<{ id: string; name: string } | null>(null);
   const lastRemoveTarget = useRef<{ id: string; name: string } | null>(null);
   const [removePending, setRemovePending] = useState(false);
@@ -488,8 +491,9 @@ function ContactGroupsPanel({
   const pickedValue = options.some((option) => option.value === picked) ? picked : "";
 
   function failureText(status: number, code: string | null): string {
-    if (status === 402) {
-      return "Read-only until billing is settled.";
+    const words = refused({ status });
+    if (words !== null) {
+      return words;
     }
     if (status === 403) {
       return "You do not have permission to do that.";
@@ -507,7 +511,7 @@ function ContactGroupsPanel({
   }
 
   async function addToGroup() {
-    if (pickedValue === "" || addingRef.current) {
+    if (writesOff || pickedValue === "" || addingRef.current) {
       return;
     }
     addingRef.current = true;
@@ -564,6 +568,13 @@ function ContactGroupsPanel({
         setNotice(null);
         void loadJoined();
         onChanged();
+        return;
+      }
+      const words = refused(response);
+      if (words !== null) {
+        // The dialog only asks: it closes, and the sentence shows in the panel.
+        setRemoveTarget(null);
+        setNotice(words);
         return;
       }
       const code = response.status === 409 ? await readErrorCode(response) : null;
@@ -989,10 +1000,18 @@ function ContactActivityPanel({
 }
 
 export function AllContactsPage() {
+  return (
+    <PastoralNotesLeave>
+      <AllContacts />
+    </PastoralNotesLeave>
+  );
+}
+
+function AllContacts() {
   const token = readAccessToken();
   const { slug, version, communities } = useCommunity();
   const { access, loaded: accessLoaded } = usePeopleAccess();
-  const { status, readiness, refresh: refreshBilling } = useBillingStatus();
+  const { readiness, refresh: refreshBilling } = useBillingStatus();
   const [searchParams, setSearchParams] = useSearchParams();
   const personParam = searchParams.get("person");
   // The person a link opened, with the community, so one link opens one panel once.
@@ -1093,10 +1112,21 @@ export function AllContactsPage() {
 
   const generation = useRef(0);
   const detailGeneration = useRef(0);
-  const isReadOnly = status?.state === "none" || status?.state === "read_only" || paymentRequired;
-  const hideWrites = readiness === "loading" || isReadOnly;
+  const { readOnly, writesOff, refused } = useWritesOff();
+  const isReadOnly = readOnly || paymentRequired;
+  const hideWrites = readiness === "loading" || writesOff || paymentRequired;
   const canDelete = access.permissions["people.delete"];
   const deletedView = activeTab === "adults" && statusFilter === "deleted";
+  const notes = usePastoralNotes({
+    slug,
+    owner: view === "list" || selectedPersonId === null ? null : { personId: selectedPersonId },
+    canRead: Boolean(access.permissions["people.pastoral_notes"]),
+    writesOff: hideWrites,
+    onPaymentRequired: () => {
+      setPaymentRequired(true);
+      void refreshBilling();
+    },
+  });
 
   const fetchContacts = useCallback(
     async (
@@ -1542,7 +1572,6 @@ export function AllContactsPage() {
       if (
         request.kind !== "create" ||
         personParam !== null ||
-        access.suspended ||
         !access.entitlements["people.directory"] ||
         !access.permissions["people.view"] ||
         !access.permissions["people.manage"] ||
@@ -1637,10 +1666,12 @@ export function AllContactsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
-        setStatusAlert("Unable to update contact status");
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setStatusAlert(words);
         return;
       }
 
@@ -1747,11 +1778,13 @@ export function AllContactsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
         setDeleteTarget(null);
-        setStatusAlert("Unable to delete contact");
+        setStatusAlert(words);
         setFocusAfterChange("heading");
         return;
       }
@@ -1814,10 +1847,12 @@ export function AllContactsPage() {
         return;
       }
 
-      if (response.status === 402) {
-        setPaymentRequired(true);
-        void refreshBilling();
-        setStatusAlert("Unable to restore contact");
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setStatusAlert(words);
         return;
       }
 
@@ -1849,7 +1884,7 @@ export function AllContactsPage() {
 
   async function handleAddSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submittingRef.current || !slug) {
+    if (hideWrites || submittingRef.current || !slug) {
       return;
     }
     if (addressTooLong(addForm)) {
@@ -1884,12 +1919,16 @@ export function AllContactsPage() {
       }
 
       const response = await post("/v1/people/create", body);
-      if (response === "unavailable" || response.status === 402) {
-        if (response !== "unavailable" && response.status === 402) {
-          setPaymentRequired(true);
-          void refreshBilling();
-        }
+      if (response === "unavailable") {
         setAddNotice("Unable to save contact");
+        return;
+      }
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setAddNotice(words);
         return;
       }
 
@@ -1922,7 +1961,7 @@ export function AllContactsPage() {
 
   async function handleEditSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submittingRef.current || !slug || !detailPerson) {
+    if (hideWrites || submittingRef.current || !slug || !detailPerson) {
       return;
     }
     if (addressTooLong(editForm)) {
@@ -1960,6 +1999,14 @@ export function AllContactsPage() {
       const response = await post("/v1/people/update", body);
       if (response === "unavailable") {
         setEditNotice("Unable to save changes");
+        return;
+      }
+      const words = refused(response);
+      if (words !== null) {
+        if (response.status === 402) {
+          setPaymentRequired(true);
+        }
+        setEditNotice(words);
         return;
       }
 
@@ -2080,7 +2127,11 @@ export function AllContactsPage() {
     return (
       <>
         <ScreenTitle>All Contacts</ScreenTitle>
-        <Button type="button" className="justify-self-start self-start" onClick={backToList}>
+        <Button
+          type="button"
+          className="justify-self-start self-start"
+          onClick={() => notes.leave(backToList)}
+        >
           Back to list
         </Button>
 
@@ -2135,6 +2186,7 @@ export function AllContactsPage() {
               key={`family-${detailPerson.personId}`}
               communitySlug={slug}
               personId={detailPerson.personId}
+              notesElsewhere={access.permissions["people.pastoral_notes"] === true}
             />
           ) : null}
 
@@ -2211,6 +2263,7 @@ export function AllContactsPage() {
                 refreshKey={activityVersion}
               />
             ) : null}
+            {notes.panel}
           </>
         ) : null}
       </>
@@ -2245,9 +2298,11 @@ export function AllContactsPage() {
             />
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting}>
-                Save contact
-              </Button>
+              {hideWrites ? null : (
+                <Button type="submit" disabled={submitting}>
+                  Save contact
+                </Button>
+              )}
               <Button type="button" variant="outline" onClick={backToList}>
                 Cancel
               </Button>
@@ -2310,9 +2365,11 @@ export function AllContactsPage() {
             />
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={submitting}>
-                Save changes
-              </Button>
+              {hideWrites ? null : (
+                <Button type="submit" disabled={submitting}>
+                  Save changes
+                </Button>
+              )}
               <Button type="button" variant="outline" onClick={() => setView("detail")}>
                 Cancel
               </Button>

@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BILLING_DIALOG_PASSKEY_LABEL, TICKET_LABEL } from "./messages.js";
+import { noBillingRecord } from "./billing-test-support.js";
 import {
   GIVING_EMAILS_CONFIRM_LABEL,
   GIVING_EMAILS_DIALOG_TITLE,
@@ -219,7 +220,7 @@ function orgRoutes(me: StubRoutes[string], extra: StubRoutes = {}): StubRoutes {
       },
     },
     "POST /v1/ops/community-types/list": { status: 200, body: [] },
-    "POST /v1/ops/billing/organisations/get": { status: 404, body: { error: "not_found" } },
+    "POST /v1/ops/billing/organisations/get": noBillingRecord,
     [`POST ${EMAILS_OPTIONS}`]: { status: 200, body: options },
     ...extra,
   };

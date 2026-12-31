@@ -650,7 +650,9 @@ describe("Directory screen, billing and created date", () => {
     }
     expect(within(table).getAllByText("Read-only").length).toBeGreaterThan(0);
     expect(within(table).getAllByText("Starter, 3 communities").length).toBeGreaterThan(0);
-    expect(within(table).getAllByText("Not set up").length).toBeGreaterThan(0);
+    // No billing record: the same words as the organisation page.
+    expect(within(table).getAllByText("By invoice (not set yet)").length).toBeGreaterThan(0);
+    expect(within(table).queryByText("Not set up")).toBeNull();
     // 3 December 2026, 12pm Sydney time.
     expect(within(table).getAllByText(/3 Dec(ember)? 2026/).length).toBeGreaterThan(0);
     expect(within(table).getAllByText(DIRECTORY_NOT_RECORDED).length).toBeGreaterThan(0);
@@ -662,7 +664,7 @@ describe("Directory screen, billing and created date", () => {
     expect(screen.getByRole("link", { name: "Alpha Parish Group" })).not.toBeNull();
   });
 
-  it("filters by billing state, and 'Not set up' also matches an organisation with no account", async () => {
+  it("filters by billing state, and 'Invoiced' also matches an organisation with no account", async () => {
     const deps = stubDeps({
       "GET /v1/ops/me": adminMe,
       "GET /v1/ops/directory": { status: 200, body: withBilling },
@@ -670,7 +672,7 @@ describe("Directory screen, billing and created date", () => {
     renderAt("#/", deps);
     await screen.findByRole("table");
     fireEvent.change(screen.getByRole("combobox", { name: DIRECTORY_BILLING_FILTER_LABEL }), {
-      target: { value: "none" },
+      target: { value: "invoiced" },
     });
     expect(screen.getByRole("link", { name: "org-beta" })).not.toBeNull();
     expect(screen.queryByRole("link", { name: "Alpha Parish Group" })).toBeNull();

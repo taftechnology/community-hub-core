@@ -31,6 +31,7 @@ const CATALOGUE = [
   "volunteers.manage",
   "membership.manage",
   "commerce.manage",
+  "people.pastoral_notes",
 ] as const;
 
 const BILLING = ["billing.view", "billing.manage"] as const;

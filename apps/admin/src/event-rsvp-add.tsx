@@ -12,6 +12,7 @@ import {
   type RsvpStatus,
   searchAdultContacts,
 } from "./events-api";
+import { useWritesOff } from "./writes-off";
 
 // Add RSVP: staff register an adult who is already a contact. There is no guest entry: a
 // newcomer is added in Contacts first. Contacts are searched on the server.
@@ -68,6 +69,7 @@ export function AddRsvpDialog({
   onClose,
   onAdded,
 }: AddRsvpDialogProps) {
+  const { writesOff, refused } = useWritesOff();
   const [found, setFound] = useState<readonly AdultContact[]>([]);
   const [searching, setSearching] = useState(true);
   const [searchFailed, setSearchFailed] = useState(false);
@@ -139,7 +141,7 @@ export function AddRsvpDialog({
       onAdded();
       return;
     }
-    setError(addFailure(outcome));
+    setError(refused(outcome) ?? addFailure(outcome));
     if (outcome.kind === "failed" && outcome.status === 404) {
       setPicked(null);
       void search(term.current ?? "");
@@ -161,9 +163,16 @@ export function AddRsvpDialog({
           <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          <Button type="button" disabled={saving} focusableWhenDisabled onClick={() => void save()}>
-            Add RSVP
-          </Button>
+          {writesOff ? null : (
+            <Button
+              type="button"
+              disabled={saving}
+              focusableWhenDisabled
+              onClick={() => void save()}
+            >
+              Add RSVP
+            </Button>
+          )}
         </>
       }
     >

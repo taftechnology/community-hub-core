@@ -48,6 +48,9 @@ export const OPS_INVOICE_LABEL_PATTERN = /^[A-Za-z0-9 ]{1,40}$/;
 
 const opsAmountMinor = z.number().int().min(1).max(10_000_000);
 
+export const OPS_PRICE_MOVE_PLAN_KEYS = ["starter", "growth"] as const;
+const planKey = z.enum(OPS_PRICE_MOVE_PLAN_KEYS);
+
 export const opsSpecialPriceSetBody = z.strictObject({
   organisationId: uuid,
   kind: z.enum(OPS_SPECIAL_PRICE_KINDS),
@@ -59,6 +62,8 @@ export const opsSpecialPriceSetBody = z.strictObject({
   startsOn: calendarDate.nullable(),
   reason: z.enum(OPS_SPECIAL_PRICE_REASONS),
   invoiceLabel: z.string().regex(OPS_INVOICE_LABEL_PATTERN),
+  // The plan the special price is for: required when the client has no plan, refused when they do.
+  planKey: planKey.optional(),
   ticketReference,
   assertion: passkeyAuthenticateVerifyBody,
 });
@@ -149,6 +154,11 @@ export const opsBillingOrganisationDetailResponse = opsBillingOrganisationGetRes
   listPriceMinor: z.number().int().nullable(),
   onCurrentPrice: z.boolean(),
   setupFeePriceMinor: z.number().int().nullable(),
+  // False for a client with no billing record. They pay by invoice, and it was never set.
+  hasBillingRecord: z.boolean(),
+  // The plans a special price can be for, with their list prices per community. Empty when the
+  // client has a plan.
+  planChoices: z.array(z.strictObject({ planKey, listPriceMinor: z.number().int().nullable() })),
 });
 export type OpsBillingOrganisationDetailResponse = z.infer<
   typeof opsBillingOrganisationDetailResponse
@@ -205,9 +215,6 @@ export const opsSpecialPricingErrorResponse = z.strictObject({
 // ---------------------------------------------------------------------------------------------
 // Price moves (spec "Price moves"). `continue` is the one write with no passkey: it needs the same
 // operator and a live session, and it only advances moves frozen when the run started.
-
-export const OPS_PRICE_MOVE_PLAN_KEYS = ["starter", "growth"] as const;
-const planKey = z.enum(OPS_PRICE_MOVE_PLAN_KEYS);
 
 export const opsPriceMoveStartBody = z.strictObject(organisationWrite);
 export const opsPriceMoveCancelBody = z.strictObject(organisationWrite);

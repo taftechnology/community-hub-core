@@ -41,6 +41,7 @@ import { withRequest } from "@community-hub/kernel";
 import {
   addMinor,
   createHousehold,
+  createPastoralNote,
   createLifeEvent,
   createPerson,
   hideHousehold,
@@ -76,6 +77,7 @@ import { broadcastRoutes } from "./broadcast-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
 import { certificationsRoutes } from "./certifications-routes.js";
 import { recordsRoutes } from "./records-routes.js";
+import { pastoralNotesRoutes } from "./pastoral-notes-routes.js";
 import { createRecordsSealer } from "./records-sealer.js";
 import { volunteersRoutes } from "./volunteers-routes.js";
 import { membershipsRoutes } from "./memberships-routes.js";
@@ -424,6 +426,35 @@ describe("billing guard against a real database", () => {
       token: ownerSession.accessToken,
       now,
     };
+  }
+
+  // One family with one note by the owner. The total counts notes and their versions.
+  async function seedPastoralNote(setup: OrgSetup) {
+    const scope = { orgId: setup.orgId, communityId: setup.communityId };
+    const made = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        const household = await createHousehold(tx, kms, KEY_ARN, {
+          now: setup.now,
+          label: null,
+          actorUserId: setup.ownerUserId,
+        });
+        const note = await createPastoralNote(tx, kms, KEY_ARN, {
+          householdId: household.householdId,
+          body: "A visit.",
+          actorUserId: setup.ownerUserId,
+          now: setup.now,
+        });
+        return { householdId: household.householdId, noteId: note.noteId };
+      }),
+    );
+    const total = () =>
+      withAppTransaction(app, scope, async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select coalesce(sum(version), 0)::int as n from app.pastoral_notes
+        `;
+        return rows[0]!.n;
+      });
+    return { ...made, total };
   }
 
   async function countGrants(setup: OrgSetup): Promise<number> {
@@ -2653,6 +2684,61 @@ describe("billing guard against a real database", () => {
       },
     ],
     [
+      "POST /v1/pastoral-notes/create",
+      {
+        path: "/v1/pastoral-notes/create",
+        prepare: async (setup) => {
+          const note = await seedPastoralNote(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              householdId: note.householdId,
+              body: "Another visit.",
+              noChildDetails: true,
+            },
+            count: () => note.total(),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/pastoral-notes/update",
+      {
+        path: "/v1/pastoral-notes/update",
+        prepare: async (setup) => {
+          const note = await seedPastoralNote(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              householdId: note.householdId,
+              noteId: note.noteId,
+              version: 1,
+              body: "Changed.",
+              noChildDetails: true,
+            },
+            count: () => note.total(),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/pastoral-notes/delete",
+      {
+        path: "/v1/pastoral-notes/delete",
+        prepare: async (setup) => {
+          const note = await seedPastoralNote(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              householdId: note.householdId,
+              noteId: note.noteId,
+            },
+            count: () => note.total(),
+          };
+        },
+      },
+    ],
+    [
       "POST /v1/households/emergency-contacts/save",
       {
         path: "/v1/households/emergency-contacts/save",
@@ -3289,6 +3375,15 @@ describe("billing guard against a real database", () => {
         files: () => {
           throw new Error("no S3 in this test");
         },
+      }),
+      ...pastoralNotesRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
       }),
       ...recordsRoutes({
         checkout,

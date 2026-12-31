@@ -511,6 +511,10 @@ export class FakeStripe {
         this.refuseNextScheduleUpdate = false;
         throw new BillingUnavailable("STRIPE_INVALID_REQUEST");
       }
+      // Stripe refuses a phase that does not end after it starts.
+      if (input.phases.some((phase) => phase.endDate.getTime() <= phase.startDate.getTime())) {
+        throw new BillingUnavailable("STRIPE_INVALID_REQUEST");
+      }
       this.calls.push("updateSchedulePhases");
       schedule.phases = [...input.phases];
       schedule.chManaged = true;

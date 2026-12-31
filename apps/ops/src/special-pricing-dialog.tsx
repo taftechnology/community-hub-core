@@ -1,10 +1,12 @@
 import { useState } from "react";
+import type { OpsBillingOrganisationDetailResponse } from "@community-hub/contracts/ops-billing";
 import { Field, Input, Select } from "@community-hub/ui";
 
-import { amountInWords, formatAud } from "./amount-words.js";
+import { amountInWords, formatAud, planAmountText, type GstBasis } from "./amount-words.js";
 import { BillingDialog } from "./billing-write.js";
 import { formatDate } from "./dates.js";
 import {
+  PRICE_PLAN_NAMES,
   SETUP_FEE_AMOUNT_LABEL,
   SETUP_FEE_DIALOG_DESCRIPTION,
   SETUP_FEE_DIALOG_TITLE,
@@ -29,6 +31,12 @@ import {
   SPECIAL_MONTHS_LABEL,
   SPECIAL_PERCENT_HINT,
   SPECIAL_PERCENT_LABEL,
+  SPECIAL_PLAN_CHOOSE,
+  SPECIAL_PLAN_LABEL,
+  SPECIAL_PLAN_REQUIRED,
+  specialPlanPrice,
+  specialPlanReview,
+  specialPlanUnpriced,
   SPECIAL_REASON_LABEL,
   SPECIAL_REASON_OPTIONS,
   SPECIAL_REVIEW_TITLE,
@@ -43,6 +51,7 @@ import {
   sydneyToday,
   type SetupFeeForm,
   type SpecialBodyFields,
+  type SpecialCheck,
   type SpecialForm,
 } from "./special-pricing-form.js";
 
@@ -53,11 +62,19 @@ const options = (words: Record<string, string>) =>
     </option>
   ));
 
+type PlanChoice = OpsBillingOrganisationDetailResponse["planChoices"][number];
+
 export type SpecialPricingDialogProps = {
-  // One community's current list price on the client's plan, in cents.
-  listPriceMinor: number;
+  // One community's current list price on the client's plan, in cents. Null when they have no plan.
+  listPriceMinor: number | null;
+  // The plans to ask between, when the client has no plan. Empty when they have one.
+  planChoices: PlanChoice[];
+  basis: GstBasis | undefined;
   pending: boolean;
-  onConfirm: (fields: SpecialBodyFields, ticketReference: string) => void;
+  onConfirm: (
+    fields: SpecialBodyFields & { planKey?: PlanChoice["planKey"] },
+    ticketReference: string,
+  ) => void;
   onCancel: () => void;
   // Today in Sydney, for the start-date window. Tests pass a fixed day.
   today?: string;
@@ -67,6 +84,8 @@ export type SpecialPricingDialogProps = {
 // repeats the price in words, then the ticket and the passkey. Mount it only while it is open.
 export function SpecialPricingDialog({
   listPriceMinor,
+  planChoices,
+  basis,
   pending,
   onConfirm,
   onCancel,
@@ -76,7 +95,20 @@ export function SpecialPricingDialog({
   const set = <K extends keyof SpecialForm>(key: K, value: SpecialForm[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
 
-  const check = () => checkSpecialForm(form, { listPriceMinor, today });
+  const [planKey, setPlanKey] = useState("");
+  const asksPlan = planChoices.length > 0;
+  const chosen = planChoices.find((choice) => choice.planKey === planKey);
+  const listPrice = asksPlan ? (chosen?.listPriceMinor ?? null) : listPriceMinor;
+  const planName = chosen === undefined ? "" : PRICE_PLAN_NAMES[chosen.planKey];
+  const planPrice =
+    chosen === undefined || listPrice === null
+      ? undefined
+      : planAmountText(chosen.planKey, listPrice, basis);
+
+  const check = (): SpecialCheck =>
+    listPrice === null
+      ? { ok: false, message: SPECIAL_PLAN_REQUIRED }
+      : checkSpecialForm(form, { listPriceMinor: listPrice, today });
 
   const review = () => {
     const checked = check();
@@ -89,7 +121,7 @@ export function SpecialPricingDialog({
     if (f.kind === "percent_off") {
       what = `${f.percentOff} percent off each community's monthly price`;
     } else if (f.kind === "amount_off") {
-      what = `${formatAud(cents!)} off each community's monthly price`;
+      what = `${formatAud(cents!)} off each month`;
     } else {
       what = `A price of ${formatAud(cents!)} for each community each month`;
     }
@@ -99,8 +131,13 @@ export function SpecialPricingDialog({
         : f.duration === "months"
           ? `for ${f.durationMonths} months`
           : "with no end date";
-    const when =
-      f.startsOn === null ? "from the next invoice" : `from ${formatDate(f.startsOn, f.startsOn)}`;
+    let when = "from the next invoice";
+    if (f.startsOn !== null) {
+      const date = formatDate(f.startsOn, f.startsOn);
+      // A discount starts with a bill; a custom price starts on the date (ADR 0036).
+      when =
+        f.kind === "custom_price" ? `from ${date}` : `from the first paid bill on or after ${date}`;
+    }
     const lines = specialReviewLines({
       what,
       words: cents === null ? undefined : amountInWords(cents),
@@ -113,6 +150,9 @@ export function SpecialPricingDialog({
       <div className="grid gap-2">
         <p className="m-0 text-sm font-semibold text-foreground">{lines.headline}</p>
         {lines.words !== undefined && <p className="m-0 text-sm text-foreground">{lines.words}</p>}
+        {planPrice !== undefined && (
+          <p className="m-0 text-sm text-foreground">{specialPlanReview(planName!, planPrice)}</p>
+        )}
         {lines.detail.map((line) => (
           <p key={line} className="m-0 text-sm text-foreground">
             {line}
@@ -136,11 +176,36 @@ export function SpecialPricingDialog({
       onConfirm={(ticket) => {
         const checked = check();
         if (checked.ok) {
-          onConfirm(checked.fields, ticket);
+          onConfirm(
+            chosen === undefined ? checked.fields : { ...checked.fields, planKey: chosen.planKey },
+            ticket,
+          );
         }
       }}
       onCancel={onCancel}
     >
+      {asksPlan && (
+        <Field
+          label={SPECIAL_PLAN_LABEL}
+          {...(planPrice === undefined ? {} : { help: specialPlanPrice(planPrice) })}
+        >
+          <Select value={planKey} disabled={pending} onChange={(e) => setPlanKey(e.target.value)}>
+            <option value="">{SPECIAL_PLAN_CHOOSE}</option>
+            {planChoices.map((choice) => {
+              const name = PRICE_PLAN_NAMES[choice.planKey]!;
+              return (
+                <option
+                  key={choice.planKey}
+                  value={choice.planKey}
+                  disabled={choice.listPriceMinor === null}
+                >
+                  {choice.listPriceMinor === null ? specialPlanUnpriced(name) : name}
+                </option>
+              );
+            })}
+          </Select>
+        </Field>
+      )}
       <Field label={SPECIAL_KIND_LABEL}>
         <Select
           value={form.kind}

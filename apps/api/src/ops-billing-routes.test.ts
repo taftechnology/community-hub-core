@@ -24,7 +24,10 @@ import {
   TaxSettingsError,
   type PlanPrice,
   type StripeBilling,
+  changeMode,
+  readHeldSession,
 } from "@community-hub/billing";
+import { getOrganisation } from "@community-hub/tenancy";
 import type { KmsPort } from "@community-hub/crypto";
 import { currentPlan, planBilling, planByLookupKey } from "@community-hub/entitlements";
 import {
@@ -44,6 +47,7 @@ import { DEFAULT_OPS_PERMISSIONS } from "./ops-routes.js";
 vi.mock("@community-hub/billing", async (importOriginal) => ({
   ...(await importOriginal()),
   applyCurrentTaxRate: vi.fn(),
+  changeMode: vi.fn(),
   changePrice: vi.fn(),
   changeTaxSettings: vi.fn(),
   createPrice: vi.fn(),
@@ -55,6 +59,7 @@ vi.mock("@community-hub/billing", async (importOriginal) => ({
   previewSync: vi.fn(),
   readAccount: vi.fn(),
   readAccountPriceInfo: vi.fn(),
+  readHeldSession: vi.fn(),
   readPriceMove: vi.fn(),
   readSetupFeeOverride: vi.fn(),
   readSpecialPrice: vi.fn(),
@@ -62,6 +67,10 @@ vi.mock("@community-hub/billing", async (importOriginal) => ({
   subscriptionsOnOlderPrice: vi.fn(),
   subscriptionsWithUnknownPrice: vi.fn(),
   tagCurrentPrices: vi.fn(),
+}));
+vi.mock("@community-hub/tenancy", async (importOriginal) => ({
+  ...(await importOriginal()),
+  getOrganisation: vi.fn(),
 }));
 vi.mock("@community-hub/entitlements", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -77,6 +86,9 @@ vi.mock("@community-hub/identity", async (importOriginal) => ({
   recordPlatformOperatorEvent: vi.fn(),
 }));
 
+const mChangeMode = vi.mocked(changeMode);
+const mHeld = vi.mocked(readHeldSession);
+const mOrganisation = vi.mocked(getOrganisation);
 const mSession = vi.mocked(readOperatorSession);
 const mBegin = vi.mocked(beginPasskeyAuthentication);
 const mVerify = vi.mocked(verifyPasskeyAssertion);
@@ -303,6 +315,25 @@ const WRITES: WriteCase[] = [
     organisation: true,
     operation: () => mMarkPaid,
   },
+  {
+    path: `${P}/organisations/mode/set`,
+    body: {
+      organisationId: ORG,
+      mode: "self_serve",
+      ticketReference: TICKET,
+      assertion: ASSERTION,
+    },
+    action: "billing_to_card",
+    organisation: true,
+    operation: () => mChangeMode,
+  },
+  {
+    path: `${P}/organisations/mode/set`,
+    body: { organisationId: ORG, mode: "invoiced", ticketReference: TICKET, assertion: ASSERTION },
+    action: "billing_to_invoice",
+    organisation: true,
+    operation: () => mChangeMode,
+  },
 ];
 
 const READS: [string, unknown][] = [
@@ -375,6 +406,13 @@ beforeEach(() => {
     order.push("operation");
     return Promise.resolve(true);
   });
+  mChangeMode.mockImplementation(() => {
+    order.push("operation");
+    return Promise.resolve("changed");
+  });
+  mHeld.mockResolvedValue(null);
+  // A known organisation; the tests for an unknown one say otherwise.
+  mOrganisation.mockResolvedValue({} as never);
   mInfo.mockResolvedValue({ stripePriceId: null, setupFeePaidAt: null });
   mHistory.mockResolvedValue([]);
   mOlder.mockResolvedValue(0);
@@ -405,6 +443,7 @@ describe("the route table", () => {
         `${P}/organisations/get`,
         `${P}/organisations/apply-tax-rate`,
         `${P}/organisations/setup-fee-paid`,
+        `${P}/organisations/mode/set`,
       ]
         .map((pattern) => `POST ${pattern}`)
         .sort(),
@@ -444,6 +483,7 @@ describe("the permission map (setting 1)", () => {
         mSession.mockResolvedValue(sessionFor([role]));
         mEvent.mockClear();
         mVerify.mockClear();
+        write.operation().mockClear();
         const answer = await call(write.path, write.body);
         expect(answer.status, `${write.path} ${role}`).toBe(403);
         expect(answer.text).toBe("");
@@ -831,6 +871,8 @@ describe("the error answers", () => {
   });
 
   it("an organisation with no billing row answers 404 before any event", async () => {
+    // For the mode change, an organisation that does not exist: one with no row can be changed.
+    mOrganisation.mockResolvedValue(null);
     mInfo.mockResolvedValue(null);
     for (const write of WRITES.filter((w) => w.organisation)) {
       const answer = await call(write.path, write.body);
@@ -1017,6 +1059,7 @@ describe("the reads", () => {
   });
 
   it("organisations/get answers 404 for an unknown organisation", async () => {
+    mOrganisation.mockResolvedValue(null);
     mInfo.mockResolvedValue(null);
     const answer = await call(`${P}/organisations/get`, { organisationId: ORG });
     expect(answer.status).toBe(404);
@@ -1059,10 +1102,12 @@ describe("the reads", () => {
     const parsed = JSON.parse(answer.text) as Record<string, unknown>;
     expect(Object.keys(parsed).sort()).toEqual([
       "currentPeriodEnd",
+      "hasBillingRecord",
       "listPriceMinor",
       "mode",
       "onCurrentPrice",
       "organisationId",
+      "planChoices",
       "planKey",
       "priceAmountMinor",
       "priceMove",
@@ -1079,6 +1124,8 @@ describe("the reads", () => {
       organisationId: ORG,
       state: "ok",
       mode: "self_serve",
+      hasBillingRecord: true,
+      planChoices: [],
       planKey: "starter",
       quantity: 3,
       stripePriceId: "price_new",

@@ -3,6 +3,7 @@ import { formatReceiptNumber } from "@community-hub/kernel/receipt-number";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { BillingStatusContext } from "../billing-status";
 import { communitiesLoaded } from "../test-support/communities-list";
 import {
   cleanup,
@@ -559,6 +560,27 @@ describe("Giving settings", () => {
     defaultWording: "Thank you for your gift.",
     abnMissing: true,
     ...over,
+  });
+
+  it("asks the provider nothing until billing has been read", async () => {
+    const api = installApi({
+      [GET]: () => json(200, settings({ accountStatus: "ready" })),
+      [REFRESH]: () => json(500, {}),
+    });
+    renderGiving(
+      <BillingStatusContext.Provider
+        value={{
+          status: null,
+          readiness: "loading",
+          refresh: async () => {},
+          returnMessage: null,
+        }}
+      >
+        <GivingSettingsPage />
+      </BillingStatusContext.Provider>,
+    );
+    expect(await screen.findByRole("button", { name: "Open Stripe dashboard" })).toBeTruthy();
+    expect(api.count(REFRESH)).toBe(0);
   });
 
   it("shows loading, then the set-up call to action, and passes axe", async () => {

@@ -29,6 +29,7 @@ export type ServiceTimesSaveOutcome =
   | { readonly kind: "ok"; readonly data: ServiceTimesRecord }
   | { readonly kind: "conflict" }
   | { readonly kind: "payment_required" }
+  | { readonly kind: "suspended" }
   | { readonly kind: "forbidden" }
   | { readonly kind: "over_cap" }
   | { readonly kind: "error" };
@@ -77,6 +78,9 @@ export async function saveServiceTimes({
   }
   if (response.status === 402) {
     return { kind: "payment_required" };
+  }
+  if (response.status === 423) {
+    return { kind: "suspended" };
   }
   if (response.status === 403) {
     return { kind: "forbidden" };

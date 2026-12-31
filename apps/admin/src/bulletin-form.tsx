@@ -23,6 +23,7 @@ import {
   UPLOAD_FAILED,
   validatePdf,
 } from "./file-upload";
+import { useWritesOff } from "./writes-off";
 
 type FormStatus = "draft" | "publish" | "archived";
 
@@ -55,9 +56,6 @@ function isEmptyText(html: string): boolean {
 }
 
 function saveErrorMessage(status: number, error: string | null): string {
-  if (status === 402) {
-    return "Your subscription is read-only, so the bulletin was not saved.";
-  }
   if (status === 403) {
     return "You do not have permission to change bulletins.";
   }
@@ -88,6 +86,7 @@ export function BulletinForm({
   onSaved: () => void;
   onCancel: () => void;
 }) {
+  const { writesOff, refused } = useWritesOff();
   const editorRef = useRef<RichTextEditorHandle>(null);
   const htmlRef = useRef<string>("");
   const sendingRef = useRef<Sending | null>(null);
@@ -190,6 +189,9 @@ export function BulletinForm({
       return;
     }
     if (presigned.kind !== "ok") {
+      if (presigned.kind === "rejected") {
+        refused(presigned);
+      }
       setFileError(presigned.kind === "rejected" ? presigned.message : UPLOAD_FAILED);
       keepOld();
       return;
@@ -219,6 +221,9 @@ export function BulletinForm({
       return;
     }
     if (completed.kind !== "ok") {
+      if (completed.kind === "rejected") {
+        refused(completed);
+      }
       setFileError(completed.kind === "rejected" ? completed.message : UPLOAD_FAILED);
       keepOld();
       return;
@@ -240,6 +245,9 @@ export function BulletinForm({
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (writesOff) {
+      return;
+    }
     setSubmitted(true);
     setSaveError(null);
     if (title.trim() === "" || title.length > BULLETIN_TITLE_MAX) {
@@ -299,7 +307,7 @@ export function BulletinForm({
     }
     setSaveError(
       outcome.kind === "failed"
-        ? saveErrorMessage(outcome.status, outcome.error)
+        ? (refused(outcome) ?? saveErrorMessage(outcome.status, outcome.error))
         : "The bulletin could not be saved. Try again.",
     );
   }
@@ -384,7 +392,7 @@ export function BulletinForm({
                   Cancel upload
                 </Button>
               </div>
-            ) : (
+            ) : writesOff ? null : (
               <Field
                 label="PDF file"
                 help="One PDF, up to 50 MB."
@@ -474,9 +482,11 @@ export function BulletinForm({
         {announcement.section}
 
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={saving || uploading}>
-            {saving ? "Saving..." : "Save"}
-          </Button>
+          {writesOff ? null : (
+            <Button type="submit" disabled={saving || uploading}>
+              {saving ? "Saving..." : "Save"}
+            </Button>
+          )}
           <Button type="button" variant="outline" onClick={onCancel}>
             Cancel
           </Button>

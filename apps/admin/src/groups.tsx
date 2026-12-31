@@ -45,6 +45,7 @@ import { readAccessToken } from "./directory";
 import { duplicateDeletedMessage, readErrorCode } from "./duplicate-deleted";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
+import { useWritesOff } from "./writes-off";
 
 // ---------------------------------------------------------------------------------------------
 // Shapes the service answers. Only the fields the screen shows are taken from an answer, so
@@ -381,9 +382,6 @@ async function write(path: string, body: Record<string, unknown>): Promise<Outco
 }
 
 function failureMessage(failure: Failure): string {
-  if (failure.status === 402) {
-    return "Read-only until billing is settled.";
-  }
   if (failure.status === 403) {
     return "You do not have permission to do that.";
   }
@@ -605,6 +603,9 @@ function GroupFormModal({
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
+  const { writesOff, refused } = useWritesOff();
+  const say = (failure: Failure) =>
+    refused({ status: failure.status ?? 0 }) ?? failureMessage(failure);
   const editing = groupId !== null;
   const [load, setLoad] = useState<FormLoad>(
     editing ? { state: "loading" } : { state: "ready", group: null },
@@ -694,7 +695,7 @@ function GroupFormModal({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingRef.current) {
+    if (writesOff || savingRef.current) {
       return;
     }
     const found = validate(values);
@@ -750,7 +751,7 @@ function GroupFormModal({
       } else if (outcome.status === 409 && outcome.code === "stale") {
         setStale(true);
       } else {
-        setNotice(failureMessage(outcome));
+        setNotice(say(outcome));
       }
     } finally {
       savingRef.current = false;
@@ -803,9 +804,11 @@ function GroupFormModal({
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form={formId} disabled={saving}>
-            {editing ? "Save group" : "Create group"}
-          </Button>
+          {writesOff ? null : (
+            <Button type="submit" form={formId} disabled={saving}>
+              {editing ? "Save group" : "Create group"}
+            </Button>
+          )}
         </>
       }
     >
@@ -953,6 +956,9 @@ function AddMembersModal({
   onClose: () => void;
   onAdded: () => void;
 }) {
+  const { writesOff, refused } = useWritesOff();
+  const say = (failure: Failure) =>
+    refused({ status: failure.status ?? 0 }) ?? failureMessage(failure);
   const formId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const modeChanged = useRef(false);
@@ -967,7 +973,7 @@ function AddMembersModal({
   const [contactNotice, setContactNotice] = useState<string | null>(null);
 
   async function addSelected() {
-    if (savingRef.current || picked.length === 0) {
+    if (writesOff || savingRef.current || picked.length === 0) {
       return;
     }
     savingRef.current = true;
@@ -983,7 +989,7 @@ function AddMembersModal({
         onAdded();
         return;
       }
-      setNotice(failureMessage(outcome));
+      setNotice(say(outcome));
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -992,7 +998,7 @@ function AddMembersModal({
 
   async function saveContact(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingRef.current) {
+    if (writesOff || savingRef.current) {
       return;
     }
     savingRef.current = true;
@@ -1016,6 +1022,11 @@ function AddMembersModal({
       }
       const outcome = await write("/v1/people/create", body);
       if (!outcome.ok) {
+        const words = refused({ status: outcome.status ?? 0 });
+        if (words !== null) {
+          setContactNotice(words);
+          return;
+        }
         setContactNotice(
           outcome.status === 409 && outcome.code === "duplicate_deleted"
             ? duplicateDeletedMessage(false)
@@ -1072,9 +1083,11 @@ function AddMembersModal({
             <Button type="button" variant="outline" onClick={() => setMode("pick")}>
               Back to results
             </Button>
-            <Button type="submit" form={formId} disabled={saving}>
-              Save contact
-            </Button>
+            {writesOff ? null : (
+              <Button type="submit" form={formId} disabled={saving}>
+                Save contact
+              </Button>
+            )}
           </>
         }
       >
@@ -1100,7 +1113,7 @@ function AddMembersModal({
       title="Add members"
       footer={
         <>
-          {canCreateContact ? (
+          {canCreateContact && !writesOff ? (
             <Button type="button" variant="outline" onClick={() => setMode("create")}>
               Add New Contact
             </Button>
@@ -1108,13 +1121,15 @@ function AddMembersModal({
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            type="button"
-            disabled={saving || picked.length === 0}
-            onClick={() => void addSelected()}
-          >
-            Add selected
-          </Button>
+          {writesOff ? null : (
+            <Button
+              type="button"
+              disabled={saving || picked.length === 0}
+              onClick={() => void addSelected()}
+            >
+              Add selected
+            </Button>
+          )}
         </>
       }
     >
@@ -1197,6 +1212,10 @@ type StatusFilter = "active" | "archived" | "all";
 
 export function GroupsPage() {
   const { token, slug, version, allowed, canManage } = useGroupsAccess();
+  const { writesOff, refused } = useWritesOff();
+  const say = (failure: Failure) =>
+    refused({ status: failure.status ?? 0 }) ?? failureMessage(failure);
+  const mayWrite = canManage && !writesOff;
 
   const [searchDraft, setSearchDraft] = useState("");
   const [search, setSearch] = useState("");
@@ -1307,7 +1326,7 @@ export function GroupsPage() {
       setNotice({ text: `${group.name} restored.`, error: false });
       reload();
     } else {
-      setNotice({ text: failureMessage(outcome), error: true });
+      setNotice({ text: say(outcome), error: true });
     }
   }
 
@@ -1326,6 +1345,10 @@ export function GroupsPage() {
       setNotice({ text: `${archiveTarget.name} archived.`, error: false });
       setArchiveTarget(null);
       reload();
+    } else if (refused({ status: outcome.status ?? 0 }) !== null) {
+      // The dialog only asks: it closes, and the sentence shows on the page.
+      setArchiveTarget(null);
+      setNotice({ text: say(outcome), error: true });
     } else {
       setArchiveError(failureMessage(outcome));
     }
@@ -1381,7 +1404,7 @@ export function GroupsPage() {
     },
     { key: "created", header: "Date created", render: (group) => formatDate(group.createdAt) },
     { key: "status", header: "Status", render: (group) => <StatusLabel status={group.status} /> },
-    ...(canManage
+    ...(mayWrite
       ? [
           {
             key: "actions",
@@ -1437,7 +1460,7 @@ export function GroupsPage() {
 
       <Panel
         actions={
-          canManage && !pristineEmpty && data !== null ? (
+          mayWrite && !pristineEmpty && data !== null ? (
             <Button type="button" onClick={() => setCreating(true)}>
               Create group
             </Button>
@@ -1523,7 +1546,7 @@ export function GroupsPage() {
             ) : (
               <div className="grid justify-items-center gap-2 py-4">
                 <EmptyState message="No groups yet" />
-                {canManage ? (
+                {mayWrite ? (
                   <Button type="button" onClick={() => setCreating(true)}>
                     Create group
                   </Button>
@@ -1617,6 +1640,10 @@ export function GroupPage() {
     canSeeChildren,
     canViewContacts,
   } = useGroupsAccess();
+  const { writesOff, refused } = useWritesOff();
+  const say = (failure: Failure) =>
+    refused({ status: failure.status ?? 0 }) ?? failureMessage(failure);
+  const mayWrite = canManage && !writesOff;
   const groupId = id !== undefined && UUID_PATTERN.test(id) ? id : null;
 
   const [pageLoad, setPageLoad] = useState<PageLoad>({ state: "loading" });
@@ -1719,7 +1746,7 @@ export function GroupPage() {
   const group = pageLoad.state === "ready" ? pageLoad.group : null;
   const archived = group?.status === "archived";
   const members = membersLoad.state === "ready" ? membersLoad.members : null;
-  const memberControls = canManage && group !== null && !archived;
+  const memberControls = mayWrite && group !== null && !archived;
 
   async function changeRole(member: Extract<Member, { kind: "adult" }>) {
     if (busyPerson !== null) {
@@ -1738,7 +1765,7 @@ export function GroupPage() {
       void loadMembers();
       void loadGroup();
     } else {
-      setNotice({ text: failureMessage(outcome), error: true });
+      setNotice({ text: say(outcome), error: true });
     }
   }
 
@@ -1758,6 +1785,9 @@ export function GroupPage() {
       setRemoveTarget(null);
       void loadMembers();
       void loadGroup();
+    } else if (refused({ status: outcome.status ?? 0 }) !== null) {
+      setRemoveTarget(null);
+      setNotice({ text: say(outcome), error: true });
     } else {
       setRemoveError(failureMessage(outcome));
     }
@@ -1775,6 +1805,9 @@ export function GroupPage() {
       setArchiving(false);
       setNotice({ text: "Group archived.", error: false });
       loadAll();
+    } else if (refused({ status: outcome.status ?? 0 }) !== null) {
+      setArchiving(false);
+      setNotice({ text: say(outcome), error: true });
     } else {
       setArchiveError(failureMessage(outcome));
     }
@@ -1787,7 +1820,7 @@ export function GroupPage() {
       setNotice({ text: "Group restored.", error: false });
       loadAll();
     } else {
-      setNotice({ text: failureMessage(outcome), error: true });
+      setNotice({ text: say(outcome), error: true });
     }
   }
 
@@ -1944,7 +1977,7 @@ export function GroupPage() {
           title={group.name}
           level={2}
           actions={
-            canManage ? (
+            mayWrite ? (
               <>
                 {!archived ? (
                   <Button type="button" variant="outline" onClick={() => setEditing(true)}>

@@ -167,6 +167,204 @@ describe("createSesBillingNoticeMail", () => {
     expect(textOf(commands[0]).text).toContain("AUD 50 off each month");
   });
 
+  // With a plan: a custom price and anything without a date read as before, byte for byte. A dated
+  // discount has its own words.
+  it.each([
+    [
+      "a percentage from the next invoice with an end date",
+      { startsOn: null, endsOn: "2027-06-30", durationMonths: 6, quantity: 1 },
+      {
+        first: "starting with your next paid invoice.",
+        end: "It ends on 30 June 2027. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+    [
+      "a start date with no end",
+      { startsOn: "2027-02-01", endsOn: null, durationMonths: null, quantity: 2 },
+      {
+        first: "starting with your first paid bill on or after 1 February 2027.",
+        end: "There is no end date.",
+        covers: "Your plan covers 2 communities.",
+      },
+    ],
+    [
+      "a start date and a length with no end date yet",
+      { startsOn: "2027-02-01", endsOn: null, durationMonths: 6, quantity: 1 },
+      {
+        first: "starting with your first paid bill on or after 1 February 2027.",
+        end: "It runs for 6 months from that bill. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+    [
+      "a custom price with a start date and no end date yet, worded as before",
+      {
+        kind: "custom_price" as const,
+        percentOff: null,
+        amountMinor: 15000,
+        startsOn: "2027-02-01",
+        endsOn: null,
+        durationMonths: 6,
+        quantity: 1,
+      },
+      {
+        what: "a special price of AUD 150 per community per month",
+        first: "starting on 1 February 2027.",
+        end: "It runs for 6 months from your first paid invoice. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+    [
+      "an amount off with a start date",
+      {
+        kind: "amount_off" as const,
+        percentOff: null,
+        amountMinor: 5000,
+        startsOn: "2027-02-01",
+        endsOn: "2027-08-15",
+        durationMonths: 6,
+        quantity: 1,
+      },
+      {
+        what: "AUD 50 off each month",
+        first: "starting with your first paid bill on or after 1 February 2027.",
+        end: "It ends on 15 August 2027. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+    [
+      "a custom price with a start date, worded as before",
+      {
+        kind: "custom_price" as const,
+        percentOff: null,
+        amountMinor: 15000,
+        startsOn: "2027-02-01",
+        endsOn: "2027-08-15",
+        durationMonths: 6,
+        quantity: 1,
+      },
+      {
+        what: "a special price of AUD 150 per community per month",
+        first: "starting on 1 February 2027.",
+        end: "It ends on 15 August 2027. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+    [
+      "a length with no date yet",
+      { startsOn: null, endsOn: null, durationMonths: 1, quantity: 1, beforeFirstPlan: false },
+      {
+        first: "starting with your next paid invoice.",
+        end: "It runs for 1 month from your first paid invoice. After that your price returns to AUD 200 per community per month. You will not get another notice.",
+        covers: "Your plan covers 1 community.",
+      },
+    ],
+  ])("says exactly this to a client with a plan: %s", async (_name, over, expected) => {
+    const { mail, commands } = setup();
+    await mail.sendSpecialPricingSet({
+      to,
+      planName: "Starter",
+      kind: "percent_off",
+      percentOff: 50,
+      amountMinor: null,
+      invoiceLabel: "Partner price",
+      listPriceMinor: 20000,
+      ...over,
+    });
+    expect(textOf(commands[0])).toEqual({
+      subject: "Special pricing on your Community Hub Starter plan",
+      text: [
+        `Your Community Hub Starter plan has special pricing: ${"what" in expected ? expected.what : "50% off"}, shown on your invoices as "Partner price", ${expected.first}`,
+        expected.end,
+        `${expected.covers} All amounts are excluding GST. GST is added.`,
+        "Questions? Reply to this email or contact support.",
+      ].join("\n\n"),
+    });
+  });
+
+  describe("special pricing set before the client has a plan", () => {
+    const kinds = [
+      ["percent_off", { percentOff: 50, amountMinor: null }, "50% off", ""],
+      [
+        "amount_off",
+        { percentOff: null, amountMinor: 5000 },
+        "AUD 50 off each month",
+        "The amount comes off your whole monthly bill, not off each community. ",
+      ],
+      [
+        "custom_price",
+        { percentOff: null, amountMinor: 15000 },
+        "a special price of AUD 150 per community per month",
+        "The price is for each community. ",
+      ],
+    ] as const;
+    const after =
+      "After that your price returns to AUD 200 per community per month. You will not get another notice.";
+    const starts = [
+      [
+        "no start date",
+        null,
+        "It starts with your first paid invoice, after you choose the Starter plan in Community Hub, under Settings, General Settings. It applies to that plan only.",
+        "from your first paid invoice",
+      ],
+      [
+        "a start date",
+        "2027-02-01",
+        "It starts on 1 February 2027, or with your first paid invoice if that is later. Choose the Starter plan in Community Hub, under Settings, General Settings. It applies to that plan only.",
+        "from its start",
+      ],
+    ] as const;
+    const durations = [
+      ["once", 1, "1 month"],
+      ["for 6 months", 6, "6 months"],
+      ["with no end", null, null],
+    ] as const;
+    const cases = kinds.flatMap(([kind, amounts, what, whose]) =>
+      durations.flatMap(([length, durationMonths, runs]) =>
+        starts.map(([start, startsOn, starting, from]) => ({
+          name: `${kind}, ${length}, ${start}`,
+          notice: { kind, ...amounts, durationMonths, startsOn },
+          what,
+          whose,
+          // A dated discount starts with a bill; a custom price credits the part period.
+          starting:
+            startsOn !== null && kind !== "custom_price"
+              ? "It starts with your first paid bill on or after 1 February 2027. Choose the Starter plan in Community Hub, under Settings, General Settings. It applies to that plan only."
+              : starting,
+          end:
+            runs === null
+              ? "There is no end date."
+              : `It runs for ${runs} ${startsOn !== null && kind !== "custom_price" ? "from that bill" : from}. ${after}`,
+        })),
+      ),
+    );
+
+    it.each(cases)("$name", async ({ notice, what, whose, starting, end }) => {
+      const { mail, commands } = setup();
+      await mail.sendSpecialPricingSet({
+        to,
+        planName: "Starter",
+        invoiceLabel: "Partner price",
+        endsOn: null,
+        listPriceMinor: 20000,
+        quantity: 1,
+        beforeFirstPlan: true,
+        ...notice,
+      });
+      expect(textOf(commands[0])).toEqual({
+        subject: "Special pricing for you on the Community Hub Starter plan",
+        text: [
+          `We have set special pricing for you on the Community Hub Starter plan: ${what}, shown on your invoices as "Partner price".`,
+          starting,
+          end,
+          `${whose}All amounts are excluding GST. GST is added.`,
+          "Questions? Reply to this email or contact support.",
+        ].join("\n\n"),
+      });
+    });
+  });
+
   it("the cancelled and ending notices carry the amounts and no id", async () => {
     const { mail, commands } = setup();
     await mail.sendPriceMoveCancelled({ to, planName: "Starter" });

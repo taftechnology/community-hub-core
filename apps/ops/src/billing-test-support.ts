@@ -21,6 +21,7 @@ export const BILLING_PATHS = {
   specialCancel: "/v1/ops/billing/organisations/special-price/cancel",
   specialEnd: "/v1/ops/billing/organisations/special-price/end",
   setupFee: "/v1/ops/billing/organisations/setup-fee/override",
+  modeSet: "/v1/ops/billing/organisations/mode/set",
   moveStart: "/v1/ops/billing/organisations/price-move/start",
   moveCancel: "/v1/ops/billing/organisations/price-move/cancel",
   movesPreview: "/v1/ops/billing/price-moves/preview",
@@ -41,6 +42,31 @@ export const securityMe = { status: 200, body: { roles: ["platform_security"] } 
 
 export const directory = {
   "GET /v1/ops/directory": { status: 200, body: { organisations: [], truncated: false } },
+};
+
+// What the billing route answers for an organisation with no billing record.
+export const noBillingRecord = {
+  status: 200,
+  body: {
+    organisationId: "00000000-0000-4000-8000-0000000000a1",
+    state: "invoiced",
+    mode: "invoiced",
+    planKey: null,
+    quantity: null,
+    stripePriceId: null,
+    priceAmountMinor: null,
+    taxRateCurrent: false,
+    setupFeePaidAt: null,
+    currentPeriodEnd: null,
+    specialPricing: null,
+    setupFeeOverride: { amountMinor: null, reason: null },
+    priceMove: null,
+    listPriceMinor: null,
+    onCurrentPrice: false,
+    setupFeePriceMinor: null,
+    hasBillingRecord: false,
+    planChoices: [],
+  },
 };
 
 export const STARTER_PRICE_ID = "price_starter_a1";
