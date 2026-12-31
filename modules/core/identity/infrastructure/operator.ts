@@ -105,12 +105,9 @@ export type PlatformOperatorAction =
   | "price_move_run"
   | "app_create"
   | "app_update"
-  | "app_listing_set"
-  | "website_template_upload"
-  | "website_template_update"
-  | "website_template_delete";
+  | "app_listing_set";
 
-// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041, 0043, 0046, 0050, 0079 and 0082).
+// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041, 0043, 0046, 0050 and 0079).
 const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
   "organisation_update",
@@ -154,9 +151,6 @@ const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "app_create",
   "app_update",
   "app_listing_set",
-  "website_template_upload",
-  "website_template_update",
-  "website_template_delete",
 ]);
 const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -252,7 +246,6 @@ const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAct
   "app_create",
   "app_update",
   "app_listing_set",
-  "website_template_update",
 ]);
 const TICKET_REGEX = /^[A-Za-z0-9-]{3,32}$/;
 // The actions that name one plan, add-on or entitlement key in subject_key (the operator_events_subject_key check).

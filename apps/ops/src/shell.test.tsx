@@ -453,7 +453,6 @@ describe("Shell sidebar", () => {
         "Directory",
         "Community types",
         "Mobile apps",
-        "Website templates",
         "Plans and prices",
         "Receipt wording",
         "Support requests",
@@ -468,7 +467,6 @@ describe("Shell sidebar", () => {
         "Directory",
         "Community types",
         "Mobile apps",
-        "Website templates",
         "Plans and prices",
         "Receipt wording",
         "Support requests",
@@ -494,7 +492,6 @@ describe("Shell sidebar", () => {
         "Directory",
         "Community types",
         "Mobile apps",
-        "Website templates",
         "Plans and prices",
         "Receipt wording",
         "Support requests",
@@ -643,7 +640,7 @@ describe("Shell sidebar", () => {
     await screen.findByRole("heading", { level: 1, name: "Directory" });
     const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
     const links = within(nav).getAllByRole("link");
-    expect(links).toHaveLength(11);
+    expect(links).toHaveLength(10);
     for (const link of links) {
       expect(link.firstElementChild?.tagName.toLowerCase(), link.textContent ?? "").toBe("svg");
       expect(link.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
@@ -675,7 +672,6 @@ describe("Shell sidebar", () => {
       "Directory",
       "Community types",
       "Mobile apps",
-      "Website templates",
       "Plans and prices",
       "Receipt wording",
       "Support requests",

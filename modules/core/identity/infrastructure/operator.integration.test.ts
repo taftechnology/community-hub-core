@@ -4321,9 +4321,6 @@ describe("recordPlatformOperatorEvent", () => {
     { action: "app_create", org: false, community: false, ticket: true, app: true },
     { action: "app_update", org: false, community: false, ticket: true, app: true },
     { action: "app_listing_set", org: false, community: true, ticket: true, app: true },
-    { action: "website_template_upload", org: false, community: false, ticket: false },
-    { action: "website_template_update", org: false, community: false, ticket: true },
-    { action: "website_template_delete", org: false, community: false, ticket: false },
   ];
 
   it.each(cases)("writes $action with its targets and nothing else", async (c) => {

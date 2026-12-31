@@ -37,12 +37,6 @@ Existing code to follow: `membership` and `commerce` for a module, its routes an
 - **Test first:** each state in the spec's table; the menu shows only with one of the permissions; a `content_editor` sees no Create button.
 - **Then by hand:** a real website from a small test template, in the website lane owner's own Jellycube account, and the screen at 1440, 768 and 390 pixels, light and dark.
 
-### Task 5a: Website templates in the ops console
-
-- **Files:** `packages/contracts/src/website-templates.ts`, migration `0082`, `modules/core/tenancy/infrastructure/website-templates.ts`, the operator event in `modules/core/identity`, `adapters/website-jellycube/src/templates.ts`, `apps/api/src/ops-website-template-routes.ts`, `gate.ts`, `server.ts`, `apps/ops/src/website-templates.tsx`.
-- **Test first:** support reads and can't write; the event comes before the row; a wrong or missing piece; two templates at once; finish called twice; Jellycube refuses, is down, or fails the check; the service stops while sending; cancelled half way; no keys.
-- **Then by hand:** a real template and cover from the console to the website lane owner's own Jellycube account.
-
 ## Part 2: Sign-in, roles and the editor
 
 ### Task 6: Sign-in and webhooks

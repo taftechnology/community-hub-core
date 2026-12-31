@@ -1,12 +1,8 @@
 import { createRequestHandler, type RequestLogFields } from "@community-hub/kernel";
 import { isSlug } from "@community-hub/tenancy";
 
-// The ops route for a support answer of up to 5,000 characters.
+// The one ops route that takes a large body: a support answer of up to 5,000 characters.
 export const OPS_SUPPORT_ANSWER = "/v1/ops/support/requests/answer";
-// The three that carry part of a website template: its cover, or one piece of its zip.
-export const OPS_WEBSITE_TEMPLATE_START = "/v1/ops/website-templates/start";
-export const OPS_WEBSITE_TEMPLATE_PIECE = "/v1/ops/website-templates/piece";
-export const OPS_WEBSITE_TEMPLATE_UPDATE = "/v1/ops/website-templates/update";
 
 export type Surface = "ops" | "tenant" | "all";
 export type BillingMarking = "write" | "read" | "exempt";
@@ -32,8 +28,7 @@ export type GateRoute = {
     | "giving"
     | "forms"
     | "broadcast"
-    | "pastoral-note"
-    | "website-template";
+    | "pastoral-note";
   static?: true;
   // Served on the API hostname only: the gate refuses it on the auth, webhooks and ops hostnames.
   // Only the App Registry's three public directory reads, the four member routes and the three
@@ -284,13 +279,7 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
         (route.largeBody === "broadcast" &&
           route.method === "POST" &&
           route.surface === "tenant" &&
-          route.pattern === "/v1/broadcasts/create") ||
-        (route.largeBody === "website-template" &&
-          route.method === "POST" &&
-          route.surface === "ops" &&
-          (route.pattern === OPS_WEBSITE_TEMPLATE_START ||
-            route.pattern === OPS_WEBSITE_TEMPLATE_PIECE ||
-            route.pattern === OPS_WEBSITE_TEMPLATE_UPDATE))
+          route.pattern === "/v1/broadcasts/create")
       )
     ) {
       throw new RoutesRejected();

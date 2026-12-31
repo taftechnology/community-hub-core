@@ -435,13 +435,6 @@ POST /v1/ops/apps/update ops exempt
 POST /v1/ops/apps/listings/list ops exempt
 POST /v1/ops/apps/listings/eligible ops exempt
 POST /v1/ops/apps/listings/set ops exempt
-POST /v1/ops/website-templates/list ops exempt
-POST /v1/ops/website-templates/cover ops exempt
-POST /v1/ops/website-templates/start ops exempt
-POST /v1/ops/website-templates/piece ops exempt
-POST /v1/ops/website-templates/finish ops exempt
-POST /v1/ops/website-templates/update ops exempt
-POST /v1/ops/website-templates/delete ops exempt
 POST /v1/ops/billing/options ops exempt
 POST /v1/ops/billing/prices/list ops exempt
 POST /v1/ops/billing/prices/tag ops exempt

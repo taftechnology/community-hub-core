@@ -424,27 +424,6 @@ describe("operator events for platform actions in the database", () => {
     });
   }
 
-  for (const [action, ticket] of [
-    ["website_template_upload", null],
-    ["website_template_update", "INC-1234"],
-    ["website_template_delete", null],
-  ] as const) {
-    it(`${action} takes ${ticket === null ? "no" : "a"} ticket, and names nothing else`, async () => {
-      await insert(action, { ticket });
-      for (const [targets, rule] of [
-        [{ ticket: ticket === null ? "INC-1234" : null }, "ticket"],
-        [{ ticket, app: newId() }, "target_app"],
-        [{ ticket, organisation: newId() }, "target_organisation"],
-        [{ ticket, community: newId() }, "target_community"],
-      ] as const) {
-        await expect(insert(action, targets), rule).rejects.toMatchObject({
-          code: "23514",
-          constraint_name: `operator_events_${rule}`,
-        });
-      }
-    });
-  }
-
   it("still allows every kind the migration before 0079 allowed", async () => {
     const before = readFileSync(path.join(DRIZZLE, "0050_app_registry.sql"), "utf8");
     const list = /"operator_events_action" CHECK \([^\n]*?in \(([^)]*)\)/.exec(before);

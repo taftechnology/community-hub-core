@@ -828,27 +828,6 @@ describe("assertRoutes", () => {
     ).not.toThrow();
   });
 
-  it('accepts largeBody: "website-template" only on POST start, piece and update, on the ops surface', () => {
-    const handle = () => new Response(null, { status: 204 });
-    const register = (method: "GET" | "POST", name: string, surface: "ops" | "tenant") =>
-      assertRoutes([
-        {
-          method,
-          pattern: `/v1/ops/website-templates/${name}`,
-          surface,
-          billing: "exempt",
-          largeBody: "website-template",
-          handle,
-        },
-      ]);
-    expect(() => register("POST", "start", "ops")).not.toThrow();
-    expect(() => register("POST", "piece", "ops")).not.toThrow();
-    expect(() => register("POST", "update", "ops")).not.toThrow();
-    expect(() => register("POST", "finish", "ops")).toThrow(RoutesRejected);
-    expect(() => register("GET", "piece", "ops")).toThrow(RoutesRejected);
-    expect(() => register("POST", "piece", "tenant")).toThrow(RoutesRejected);
-  });
-
   describe("public form preflight", () => {
     function formsGate() {
       const handle = vi.fn(() => new Response("handled"));

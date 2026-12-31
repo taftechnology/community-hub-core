@@ -36,7 +36,5 @@ export default defineConfig({
     manifest: false,
     sourcemap: false,
     cssCodeSplit: false,
-    // Making a zod schema does nothing else, so a contract no screen reads is left out of the bundle.
-    rollupOptions: { treeshake: { manualPureFunctions: ["z"] } },
   },
 });

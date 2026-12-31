@@ -1001,7 +1001,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(504);
+    expect(routes).toHaveLength(497);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1459,13 +1459,6 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/ops/apps/listings/list", "exempt"],
         ["POST /v1/ops/apps/listings/eligible", "exempt"],
         ["POST /v1/ops/apps/listings/set", "exempt"],
-        ["POST /v1/ops/website-templates/list", "exempt"],
-        ["POST /v1/ops/website-templates/cover", "exempt"],
-        ["POST /v1/ops/website-templates/start", "exempt"],
-        ["POST /v1/ops/website-templates/piece", "exempt"],
-        ["POST /v1/ops/website-templates/finish", "exempt"],
-        ["POST /v1/ops/website-templates/update", "exempt"],
-        ["POST /v1/ops/website-templates/delete", "exempt"],
         ["POST /v1/ops/billing/options", "exempt"],
         ["POST /v1/ops/billing/prices/list", "exempt"],
         ["POST /v1/ops/billing/prices/tag", "exempt"],
@@ -1542,9 +1535,6 @@ describe("api boot wiring of the billing adapter and logger", () => {
       "POST /v1/support/requests/create": "support",
       "POST /v1/support/requests/reply": "support",
       "POST /v1/ops/support/requests/answer": "support",
-      "POST /v1/ops/website-templates/start": "website-template",
-      "POST /v1/ops/website-templates/piece": "website-template",
-      "POST /v1/ops/website-templates/update": "website-template",
     });
 
     const invalidContentRoutes = routes.filter(
