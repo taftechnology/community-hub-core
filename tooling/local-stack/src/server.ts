@@ -17,6 +17,7 @@ import {
   bindServices,
   buildRoutes,
   loadOpsStatic,
+  readJellycubeEnv,
   startServer,
   type ServiceEnv,
 } from "@community-hub/api/local-seams";
@@ -96,6 +97,8 @@ export type LocalEnvOptions = {
   postgresPort: number;
   database: string;
   passwords: RolePasswords;
+  /** Where a developer's own `JELLYCUBE_*` settings are read. Without them websites are off. */
+  source?: Record<string, string | undefined>;
 };
 
 /**
@@ -125,7 +128,12 @@ export function buildLocalEnv(options: LocalEnvOptions): {
 } {
   const hostnames = { ...LOCAL_HOSTNAMES, ...options.hostnames };
   assertLocalHostnames(hostnames);
+  const jellycube = readJellycubeEnv(options.source ?? {});
+  if (jellycube === false) {
+    throw new LocalStackError("jellycube", "set all five JELLYCUBE_ settings, or none");
+  }
   const env: ServiceEnv = {
+    ...(jellycube === undefined ? {} : { JELLYCUBE: jellycube }),
     PORT: 0,
     PGPORT: options.postgresPort,
     AWS_REGION: "ap-southeast-2",
@@ -294,6 +302,7 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
     postgresPort: options.postgres.port,
     database: options.postgres.database,
     passwords,
+    source: process.env,
   });
   const proxyPort = options.proxyPort ?? PROXY_PORT;
   if (proxyPort !== 0) {

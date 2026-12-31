@@ -236,9 +236,16 @@ describe("bindServices overrides", () => {
       hostId: `hst_${"0a".repeat(8)}`,
       keyId: `hk_${"0b".repeat(8)}`,
       keySecret: `hks_${"0c".repeat(32)}`,
+      templateId: "template-1",
     };
-    expect(bindServices(fullEnv(), pem).website.handler).toBeUndefined();
-    expect(bindServices({ ...fullEnv(), JELLYCUBE }, pem).website.handler).toBeTypeOf("function");
+    const without = bindServices(fullEnv(), pem);
+    expect(without.website.handler).toBeUndefined();
+    expect(without.websiteAdmin.service).toBeUndefined();
+    expect(without.websiteTimer).toBeUndefined();
+    const bound = bindServices({ ...fullEnv(), JELLYCUBE }, pem);
+    expect(bound.website.handler).toBeTypeOf("function");
+    expect(bound.websiteAdmin.service).toBeDefined();
+    expect(bound.websiteTimer).toBeTypeOf("function");
   });
 
   it("the production entry builds its AWS adapters itself", () => {

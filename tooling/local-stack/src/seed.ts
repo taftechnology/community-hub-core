@@ -41,11 +41,19 @@ export const GROWTH_PLAN = {
 
 /**
  * Puts a rehearsal database in the state `billing-admin settings`, `plan` and `seed-test-catalogue`
- * leave a staging one in. It calls the same functions those commands call, in their order (the tax
+ * leave a staging one in, with any `extra` entitlement on both plans. It calls the same functions those commands call, in their order (the tax
  * rate is made before the settings row that names it), against the platform role and the fake
  * Stripe's in-memory catalogue. Safe to run again: settings are appended, as the command appends.
  */
-export async function seedBilling(platform: PlatformSql, stripe: StripeBilling): Promise<void> {
+export async function seedBilling(
+  platform: PlatformSql,
+  stripe: StripeBilling,
+  extra: readonly string[] = [],
+): Promise<void> {
+  const entitlements = [...STARTER_PLAN.entitlements, ...extra].map((key) => ({
+    key,
+    limit: null,
+  }));
   const rowId = newId();
   const taxRate = await stripe.createTaxRate({
     percentage: 10,
@@ -67,7 +75,7 @@ export async function seedBilling(platform: PlatformSql, stripe: StripeBilling):
 
   await upsertPlan(platform, {
     key: STARTER_PLAN.key,
-    entitlements: STARTER_PLAN.entitlements.map((key) => ({ key, limit: null })),
+    entitlements,
   });
   await setPlanBilling(platform, STARTER_PLAN.key, {
     stripeLookupKey: STARTER_PLAN.lookupKey,
@@ -78,7 +86,7 @@ export async function seedBilling(platform: PlatformSql, stripe: StripeBilling):
   // the one every rehearsal organisation is on. Not trial-eligible; the fake settles a payment at once.
   await upsertPlan(platform, {
     key: GROWTH_PLAN.key,
-    entitlements: STARTER_PLAN.entitlements.map((key) => ({ key, limit: null })),
+    entitlements,
   });
   await setPlanBilling(platform, GROWTH_PLAN.key, {
     stripeLookupKey: GROWTH_PLAN.lookupKey,

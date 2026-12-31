@@ -44,6 +44,7 @@ export interface SiteState {
 }
 
 export interface BuildProgress {
+  readonly state: SiteState["state"];
   readonly percent: number;
   /** The words for the current step, or null before the first one. */
   readonly stage: string | null;
@@ -136,21 +137,21 @@ function refusalOf(error: unknown): SiteRefused {
   return refused("refused", error);
 }
 
+const STATES = {
+  creating: "building",
+  active: "ready",
+  failed: "failed",
+  suspended: "suspended",
+} as const;
+
 function stateOf(site: Site): SiteState | null {
-  if (site.status === "deleted") {
-    return null;
-  }
-  const states = {
-    creating: "building",
-    active: "ready",
-    failed: "failed",
-    suspended: "suspended",
-  } as const;
-  return {
-    state: states[site.status],
-    address: site.address,
-    publishedAt: site.publishedAt === null ? null : new Date(site.publishedAt),
-  };
+  return site.status === "deleted"
+    ? null
+    : {
+        state: STATES[site.status],
+        address: site.address,
+        publishedAt: site.publishedAt === null ? null : new Date(site.publishedAt),
+      };
 }
 
 function stageOf(progress: SiteProgress): string | null {
@@ -222,7 +223,9 @@ export function createWebsiteSites(options: WebsiteSitesOptions): WebsiteSites {
     progress: ({ communityId, siteId }) =>
       callOrGone(async () => {
         const now = await sites.progress({ tenantRef: communityId, siteId });
-        return { percent: now.percent, stage: stageOf(now) };
+        return now.status === "deleted"
+          ? null
+          : { state: STATES[now.status], percent: now.percent, stage: stageOf(now) };
       }),
 
     remove: ({ communityId, siteId }) =>

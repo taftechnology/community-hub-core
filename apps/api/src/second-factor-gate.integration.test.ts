@@ -224,6 +224,11 @@ const PUBLIC_ROUTES = new Set<string>([
   // The Parish Hub app's home reads: no sign-in, public content only (spec 2026-12-17-mobile-home).
   "GET /v1/public/app-home",
   "GET /v1/public/app-home/screen",
+  // The reads behind a parish's website: Jellycube's signature, no session
+  // (spec 2026-12-30-public-content-api).
+  "GET /jellycube/collections",
+  "GET /jellycube/collections/{key}/items",
+  "GET /jellycube/collections/{key}/items/{slug}",
   // The parishioner's sign-in and register: a code or nothing, no bearer session (ADR 0039).
   "POST /v1/member/auth/start",
   "POST /v1/member/auth/verify",
@@ -1107,6 +1112,16 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/mobile-home/posts/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
+  ["POST /v1/website/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/website/address/check",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, label: "st-anne" } },
+  ],
+  [
+    "POST /v1/website/create",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, label: "st-anne" } },
+  ],
+  ["POST /v1/website/remove", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/engagement/bulletins/duplicate",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },

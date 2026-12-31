@@ -100,6 +100,22 @@ describe("the stack refuses names that are not .localhost", () => {
     expect(env.GIVING_SECRET_ARN).toMatch(/:000000000000:secret:.+-giving-[A-Za-z0-9]{6}$/);
   });
 
+  it("passes a developer's own Jellycube settings on, all or none", () => {
+    const options = { postgresPort: POSTGRES_PORT, database: "hub", passwords };
+    const source = {
+      JELLYCUBE_API_URL: "https://jellycube.example.test",
+      JELLYCUBE_HOST_ID: `hst_${"0a".repeat(8)}`,
+      JELLYCUBE_KEY_ID: `hk_${"0b".repeat(8)}`,
+      JELLYCUBE_KEY_SECRET: `hks_${"0c".repeat(32)}`,
+      JELLYCUBE_TEMPLATE_ID: "template-1",
+    };
+    expect(buildLocalEnv(options).env.JELLYCUBE).toBeUndefined();
+    expect(buildLocalEnv({ ...options, source }).env.JELLYCUBE?.templateId).toBe("template-1");
+    expect(() =>
+      buildLocalEnv({ ...options, source: { ...source, JELLYCUBE_KEY_SECRET: undefined } }),
+    ).toThrow(LocalStackError);
+  });
+
   it("gives the public routes a limiter key of 32 bytes and a secret", () => {
     const { env } = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
     expect(env.PUBLIC_RATE_LIMIT_KEY).toHaveLength(32);

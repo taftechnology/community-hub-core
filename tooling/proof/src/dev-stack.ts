@@ -116,7 +116,9 @@ export async function startRealDevStack(
   });
   cleanup.add(() => stack.stop());
 
-  await seedBilling(stack.platform, stack.stripe.port);
+  // A developer who has connected Jellycube wants to see websites, which the staging plan lacks.
+  const extra = stack.env.JELLYCUBE === undefined ? [] : ["website.jellycube"];
+  await seedBilling(stack.platform, stack.stripe.port, extra);
   out.log("billing: seeded");
 
   const app = stack.openSql("app");

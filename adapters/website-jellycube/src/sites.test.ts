@@ -157,9 +157,12 @@ describe("createWebsiteSites", () => {
       }).sites.progress(SITE);
     expect(await at("convert")).toEqual({
       ok: true,
-      value: { percent: 55, stage: "Building the pages" },
+      value: { state: "building", percent: 55, stage: "Building the pages" },
     });
-    expect(await at(null)).toEqual({ ok: true, value: { percent: 55, stage: null } });
+    expect(await at(null)).toEqual({
+      ok: true,
+      value: { state: "building", percent: 55, stage: null },
+    });
   });
 
   it.each([

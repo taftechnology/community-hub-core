@@ -94,9 +94,10 @@ export type ServiceEnv = {
   /**
    * What Jellycube shows when the integration is registered, for the signed reads behind a parish's
    * website: `JELLYCUBE_API_URL`, `JELLYCUBE_HOST_ID`, `JELLYCUBE_KEY_ID` and
-   * `JELLYCUBE_KEY_SECRET`, all four or none. Unset, the three `/jellycube` routes answer 404.
+   * `JELLYCUBE_KEY_SECRET`, with `JELLYCUBE_TEMPLATE_ID`, the template a new website is made from.
+   * All five or none. Unset, the three `/jellycube` routes answer 404 and no website can be made.
    */
-  JELLYCUBE?: JellycubeKeys;
+  JELLYCUBE?: JellycubeEnv;
   ADMIN_ORIGIN?: string;
   OPS_STATIC_DIR?: string;
   /** Staging only: the domain whose mail the proof harness reads. */
@@ -227,6 +228,41 @@ export function isProofInboxDomain(value: string): boolean {
 const JELLYCUBE_HOST_ID = /^hst_[a-f0-9]{16}$/;
 const JELLYCUBE_KEY_ID = /^hk_[a-f0-9]{16}$/;
 const JELLYCUBE_KEY_SECRET = /^hks_[a-f0-9]{64}$/;
+const JELLYCUBE_TEMPLATE_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+export type JellycubeEnv = JellycubeKeys & { readonly templateId: string };
+
+/**
+ * Jellycube's five settings, or undefined when none is set. False for part of a set or a value of
+ * the wrong shape: that must stop the service, not fail on the first call.
+ */
+export function readJellycubeEnv(
+  source: Record<string, string | undefined>,
+): JellycubeEnv | undefined | false {
+  const apiUrl = text(source, "JELLYCUBE_API_URL");
+  const hostId = text(source, "JELLYCUBE_HOST_ID");
+  const keyId = text(source, "JELLYCUBE_KEY_ID");
+  const keySecret = text(source, "JELLYCUBE_KEY_SECRET");
+  const templateId = text(source, "JELLYCUBE_TEMPLATE_ID");
+  if ([apiUrl, hostId, keyId, keySecret, templateId].every((value) => value === undefined)) {
+    return undefined;
+  }
+  if (
+    apiUrl === undefined ||
+    hostId === undefined ||
+    keyId === undefined ||
+    keySecret === undefined ||
+    templateId === undefined ||
+    !isValidJellycubeUrl(apiUrl) ||
+    !JELLYCUBE_HOST_ID.test(hostId) ||
+    !JELLYCUBE_KEY_ID.test(keyId) ||
+    !JELLYCUBE_KEY_SECRET.test(keySecret) ||
+    !JELLYCUBE_TEMPLATE_ID.test(templateId)
+  ) {
+    return false;
+  }
+  return { apiUrl, hostId, keyId, keySecret, templateId };
+}
 
 const CONFIG_SET_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -461,36 +497,9 @@ export function readServiceEnv(
     appPasskey = { iosAppId, androidPackage, androidCertSha256: fingerprints };
   }
 
-  const jellycubeApiUrl = text(source, "JELLYCUBE_API_URL");
-  const jellycubeHostId = text(source, "JELLYCUBE_HOST_ID");
-  const jellycubeKeyId = text(source, "JELLYCUBE_KEY_ID");
-  const jellycubeKeySecret = text(source, "JELLYCUBE_KEY_SECRET");
-  let jellycube: JellycubeKeys | undefined;
-  if (
-    jellycubeApiUrl !== undefined ||
-    jellycubeHostId !== undefined ||
-    jellycubeKeyId !== undefined ||
-    jellycubeKeySecret !== undefined
-  ) {
-    // All four or none: half a set must stop the service, not fail on the first call.
-    if (
-      jellycubeApiUrl === undefined ||
-      jellycubeHostId === undefined ||
-      jellycubeKeyId === undefined ||
-      jellycubeKeySecret === undefined ||
-      !isValidJellycubeUrl(jellycubeApiUrl) ||
-      !JELLYCUBE_HOST_ID.test(jellycubeHostId) ||
-      !JELLYCUBE_KEY_ID.test(jellycubeKeyId) ||
-      !JELLYCUBE_KEY_SECRET.test(jellycubeKeySecret)
-    ) {
-      return { ok: false };
-    }
-    jellycube = {
-      apiUrl: jellycubeApiUrl,
-      hostId: jellycubeHostId,
-      keyId: jellycubeKeyId,
-      keySecret: jellycubeKeySecret,
-    };
+  const jellycube = readJellycubeEnv(source);
+  if (jellycube === false) {
+    return { ok: false };
   }
 
   const hostnames = [

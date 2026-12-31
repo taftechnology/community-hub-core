@@ -253,6 +253,9 @@ importers:
       '@community-hub/volunteers':
         specifier: workspace:*
         version: link:../../modules/features/volunteers
+      '@community-hub/website':
+        specifier: workspace:*
+        version: link:../../modules/features/website
       '@community-hub/website-jellycube':
         specifier: workspace:*
         version: link:../../adapters/website-jellycube

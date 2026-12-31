@@ -34,7 +34,8 @@ import {
 import { billingContactsFromCheckout } from "./billing-contacts.js";
 import { createSesBillingNoticeMail } from "./mail/ses-billing-notice-mail.js";
 import { createLogger, type LogFields, type Logger } from "@community-hub/observability";
-import { createWebsiteHandler } from "@community-hub/website-jellycube";
+import { createWebsiteService, type WebsiteServiceDeps } from "@community-hub/website";
+import { createWebsiteHandler, createWebsiteSites } from "@community-hub/website-jellycube";
 
 import { authRoutes, type AuthDeps } from "./auth-routes.js";
 import { secondFactorRoutes } from "./second-factor-routes.js";
@@ -139,8 +140,10 @@ import { certificationsRoutes, type CertificationsRouteDeps } from "./certificat
 import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
 import { pastoralNotesRoutes, type PastoralNotesRouteDeps } from "./pastoral-notes-routes.js";
 import { volunteersRoutes, type VolunteersRouteDeps } from "./volunteers-routes.js";
+import { websiteAdminRoutes, type WebsiteAdminDeps } from "./website-admin-routes.js";
 import { createWebsiteContent } from "./website-content.js";
 import { createWebsiteLog, websiteRoutes, type WebsiteRouteDeps } from "./website-routes.js";
+import { startWebsiteTimer, type WebsiteTimer } from "./website-timer.js";
 import { storedZoneIn } from "./community-zone.js";
 import { createMembershipPayments } from "@community-hub/membership";
 import {
@@ -181,7 +184,7 @@ import {
   readRecipientIdsIn,
   type FormMailPort,
 } from "@community-hub/forms";
-import { withAppTransaction } from "@community-hub/db";
+import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
 import { createFormContactPort } from "./forms-contact-port.js";
 import { createFormsMail } from "./forms-mail.js";
 import {
@@ -316,6 +319,7 @@ function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) |
     bound.membershipEmailTimer,
     bound.membershipPaymentsTimer,
     bound.shopTimer,
+    bound.websiteTimer,
   ].filter((start): start is () => BroadcastTimer => start !== undefined);
   if (starts.length === 0) {
     return undefined;
@@ -436,6 +440,8 @@ export type BoundServices = {
   membershipPaymentsTimer: () => MembershipPaymentsTimer;
   /** The parish shop's emails and cleaning up. */
   shopTimer: () => ShopTimer;
+  /** Follows the builds of websites. Absent where Jellycube's settings are unset. */
+  websiteTimer: (() => WebsiteTimer) | undefined;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -472,6 +478,8 @@ export type BoundServices = {
   mobileHomePublic: MobileHomePublicDeps;
   /** The signed reads behind a parish's website. */
   website: WebsiteRouteDeps;
+  /** Website & CMS in the admin. */
+  websiteAdmin: WebsiteAdminDeps;
   /** The app's guest RSVP and its Turnstile check page (A10d3d). */
   guestRsvp: GuestRsvpDeps;
   member: MemberRouteDeps;
@@ -981,19 +989,81 @@ export function bindServices(
   };
 
   const websiteLog = createWebsiteLog(logger);
+  const jellycubeAt = `https://${env.API_HOSTNAME}`;
   const website: WebsiteRouteDeps = {
     handler:
       env.JELLYCUBE === undefined
         ? undefined
         : createWebsiteHandler({
             keys: env.JELLYCUBE,
-            publicUrl: `https://${env.API_HOSTNAME}`,
+            publicUrl: jellycubeAt,
             reads: createWebsiteContent({ ...mobileHomePublic, log: websiteLog }),
             onFault: (fault) => {
               websiteLog("website.fault", { ...fault });
             },
           }),
   };
+
+  const websiteEvent =
+    (action: "website.site.created" | "website.site.removed"): WebsiteServiceDeps["onCreated"] =>
+    async (tx, scope, { userId }) => {
+      await appendAuditEvent(tx, {
+        actorKind: "user",
+        actorId: userId,
+        action,
+        purpose: action,
+        targetIds: [scope.communityId],
+      });
+    };
+  const websiteService =
+    env.JELLYCUBE === undefined
+      ? undefined
+      : createWebsiteService({
+          transact: (scope, work) =>
+            shared.checkout("app", (sql) =>
+              withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, work),
+            ),
+          provider: createWebsiteSites({
+            keys: env.JELLYCUBE,
+            publicUrl: jellycubeAt,
+            templateId: env.JELLYCUBE.templateId,
+          }),
+          now: shared.now,
+          onCreated: websiteEvent("website.site.created"),
+          onRemoved: websiteEvent("website.site.removed"),
+          log: ({ step, refusal, errorCode }) => {
+            // The limit is raised by asking Jellycube, so it has a line of its own to alert on.
+            websiteLog(
+              refusal === "limit_reached" ? "website_limit_reached" : `website_${step}_refused`,
+              { errorCode: errorCode ?? refusal.toUpperCase() },
+            );
+          },
+        });
+  const websiteAdmin: WebsiteAdminDeps = {
+    checkout: shared.checkout as WebsiteAdminDeps["checkout"],
+    get kms() {
+      return shared.kms;
+    },
+    keyArn: shared.keyArn,
+    now: shared.now,
+    apiHostname: env.API_HOSTNAME,
+    log: shared.log,
+    guardLog: (message, fields) => {
+      logger.info(message, fields);
+    },
+    service: websiteService,
+  };
+  const websiteTimer =
+    websiteService === undefined
+      ? undefined
+      : () =>
+          startWebsiteTimer({
+            checkout: shared.checkout,
+            refresh: (scope) => websiteService.refresh(scope),
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          });
 
   const eventsPublic: EventsPublicDeps = {
     checkout: shared.checkout as EventsPublicDeps["checkout"],
@@ -1343,6 +1413,7 @@ export function bindServices(
     membershipEmailTimer,
     membershipPaymentsTimer,
     shopTimer,
+    websiteTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,
@@ -2039,6 +2110,7 @@ export function bindServices(
     },
     mobileHomePublic,
     website,
+    websiteAdmin,
     member: {
       checkout: shared.checkout as MemberRouteDeps["checkout"],
       kms: () => shared.kms,
@@ -2333,6 +2405,7 @@ export function buildRoutes(
     ...formsUploadRoutes(bound.formsUpload),
     ...mobileHomePublicRoutes(bound.mobileHomePublic),
     ...websiteRoutes(bound.website),
+    ...websiteAdminRoutes(bound.websiteAdmin),
     ...memberRoutes(bound.member),
     ...compatAuthRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatHomeRoutes(bound.compat, bound.mobileHomePublic, {
