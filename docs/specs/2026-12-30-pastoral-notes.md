@@ -36,7 +36,7 @@ A person without the permission sees no panel and no sign that there are notes.
 
 The panel opens closed, with the button "Show notes". Nothing is asked of the server until it is pressed, so notes don't appear on a screen that others can see. Each press, and each further page, is recorded in the audit log: who, when, and which family or contact, never the text (P5). "Hide notes" clears them from the page. So does moving to another family, contact or community.
 
-Notes are listed newest first, 50 at a time: the text as typed, the writer's name, the day and time in the community's time zone, and "Edited" with its day if it was changed. The name is the writer's contact name in this community, or their account name. A writer who no longer belongs to the community shows as "Former staff member". "No notes yet" when there are none.
+Notes are listed newest first, 50 at a time: the text as typed, the writer's name, the day and time in the community's time zone, and "Edited" with its day if it was changed. The name is the writer's contact name in this community, or their account name, or "A staff member" when they have neither. A note brought over from the old site shows no name. A writer who no longer belongs to the community shows as "Former staff member". "No notes yet" when there are none.
 
 ### Writing
 

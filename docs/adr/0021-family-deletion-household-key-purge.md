@@ -4,6 +4,7 @@
 - Date: 2026-11-24
 - Spec: docs/specs/2026-11-24-family-records-parity.md
 - Extends: [ADR 0020](docs/adr/0020-contact-deletion-definer-purge.md)
+- Amended by: [ADR 0053](0053-pastoral-notes.md) (the purge also erases the family's pastoral notes)
 
 ## Context
 

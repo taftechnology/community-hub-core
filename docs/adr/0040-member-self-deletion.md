@@ -5,7 +5,7 @@
 - Spec: docs/specs/2026-12-17-member-sign-in.md
 - Plan: docs/plans/2026-12-17-member-sign-in.md
 - Amends: [ADR 0020](0020-contact-deletion-definer-purge.md) (a contact linked to an account is never deleted) and [ADR 0029](0029-member-status-and-removal.md) (one caller removes a membership)
-- Amended by: [ADR 0044](0044-guardians-in-the-app.md) point 7 (points 1, 6 and 9 below: family members added in the app)
+- Amended by: [ADR 0044](0044-guardians-in-the-app.md) point 7 (points 1, 6 and 9 below: family members added in the app); [ADR 0053](0053-pastoral-notes.md) (pastoral notes on the person, and on a family that goes with them, are erased too)
 - Definer precedent: [ADR 0026](0026-community-memberships-and-session-record.md) point 2
 - Related: [ADR 0021](0021-family-deletion-household-key-purge.md) (household purge), [ADR 0039](0039-member-sessions.md) (member sessions)
 
