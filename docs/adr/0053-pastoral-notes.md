@@ -24,6 +24,7 @@ Parish staff write notes about illness, grief, marriage and need. The old site k
 ## Consequences
 
 - Three `SECURITY DEFINER` functions change in one migration.
+- A hidden contact who isn't erased yet, because of a sign-in account, an open invitation or being a child's only guardian (ADR 0020), keeps its notes for as long. Nobody can read them meanwhile.
 - The product can't tell whether a note names a child. The confirmation and the help text are the control.
 - If a person asks to see what is written about them, the parish answers it. The product has no screen for that.
 

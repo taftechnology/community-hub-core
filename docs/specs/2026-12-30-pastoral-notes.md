@@ -84,7 +84,7 @@ A refused request says "You do not have access to these notes." A sign-in made w
 - **Children.** No note on a child, and the confirm box. The server refuses a child's id with the same answer as an unknown id, and refuses a write without the confirmation. The product can't read a note to check. A person recorded as a child stays one after they turn 18, until staff can change that, so they have no notes either.
 - **Residency.** Text and keys stay in Sydney. No email, push or outside service gets any of it.
 - **Support operators** never read them, also in an admin session. No route is on their list, the permission isn't in their set, and they can't create or give roles (ADR 0034). When operator role management is built (A7b), it must leave this permission to a community's own admin.
-- **Audit.** Opened, added, edited and deleted, and each refusal, with ids only.
+- **Audit.** Opened, added, edited and deleted, and each refusal of a person who may not do it, with ids only.
 - **Logs, events and usage counts.** No text, and no count of notes about a person.
 - **Retention.** Kept until staff delete them or the family or contact is erased.
 
