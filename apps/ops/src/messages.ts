@@ -1353,6 +1353,66 @@ export function runSummaryTitle(plan: string, to: string | null, date: string): 
   return `${plan}${to === null ? "" : ` to ${to}`}, started ${date}`;
 }
 
+// Website templates
+export const TEMPLATES_HEADING = "Website templates";
+export const TEMPLATES_INTRO_MESSAGE =
+  "A community's website starts from one of these templates. Changing or removing a template does not change websites already made from it.";
+export const NO_TEMPLATES_MESSAGE = "No templates yet";
+export const TEMPLATE_UPLOAD_LABEL = "Upload template";
+export const TEMPLATE_UPLOAD_SUBMIT_LABEL = "Upload";
+export const TEMPLATE_GUIDE_INTRO = "The template must be compatible with Jellycube.";
+export const TEMPLATE_GUIDE_LINK_LABEL = "Read how to build a compatible template";
+export const TEMPLATE_FILE_LABEL = "Template file";
+export const TEMPLATE_FILE_HINT = "A .zip file, up to 64 MB.";
+export const TEMPLATE_FILE_MISSING_MESSAGE = "Choose a .zip file.";
+export const TEMPLATE_FILE_TYPE_MESSAGE = "The template must be a .zip file.";
+export const TEMPLATE_FILE_TOO_LARGE_MESSAGE = "The file is larger than 64 MB.";
+export const TEMPLATE_NAME_LABEL = "Name";
+export const TEMPLATE_NAME_INVALID_MESSAGE = "Enter a name of up to 80 characters.";
+export const TEMPLATE_COVER_LABEL = "Cover image (optional)";
+export const TEMPLATE_COVER_HINT = "PNG, JPEG or WebP, up to 2 MB.";
+export const TEMPLATE_COVER_INVALID_MESSAGE = "Use a PNG, JPEG or WebP picture up to 2 MB.";
+export const TEMPLATE_COVER_REMOVE_LABEL = "Remove cover image";
+export const TEMPLATE_DROP_FILE_MESSAGE = "Drag and drop the .zip here, or click to choose it";
+export const TEMPLATE_DROP_COVER_MESSAGE = "Drag and drop a picture here, or click to choose one";
+export const TEMPLATE_DROP_REPLACE_MESSAGE = "Drop another file or click to replace it";
+export const TEMPLATE_PROGRESS_LABEL = "Upload progress";
+export const TEMPLATES_LOAD_ERROR_MESSAGE = "Could not load the templates.";
+export const TEMPLATES_NOT_SET_UP_MESSAGE = "Websites aren't set up here yet.";
+export const TEMPLATE_UPLOADED_MESSAGE =
+  "Template uploaded. It is being checked, which usually takes a few minutes.";
+export const TEMPLATE_BUSY_MESSAGE =
+  "Another template is still being checked. Try again in a few minutes.";
+export const TEMPLATE_FILE_BROKEN_MESSAGE = "This file isn't a zip, or it changed while uploading.";
+export const TEMPLATE_UPLOAD_STOPPED_MESSAGE =
+  "The upload stopped before it finished, and nothing was added. Try again.";
+export const TEMPLATE_CHECKING_MESSAGE = "Checking this template…";
+export const TEMPLATE_CHECKING_HINT = "This usually takes a few minutes.";
+export const TEMPLATE_STATE_READY = "Ready";
+export const TEMPLATE_STATE_FAILED = "Failed";
+export const TEMPLATE_REFUSED_MESSAGE = "Jellycube did not accept this template.";
+export const TEMPLATE_CHECK_FAILED_MESSAGE = "This template could not be built.";
+export const TEMPLATE_UNREACHABLE_MESSAGE =
+  "Jellycube could not be reached. Upload the template again.";
+export const TEMPLATE_INTERRUPTED_MESSAGE =
+  "Sending this template was interrupted. Upload it again.";
+export const TEMPLATE_EDIT_LABEL = "Edit";
+export const TEMPLATE_EDIT_TITLE = "Edit template";
+export const TEMPLATE_SAVE_LABEL = "Save";
+export const TEMPLATE_SAVED_MESSAGE = "Template saved.";
+export const TEMPLATE_CURRENT_COVER_MESSAGE = "Current cover image";
+export const TEMPLATE_DELETE_LABEL = "Delete";
+export const templateDeleteTitle = (name: string) => `Delete ${name}?`;
+export const TEMPLATE_DELETE_DESCRIPTION =
+  "Websites already made from this template keep working and don't change. New websites can no longer start from it. You can't undo this.";
+export const TEMPLATE_DELETE_CONFIRM_LABEL = "Delete template";
+export const TEMPLATE_DELETED_MESSAGE = "Template deleted.";
+export const TEMPLATE_STILL_CHECKED_MESSAGE =
+  "This template is still being checked. Try again when that is done.";
+export const TEMPLATE_GONE_MESSAGE = "This template was already deleted.";
+export const TEMPLATE_CHANGE_FAILED_MESSAGE =
+  "Jellycube could not be reached, and nothing was changed. Try again.";
+
 // Mobile apps (App Registry, spec 2026-12-16-app-registry)
 export const APPS_NAV_LABEL = "Mobile apps";
 export const APPS_HEADING = "Mobile apps";

@@ -391,6 +391,29 @@ Errors: `community_not_eligible`, `entitlement_missing`, `community_suspended`, 
 
 ---
 
+### 9. Website templates
+
+**Status.** Built on the website lane's branch, waiting for review (spec `docs/specs/2026-12-31-jellycube-host-adapter.md`, "Website templates").
+
+**What operators can do.** See the templates a community's website can start from, and upload one: a .zip of up to 64 MB, a name and an optional cover picture. Jellycube then builds it once to check it, and the card shows **Checking**, **Ready**, or **Failed** with the reason. One template is checked at a time. A template that is not being checked can be edited (its name and its cover, never its .zip) and deleted. Websites made from it keep their own copy.
+
+**Data.** `platform.website_templates`, and `platform.website_template_pieces`, which holds a zip only while it is on its way to Jellycube. No personal data. Jellycube keeps the file; we keep the name, the state and the cover.
+
+**Routes.** All `POST`, ids in the body, on the ops hostname.
+
+- `/v1/ops/website-templates/list`, `/v1/ops/website-templates/cover` (view)
+- `/v1/ops/website-templates/start`, `/v1/ops/website-templates/piece`, `/v1/ops/website-templates/finish`, `/v1/ops/website-templates/update`, `/v1/ops/website-templates/delete` (manage)
+
+Errors: `not_set_up`, `busy`, `not_found`, `unreachable`, `file_invalid`, `cover_invalid`.
+
+**Permissions.** The two of area 8: `ops.apps.view` and `ops.apps.manage`.
+
+**Audit.** `website_template_upload`, `website_template_update` and `website_template_delete`, each recorded before anything changes. Only an update takes a ticket reference. The template's row keeps the id of its upload's event. No fresh passkey: none of them changes a community's website.
+
+**Sensitive?** No.
+
+---
+
 ### 9. Usage views
 
 **What operators can do (target).** See platform product intelligence: feature adoption (entitled / toggled / used), idle communities, surface mix, adoption lag — as described in [`architecture.md`](../architecture.md) §19.3 ops console bullets. Not tenant billing dashboards and not user-level analytics.

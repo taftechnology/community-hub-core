@@ -132,6 +132,9 @@ const ACTOR_IS_USER_ACTIONS = [
   "app_create",
   "app_update",
   "app_listing_set",
+  "website_template_upload",
+  "website_template_update",
+  "website_template_delete",
 ];
 
 const supportMe = { status: 200, body: { roles: ["platform_support"] } };

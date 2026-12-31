@@ -108,6 +108,18 @@ An admin types a domain, with or without `www`. Core shows the two DNS records t
 
 Parish content is read-only in the editor. **Edit in Community Hub** opens that event, notice, bulletin or the Mass times in the admin, in the same community. With no single item chosen, it opens the list. A person without that item's permission sees the admin's usual "no access" message, and an item that is gone shows "not found".
 
+### Website templates (ops console)
+
+Added while part 1 was tested, at the website lane owner's request. Without it, a new template means a change of settings and a restart.
+
+**Website templates** in the ops console shows the templates as cards: cover, name, file and state. A `platform_admin` uploads one with a .zip, a name and an optional cover, edits its name and cover, or deletes it after a confirmation. Websites made from a template keep their own copy. Details are in `docs/ops-console.md`, area 9.
+
+- **This is in Lane A's area**: a screen in the ops console, two tables in `core/tenancy` and one operator event. It needs that lane's review.
+- **The zip travels in pieces of 1 MB** through our own API, and waits in Postgres until it has been sent. The Files bucket was the other way, but it is per organisation, and the ops console would need a wider content policy, CORS and IAM for one rare upload.
+- **Sending runs after the answer**, because it can take longer than a request may. If the service stops while sending, the template shows as failed after five minutes and is uploaded again.
+- **The cover stays with us.** The browser makes it a JPEG of up to 512 KB first. It is drawn on a canvas, so the console's content policy doesn't change.
+- **Not in this piece:** renaming and removing a template, and a community choosing one. **Create website** still uses the template in the settings.
+
 ## Data
 
 One migration wave, additive only. Nothing here is personal data.
@@ -115,6 +127,7 @@ One migration wave, additive only. Nothing here is personal data.
 | Table or column                                                          | Holds                                                                                                                                                                                            | Class                                     |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
 | `app.websites`, new, in a new module `website`                           | One row per community, unique on it: our reference and Jellycube's id, the label, address, status, first and last publish, own domain and its status, the time of the last event, who created it | `public`: addresses. `internal`: the rest |
+| `platform.website_templates` and `platform.website_template_pieces`, new | The ops console's template library, and a zip on its way to Jellycube                                                                                                                            | `internal`                                |
 | `platform.website_receipts`, new                                         | Used signature numbers and webhook ids, with an expiry. Expired rows are deleted                                                                                                                 | `internal`                                |
 | `app.events.slug`, `app.bulletins.slug`, `app.notices.slug`, new columns | The readable address, unique in the community                                                                                                                                                    | `public`                                  |
 | `app.public_site_origins.managed`, new column                            | True for an address the website put there                                                                                                                                                        | `internal`                                |

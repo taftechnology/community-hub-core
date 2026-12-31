@@ -2,16 +2,25 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  customType,
   index,
   integer,
   jsonb,
   numeric,
+  primaryKey,
+  smallint,
   text,
   timestamp,
   unique,
   uuid,
   type PgSchema,
 } from "drizzle-orm/pg-core";
+
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
+  dataType() {
+    return "bytea";
+  },
+});
 
 export function platformTables(platform: PgSchema) {
   const organisations = platform.table(
@@ -283,6 +292,79 @@ export function platformTables(platform: PgSchema) {
     ],
   );
 
+  // The library of website templates. Jellycube keeps the file and this table keeps the rest.
+  const websiteTemplates = platform.table(
+    "website_templates",
+    {
+      id: uuid("id").primaryKey(),
+      name: text("name").notNull(),
+      fileName: text("file_name").notNull(),
+      sizeBytes: integer("size_bytes").notNull(),
+      state: text("state").notNull().default("receiving"),
+      problem: text("problem"),
+      detail: text("detail"),
+      // Jellycube's id, once it has taken the file.
+      providerTemplateId: text("provider_template_id"),
+      // A JPEG.
+      cover: bytea("cover"),
+      // The audit row of the upload, which holds the operator. No foreign key:
+      // platform must not reference identity.
+      operatorEventId: uuid("operator_event_id").notNull(),
+      createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+      updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+    },
+    (t) => [
+      unique("website_templates_provider_template_id_unique").on(t.providerTemplateId),
+      check("website_templates_name_len", sql`char_length(${t.name}) between 1 and 80`),
+      check("website_templates_file_name_len", sql`char_length(${t.fileName}) between 1 and 200`),
+      check("website_templates_size_bytes", sql`${t.sizeBytes} between 1 and 67108864`),
+      check(
+        "website_templates_state",
+        sql`${t.state} in ('receiving', 'sending', 'checking', 'ready', 'failed')`,
+      ),
+      check(
+        "website_templates_problem",
+        sql`${t.problem} is null or ${t.problem} in ('refused', 'check_failed', 'unreachable', 'interrupted')`,
+      ),
+      check(
+        "website_templates_problem_pair",
+        sql`(${t.problem} is not null) = (${t.state} = 'failed')`,
+      ),
+      check(
+        "website_templates_detail",
+        sql`${t.detail} is null or (${t.state} = 'failed' and char_length(${t.detail}) between 1 and 500)`,
+      ),
+      check(
+        "website_templates_provider_id_pair",
+        sql`${t.providerTemplateId} is not null or ${t.state} not in ('checking', 'ready')`,
+      ),
+      check(
+        "website_templates_cover_len",
+        sql`${t.cover} is null or octet_length(${t.cover}) between 1 and 524288`,
+      ),
+    ],
+  );
+
+  // A zip on its way to Jellycube. The pieces are deleted once it has been sent.
+  const websiteTemplatePieces = platform.table(
+    "website_template_pieces",
+    {
+      templateId: uuid("template_id")
+        .notNull()
+        .references(() => websiteTemplates.id, { onDelete: "cascade" }),
+      position: smallint("position").notNull(),
+      bytes: bytea("bytes").notNull(),
+    },
+    (t) => [
+      primaryKey({ columns: [t.templateId, t.position] }),
+      check("website_template_pieces_position", sql`${t.position} between 0 and 63`),
+      check(
+        "website_template_pieces_bytes_len",
+        sql`octet_length(${t.bytes}) between 1 and 1048576`,
+      ),
+    ],
+  );
+
   return {
     organisations,
     communities,
@@ -292,5 +374,7 @@ export function platformTables(platform: PgSchema) {
     givingReceiptDefault,
     mobileApps,
     appListings,
+    websiteTemplates,
+    websiteTemplatePieces,
   };
 }

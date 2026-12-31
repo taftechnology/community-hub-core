@@ -103,3 +103,22 @@ export {
   type SetListingResult,
 } from "../infrastructure/app-registry.js";
 export { roundCoordinate, type AppRegistryError } from "../domain/app-registry.js";
+export {
+  addWebsiteTemplate,
+  claimWebsiteTemplate,
+  deleteWebsiteTemplate,
+  findWebsiteTemplate,
+  isWebsiteTemplateBusy,
+  listWebsiteTemplates,
+  markWebsiteTemplateChecking,
+  markWebsiteTemplateFailed,
+  markWebsiteTemplateReady,
+  readWebsiteTemplateCover,
+  readWebsiteTemplateFile,
+  saveWebsiteTemplatePiece,
+  sweepWebsiteTemplates,
+  updateWebsiteTemplate,
+  type WebsiteTemplateFault,
+  type WebsiteTemplateRow,
+  type WebsiteTemplateStatus,
+} from "../infrastructure/website-templates.js";

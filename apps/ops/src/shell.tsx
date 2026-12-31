@@ -14,6 +14,7 @@ import {
   Columns3,
   Folder,
   KeyRound,
+  LayoutTemplate,
   Lock,
   LogOut,
   Menu,
@@ -63,6 +64,7 @@ import {
   SIGNED_OUT_SITE_TITLE,
   SUPPORT_NAV_LABEL,
   SETUP_HEADING,
+  TEMPLATES_HEADING,
   SIGN_OUT_BUTTON_LABEL,
   SIGN_OUT_NETWORK_ERROR_MESSAGE,
   TRY_AGAIN_BUTTON_LABEL,
@@ -85,6 +87,7 @@ import { GivingReceiptWording } from "./giving-receipt-wording.js";
 import { PlansAndPrices } from "./plans-and-prices.js";
 import { SupportInbox } from "./support-inbox.js";
 import { SupportRequest } from "./support-request.js";
+import { WebsiteTemplates } from "./website-templates.js";
 import { PageTitleProvider } from "./page-title.js";
 
 function DirectoryRoute() {
@@ -272,6 +275,7 @@ function activeIdFor(pathname: string): string | undefined {
   const table: Array<[string, string]> = [
     ["/community-types", "community-types"],
     ["/apps", "apps"],
+    ["/website-templates", "website-templates"],
     ["/billing/prices", "prices"],
     ["/giving/receipt-wording", "giving-receipt"],
     ["/support", "support"],
@@ -325,6 +329,19 @@ function AppsRoute() {
     return null;
   }
   return canViewApps ? <MobileApps /> : <Navigate to="/" replace />;
+}
+
+// Website templates have the App Registry's rule: `platform_admin` changes, `platform_support` reads.
+function WebsiteTemplatesRoute() {
+  const { status, canViewApps } = useAuthState();
+
+  if (status === "signed-out") {
+    return <Navigate to="/sign-in" replace />;
+  }
+  if (canViewApps === undefined) {
+    return null;
+  }
+  return canViewApps ? <WebsiteTemplates /> : <Navigate to="/" replace />;
 }
 
 function AppNewRoute() {
@@ -755,6 +772,13 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
             heading: "Communities" as const,
             icon: <Smartphone className="size-4 shrink-0" aria-hidden="true" />,
           },
+          {
+            id: "website-templates",
+            label: TEMPLATES_HEADING,
+            href: "/website-templates",
+            heading: "Communities" as const,
+            icon: <LayoutTemplate className="size-4 shrink-0" aria-hidden="true" />,
+          },
         ]
       : []),
     ...(billingCaps?.view === true
@@ -1003,6 +1027,10 @@ export function createOpsRouter(deps: OpsDeps) {
         {
           path: "/apps/:appId",
           element: <AppRoute />,
+        },
+        {
+          path: "/website-templates",
+          element: <WebsiteTemplatesRoute />,
         },
         {
           path: "/community-types",

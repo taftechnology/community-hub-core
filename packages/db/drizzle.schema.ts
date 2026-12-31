@@ -37,6 +37,8 @@ export const givingAccounts = platformRows.givingAccounts;
 export const givingReceiptDefault = platformRows.givingReceiptDefault;
 export const mobileApps = platformRows.mobileApps;
 export const appListings = platformRows.appListings;
+export const websiteTemplates = platformRows.websiteTemplates;
+export const websiteTemplatePieces = platformRows.websiteTemplatePieces;
 
 rememberPlatformTables({
   organisationId: organisations.id,

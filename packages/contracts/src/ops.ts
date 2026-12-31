@@ -646,6 +646,9 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   app_create: "Mobile app created",
   app_update: "Mobile app changed",
   app_listing_set: "Mobile app listing changed",
+  website_template_upload: "Website template uploaded",
+  website_template_update: "Website template changed",
+  website_template_delete: "Website template deleted",
 };
 
 /**

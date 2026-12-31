@@ -35,7 +35,11 @@ import { billingContactsFromCheckout } from "./billing-contacts.js";
 import { createSesBillingNoticeMail } from "./mail/ses-billing-notice-mail.js";
 import { createLogger, type LogFields, type Logger } from "@community-hub/observability";
 import { createWebsiteService, type WebsiteServiceDeps } from "@community-hub/website";
-import { createWebsiteHandler, createWebsiteSites } from "@community-hub/website-jellycube";
+import {
+  createWebsiteHandler,
+  createWebsiteSites,
+  createWebsiteTemplates,
+} from "@community-hub/website-jellycube";
 
 import { authRoutes, type AuthDeps } from "./auth-routes.js";
 import { secondFactorRoutes } from "./second-factor-routes.js";
@@ -1015,6 +1019,19 @@ export function bindServices(
         targetIds: [scope.communityId],
       });
     };
+  const websiteTemplates =
+    env.JELLYCUBE === undefined
+      ? undefined
+      : {
+          provider: createWebsiteTemplates({ keys: env.JELLYCUBE, publicUrl: jellycubeAt }),
+          // A tracker of its own: a large template takes minutes, and must not hold up a mail.
+          background: createDeferredTracker({
+            maxRunning: 1,
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          }),
+        };
   const websiteService =
     env.JELLYCUBE === undefined
       ? undefined
@@ -2326,6 +2343,7 @@ export function bindServices(
       },
       notice,
       adminOrigin: env.ADMIN_ORIGIN,
+      websiteTemplates,
       supportRequestsEnabled: env.SUPPORT_REQUESTS_ENABLED,
       supportMail: supportReceiptMail,
       // Built on first use: the contacts need the KMS port, which is itself built lazily.

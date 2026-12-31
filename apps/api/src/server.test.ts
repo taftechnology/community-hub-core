@@ -30,6 +30,7 @@ import {
   FORMS_BODY_MAX_BYTES,
   REQUEST_TIMEOUT_MS,
   startServer,
+  WEBSITE_TEMPLATE_BODY_MAX_BYTES,
 } from "./server.js";
 
 const pem = readFileSync(
@@ -590,6 +591,43 @@ describe("startServer", () => {
     // The tenant support route does not get the large cap on the ops hostname either.
     const tenantOnOps = await post("/v1/support/requests/create", env.OPS_HOSTNAME, 4097);
     expect(tenantOnOps.status).toBe(400);
+    expect(calls).toBe(1);
+  });
+
+  it("takes a piece of a website template on the ops hostname, and one byte more gets 413", async () => {
+    const env = envFor(18771);
+    let calls = 0;
+    const pattern = "/v1/ops/website-templates/piece";
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        {
+          method: "POST",
+          pattern,
+          surface: "ops",
+          billing: "exempt",
+          largeBody: "website-template",
+          handle: () => {
+            calls += 1;
+            return new Response(null, { status: 204 });
+          },
+        },
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+    const post = (hostname: string, size: number) =>
+      fetch(`http://127.0.0.1:18771${pattern}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-community-hub-hostname": hostname },
+        body: "a".repeat(size),
+      });
+    // The largest request the console sends has room to spare.
+    expect(WEBSITE_TEMPLATE_BODY_MAX_BYTES).toBeGreaterThan(4 * Math.ceil(1_048_576 / 3) + 200);
+    expect((await post(env.OPS_HOSTNAME, WEBSITE_TEMPLATE_BODY_MAX_BYTES)).status).toBe(204);
+    expect((await post(env.OPS_HOSTNAME, WEBSITE_TEMPLATE_BODY_MAX_BYTES + 1)).status).toBe(413);
+    expect((await post(env.WEBHOOKS_HOSTNAME, 4097)).status).toBe(400);
     expect(calls).toBe(1);
   });
 

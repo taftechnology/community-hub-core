@@ -47,6 +47,8 @@ const GIVING_BODY_MAX_BYTES = 131_072;
 export const FORMS_BODY_MAX_BYTES = 65_536;
 // A broadcast: a subject of up to 150 characters and a body of up to 10,000.
 const BROADCAST_BODY_MAX_BYTES = 65_536;
+// 1 MiB of a template in base64, and the JSON around it.
+export const WEBSITE_TEMPLATE_BODY_MAX_BYTES = 1_400_000;
 
 function presentedHostnameFromReq(req: IncomingMessage): string | undefined {
   const raw = req.headers["x-community-hub-hostname"];
@@ -295,6 +297,12 @@ export function startServer(options: {
             presentedHost === options.env.API_HOSTNAME.toLowerCase()
           ) {
             maxBytes = BROADCAST_BODY_MAX_BYTES;
+            isLargeBody = true;
+          } else if (
+            matchingRoute?.largeBody === "website-template" &&
+            presentedHost === options.env.OPS_HOSTNAME.toLowerCase()
+          ) {
+            maxBytes = WEBSITE_TEMPLATE_BODY_MAX_BYTES;
             isLargeBody = true;
           }
 

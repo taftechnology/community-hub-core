@@ -107,6 +107,14 @@
       "types": "./dist/app-registry.d.ts",
       "import": "./dist/app-registry.js"
     },
+    "./website-template-limits": {
+      "types": "./dist/website-template-limits.d.ts",
+      "import": "./dist/website-template-limits.js"
+    },
+    "./website-templates": {
+      "types": "./dist/website-templates.d.ts",
+      "import": "./dist/website-templates.js"
+    },
     "./community-info": {
       "types": "./dist/community-info.d.ts",
       "import": "./dist/community-info.js"
