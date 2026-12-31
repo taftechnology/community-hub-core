@@ -12,6 +12,8 @@ const INDEX_BYTES = 32;
 export interface DonorHistoryInput {
   /** The blind index of the donor's normalised address, purpose `giving.donor_email`. */
   readonly emailBidx: Uint8Array;
+  /** The donor's own contact, or null. A gift linked to any other contact is left out. */
+  readonly personId: string | null;
   /** The parish's time zone, which decides the calendar years of the totals. */
   readonly timeZone: string;
   readonly now: Date;
@@ -41,7 +43,7 @@ export interface DonorHistory {
 
 /**
  * The gifts one donor's address has made to one community: those paid at some point and not
- * deleted, matched by equality on the blind index. The donor's name and email are never selected.
+ * deleted, matched by equality on the blind index, and linked to no other contact (ADR 0055). The donor's name and email are never selected.
  */
 export async function readDonorHistoryIn(
   tx: AppTransaction,
@@ -52,6 +54,7 @@ export async function readDonorHistoryIn(
     !UUID_RE.test(scope.orgId) ||
     !UUID_RE.test(scope.communityId) ||
     input.emailBidx.length !== INDEX_BYTES ||
+    (input.personId !== null && !UUID_RE.test(input.personId)) ||
     !Number.isInteger(input.limit) ||
     input.limit < 1
   ) {
@@ -66,6 +69,7 @@ export async function readDonorHistoryIn(
       and c.deleted_at is null
     where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
       and d.donor_email_bidx = ${input.emailBidx} and d.deleted_at is null
+      and (d.person_id is null or d.person_id = ${input.personId}::uuid)
       and p.status in ('paid', 'review', 'disputed', 'dispute_lost')
   `;
   const rows = await tx<

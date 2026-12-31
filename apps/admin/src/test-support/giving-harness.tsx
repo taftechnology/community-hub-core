@@ -86,6 +86,7 @@ export function donationRow(over: Partial<DonationRow> = {}): DonationRow {
     createdAt: "2026-12-10T01:00:00.000Z",
     receiptStatus: "sent",
     receiptNumber: "R-1",
+    method: "card",
     ...over,
   };
 }

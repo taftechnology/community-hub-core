@@ -6,6 +6,7 @@ import { GIVING_TIME_ZONE, todayInZone } from "../domain/campaign.js";
 import {
   ANONYMOUS_LABEL,
   BULK_DELETE_MAX,
+  DONATION_METHODS,
   DONATION_PAGE_SIZE,
   EXPORT_MAX_ROWS,
   buildCsv,
@@ -13,6 +14,7 @@ import {
   donationStatus,
   receiptDisplayStatus,
   type DonationFrequencyFilter,
+  type DonationMethod,
   type DonationStatus,
   type ReceiptDisplayStatus,
 } from "../domain/donation.js";
@@ -51,8 +53,7 @@ export interface DonationFilters {
   readonly status?: DonationStatus;
   readonly campaignId?: string;
   readonly frequency?: DonationFrequencyFilter;
-  /** Card is the only method until offline gifts ship, so this narrows nothing. */
-  readonly method?: "card";
+  readonly method?: DonationMethod;
   /** `YYYY-MM-DD`, Sydney. */
   readonly from?: string;
   readonly to?: string;
@@ -75,6 +76,7 @@ export interface DonationRow {
   readonly createdAt: Date;
   readonly receiptStatus: ReceiptDisplayStatus;
   readonly receiptNumber: string | null;
+  readonly method: DonationMethod;
 }
 
 export interface DonationList {
@@ -166,6 +168,8 @@ interface ListDbRow {
   created_at: Date;
   receipt_status: string | null;
   receipt_number: string | null;
+  method: DonationMethod;
+  provider: "givingjar" | "manual";
 }
 
 const FREQUENCY_WORDS: Record<DonationRow["frequency"], string> = {
@@ -186,10 +190,18 @@ const STATUS_WORDS: Record<DonationStatus, string> = {
   expired: "Expired",
 };
 
+const METHOD_WORDS: Record<DonationMethod, string> = {
+  card: "Card",
+  cash: "Cash",
+  cheque: "Cheque",
+  bank: "Bank transfer",
+};
+
 const RECEIPT_WORDS: Record<ReceiptDisplayStatus, string> = {
   sent: "Sent",
   not_sent: "Not sent",
   failed: "Failed",
+  none: "No receipt",
 };
 
 function isUuid(value: unknown): value is string {
@@ -254,6 +266,9 @@ export function createDonationsRepository(deps: DonationsDeps) {
         throw new GivingError("invalid_input");
       }
     }
+    if (filters.method !== undefined && !DONATION_METHODS.includes(filters.method)) {
+      throw new GivingError("invalid_input");
+    }
     const status = filters.status;
     const statusSql =
       status === undefined
@@ -270,6 +285,7 @@ export function createDonationsRepository(deps: DonationsDeps) {
       and d.deleted_at is null
       ${statusSql}
       ${filters.campaignId === undefined ? tx`` : tx`and d.campaign_id = ${filters.campaignId}::uuid`}
+      ${filters.method === undefined ? tx`` : tx`and d.method = ${filters.method}`}
       ${filters.frequency === "once" ? tx`and d.frequency = 'once'` : tx``}
       ${filters.frequency === "recurring" ? tx`and d.frequency <> 'once'` : tx``}
       ${
@@ -314,15 +330,20 @@ export function createDonationsRepository(deps: DonationsDeps) {
         refundedCents: row.refunded_cents,
       }),
       createdAt: row.created_at,
-      receiptStatus: receiptDisplayStatus(row.receipt_status),
+      // A gift added by hand with no name was never given a receipt.
+      receiptStatus:
+        row.provider === "manual" && row.receipt_status === null
+          ? "none"
+          : receiptDisplayStatus(row.receipt_status),
       receiptNumber: row.receipt_number,
+      method: row.method,
     };
   }
 
   const LIST_COLUMNS = `d.id, d.campaign_id, d.frequency, d.anonymous, d.donor_name,
     c.title as campaign_title, (c.deleted_at is not null) as campaign_deleted,
     p.amount_cents, p.refunded_cents, p.status, p.created_at,
-    r.status as receipt_status, r.number as receipt_number`;
+    r.status as receipt_status, r.number as receipt_number, d.method, p.provider`;
 
   function fromClause(tx: AppTransaction) {
     return tx`
@@ -363,7 +384,7 @@ export function createDonationsRepository(deps: DonationsDeps) {
         email ?? "",
         shaped.campaignTitle,
         FREQUENCY_WORDS[shaped.frequency],
-        "Card",
+        METHOD_WORDS[shaped.method],
         centsToDollars(shaped.amountCents),
         centsToDollars(shaped.refundedCents),
         todayInZone(shaped.createdAt, GIVING_TIME_ZONE),
@@ -383,7 +404,7 @@ export function createDonationsRepository(deps: DonationsDeps) {
         amount_cents: number;
         refunded_cents: number;
         payment_intent_id: string | null;
-        provider_account_id: string;
+        provider_account_id: string | null;
       }[]
     >`
       select p.id as payment_id, p.status, p.amount_cents, p.refunded_cents,
@@ -464,8 +485,9 @@ export function createDonationsRepository(deps: DonationsDeps) {
               });
         const refunds = await refundRecords(tx, scope, row.payment_id);
         const pending = refunds.find((r) => r.status === "pending") ?? null;
+        // Money of a gift added by hand is given back by deleting the gift.
         const refundable =
-          row.status === "paid"
+          row.status === "paid" && row.provider !== "manual"
             ? Math.max(0, row.amount_cents - refundedSoFar(row.refunded_cents, refunds))
             : 0;
         let recurring: RecurringDetail | null = null;
@@ -575,7 +597,12 @@ export function createDonationsRepository(deps: DonationsDeps) {
           if (payment === undefined) {
             throw new GivingError("not_found");
           }
-          if (payment.status !== "paid" || payment.payment_intent_id === null) {
+          // A gift added by hand has neither, so no provider is ever asked about it.
+          if (
+            payment.status !== "paid" ||
+            payment.payment_intent_id === null ||
+            payment.provider_account_id === null
+          ) {
             throw new GivingError("not_refundable");
           }
           return {

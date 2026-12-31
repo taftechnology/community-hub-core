@@ -204,6 +204,7 @@ export {
   ANONYMOUS_LABEL,
   BULK_DELETE_MAX,
   CSV_COLUMNS,
+  DONATION_METHODS,
   DONATION_PAGE_SIZE,
   DONATION_STATUSES,
   EXPORT_MAX_ROWS,
@@ -213,6 +214,7 @@ export {
   donationStatus,
   receiptDisplayStatus,
   type DonationFrequencyFilter,
+  type DonationMethod,
   type DonationStatus,
   type ReceiptDisplayStatus,
 } from "../domain/donation.js";

@@ -36,7 +36,8 @@ export interface ReceiptsDeps {
   readonly defaultWording: () => Promise<string | null>;
 }
 
-export type ReceiptStatus = "pending" | "sent" | "failed";
+/** `held` was not emailed. The pending sweep leaves it alone; a resend sends it. */
+export type ReceiptStatus = "pending" | "sent" | "failed" | "held";
 
 export type SendOutcome = "sent" | "waiting" | "failed" | "skipped";
 
@@ -161,6 +162,10 @@ export function createReceiptsRepository(deps: ReceiptsDeps): ReceiptsRepository
             });
       const settledAt = row.settled_at ?? deps.now();
       if (email === null) {
+        // No email is coming for a receipt that was held: it stays held.
+        if (row.status === "held") {
+          return "skipped";
+        }
         // The donor's details have not arrived. Wait, then give up so the admin can resend.
         if (deps.now().getTime() - settledAt.getTime() > RECEIPT_DONOR_WAIT_MS) {
           await tx`

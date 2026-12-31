@@ -200,7 +200,8 @@ export type DonationStatus =
   | "review"
   | "expired";
 
-export type ReceiptStatus = "sent" | "not_sent" | "failed";
+/** `none` is a gift added by hand that was given no receipt. */
+export type ReceiptStatus = "sent" | "not_sent" | "failed" | "none";
 
 export interface DonationRow {
   readonly id: string;
@@ -216,6 +217,7 @@ export interface DonationRow {
   readonly createdAt: string;
   readonly receiptStatus: ReceiptStatus;
   readonly receiptNumber: string | null;
+  readonly method: "card" | "cash" | "cheque" | "bank";
 }
 
 export interface RefundRow {

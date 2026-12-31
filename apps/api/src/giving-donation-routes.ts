@@ -75,6 +75,7 @@ function toRow(record: DonationRow): GivingDonationRow {
     createdAt: record.createdAt.toISOString(),
     receiptStatus: record.receiptStatus,
     receiptNumber: record.receiptNumber,
+    method: record.method,
   };
 }
 

@@ -1370,6 +1370,8 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
         }
         const history = await readDonorHistoryIn(tx, scope, {
           emailBidx,
+          // A gift staff linked to another contact isn't this member's to see (ADR 0055).
+          personId: access.personId,
           timeZone: target.target.timeZone,
           now: deps.now(),
           limit: GIVING_HISTORY_MAX,

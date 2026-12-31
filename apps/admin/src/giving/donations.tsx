@@ -72,6 +72,7 @@ const RECEIPT_LABELS: Readonly<Record<ReceiptStatus, string>> = {
   sent: "Sent",
   not_sent: "Not sent",
   failed: "Failed",
+  none: "No receipt",
 };
 const FREQUENCY_LABELS = {
   once: "One-off",
@@ -612,7 +613,8 @@ function DonationView({ slug, id, onBack }: { slug: string; id: string; onBack: 
         {detail !== null &&
         canManage &&
         detail.status !== "pending" &&
-        detail.status !== "expired" ? (
+        detail.status !== "expired" &&
+        detail.receiptStatus !== "none" ? (
           <Button type="button" variant="outline" onClick={() => void resend()}>
             Resend receipt
           </Button>

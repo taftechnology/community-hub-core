@@ -377,6 +377,21 @@ describe("Donations", () => {
     await axeFindsNothing();
   });
 
+  it("says No receipt for a gift that has none, and offers no resend", async () => {
+    await openDetail(
+      donationDetail({
+        method: "cash",
+        receiptStatus: "none",
+        receiptNumber: null,
+        receiptSentAt: null,
+        refundableCents: 0,
+      }),
+    );
+    expect(screen.getByText("No receipt")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Resend receipt" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refund" })).toBeNull();
+  });
+
   it("shows no Refund when nothing is left to refund", async () => {
     await openDetail(
       donationDetail({ refundableCents: 0, status: "refunded", refundedCents: 5000 }),

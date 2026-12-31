@@ -415,11 +415,14 @@ export const GIVING_DONATION_ERROR_CODES = [
   "provider_unavailable",
 ] as const;
 
+/** How a gift was paid. Every online gift is `card`; the others are added by hand. */
+export const GIVING_DONATION_METHODS = ["card", "cash", "cheque", "bank"] as const;
+
 const donationFilterFields = {
   status: z.enum(GIVING_DONATION_STATUSES).optional(),
   campaignId: uuid.optional(),
   frequency: z.enum(["once", "recurring"]).optional(),
-  method: z.enum(["card"]).optional(),
+  method: z.enum(GIVING_DONATION_METHODS).optional(),
   from: isoDate.optional(),
   to: isoDate.optional(),
   /** An exact donor email. Matched through the blind index, never by a partial or a name. */
@@ -466,7 +469,8 @@ export const givingRecurringCancelBody = z
 
 export const givingFinanceBody = z.object({ communitySlug: slug }).strict();
 
-export const GIVING_RECEIPT_STATUSES = ["sent", "not_sent", "failed"] as const;
+/** `none` is a gift added by hand that was given no receipt. */
+export const GIVING_RECEIPT_STATUSES = ["sent", "not_sent", "failed", "none"] as const;
 
 export const givingDonationRow = z
   .object({
@@ -484,6 +488,7 @@ export const givingDonationRow = z
     createdAt: z.string(),
     receiptStatus: z.enum(GIVING_RECEIPT_STATUSES),
     receiptNumber: z.string().nullable(),
+    method: z.enum(GIVING_DONATION_METHODS),
   })
   .strict();
 export type GivingDonationRow = z.infer<typeof givingDonationRow>;

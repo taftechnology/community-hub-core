@@ -14,6 +14,7 @@ import {
   normaliseDonorEmail,
   type CampaignInput,
 } from "@community-hub/giving";
+import { plantManualGift } from "@community-hub/giving/testing";
 import { withRequest } from "@community-hub/kernel";
 import { readSession } from "@community-hub/identity";
 import { recordStripeEmailsOff, registerGivingAccount } from "@community-hub/tenancy";
@@ -484,6 +485,44 @@ describe("compat giving routes, real database", { timeout: 180_000 }, () => {
     status: "success",
     data: { history: [], stats: { currentYear: 0, lastYear: 0 } },
   };
+
+  it("leaves out a gift linked to another contact, under both prefixes", async () => {
+    const w = await giving("gv-linked");
+    const me = await member(w);
+    const spouse = await h.contact(w, { email: h.address() });
+    const fund = await campaign(w, { title: "Roof fund" });
+    const online = await gift(w, me.email, fund, { cents: 1000 });
+    const theirs = await gift(w, me.email, fund, { cents: 7000 });
+    await h.direct`update app.donations set person_id = ${spouse} where id = ${theirs}::uuid`;
+    const value = normaliseDonorEmail(me.email) ?? "";
+    const index = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(h.app, w, (tx) =>
+        sealer.index(tx, { purpose: DONOR_EMAIL_PURPOSE, value }),
+      ),
+    );
+    const byHand = async (cents: number, personId?: string) =>
+      (
+        await plantManualGift(h.direct, w, {
+          campaignId: fund,
+          cents,
+          donorEmail: Buffer.from("sealed"),
+          emailBidx: index,
+          ...(personId === undefined ? {} : { personId }),
+        })
+      ).donationId;
+    const unlinked = await byHand(200);
+    const mine = await byHand(300, me.personId);
+    await byHand(400, spouse);
+    for (const prefix of ["/api", "/api/v1"]) {
+      const answer = await history(w, me.auth, "", prefix);
+      expect(answer.status, prefix).toBe(200);
+      const { data } = answer.json as {
+        data: { history: { id: string }[]; stats: { currentYear: number } };
+      };
+      expect(data.history.map((g) => g.id).sort(), prefix).toEqual([online, unlinked, mine].sort());
+      expect(data.stats.currentYear, prefix).toBe(15);
+    }
+  });
 
   it("answers the member's own gifts in Laravel's shape, newest first, with year totals", async () => {
     const w = await giving("gv-hist");
