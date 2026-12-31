@@ -646,17 +646,15 @@ describe("readServiceEnv", () => {
       JELLYCUBE_HOST_ID: `hst_${"0a".repeat(8)}`,
       JELLYCUBE_KEY_ID: `hk_${"0b".repeat(8)}`,
       JELLYCUBE_KEY_SECRET: `hks_${"0c".repeat(32)}`,
-      JELLYCUBE_TEMPLATE_ID: "template-1",
     };
 
-    it("is read as one object when all five are set", () => {
+    it("is read as one object when all four are set", () => {
       const read = readServiceEnv({ ...complete(), ...settings }, pem);
       expect(read.ok && read.env.JELLYCUBE).toEqual({
         apiUrl: settings.JELLYCUBE_API_URL,
         hostId: settings.JELLYCUBE_HOST_ID,
         keyId: settings.JELLYCUBE_KEY_ID,
         keySecret: settings.JELLYCUBE_KEY_SECRET,
-        templateId: settings.JELLYCUBE_TEMPLATE_ID,
       });
     });
 
@@ -688,7 +686,6 @@ describe("readServiceEnv", () => {
       ["JELLYCUBE_KEY_ID", settings.JELLYCUBE_HOST_ID],
       ["JELLYCUBE_KEY_SECRET", `${settings.JELLYCUBE_KEY_SECRET} `],
       ["JELLYCUBE_KEY_SECRET", settings.JELLYCUBE_KEY_SECRET.slice(0, -1)],
-      ["JELLYCUBE_TEMPLATE_ID", "template 1"],
     ])("stops the start for a malformed %s (%s)", (key, value) => {
       expect(readServiceEnv({ ...complete(), ...settings, [key]: value }, pem)).toEqual({
         ok: false,

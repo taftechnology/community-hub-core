@@ -2,7 +2,7 @@ import { getTableColumns, getTableName } from "drizzle-orm";
 import { getTableConfig, pgSchema, PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
-import { WEBSITE_PROBLEMS, WEBSITE_STATES } from "../domain/states.js";
+import { WEBSITE_STATES } from "../domain/states.js";
 import websiteModule from "../module.manifest.js";
 import { websiteTables } from "./schema.js";
 
@@ -29,9 +29,8 @@ describe("app.websites", () => {
     ]);
   });
 
-  it("allows the same states and problems as the code", () => {
+  it("allows the same states as the code", () => {
     expect(listIn("websites_state")).toEqual([...WEBSITE_STATES]);
-    expect(listIn("websites_problem")).toEqual([...WEBSITE_PROBLEMS]);
   });
 
   it("has a data class for every column, and no other", () => {

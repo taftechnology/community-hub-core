@@ -11,14 +11,7 @@ import { freshDatabase, type FreshDatabase } from "./fixtures/database-fixture.j
 type Sql = ReturnType<typeof createPlaintextDirectSql>;
 type Tx = Parameters<Parameters<Sql["begin"]>[1]>[0];
 type Scope = { orgId: string; communityId: string };
-type Row = {
-  state?: string;
-  problem?: string | null;
-  siteId?: string | null;
-  label?: string;
-  address?: string | null;
-  checkedAgo?: string;
-};
+type Row = { state?: string; address?: string; publishedAt?: string; checkedAgo?: string };
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const DRIZZLE = path.join(DIR, "../drizzle");
@@ -67,19 +60,19 @@ describe("website migration 0081", () => {
   });
 
   async function website(scope: Scope, row: Row = {}): Promise<string> {
-    const siteRef = newId();
+    const siteId = `site-${newId()}`;
     await asApp(sql, scope, async (tx) => {
       await tx`
         insert into app.websites
-          (org_id, community_id, site_ref, site_id, label, address, state, problem,
-           requested_by_user_id, created_at, updated_at, checked_at)
-        values (${scope.orgId}, ${scope.communityId}, ${siteRef}, ${row.siteId ?? null},
-          ${row.label ?? "st-anne"}, ${row.address ?? null}, ${row.state ?? "requested"},
-          ${row.problem ?? null}, ${newId()}, now(), now(),
+          (org_id, community_id, site_id, address, state, first_published_at, created_at,
+           updated_at, checked_at)
+        values (${scope.orgId}, ${scope.communityId}, ${siteId},
+          ${row.address ?? "https://st-anne.example.test"}, ${row.state ?? "ready"},
+          ${row.publishedAt ?? null}, now(), now(),
           now() - ${row.checkedAgo ?? "0 seconds"}::interval)
       `;
     });
-    return siteRef;
+    return siteId;
   }
 
   it("forces row level security", async () => {
@@ -95,11 +88,11 @@ describe("website migration 0081", () => {
     await website(mine);
     const sibling = { orgId: mine.orgId, communityId: newId() };
     for (const other of [sibling, scopeOf()]) {
-      expect(await asApp(sql, other, (tx) => tx`select site_ref from app.websites`)).toEqual([]);
+      expect(await asApp(sql, other, (tx) => tx`select site_id from app.websites`)).toEqual([]);
       const changed = await asApp(
         sql,
         other,
-        (tx) => tx`update app.websites set label = 'taken-over' returning site_ref`,
+        (tx) => tx`update app.websites set state = 'suspended' returning site_id`,
       );
       expect(changed).toHaveLength(0);
     }
@@ -109,9 +102,8 @@ describe("website migration 0081", () => {
         sibling,
         (tx) => tx`
           insert into app.websites
-            (org_id, community_id, site_ref, label, requested_by_user_id, created_at, updated_at,
-             checked_at)
-          values (${mine.orgId}, ${mine.communityId}, ${newId()}, 'st-anne', ${newId()}, now(),
+            (org_id, community_id, site_id, address, created_at, updated_at, checked_at)
+          values (${mine.orgId}, ${mine.communityId}, 's-0', 'https://st-anne.example.test', now(),
             now(), now())
         `,
       ),
@@ -125,17 +117,29 @@ describe("website migration 0081", () => {
     expect((await failureOf(() => website(scope))).code).toBe("23505");
   });
 
+  it("gives a website to one community only", async () => {
+    const siteId = await website(scopeOf());
+    const other = scopeOf();
+    const refused = await failureOf(() =>
+      asApp(
+        sql,
+        other,
+        (tx) => tx`
+          insert into app.websites
+            (org_id, community_id, site_id, address, created_at, updated_at, checked_at)
+          values (${other.orgId}, ${other.communityId}, ${siteId}, 'https://st-bede.example.test',
+            now(), now(), now())
+        `,
+      ),
+    );
+    expect(refused.constraint_name).toBe("websites_site_id_unique");
+  });
+
   it.each<[string, Row]>([
-    ["websites_state", { state: "live", siteId: "s-0" }],
-    ["websites_problem", { state: "failed", problem: "other" }],
-    ["websites_problem_pair", { state: "failed" }],
-    ["websites_problem_pair", { problem: "build_failed" }],
-    ["websites_site_id_pair", { state: "building" }],
-    ["websites_label", { label: "St-Anne" }],
-    ["websites_label", { label: "st--anne" }],
-    ["websites_label", { label: "ab" }],
+    ["websites_state", { state: "building" }],
     ["websites_address", { address: "http://st-anne.example.test" }],
     ["websites_address", { address: "https://st-anne.example.test/path" }],
+    ["websites_published_pair", { publishedAt: "2026-12-31T03:00:00Z" }],
   ])("refuses a row that breaks %s", async (name, row) => {
     const refused = await failureOf(() => website(scopeOf(), row));
     expect(refused.code).toBe("23514");
@@ -145,7 +149,7 @@ describe("website migration 0081", () => {
   it("never lets the service change whose website it is", async () => {
     const scope = scopeOf();
     await website(scope);
-    for (const column of ["org_id", "community_id", "created_at"]) {
+    for (const column of ["org_id", "community_id", "site_id", "created_at"]) {
       const refused = await failureOf(() =>
         asApp(sql, scope, (tx) => tx.unsafe(`update app.websites set ${column} = ${column}`)),
       );
@@ -153,27 +157,19 @@ describe("website migration 0081", () => {
     }
   });
 
-  it("lists the websites that wait, the longest first, and answers ids only", async () => {
+  it("lists the websites not asked about for 15 minutes, the longest first, and answers ids only", async () => {
     await sql`delete from app.websites`;
     const old = scopeOf();
     const older = scopeOf();
-    const built = scopeOf();
-    await website(old, { checkedAgo: "40 seconds" });
-    await website(older, { state: "removing", siteId: "s-1", checkedAgo: "2 minutes" });
-    await website(built, { state: "ready", siteId: "s-2", checkedAgo: "16 minutes" });
-    await website(scopeOf(), { checkedAgo: "10 seconds" });
-    await website(scopeOf(), { state: "ready", siteId: "s-3", checkedAgo: "14 minutes" });
-    await website(scopeOf(), {
-      state: "failed",
-      problem: "build_failed",
-      checkedAgo: "2 days",
-    });
+    await website(old, { checkedAgo: "16 minutes" });
+    await website(older, { state: "suspended", checkedAgo: "2 days" });
+    await website(scopeOf(), { checkedAgo: "14 minutes" });
     const due = await sql.begin(async (tx) => {
       await tx.unsafe("set local role app");
       return tx`select * from app.due_website_communities(500)`;
     });
     expect(due.map((row) => ({ ...row }))).toEqual(
-      [built, older, old].map((s) => ({ org_id: s.orgId, community_id: s.communityId })),
+      [older, old].map((s) => ({ org_id: s.orgId, community_id: s.communityId })),
     );
   });
 

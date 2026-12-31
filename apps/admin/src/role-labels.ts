@@ -33,7 +33,7 @@ export const ROLE_DESCRIPTIONS: Record<string, string> = {
 export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   "people.restricted.read": "Restricted details of adults",
   "people.pastoral_notes": "Read, write and delete pastoral notes on families and adults",
-  "website.manage": "Create the website, set its domain, edit and publish it",
+  "website.manage": "Manage the website: set its domain, edit and publish it",
   "website.edit": "Edit the website, without publishing",
   "notices.approve": "Approve, reject and pin notices",
   "notices.manage": "Write and edit notices",

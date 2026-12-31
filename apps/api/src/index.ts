@@ -34,7 +34,7 @@ import {
 import { billingContactsFromCheckout } from "./billing-contacts.js";
 import { createSesBillingNoticeMail } from "./mail/ses-billing-notice-mail.js";
 import { createLogger, type LogFields, type Logger } from "@community-hub/observability";
-import { createWebsiteService, type WebsiteServiceDeps } from "@community-hub/website";
+import { createWebsiteService } from "@community-hub/website";
 import { createWebsiteHandler, createWebsiteSites } from "@community-hub/website-jellycube";
 
 import { authRoutes, type AuthDeps } from "./auth-routes.js";
@@ -184,7 +184,7 @@ import {
   readRecipientIdsIn,
   type FormMailPort,
 } from "@community-hub/forms";
-import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
+import { withAppTransaction } from "@community-hub/db";
 import { createFormContactPort } from "./forms-contact-port.js";
 import { createFormsMail } from "./forms-mail.js";
 import {
@@ -1004,17 +1004,6 @@ export function bindServices(
           }),
   };
 
-  const websiteEvent =
-    (action: "website.site.created" | "website.site.removed"): WebsiteServiceDeps["onCreated"] =>
-    async (tx, scope, { userId }) => {
-      await appendAuditEvent(tx, {
-        actorKind: "user",
-        actorId: userId,
-        action,
-        purpose: action,
-        targetIds: [scope.communityId],
-      });
-    };
   const websiteService =
     env.JELLYCUBE === undefined
       ? undefined
@@ -1026,17 +1015,10 @@ export function bindServices(
           provider: createWebsiteSites({
             keys: env.JELLYCUBE,
             publicUrl: jellycubeAt,
-            templateId: env.JELLYCUBE.templateId,
           }),
           now: shared.now,
-          onCreated: websiteEvent("website.site.created"),
-          onRemoved: websiteEvent("website.site.removed"),
-          log: ({ step, refusal, errorCode }) => {
-            // The limit is raised by asking Jellycube, so it has a line of its own to alert on.
-            websiteLog(
-              refusal === "limit_reached" ? "website_limit_reached" : `website_${step}_refused`,
-              { errorCode: errorCode ?? refusal.toUpperCase() },
-            );
+          onUnread: (errorCode) => {
+            websiteLog("website_check_unread", { errorCode });
           },
         });
   const websiteAdmin: WebsiteAdminDeps = {

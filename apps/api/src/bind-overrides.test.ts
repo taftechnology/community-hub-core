@@ -236,7 +236,6 @@ describe("bindServices overrides", () => {
       hostId: `hst_${"0a".repeat(8)}`,
       keyId: `hk_${"0b".repeat(8)}`,
       keySecret: `hks_${"0c".repeat(32)}`,
-      templateId: "template-1",
     };
     const without = bindServices(fullEnv(), pem);
     expect(without.website.handler).toBeUndefined();

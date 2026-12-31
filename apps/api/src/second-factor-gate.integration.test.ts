@@ -1114,15 +1114,6 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ],
   ["POST /v1/website/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
-    "POST /v1/website/address/check",
-    { hostname: API_HOSTNAME, body: { communitySlug: slug, label: "st-anne" } },
-  ],
-  [
-    "POST /v1/website/create",
-    { hostname: API_HOSTNAME, body: { communitySlug: slug, label: "st-anne" } },
-  ],
-  ["POST /v1/website/remove", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
-  [
     "POST /v1/engagement/bulletins/duplicate",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],

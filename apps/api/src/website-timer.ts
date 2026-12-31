@@ -4,8 +4,7 @@ import { withRequest } from "@community-hub/kernel";
 import type { CommunityScope } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
 
-// Follows the websites nobody is looking at: a request whose answer was lost, a build, a removal
-// that stopped half-way, and once in 15 minutes a website that is built
+// Asks Jellycube about each website once in 15 minutes, so that a publish or a suspension shows here
 // (spec 2026-12-31-jellycube-host-adapter).
 
 const EVERY_MS = 30_000;

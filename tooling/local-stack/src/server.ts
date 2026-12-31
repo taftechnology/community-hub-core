@@ -130,7 +130,7 @@ export function buildLocalEnv(options: LocalEnvOptions): {
   assertLocalHostnames(hostnames);
   const jellycube = readJellycubeEnv(options.source ?? {});
   if (jellycube === false) {
-    throw new LocalStackError("jellycube", "set all five JELLYCUBE_ settings, or none");
+    throw new LocalStackError("jellycube", "set all four JELLYCUBE_ settings, or none");
   }
   const env: ServiceEnv = {
     ...(jellycube === undefined ? {} : { JELLYCUBE: jellycube }),

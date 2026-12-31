@@ -29,7 +29,6 @@ const KEYS = {
   JELLYCUBE_HOST_ID: TEST_KEYS.hostId,
   JELLYCUBE_KEY_ID: TEST_KEYS.keyId,
   JELLYCUBE_KEY_SECRET: TEST_KEYS.keySecret,
-  JELLYCUBE_TEMPLATE_ID: "template-1",
 };
 const pem = readFileSync(
   new URL("../certs/rds-ap-southeast-2-bundle.pem", import.meta.url),

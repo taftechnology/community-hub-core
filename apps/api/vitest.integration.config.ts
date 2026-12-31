@@ -8,7 +8,7 @@ const cryptoTesting = path.resolve(root, "../../packages/crypto/src/testing.ts")
 const accessTesting = path.resolve(root, "../../modules/core/access/infrastructure/testing.ts");
 const websiteModuleTesting = path.resolve(
   root,
-  "../../modules/features/website/infrastructure/testing.ts",
+  "../../modules/features/website/test/fixtures/fake-provider.ts",
 );
 const websiteTesting = path.resolve(root, "../../adapters/website-jellycube/src/testing.ts");
 

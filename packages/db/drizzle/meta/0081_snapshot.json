@@ -1,5 +1,5 @@
 {
-  "id": "61897015-9dc9-48f7-a061-08ff00c6a08d",
+  "id": "742697bd-5709-4df0-9f2d-9a8d4a54944d",
   "prevId": "6b55ed0d-e8cc-4aed-b1cc-210891357e63",
   "version": "7",
   "dialect": "postgresql",
@@ -18746,20 +18746,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "site_ref": {
-          "name": "site_ref",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
         "site_id": {
           "name": "site_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "label": {
-          "name": "label",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -18768,32 +18756,14 @@
           "name": "address",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "state": {
           "name": "state",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'requested'"
-        },
-        "problem": {
-          "name": "problem",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "percent": {
-          "name": "percent",
-          "type": "smallint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "stage": {
-          "name": "stage",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
+          "default": "'ready'"
         },
         "first_published_at": {
           "name": "first_published_at",
@@ -18806,12 +18776,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "requested_by_user_id": {
-          "name": "requested_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
         },
         "created_at": {
           "name": "created_at",
@@ -18833,21 +18797,6 @@
         }
       },
       "indexes": {
-        "websites_site_ref_unique": {
-          "name": "websites_site_ref_unique",
-          "columns": [
-            {
-              "expression": "site_ref",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "websites_site_id_unique": {
           "name": "websites_site_id_unique",
           "columns": [
@@ -18859,7 +18808,6 @@
             }
           ],
           "isUnique": true,
-          "where": "\"app\".\"websites\".\"site_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -18906,35 +18854,11 @@
       "checkConstraints": {
         "websites_state": {
           "name": "websites_state",
-          "value": "\"app\".\"websites\".\"state\" in ('requested', 'building', 'ready', 'failed', 'suspended', 'removing')"
-        },
-        "websites_problem": {
-          "name": "websites_problem",
-          "value": "\"app\".\"websites\".\"problem\" is null or \"app\".\"websites\".\"problem\" in ('build_failed', 'address_taken', 'address_invalid', 'limit_reached', 'refused')"
-        },
-        "websites_problem_pair": {
-          "name": "websites_problem_pair",
-          "value": "(\"app\".\"websites\".\"problem\" is not null) = (\"app\".\"websites\".\"state\" = 'failed')"
-        },
-        "websites_site_id_pair": {
-          "name": "websites_site_id_pair",
-          "value": "\"app\".\"websites\".\"site_id\" is not null or \"app\".\"websites\".\"state\" in ('requested', 'failed')"
-        },
-        "websites_label": {
-          "name": "websites_label",
-          "value": "\"app\".\"websites\".\"label\" ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and char_length(\"app\".\"websites\".\"label\") between 3 and 63"
+          "value": "\"app\".\"websites\".\"state\" in ('ready', 'suspended')"
         },
         "websites_address": {
           "name": "websites_address",
-          "value": "\"app\".\"websites\".\"address\" is null or (\"app\".\"websites\".\"address\" ~ '^https://[^/]+$' and char_length(\"app\".\"websites\".\"address\") <= 300)"
-        },
-        "websites_percent": {
-          "name": "websites_percent",
-          "value": "\"app\".\"websites\".\"percent\" is null or \"app\".\"websites\".\"percent\" between 0 and 100"
-        },
-        "websites_stage_len": {
-          "name": "websites_stage_len",
-          "value": "\"app\".\"websites\".\"stage\" is null or char_length(\"app\".\"websites\".\"stage\") <= 80"
+          "value": "\"app\".\"websites\".\"address\" ~ '^https://[^/]+$' and char_length(\"app\".\"websites\".\"address\") <= 300"
         },
         "websites_published_pair": {
           "name": "websites_published_pair",

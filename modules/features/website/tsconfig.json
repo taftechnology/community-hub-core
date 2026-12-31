@@ -12,5 +12,5 @@
     "db/**/*.ts",
     "infrastructure/**/*.ts"
   ],
-  "exclude": ["**/*.test.ts", "infrastructure/testing.ts"]
+  "exclude": ["**/*.test.ts"]
 }

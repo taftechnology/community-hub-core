@@ -9,7 +9,7 @@
       "@community-hub/crypto/testing": ["../../packages/crypto/src/testing.ts"],
       "@community-hub/db/plaintext": ["../../packages/db/src/plaintext.ts"],
       "@community-hub/website/testing": [
-        "../../modules/features/website/infrastructure/testing.ts"
+        "../../modules/features/website/test/fixtures/fake-provider.ts"
       ],
       "@community-hub/website-jellycube/testing": [
         "../../adapters/website-jellycube/src/testing.ts"

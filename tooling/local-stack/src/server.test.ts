@@ -107,10 +107,11 @@ describe("the stack refuses names that are not .localhost", () => {
       JELLYCUBE_HOST_ID: `hst_${"0a".repeat(8)}`,
       JELLYCUBE_KEY_ID: `hk_${"0b".repeat(8)}`,
       JELLYCUBE_KEY_SECRET: `hks_${"0c".repeat(32)}`,
-      JELLYCUBE_TEMPLATE_ID: "template-1",
     };
     expect(buildLocalEnv(options).env.JELLYCUBE).toBeUndefined();
-    expect(buildLocalEnv({ ...options, source }).env.JELLYCUBE?.templateId).toBe("template-1");
+    expect(buildLocalEnv({ ...options, source }).env.JELLYCUBE?.hostId).toBe(
+      source.JELLYCUBE_HOST_ID,
+    );
     expect(() =>
       buildLocalEnv({ ...options, source: { ...source, JELLYCUBE_KEY_SECRET: undefined } }),
     ).toThrow(LocalStackError);

@@ -3,18 +3,9 @@ import type { Server } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootstrapOwner } from "@community-hub/access";
-import {
-  websiteAddressCheckResponse,
-  websiteErrorResponse,
-  websiteResponse,
-} from "@community-hub/contracts/website";
+import { websiteResponse } from "@community-hub/contracts/website";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
-import {
-  appendAuditEvent,
-  applyProductMigrations,
-  newId,
-  withAppTransaction,
-} from "@community-hub/db";
+import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
   createPlaintextAppSql,
   createPlaintextDirectSql,
@@ -51,6 +42,7 @@ const KEY_ARN = [
 ].join(":");
 const API_HOSTNAME = "au.api.example.test";
 const PORT = 18781;
+const ADDRESS = "https://st-anne.example.test";
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const pem = readFileSync(path.join(DIR, "../certs/rds-ap-southeast-2-bundle.pem"), "utf8");
 
@@ -124,7 +116,6 @@ function envFor(port: number): ServiceEnv {
 
 describe("website admin routes (real database, Jellycube in memory)", () => {
   const sessionNow = new Date("2026-11-01T12:00:00Z");
-  let clock = sessionNow.getTime();
   let identity: ReturnType<typeof createPlaintextIdentitySql>;
   let platform: ReturnType<typeof createPlaintextPlatformSql>;
   let app: ReturnType<typeof createPlaintextAppSql>;
@@ -144,7 +135,6 @@ describe("website admin routes (real database, Jellycube in memory)", () => {
   const suspended = parish("suspended");
   const tokens = new Map<string, string>();
   const userIds: string[] = [];
-  let owner = "";
 
   const checkout = async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> =>
     run((role === "identity" ? identity : role === "platform" ? platform : app) as never);
@@ -283,9 +273,6 @@ describe("website admin routes (real database, Jellycube in memory)", () => {
       }
       const person = await ownerOf(one.org, one.id, "owner");
       tokens.set(one.slug, person.accessToken);
-      if (one === a) {
-        owner = person.userId;
-      }
     }
     await directSql`
       update platform.communities set suspended_at = now(), suspended_reason = 'other' where id = ${suspended.id}::uuid
@@ -295,29 +282,11 @@ describe("website admin routes (real database, Jellycube in memory)", () => {
   beforeEach(async () => {
     await directSql`delete from app.websites`;
     provider = new FakeProvider();
-    clock = sessionNow.getTime();
-    const event =
-      (action: string) =>
-      async (
-        tx: Parameters<typeof appendAuditEvent>[0],
-        scope: { communityId: string },
-        { userId }: { userId: string },
-      ) => {
-        await appendAuditEvent(tx, {
-          actorKind: "user",
-          actorId: userId,
-          action,
-          purpose: action,
-          targetIds: [scope.communityId],
-        });
-      };
     service = createWebsiteService({
       transact: (scope, work) => withAppTransaction(app, scope, work),
       provider,
-      now: () => new Date(clock),
-      onCreated: event("website.site.created"),
-      onRemoved: event("website.site.removed"),
-      log: () => undefined,
+      now: () => new Date(),
+      onUnread: () => undefined,
     });
   });
 
@@ -349,12 +318,28 @@ describe("website admin routes (real database, Jellycube in memory)", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     return websiteResponse.parse(await response.json());
   };
-  const createIn = (slug: string, label = "st-anne", token = tokens.get(slug)) =>
-    post("create", { communitySlug: slug, label }, token);
-  const errorOf = async (response: Response) => ({
-    status: response.status,
-    ...websiteErrorResponse.parse(await response.json()),
-  });
+  /** A website the community has, last asked about 16 minutes ago. */
+  async function websiteIn(one: { org: string; id: string }): Promise<string> {
+    const siteId = `site-${one.id}`;
+    provider.sites.set(siteId, { state: "ready", address: ADDRESS, publishedAt: null });
+    await directSql.begin(async (tx) => {
+      await tx`select set_config('app.org_id', ${one.org}, true)`;
+      await tx`select set_config('app.community_id', ${one.id}, true)`;
+      await tx`
+        insert into app.websites (org_id, community_id, site_id, address, created_at, updated_at, checked_at)
+        values (${one.org}, ${one.id}, ${siteId}, ${ADDRESS}, now(), now(), now() - interval '16 minutes')
+      `;
+    });
+    return siteId;
+  }
+  const checkDue = (refresh: (scope: { communityId: string; orgId: string }) => Promise<void>) => {
+    const lines: unknown[] = [];
+    return checkDueWebsites({
+      checkout: checkout as never,
+      refresh,
+      log: (...line) => lines.push(line),
+    }).then(() => lines);
+  };
 
   async function supportToken(): Promise<string> {
     const { userId } = await findOrCreateUserByEmail(identity, kms, KEY_ARN, {
@@ -399,206 +384,77 @@ describe("website admin routes (real database, Jellycube in memory)", () => {
     return claimed.accessToken;
   }
 
-  it("creates a website, shows its progress, and removes it", async () => {
-    expect(await get(a.slug)).toMatchObject({ state: "none", suggestedLabel: a.slug });
+  it("shows no website, then one, then its publish once the timer has asked", async () => {
+    expect(await get(a.slug)).toEqual({ state: "none", address: null, publishedAt: null });
+    const siteId = await websiteIn(a);
+    expect(await get(a.slug)).toEqual({ state: "ready", address: ADDRESS, publishedAt: null });
+    expect(await get(b.slug)).toMatchObject({ state: "none" });
 
-    const made = await createIn(a.slug);
-    expect(made.status).toBe(200);
-    expect(websiteResponse.parse(await made.json())).toMatchObject({
-      state: "building",
-      address: "https://st-anne.example.test",
-      reachable: true,
-    });
-
-    provider.of(a.id).percent = 40;
-    clock += 3_000;
-    expect(await get(a.slug)).toMatchObject({ percent: 40, stage: "Building the pages" });
-    provider.become(a.id, { state: "ready" });
-    clock += 3_000;
-    expect(await get(a.slug)).toMatchObject({ state: "ready", publishedAt: null });
-
-    const removed = await post("remove", { communitySlug: a.slug }, tokens.get(a.slug));
-    expect(websiteResponse.parse(await removed.json())).toMatchObject({ state: "none" });
-
-    expect((await auditRows(a.org)).map((row) => ({ ...row }))).toEqual(
-      ["website.site.created", "website.site.removed"].map((action) => ({
-        action,
-        actor_id: owner,
-        target_ids: [a.id],
-      })),
-    );
-  });
-
-  it("answers with free addresses when one is taken, and leaves nothing behind", async () => {
-    provider.taken.add("st-anne");
-    const check = await post(
-      "address/check",
-      { communitySlug: a.slug, label: "st-anne" },
-      tokens.get(a.slug),
-    );
-    expect(websiteAddressCheckResponse.parse(await check.json())).toEqual({
-      available: false,
-      reason: "taken",
-      suggestions: ["st-anne-1"],
-    });
-    expect(await errorOf(await createIn(a.slug))).toEqual({
-      status: 409,
-      code: "address_taken",
-      suggestions: ["st-anne-1"],
-    });
-    expect(await get(a.slug)).toMatchObject({ state: "none" });
-  });
-
-  it("answers each refusal by its name", async () => {
-    expect(await errorOf(await createIn(a.slug, "St Anne"))).toMatchObject({
-      status: 400,
-      code: "address_invalid",
-    });
-    provider.next.set("create", "limit_reached");
-    expect(await errorOf(await createIn(a.slug))).toMatchObject({
-      status: 409,
-      code: "limit_reached",
-    });
-    const remove = () => post("remove", { communitySlug: a.slug }, tokens.get(a.slug));
-    expect((await remove()).status).toBe(404);
-    await createIn(a.slug);
-    expect(await errorOf(await remove())).toMatchObject({ status: 409, code: "busy" });
-    expect(await errorOf(await createIn(a.slug))).toMatchObject({
-      status: 409,
-      code: "already_exists",
-    });
-    provider.become(a.id, { state: "ready", publishedAt: sessionNow });
-    clock += 3_000;
+    provider.sites.set(siteId, { state: "ready", address: ADDRESS, publishedAt: sessionNow });
+    expect(await checkDue((scope) => (service as WebsiteService).refresh(scope))).toEqual([]);
+    expect(provider.asked).toEqual([{ communityId: a.id, siteId }]);
     expect(await get(a.slug)).toMatchObject({ publishedAt: sessionNow.toISOString() });
-    expect(await errorOf(await remove())).toMatchObject({ status: 409, code: "published" });
-  });
-
-  it("makes one website when two admins press Create at once", async () => {
-    const answers = await Promise.all([createIn(a.slug), createIn(a.slug, "st-anne-parish")]);
-    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
-    provider.of(a.id);
-  });
-
-  it("the timer finishes what was cut off, and records who asked", async () => {
-    provider.loseNextCreate = true;
-    const lost = websiteResponse.parse(await (await createIn(b.slug)).json());
-    expect(lost).toMatchObject({ state: "building", address: null, reachable: false });
-
-    // The list goes by the database's own clock.
-    await directSql`update app.websites set checked_at = now() - interval '31 seconds'`;
-    clock = Date.now();
-    const failures: unknown[] = [];
-    await checkDueWebsites({
-      checkout: checkout as never,
-      refresh: (scope) => (service as WebsiteService).refresh(scope),
-      log: (...line) => failures.push(line),
-    });
-    expect(failures).toEqual([]);
-    provider.of(b.id);
-    expect(await get(b.slug)).toMatchObject({ state: "building", reachable: true });
-    expect(await auditRows(b.org)).toHaveLength(1);
   });
 
   it("the timer goes on after one website fails", async () => {
-    await createIn(a.slug, "st-anne");
-    await createIn(b.slug, "st-bede");
-    await directSql`update app.websites set checked_at = now() - interval '31 seconds'`;
+    await websiteIn(a);
+    await websiteIn(b);
     const seen: string[] = [];
-    const lines: unknown[] = [];
-    await checkDueWebsites({
-      checkout: checkout as never,
-      refresh: (scope) => {
-        seen.push(scope.communityId);
-        return seen.length === 1 ? Promise.reject(new TypeError("synthetic")) : Promise.resolve();
-      },
-      log: (...line) => lines.push(line),
+    const lines = await checkDue((scope) => {
+      seen.push(scope.communityId);
+      return seen.length === 1 ? Promise.reject(new TypeError("synthetic")) : Promise.resolve();
     });
     expect(seen.sort()).toEqual([a.id, b.id].sort());
     expect(lines).toEqual([["website_check_failed", { errorClass: "TypeError" }]]);
   });
 
-  it("lets a content editor see the website and change nothing", async () => {
-    const editor = await withRole("content_editor");
-    await createIn(a.slug);
-    expect(await get(a.slug, editor)).toMatchObject({ state: "building" });
-    const asked = provider.calls.length;
-    for (const [route, body] of [
-      ["address/check", { label: "st-anne" }],
-      ["create", { label: "st-anne" }],
-      ["remove", {}],
-    ] as const) {
-      const response = await post(route, { communitySlug: a.slug, ...body }, editor);
-      expect(response.status, route).toBe(403);
-    }
-    expect(provider.calls).toHaveLength(asked);
-    const denied = (await auditRows(a.org)).filter(
-      (row) => row.action === "website.permission.denied",
-    );
-    expect(denied).toHaveLength(3);
+  it("lets a content editor see the website", async () => {
+    await websiteIn(a);
+    expect(await get(a.slug, await withRole("content_editor"))).toMatchObject({ state: "ready" });
   });
 
-  it("refuses everyone else, on every route", async () => {
+  it("refuses everyone else", async () => {
+    const as = (token?: string, slug = a.slug) => post("get", { communitySlug: slug }, token);
     const staff = await withRole("staff");
-    const routes = [
-      ["get", {}],
-      ["address/check", { label: "st-anne" }],
-      ["create", { label: "st-anne" }],
-      ["remove", {}],
-    ] as const;
-    for (const [route, body] of routes) {
-      const as = (token?: string, slug = a.slug) =>
-        post(route, { communitySlug: slug, ...body }, token);
-      expect((await as()).status, route).toBe(401);
-      expect((await as(staff)).status, route).toBe(403);
-      expect((await as(tokens.get(b.slug))).status, route).toBe(403);
-      expect((await as(tokens.get(a.slug), "no-such-parish")).status, route).toBe(403);
-      const unplanned = await as(tokens.get(noPlan.slug), noPlan.slug);
-      expect(unplanned.status, route).toBe(403);
-      expect(await unplanned.json()).toEqual({ error: "entitlement_missing" });
-    }
-    expect(provider.calls).toEqual([]);
+    expect((await as()).status).toBe(401);
+    expect((await as(staff)).status).toBe(403);
+    expect((await auditRows(a.org)).map((row) => row.action)).toEqual([
+      "website.permission.denied",
+    ]);
+    expect((await as(tokens.get(b.slug))).status).toBe(403);
+    expect((await as(tokens.get(a.slug), "no-such-parish")).status).toBe(403);
+    const unplanned = await as(tokens.get(noPlan.slug), noPlan.slug);
+    expect(unplanned.status).toBe(403);
+    expect(await unplanned.json()).toEqual({ error: "entitlement_missing" });
   });
 
   it("answers a support session as if it weren't signed in", async () => {
-    const token = await supportToken();
-    for (const [route, body] of [
-      ["get", {}],
-      ["address/check", { label: "st-anne" }],
-      ["create", { label: "st-anne" }],
-      ["remove", {}],
-    ] as const) {
-      expect(SUPPORT_SESSION_ROUTES.has(`POST /v1/website/${route}`)).toBe(false);
-      const response = await post(route, { communitySlug: a.slug, ...body }, token);
-      expect(response.status, route).toBe(401);
-    }
-    expect(provider.calls).toEqual([]);
+    expect(SUPPORT_SESSION_ROUTES.has("POST /v1/website/get")).toBe(false);
+    const response = await post("get", { communitySlug: a.slug }, await supportToken());
+    expect(response.status).toBe(401);
   });
 
-  it("writes nothing for a suspended or a read-only community, which can still look", async () => {
-    for (const [one, status] of [
-      [readOnly, 402],
-      [suspended, 423],
-    ] as const) {
-      expect(await get(one.slug)).toMatchObject({ state: "none" });
-      expect((await createIn(one.slug)).status).toBe(status);
-      const remove = await post("remove", { communitySlug: one.slug }, tokens.get(one.slug));
-      expect(remove.status).toBe(status);
+  it("has no route that makes or removes a website", async () => {
+    for (const gone of ["create", "remove", "address/check"]) {
+      const body = { communitySlug: a.slug, label: "st-anne" };
+      expect((await post(gone, body, tokens.get(a.slug))).status, gone).toBe(404);
     }
-    expect(provider.calls).toEqual([]);
+  });
+
+  it("lets a suspended and a read-only community look", async () => {
+    for (const one of [readOnly, suspended]) {
+      expect(await get(one.slug)).toMatchObject({ state: "none" });
+    }
   });
 
   it("says so where Jellycube isn't connected", async () => {
     service = undefined;
-    expect(await get(a.slug)).toMatchObject({ state: "not_set_up" });
-    expect(await errorOf(await createIn(a.slug))).toMatchObject({
-      status: 503,
-      code: "not_set_up",
-    });
+    expect(await get(a.slug)).toEqual({ state: "not_set_up", address: null, publishedAt: null });
   });
 
   it("keeps the address and the community out of its log", () => {
     const text = JSON.stringify(logged);
-    expect(logged.length).toBeGreaterThan(20);
+    expect(logged.length).toBeGreaterThan(10);
     expect(text).not.toContain("st-anne");
     expect(text).not.toContain(a.slug);
     expect(text).not.toContain(a.id);

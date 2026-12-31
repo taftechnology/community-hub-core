@@ -102,7 +102,6 @@ import { identityInvitationAddresses } from "./invitation-addresses.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { productionRoutes } from "./index.js";
 import { startServer } from "./server.js";
-import { websiteAdminRoutes } from "./website-admin-routes.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const API_HOSTNAME = "au.api.example.test";
@@ -148,9 +147,6 @@ const MOBILE_HOME_WRITE_ROUTE_KEYS = [
   "POST /v1/mobile-home/posts/update",
   "POST /v1/mobile-home/posts/delete",
 ];
-// The website write routes need Jellycube after the guard. They are exercised end to end in
-// website-admin-routes.integration.test.ts.
-const WEBSITE_WRITE_ROUTE_KEYS = ["POST /v1/website/create", "POST /v1/website/remove"];
 const FILES_ROUTE_KEYS = ["POST /v1/files/uploads", "POST /v1/files/uploads/complete"];
 // The bulletin write routes also call S3 after the guard, so they are exercised up to the guard.
 const BULLETIN_WRITE_ROUTE_KEYS = [
@@ -399,7 +395,6 @@ describe("billing guard against a real database", () => {
         { key: "module.membership", limit: null },
         { key: "module.commerce", limit: null },
         { key: "mobile.listing", limit: null },
-        { key: "website.jellycube", limit: null },
         { key: "communications.email", limit: null },
       ],
     });
@@ -3472,17 +3467,6 @@ describe("billing guard against a real database", () => {
           throw new Error("no S3 in this test");
         },
       }),
-      // Without Jellycube: a refused write must not get as far as needing it.
-      ...websiteAdminRoutes({
-        checkout,
-        kms,
-        keyArn: KEY_ARN,
-        now: () => now,
-        apiHostname: API_HOSTNAME,
-        log: () => undefined,
-        guardLog: () => undefined,
-        service: undefined,
-      }),
       // The notice routes never reach S3, so every one is exercised in full.
       ...noticeRoutes({
         checkout,
@@ -3685,7 +3669,6 @@ describe("billing guard against a real database", () => {
         .filter((key) => !SHOP_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !COMMUNITY_INFO_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !MOBILE_HOME_WRITE_ROUTE_KEYS.includes(key))
-        .filter((key) => !WEBSITE_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !GIVING_PROVIDER_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !GIVING_DONATION_WRITE_ROUTE_KEYS.includes(key)),
     );
@@ -3841,24 +3824,6 @@ describe("billing guard against a real database", () => {
     );
     expect(response.status).toBe(402);
     expect(await response.text()).toBe("");
-  }, 30_000);
-
-  it("refuses the two website write routes with 402 and an empty body in the read_only state", async () => {
-    const present = productionRoutes(envFor(PORT), pem)
-      .filter((r) => (r as { billing?: string }).billing === "write")
-      .map((r) => `${r.method} ${r.pattern}`)
-      .filter((key) => key.includes("/v1/website/"));
-    expect(present.sort()).toEqual(WEBSITE_WRITE_ROUTE_KEYS);
-    const setup = await createFreshSetup("read_only");
-    const bodies: Record<string, unknown> = {
-      "/v1/website/create": { communitySlug: setup.slug, label: "st-anne" },
-      "/v1/website/remove": { communitySlug: setup.slug },
-    };
-    for (const [pathName, body] of Object.entries(bodies)) {
-      const response = await post(pathName, body, setup.token);
-      expect(response.status, pathName).toBe(402);
-      expect(await response.text()).toBe("");
-    }
   }, 30_000);
 
   it("refuses the four mobile home write routes with 402 and an empty body in the read_only state, before the files service", async () => {

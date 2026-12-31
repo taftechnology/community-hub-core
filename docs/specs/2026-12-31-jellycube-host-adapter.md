@@ -12,7 +12,7 @@ Jellycube can read a parish's events, notices, bulletins and Mass times (`public
 
 Six parts, built and tested one at a time, in this order:
 
-1. **Create the website** and show its status.
+1. **Assign the website** and show its status.
 2. **Sign-in and roles**, and the editor opened inside the admin.
 3. **Readable page addresses**, such as `/events/parish-picnic`.
 4. **The parish's own domain.**
@@ -23,7 +23,7 @@ The editor's screen is here, not in C7, because sign-in and the edit links can't
 
 Out:
 
-- The parish template and its design (C7). Until then a small test template is used.
+- Building a website. The Community Hub team does that inside Jellycube.
 - Telling Jellycube that content changed (C6). **No real parish gets a website before C6 ships.**
 - Forms, RSVP and donations on the website (C5). Blog, gallery, team and media (C3).
 - Closing a community, which isn't built yet. That chunk deletes the website.
@@ -33,34 +33,32 @@ Out:
 
 **Website & CMS** appears in the sidebar for a person who holds one of the two website permissions. Its screens use the admin's existing panels, badges, alerts and dialogs. Without the plan, the page shows the same upgrade prompt as the other modules.
 
-### 1. Create the website
+### 1. Assign the website
 
-An owner or admin sees one field, the website's address, filled in with the community's own slug, and **Create website**. A person presses the button. Nothing is created by turning a plan on.
+**Changed 2027-01-01.** The Community Hub team builds each website inside its own Jellycube workspace and then assigns it to a community in the ops console. A community doesn't create, choose or remove a website, and nobody uploads templates to Jellycube from Community Hub.
 
-| State               | The screen shows                                                                                                                        |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| No website          | The address field and Create website. A `content_editor` reads that an admin has to create it                                           |
-| Address taken       | "That address is taken", with Jellycube's suggestions to choose from                                                                    |
-| Being built         | A progress bar and the current step, usually for one to three minutes. Leaving the page doesn't stop it                                 |
-| Build failed        | "The website couldn't be built" and **Try again**                                                                                       |
-| Built, not public   | "Not published yet", and Open editor                                                                                                    |
-| Public              | The address as a link, when it was last published, and Open editor                                                                      |
-| Jellycube is down   | "The website service can't be reached. Try again soon." The last known state stays, and the public website is not affected              |
-| Not set up here     | "Websites aren't set up yet." for an environment with no Jellycube keys                                                                 |
-| Website limit found | "No more websites can be created right now. Contact support." and an alert to us, because the limit of 25 is raised by asking Jellycube |
+**Assigning isn't built yet.** Its screen, routes and audit events are specified when it is.
 
-One community has one website. Pressing twice, two admins at once, or a lost answer never makes a second one.
+**Website & CMS** shows the community its website:
 
-A website that was never published can be removed and created again, for example to change its address. **A published one can't be deleted from the admin**, because Jellycube then holds its address for 12 months. That goes through support.
+| State             | The screen shows                                                            |
+| ----------------- | --------------------------------------------------------------------------- |
+| No website        | "Your website isn't ready yet. It will show here when it is."               |
+| Built, not public | "Not published yet" and the address, not as a link                          |
+| Public            | The address as a link, and when it was last published                       |
+| Suspended         | "This website is suspended. Contact support."                               |
+| Not set up here   | "Websites aren't set up yet." for an environment with no Jellycube settings |
+
+One community has one website, and one website belongs to one community. When Jellycube can't be reached, the last known state stays.
 
 ### 2. Sign-in and roles
 
 **Open editor** opens the website inside the admin. There is no Jellycube account or password.
 
-| Permission       | Who has it                                  | Can                                                                                         |
-| ---------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `website.manage` | `org_owner`, `org_admin`, `community_admin` | Create the website, set its domain, edit, publish, share previews, restore earlier versions |
-| `website.edit`   | The same three, and `content_editor`        | Edit and save. No publishing                                                                |
+| Permission       | Who has it                                  | Can                                                                     |
+| ---------------- | ------------------------------------------- | ----------------------------------------------------------------------- |
+| `website.manage` | `org_owner`, `org_admin`, `community_admin` | Set its domain, edit, publish, share previews, restore earlier versions |
+| `website.edit`   | The same three, and `content_editor`        | Edit and save. No publishing                                            |
 
 Both can be given to a custom role, as other permissions can. The editor opens for nobody else. It also stays closed:
 
@@ -81,7 +79,7 @@ The editor and Jellycube's status pages carry Community Hub's name, colours and 
 
 - The address is made from the title when the item is first published, scheduled or approved, so a draft's title never gets out. It **never changes** after that, even if the title does, so shared links keep working.
 - If it's taken, it gets a number: `parish-picnic-2`. A title with no Latin letters becomes `event-2026-12-20`.
-- Items published before this chunk get theirs before that community's website is created.
+- Items published before this chunk get theirs before that community's website is assigned.
 - While the website is public and the item is on it, its page in the admin gains **View on website** and **Copy link**.
 - An event that has ended leaves the website, and its page answers "not found".
 
@@ -102,7 +100,7 @@ An admin types a domain, with or without `www`. Core shows the two DNS records t
 | The plan no longer has `website.jellycube`           | Shows "unavailable" within a few minutes. Nothing is deleted                             |
 | The plan has it again                                | Comes back as it was, and reads all content again                                        |
 | Jellycube's own team took it down or removed content | The screen says so, with the reason Jellycube gave                                       |
-| It was deleted at Jellycube                          | The screen offers Create website again                                                   |
+| It was deleted at Jellycube                          | The screen says the website isn't ready yet                                              |
 
 ### 6. Edit in Community Hub
 
@@ -112,12 +110,12 @@ Parish content is read-only in the editor. **Edit in Community Hub** opens that 
 
 One migration wave, additive only. Nothing here is personal data.
 
-| Table or column                                                          | Holds                                                                                                                                                                                            | Class                                     |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
-| `app.websites`, new, in a new module `website`                           | One row per community, unique on it: our reference and Jellycube's id, the label, address, status, first and last publish, own domain and its status, the time of the last event, who created it | `public`: addresses. `internal`: the rest |
-| `platform.website_receipts`, new                                         | Used signature numbers and webhook ids, with an expiry. Expired rows are deleted                                                                                                                 | `internal`                                |
-| `app.events.slug`, `app.bulletins.slug`, `app.notices.slug`, new columns | The readable address, unique in the community                                                                                                                                                    | `public`                                  |
-| `app.public_site_origins.managed`, new column                            | True for an address the website put there                                                                                                                                                        | `internal`                                |
+| Table or column                                                          | Holds                                                                                                                               | Class                                       |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `app.websites`, new, in a new module `website`                           | One row per community, unique on it: Jellycube's id, the address, status, first and last publish, and when Jellycube was last asked | `public`: the address. `internal`: the rest |
+| `platform.website_receipts`, new                                         | Used signature numbers and webhook ids, with an expiry. Expired rows are deleted                                                    | `internal`                                  |
+| `app.events.slug`, `app.bulletins.slug`, `app.notices.slug`, new columns | The readable address, unique in the community                                                                                       | `public`                                    |
+| `app.public_site_origins.managed`, new column                            | True for an address the website put there                                                                                           | `internal`                                  |
 
 - `app.websites` has `org_id`, RLS and `FORCE ROW LEVEL SECURITY`.
 - The editor's sign-in call names only the website, so a database function answers which community it belongs to, and nothing else. Core then checks the person's permission in that community, **and** that the community's own row names the same website.
@@ -130,18 +128,17 @@ One migration wave, additive only. Nothing here is personal data.
 - **No personal data in URLs (§1 rule 5).** A page address is made from the title of an item that is already public. A title can hold a person's name, as in a funeral notice. Laravel has readable addresses too. It still needs the project owner's word, because the rule says "ever". Core's logs keep the route's pattern, never the address.
 - **Children (§1 rule 4).** Nothing new is sent. Photos added in the editor follow ADR 0052 point 9.
 - **Entitlement:** `website.jellycube`. **Permissions:** `website.manage` and `website.edit`, new.
-- **Audit:** website created, removed, domain added, domain removed, taken down, brought back. Edits and publishes are in Jellycube's own history.
+- **Audit:** website assigned and unassigned, domain added, domain removed, taken down, brought back. Edits and publishes are in Jellycube's own history.
 - **Secrets:** the key secret and the sign-in key are in Secrets Manager in Sydney. The admin gets only the host id and the editor's address, which aren't secret.
 
 ## Contracts
 
 **Admin routes,** by community, with the usual write guard:
 
-| Does                                           | Permission                         |
-| ---------------------------------------------- | ---------------------------------- |
-| Read the website's state and progress          | `website.edit` or `website.manage` |
-| Check an address, create, remove (unpublished) | `website.manage`                   |
-| Set, check and remove the domain               | `website.manage`                   |
+| Does                             | Permission                         |
+| -------------------------------- | ---------------------------------- |
+| Read the website's state         | `website.edit` or `website.manage` |
+| Set, check and remove the domain | `website.manage`                   |
 
 **Routes for Jellycube and the editor,** added to the three in `public-content-api`, all on the API hostname and answered by the SDK's handler:
 
@@ -155,13 +152,11 @@ One migration wave, additive only. Nothing here is personal data.
 
 **The role sent to Jellycube** follows the permission: `community_admin` for `website.manage`, `content_editor` for `website.edit`. Both names are in the role table of ADR 0052, and this is what lets a custom role work.
 
-**Creating.** Core saves the row first, then calls `sites.create` with a key that is the same on every retry. If the service stops in between, the timer below finishes the job. A new attempt after a failed one gets a new reference.
-
 **Webhooks** can arrive late and out of order. For each one, core asks Jellycube for the website's current state and saves that.
 
 **Own domain, in this order:** the domain works → core saves it in `app.public_site_origins` → core answers the webhook → Jellycube starts the redirect. The other order would break forms on the new address.
 
-**A timer,** like the existing ones, compares each website with what it should be: a build that stopped halfway, a plan that ended or came back, a domain that changed, a webhook that never came. A failed call is tried again, and never blocks a person's save, an ops action or a billing webhook.
+**A timer,** like the existing ones, compares each website with what it should be: a publish, a plan that ended or came back, a domain that changed, a webhook that never came. A failed call is tried again, and never blocks a person's save, an ops action or a billing webhook.
 
 **Repeated requests.** `platform.website_receipts` replaces the SDK's own memory, so a repeated signed request is refused by every running copy of the service. `public-content-api` left this for here.
 
@@ -169,7 +164,7 @@ One migration wave, additive only. Nothing here is personal data.
 
 **Content security policy.** The admin may show Jellycube's editor address in a frame, and nothing else. This is a Terraform change.
 
-**New settings,** all or none with the four that exist: the sign-in key and the test template's id.
+**New settings,** all or none with the four that exist: the sign-in key.
 
 **New dependency:** `@jellycube/client`, at the same exact version as `@jellycube/server`. MIT, our own product, no dependencies.
 
@@ -179,7 +174,7 @@ One migration wave, additive only. Nothing here is personal data.
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Someone opens another parish's website             | Permission checked in the community's own transaction, and the community's own row must name the website. Tests with two communities, a person in both, and a person in one |
 | Someone keeps editing after losing their role      | The session is ended at once, and ends by itself within 15 minutes                                                                                                          |
-| Two websites for one community                     | Unique row, saved before the call, and the same key on every retry                                                                                                          |
+| Two websites for one community, or one for two     | Both are unique in the database                                                                                                                                             |
 | A webhook in the wrong order leaves a wrong state  | The current state is read each time, and the timer checks it again                                                                                                          |
 | Forms stop working on a new domain                 | The address is saved before the answer. A test fails if the order changes                                                                                                   |
 | A page address changes after people shared it      | Never changed after it's set. A test renames a published event                                                                                                              |

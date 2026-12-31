@@ -8,7 +8,9 @@ Status: draft
 
 Existing code to follow: `membership` and `commerce` for a module, its routes and permission; `bulletin-timer.ts` for a timer over many communities; `form-origins.tsx` and `mobile-home.tsx` for the screens.
 
-## Part 1: Create the website
+## Part 1: Assign the website
+
+**Changed 2027-01-01:** the Community Hub team builds websites in Jellycube and assigns them. Creating one from the admin, and the template library in the ops console, were built and taken out again. Tasks 3 to 5 say what is left. Assigning gets its own task before it is built.
 
 ### Task 1: Bring `main` into the branch
 
@@ -22,20 +24,19 @@ Existing code to follow: `membership` and `commerce` for a module, its routes an
 
 ### Task 3: The calls to Jellycube
 
-- **Files:** `adapters/website-jellycube/src/sites.ts` and its test. Check an address, create, read, progress, delete. Each of Jellycube's refusals becomes one of a few answers of our own, and "can't be reached" is one of them.
-- **Test first:** every refusal in the SDK's documentation; no message, key or address in what is logged; the community in each call is the one asked for.
+- **Files:** `adapters/website-jellycube/src/sites.ts` and its test. It reads a website.
+- **Test first:** a website that is gone, and an answer that must never be taken for "gone"; no message, key or address in what is logged; the community in each call is the one asked for.
 
-### Task 4: Create, progress and remove
+### Task 4: Read and follow
 
 - **Files:** `modules/features/website/infrastructure/`, `apps/api/src/website-admin-routes.ts`, `website-timer.ts`, `env.ts`, `index.ts`, the route list, `apps/api/Dockerfile`, `tooling/local-stack` (it passes the Jellycube settings on when a developer has set them).
-- The row is saved before Jellycube is asked, and the same key is sent on every retry. The timer finishes a build whose request was cut off. A read asks Jellycube for progress only while something is being built, and not more often than every three seconds.
-- **Test first:** two people press Create at once; the service stops after the row, and after the call; address taken; a failed build tried again; a published website can't be removed; Jellycube down; no keys; without the permission, without the plan, in a read-only and in a suspended community, from another community, and in a support session.
+- The timer asks Jellycube about each website every 15 minutes. A screen only shows what is known.
+- **Test first:** a publish; a website that is gone; Jellycube down; an answer that comes after the community has another website; no keys; without the permission, without the plan, from another community, and in a support session.
 
 ### Task 5: The Website & CMS screen
 
 - **Files:** `apps/admin/src/website.tsx`, `website-api.ts`, `nav.tsx`, `routes.ts`, `shell.tsx`, the permission labels in the role editor.
-- **Test first:** each state in the spec's table; the menu shows only with one of the permissions; a `content_editor` sees no Create button.
-- **Then by hand:** a real website from a small test template, in the website lane owner's own Jellycube account, and the screen at 1440, 768 and 390 pixels, light and dark.
+- **Test first:** each state in the spec's table; the menu shows only with one of the permissions; nothing on it creates or removes a website.
 
 ## Part 2: Sign-in, roles and the editor
 
@@ -93,10 +94,8 @@ Existing code to follow: `membership` and `commerce` for a module, its routes an
 
 | Setting                                              | Weakened source                                                | Test that must fail                     |
 | ---------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------- |
-| Creating needs `website.manage`                      | Ask for `website.edit`                                         | A `content_editor` can't create         |
-| Creating needs the plan                              | Drop the entitlement                                           | A community without `website.jellycube` |
-| One website per community                            | Drop the unique key; make a new key on each retry              | Two presses at once; a lost answer      |
-| A published website can't be removed                 | Skip the check                                                 | Remove after publishing                 |
+| Seeing the website needs the plan                    | Drop the entitlement                                           | A community without `website.jellycube` |
+| One website per community, one community per website | Drop either unique key                                         | A second row of each kind               |
 | No support session writes or opens the editor        | Leave out the check, on the routes and on sign-in              | A support session, each                 |
 | The token is for a person who may open that website  | Skip the permission; trust the found community without its row | A person of another community           |
 | The token's role follows the permission              | Always send `community_admin`                                  | A `content_editor`'s token              |
