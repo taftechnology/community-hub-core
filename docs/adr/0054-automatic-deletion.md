@@ -17,8 +17,8 @@ Each feature set its own period and left the deleting to a job that didn't exist
 2. **It finds communities through a definer function that returns ids,** then works in one community's scope at a time, in small batches.
 3. **It doesn't ask whether the community is suspended, read-only or entitled.** The period is a promise to the person in the record. ADR 0014's "never deleted for non-payment" still holds: nothing goes sooner because a client stopped paying.
 4. **The list routes stop erasing.** One place decides, and a read of a list only reads.
-5. **Each batch writes an audit row with ids,** in the transaction that deletes.
-6. **A switch, on by default,** stops all of it.
+5. **Each batch of a community's records writes an audit row with ids,** in the transaction that deletes. Codes, addresses, message recipients and stored files belong to no record by then, and only their number is logged.
+6. **A switch, on by default,** stops the timer. An expired invitation's address is still erased at the next invitation action, as before.
 7. **No period, no deletion.** Audit, sessions, usage counts and volunteers' checks stay until somebody has decided.
 
 ## Consequences
