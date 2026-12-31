@@ -51,6 +51,7 @@ import {
   useFamilyListActions,
 } from "./family-status";
 import { LifeEventsPanel } from "./life-events";
+import { PastoralNotesLeave, usePastoralNotes } from "./pastoral-notes";
 import { type PeopleAccess, usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 import { isUnder18OnSydneyDate } from "./sydney-age";
@@ -743,6 +744,14 @@ export function MinorsSection({
 }
 
 export function FamilyRecordsPage() {
+  return (
+    <PastoralNotesLeave>
+      <FamilyRecords />
+    </PastoralNotesLeave>
+  );
+}
+
+function FamilyRecords() {
   const token = readAccessToken();
   const { slug, version } = useCommunity();
   const { access } = usePeopleAccess();
@@ -1042,6 +1051,13 @@ export function FamilyRecordsPage() {
     },
     onConflict: () => reloadDetail(),
     onGone: () => reloadDetail(),
+    onPaymentRequired,
+  });
+  const notes = usePastoralNotes({
+    slug,
+    owner: selectedHouseholdId === null ? null : { householdId: selectedHouseholdId },
+    canRead: Boolean(access.permissions["people.pastoral_notes"]),
+    writesOff: hideWrites,
     onPaymentRequired,
   });
 
@@ -2695,7 +2711,7 @@ export function FamilyRecordsPage() {
           headingTabIndex={-1}
           actions={
             <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={backToList}>
+              <Button type="button" onClick={() => notes.leave(backToList)}>
                 Back to list
               </Button>
               {canRename && detailHousehold ? (
@@ -2874,6 +2890,7 @@ export function FamilyRecordsPage() {
             ) : null}
 
             {emergency.panel}
+            {notes.panel}
           </>
         ) : null}
       </>

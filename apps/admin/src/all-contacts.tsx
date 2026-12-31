@@ -37,6 +37,7 @@ import {
 } from "./contact-fields";
 import { duplicateDeletedMessage, readErrorCode } from "./duplicate-deleted";
 import { FamilyLine } from "./family-line";
+import { PastoralNotesLeave, usePastoralNotes } from "./pastoral-notes";
 import { TONE_CHIP, TONE_DOT } from "./groups";
 import { NewsletterStatus } from "./newsletter-status";
 import { isSupportSession } from "./support-session";
@@ -999,6 +1000,14 @@ function ContactActivityPanel({
 }
 
 export function AllContactsPage() {
+  return (
+    <PastoralNotesLeave>
+      <AllContacts />
+    </PastoralNotesLeave>
+  );
+}
+
+function AllContacts() {
   const token = readAccessToken();
   const { slug, version, communities } = useCommunity();
   const { access, loaded: accessLoaded } = usePeopleAccess();
@@ -1108,6 +1117,16 @@ export function AllContactsPage() {
   const hideWrites = readiness === "loading" || writesOff || paymentRequired;
   const canDelete = access.permissions["people.delete"];
   const deletedView = activeTab === "adults" && statusFilter === "deleted";
+  const notes = usePastoralNotes({
+    slug,
+    owner: view === "list" || selectedPersonId === null ? null : { personId: selectedPersonId },
+    canRead: Boolean(access.permissions["people.pastoral_notes"]),
+    writesOff: hideWrites,
+    onPaymentRequired: () => {
+      setPaymentRequired(true);
+      void refreshBilling();
+    },
+  });
 
   const fetchContacts = useCallback(
     async (
@@ -2108,7 +2127,11 @@ export function AllContactsPage() {
     return (
       <>
         <ScreenTitle>All Contacts</ScreenTitle>
-        <Button type="button" className="justify-self-start self-start" onClick={backToList}>
+        <Button
+          type="button"
+          className="justify-self-start self-start"
+          onClick={() => notes.leave(backToList)}
+        >
           Back to list
         </Button>
 
@@ -2163,6 +2186,7 @@ export function AllContactsPage() {
               key={`family-${detailPerson.personId}`}
               communitySlug={slug}
               personId={detailPerson.personId}
+              notesElsewhere={access.permissions["people.pastoral_notes"] === true}
             />
           ) : null}
 
@@ -2239,6 +2263,7 @@ export function AllContactsPage() {
                 refreshKey={activityVersion}
               />
             ) : null}
+            {notes.panel}
           </>
         ) : null}
       </>
