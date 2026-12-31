@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { cn } from "./lib/utils";
@@ -67,11 +67,38 @@ export function AppSidebar({
   const middleRowCount = countRows(items);
   const showHeadings = showGroupHeadings || middleRowCount >= 8;
 
+  // Every group starts open. Only the closed ones are kept, so a group that appears later is open.
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  const [lastActiveId, setLastActiveId] = useState(activeId);
+  // Going to a page inside a closed group opens it, so the current page is always shown on arrival.
+  if (activeId !== lastActiveId) {
+    setLastActiveId(activeId);
+    const parent = [...items, ...footer].find((item) =>
+      item.children?.some((child) => child.id === activeId),
+    );
+    if (parent !== undefined && closed.has(parent.id)) {
+      setOpen(parent.id, true);
+    }
+  }
+
+  function setOpen(id: string, open: boolean) {
+    setClosed((before) => {
+      const next = new Set(before);
+      if (open) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
   function renderRow(item: SidebarItem, isChild = false) {
     const isActive = activeId === item.id;
     const rowClass = cn(
       "min-h-(--ch-size-nav-item) touch:min-h-(--ch-size-touch) rounded-md flex items-center gap-2.5 px-2.5 text-sm font-medium w-full text-left transition-colors outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-sidebar-ring select-none",
-      isChild && "pl-9 font-normal text-sidebar-muted",
+      // The outline sits inside a child row: its group clips what falls outside while it moves.
+      isChild && "pl-9 font-normal text-sidebar-muted focus-visible:-outline-offset-2",
       isActive
         ? "bg-sidebar-selected text-sidebar-selected-foreground font-semibold"
         : "text-sidebar-foreground hover:bg-sidebar-hover",
@@ -84,6 +111,29 @@ export function AppSidebar({
       });
     }
 
+    if (item.children && item.children.length > 0) {
+      const open = !closed.has(item.id);
+      return (
+        <button
+          type="button"
+          data-slot="nav-label"
+          className={cn(rowClass, "cursor-pointer")}
+          aria-expanded={open}
+          onClick={() => setOpen(item.id, !open)}
+        >
+          {item.icon}
+          <span>{item.label}</span>
+          <ChevronDown
+            className={cn(
+              "ml-auto size-4 shrink-0 text-sidebar-muted transition-transform duration-200 ease-out motion-reduce:transition-none",
+              !open && "-rotate-90",
+            )}
+            aria-hidden="true"
+          />
+        </button>
+      );
+    }
+
     return (
       <span
         data-slot="nav-label"
@@ -92,10 +142,33 @@ export function AppSidebar({
       >
         {item.icon}
         <span>{item.label}</span>
-        {item.children && item.children.length > 0 && (
-          <ChevronDown className="ml-auto size-4 shrink-0 text-sidebar-muted" aria-hidden="true" />
-        )}
       </span>
+    );
+  }
+
+  function renderChildren(item: SidebarItem) {
+    if (!item.children || item.children.length === 0) {
+      return null;
+    }
+    // A row with its own link has no button to open it, so its children always show.
+    const open = item.href !== undefined || !closed.has(item.id);
+    return (
+      <div
+        // Closed rows cannot be reached with the keyboard or a screen reader.
+        inert={!open}
+        className={cn(
+          "grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+          open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+        )}
+      >
+        <div className="min-h-0 overflow-hidden flex flex-col gap-px">
+          {item.children.map((child) => (
+            <div key={child.id} className="flex flex-col gap-px">
+              {renderRow(child, true)}
+            </div>
+          ))}
+        </div>
+      </div>
     );
   }
 
@@ -149,11 +222,7 @@ export function AppSidebar({
             <div key={item.id} className="flex flex-col gap-px">
               {headingElement}
               {renderRow(item, false)}
-              {item.children?.map((child) => (
-                <div key={child.id} className="flex flex-col gap-px">
-                  {renderRow(child, true)}
-                </div>
-              ))}
+              {renderChildren(item)}
             </div>
           );
         })}
@@ -164,11 +233,7 @@ export function AppSidebar({
           {footer.map((item) => (
             <div key={item.id} className="flex flex-col gap-px">
               {renderRow(item, false)}
-              {item.children?.map((child) => (
-                <div key={child.id} className="flex flex-col gap-px">
-                  {renderRow(child, true)}
-                </div>
-              ))}
+              {renderChildren(item)}
             </div>
           ))}
         </div>

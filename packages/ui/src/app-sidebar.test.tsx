@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
 
@@ -297,6 +297,70 @@ describe("AppSidebar", () => {
     expect(nav?.className).toContain("bg-sidebar");
     expect(nav?.className).toContain("text-sidebar-foreground");
     expect(nav?.className).not.toContain("dark:");
+  });
+
+  describe("groups", () => {
+    const sidebar = (activeId?: string) => (
+      <AppSidebar
+        siteTitle="Community Hub"
+        items={FROZEN_ITEMS}
+        footer={FOOTER_ITEMS}
+        {...(activeId !== undefined ? { activeId } : {})}
+        renderLink={(item, props) => (
+          <a href={item.href} {...props}>
+            {item.label}
+          </a>
+        )}
+      />
+    );
+    const group = (name: string) => screen.getByRole("button", { name });
+    const isShut = (label: string) => screen.getByText(label).closest("[inert]") !== null;
+
+    it("starts open, and closes and opens on click without touching the other groups", () => {
+      render(sidebar());
+      expect(group("Contacts & Members").getAttribute("aria-expanded")).toBe("true");
+      expect(group("Settings").getAttribute("aria-expanded")).toBe("true");
+      expect(isShut("All Contacts")).toBe(false);
+
+      fireEvent.click(group("Contacts & Members"));
+      expect(group("Contacts & Members").getAttribute("aria-expanded")).toBe("false");
+      expect(isShut("All Contacts")).toBe(true);
+      expect(isShut("General Settings")).toBe(false);
+
+      fireEvent.click(group("Contacts & Members"));
+      expect(group("Contacts & Members").getAttribute("aria-expanded")).toBe("true");
+      expect(isShut("All Contacts")).toBe(false);
+    });
+
+    it("opens a closed group on arrival at a page inside it, and lets it be closed again", () => {
+      const { rerender } = render(sidebar("membership"));
+      fireEvent.click(group("Settings"));
+      rerender(sidebar("records"));
+      expect(isShut("General Settings")).toBe(true);
+
+      rerender(sidebar("users-roles"));
+      expect(isShut("General Settings")).toBe(false);
+
+      fireEvent.click(group("Settings"));
+      rerender(sidebar("users-roles"));
+      expect(isShut("General Settings")).toBe(true);
+    });
+
+    it("shows a pointer, keeps the touch height, and drops the movement when asked to", () => {
+      render(sidebar());
+      const button = group("Settings");
+      expect(button.className).toContain("cursor-pointer");
+      expect(button.className).toContain("touch:min-h-(--ch-size-touch)");
+      for (const el of [button.querySelector("svg"), button.nextElementSibling]) {
+        expect(el?.getAttribute("class")).toContain("duration-200");
+        expect(el?.getAttribute("class")).toContain("motion-reduce:transition-none");
+      }
+    });
+
+    it("gives a row without children no button", () => {
+      render(sidebar());
+      expect(screen.getAllByRole("button")).toHaveLength(2);
+    });
   });
 
   describe("community name", () => {
