@@ -33,6 +33,7 @@ export const SHELL_PATHS = [
   "/shop/orders",
   "/shop/orders/:id",
   "/shop/products",
+  "/website",
 ] as const;
 
 export type ShellPath = (typeof SHELL_PATHS)[number];

@@ -20,6 +20,7 @@ const entitlementMap: Readonly<Record<string, string>> = {
   Enquiries: "module.forms",
   Forms: "module.forms",
   Communication: "communications.email",
+  "Website & CMS": "website.jellycube",
 };
 
 export function findActiveId(
@@ -146,6 +147,14 @@ export function useSidebarItems(): {
     entitledKeys.push("module.commerce");
   }
 
+  // The website, like Records, needs only a permission to be listed. An admin session has none of it.
+  const showWebsite =
+    !supportSession &&
+    (access.permissions["website.manage"] === true || access.permissions["website.edit"] === true);
+  if (showWebsite) {
+    entitledKeys.push("website.jellycube");
+  }
+
   // An organisation with no plan is listed no module, whatever its permissions would show.
   const shown =
     access.hasPlan === false ? ["Dashboard"] : visibleLabels(labels, entitledKeys, entitlementMap);
@@ -258,6 +267,10 @@ export function useSidebarItems(): {
             { id: "shop-products", label: "Products", href: "/shop/products" },
           ],
         });
+      }
+    } else if (label === "Website & CMS") {
+      if (showWebsite) {
+        items.push({ id: "website", label: "Website & CMS", href: "/website" });
       }
     } else if (label === "Family Records") {
       if (access.entitlements["people.households"] && access.permissions["people.view"]) {

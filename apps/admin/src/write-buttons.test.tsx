@@ -43,6 +43,7 @@ import * as membership from "./test-support/membership-harness";
 import * as notices from "./test-support/notices-harness";
 import * as records from "./test-support/records-harness";
 import * as shop from "./test-support/shop-harness";
+import * as website from "./test-support/website-harness";
 import * as volunteers from "./test-support/volunteers-harness";
 import { UsersRolesPage } from "./users-roles";
 
@@ -777,6 +778,23 @@ async function openUsers(mode: Mode): Promise<void> {
   await settle();
 }
 
+async function openWebsite(
+  body: ReturnType<typeof website.website>,
+  mode: Mode,
+  handlers: Record<string, website.Handler> = {},
+) {
+  website.installApi({
+    [website.GET]: () => json(200, body),
+    [website.CHECK]: () => json(200, { available: true, reason: null, suggestions: [] }),
+    ...handlers,
+  });
+  website.renderWebsite(
+    suspendedIn(website.websiteAccess(), mode),
+    mode === "read-only" ? "read_only" : "ok",
+    refresh,
+  );
+}
+
 const ROWS: readonly Row[] = [
   {
     screen: "Bulletins",
@@ -1132,6 +1150,24 @@ const ROWS: readonly Row[] = [
       await ready("table", "Products");
     },
     writes: [button("Add product"), button("Edit Rosary"), button("Delete Rosary")],
+  },
+  {
+    screen: "creating a website",
+    files: ["website.tsx"],
+    async show(mode) {
+      await openWebsite(website.website(), mode);
+      await screen.findByLabelText("Website address");
+    },
+    writes: [button("Create website")],
+  },
+  {
+    screen: "a website that isn't published",
+    files: ["website.tsx"],
+    async show(mode) {
+      await openWebsite(website.made(), mode);
+      await screen.findByText("Not published yet");
+    },
+    writes: [button("Remove website")],
   },
   {
     screen: "a shop order",
@@ -2098,6 +2134,16 @@ const REFUSALS: readonly Refusal[] = [
       press("Save settings");
     },
     kept: () => expect(valueOf("Banner title")).toBe("Typed banner"),
+  },
+  {
+    form: "creating a website",
+    async send(answer) {
+      await openWebsite(website.website(), "normal", { [website.CREATE]: answer });
+      await screen.findByLabelText("Website address");
+      typeInto("Website address", "st-typed");
+      press("Create website");
+    },
+    kept: () => expect(valueOf("Website address")).toBe("st-typed"),
   },
   {
     form: "a mobile app post",

@@ -178,6 +178,19 @@ describe("AdminNav", () => {
     expect(screen.queryByText("E-commerce")).toBeNull();
   });
 
+  it.each(["website.manage", "website.edit"])(
+    "shows Website & CMS with %s, also without the plan, and not without a permission",
+    (permission) => {
+      const shown = renderNav({ permissions: { [permission]: true } });
+      expect(screen.getByRole("link", { name: "Website & CMS" }).getAttribute("href")).toBe(
+        "/website",
+      );
+      shown.unmount();
+      renderNav({ entitlements: { "website.jellycube": true } });
+      expect(screen.queryByRole("link", { name: "Website & CMS" })).toBeNull();
+    },
+  );
+
   it("shows Membership only with membership.manage and module.membership", () => {
     const both = renderNav({
       permissions: { "membership.manage": true },

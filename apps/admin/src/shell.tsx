@@ -25,6 +25,7 @@ import { FamilyRecordsPage } from "./family-records";
 import { MembershipPage } from "./membership";
 import { ShopOrderPage, ShopOrdersPage } from "./shop-orders-page";
 import { ShopProductsPage } from "./shop-page";
+import { WebsitePage } from "./website";
 import { RecordsPage } from "./records";
 import { VolunteersPage } from "./volunteers";
 import { GroupPage, GroupsPage } from "./groups";
@@ -142,6 +143,7 @@ const SHELL_ELEMENTS: Record<ShellPath, ReactNode> = {
   "/shop/orders": <ShopOrdersPage />,
   "/shop/orders/:id": <ShopOrderPage />,
   "/shop/products": <ShopProductsPage />,
+  "/website": <WebsitePage />,
 };
 
 export const router = createBrowserRouter([
