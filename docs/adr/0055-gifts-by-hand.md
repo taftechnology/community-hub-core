@@ -16,7 +16,7 @@ The ledger holds payments that came through GivingJar. Parishes also receive cas
 2. **It is dated on the day it was received.** Who added it, and when, are kept beside it.
 3. **One series of receipt numbers** for all gifts, without gaps, also for receipts that are printed.
 4. **A gift added by hand isn't edited.** It is deleted, which hides it and keeps the row, and added again.
-5. **The link to a contact is the contact's id, in clear.** Staff choose it. It is an adult of the same community. Erasing the contact clears it and keeps the gift for its 7 years.
+5. **The link to a contact is the contact's id, in clear,** in `donations.person_id`. Staff choose it. Only the payments of one repeating gift share it without being asked. It is an adult of the same community. Erasing the contact clears it and the note, and keeps the gift for its 7 years.
 6. **A yearly statement repeats receipts.** It isn't stored, has no number and replaces nothing.
 
 ## Consequences
