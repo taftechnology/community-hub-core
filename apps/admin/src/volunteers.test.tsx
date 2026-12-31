@@ -102,7 +102,9 @@ async function openVolunteer(
   });
   const view = renderVolunteers();
   fireEvent.click(await screen.findByRole("button", { name: detail.name }));
-  await screen.findByRole("heading", { name: detail.name });
+  const name = await screen.findByRole("heading", { name: detail.name });
+  // The page moves focus to the name once, just after it appears. A test that moves focus goes after.
+  await waitFor(() => expect(document.activeElement).toBe(name));
   return { api, detail, view };
 }
 
