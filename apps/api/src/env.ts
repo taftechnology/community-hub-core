@@ -114,6 +114,8 @@ export type ServiceEnv = {
    * nothing is claimed or sent.
    */
   RECORD_REMINDERS_ENABLED: boolean;
+  /** Automatic deletion (ADR 0054). */
+  RETENTION_JOB_ENABLED: boolean;
   VOLUNTEER_REMINDERS_ENABLED: boolean;
   /**
    * The welcome, renewal and expired emails to members. Only the exact text `true` turns it on;
@@ -477,6 +479,7 @@ export function readServiceEnv(
     SUPPORT_REQUESTS_ENABLED: text(source, "SUPPORT_REQUESTS_ENABLED") === "true",
     FORM_MAIL_ENABLED: text(source, "FORM_MAIL_ENABLED") === "true",
     RECORD_REMINDERS_ENABLED: text(source, "RECORD_REMINDERS_ENABLED") === "true",
+    RETENTION_JOB_ENABLED: text(source, "RETENTION_JOB_ENABLED") === "true",
     VOLUNTEER_REMINDERS_ENABLED: text(source, "VOLUNTEER_REMINDERS_ENABLED") === "true",
     MEMBERSHIP_EMAILS_ENABLED: text(source, "MEMBERSHIP_EMAILS_ENABLED") === "true",
     MEMBERSHIP_PAYMENTS_ENABLED: text(source, "MEMBERSHIP_PAYMENTS_ENABLED") === "true",

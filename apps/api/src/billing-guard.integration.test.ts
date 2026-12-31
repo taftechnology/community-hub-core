@@ -3308,7 +3308,6 @@ describe("billing guard against a real database", () => {
         keyArn: KEY_ARN,
         now: () => now,
         apiHostname: API_HOSTNAME,
-        files: undefined,
         log: () => undefined,
         guardLog: () => undefined,
       }),

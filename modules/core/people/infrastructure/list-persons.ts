@@ -308,6 +308,8 @@ export async function listDeletedPersons(
       and community_id = current_setting('app.community_id')::uuid
       and is_minor = false
       and deleted_at is not null
+      -- Only what can still be restored: the hourly timer erases the rest.
+      and deleted_at > now() - interval '720 hours'
       ${cursorClause}
       ${searchClause}
     order by deleted_at desc, id asc

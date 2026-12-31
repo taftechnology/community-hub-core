@@ -932,6 +932,19 @@ describe("RECORD_REMINDERS_ENABLED", () => {
   });
 });
 
+describe("RETENTION_JOB_ENABLED", () => {
+  it("is off when it is not set, and on only for the exact text true", () => {
+    const unset = readServiceEnv(complete(), pem);
+    expect(unset.ok && unset.env.RETENTION_JOB_ENABLED).toBe(false);
+    for (const value of ["", "false", "TRUE", "1", "yes", " true", "true "]) {
+      const read = readServiceEnv({ ...complete(), RETENTION_JOB_ENABLED: value }, pem);
+      expect(read.ok && read.env.RETENTION_JOB_ENABLED, JSON.stringify(value)).toBe(false);
+    }
+    const on = readServiceEnv({ ...complete(), RETENTION_JOB_ENABLED: "true" }, pem);
+    expect(on.ok && on.env.RETENTION_JOB_ENABLED).toBe(true);
+  });
+});
+
 describe("VOLUNTEER_REMINDERS_ENABLED", () => {
   it("is off when it is not set, and on only for the exact text true", () => {
     const unset = readServiceEnv(complete(), pem);

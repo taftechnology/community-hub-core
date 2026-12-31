@@ -235,7 +235,6 @@ describe("blocking an app member from Contact Details", () => {
         keyArn: KEY_ARN,
         now: () => now,
         apiHostname: API_HOSTNAME,
-        files: undefined,
         log: () => undefined,
         guardLog: () => undefined,
       }),

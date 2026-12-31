@@ -42,6 +42,21 @@ export type LogFields = {
   errorClass?: string;
   /** A short upper-case error code, such as a SQLSTATE or a Node errno code. */
   errorCode?: string;
+  /** What one retention pass deleted, by kind. Whole numbers only. */
+  contacts?: number;
+  families?: number;
+  lifeEvents?: number;
+  enquiries?: number;
+  supportRequests?: number;
+  certificateRequests?: number;
+  releasedFiles?: number;
+  sweptFiles?: number;
+  invitationEmails?: number;
+  signInCodes?: number;
+  emailChanges?: number;
+  broadcastRecipients?: number;
+  newsletterSignUps?: number;
+  pushRows?: number;
 };
 
 type LogFieldKey = keyof LogFields;
@@ -76,6 +91,20 @@ const ALLOWED_LOG_KEYS: ReadonlySet<LogFieldKey> = new Set([
   "stripeEventType",
   "errorClass",
   "errorCode",
+  "contacts",
+  "families",
+  "lifeEvents",
+  "enquiries",
+  "supportRequests",
+  "certificateRequests",
+  "releasedFiles",
+  "sweptFiles",
+  "invitationEmails",
+  "signInCodes",
+  "emailChanges",
+  "broadcastRecipients",
+  "newsletterSignUps",
+  "pushRows",
 ]);
 
 const GATEWAY_REQUEST_ID = /^[A-Za-z0-9+/=_-]{1,128}$/;
@@ -259,6 +288,27 @@ function sanitizeFields(raw: unknown): { fields: LogFields; dropped: number } {
       case "stripeEventType": {
         if (typeof value === "string" && value.length <= 100 && STRIPE_EVENT_TYPE.test(value)) {
           fields.stripeEventType = value;
+        } else if (value !== undefined) {
+          dropped += 1;
+        }
+        break;
+      }
+      case "contacts":
+      case "families":
+      case "lifeEvents":
+      case "enquiries":
+      case "supportRequests":
+      case "certificateRequests":
+      case "releasedFiles":
+      case "sweptFiles":
+      case "invitationEmails":
+      case "signInCodes":
+      case "emailChanges":
+      case "broadcastRecipients":
+      case "newsletterSignUps":
+      case "pushRows": {
+        if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+          fields[key] = value;
         } else if (value !== undefined) {
           dropped += 1;
         }

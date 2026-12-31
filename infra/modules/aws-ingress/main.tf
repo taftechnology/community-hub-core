@@ -530,6 +530,7 @@ resource "aws_ecs_task_definition" "this" {
         [{ name = "SUPPORT_REQUESTS_ENABLED", value = var.support_requests_enabled ? "true" : "false" }],
         [{ name = "FORM_MAIL_ENABLED", value = var.form_mail_enabled ? "true" : "false" }],
         [{ name = "RECORD_REMINDERS_ENABLED", value = var.record_reminders_enabled ? "true" : "false" }],
+        [{ name = "RETENTION_JOB_ENABLED", value = var.retention_job_enabled ? "true" : "false" }],
         [{ name = "VOLUNTEER_REMINDERS_ENABLED", value = var.volunteer_reminders_enabled ? "true" : "false" }],
         [{ name = "MEMBERSHIP_EMAILS_ENABLED", value = var.membership_emails_enabled ? "true" : "false" }],
         [{ name = "MEMBERSHIP_PAYMENTS_ENABLED", value = var.membership_payments_enabled ? "true" : "false" }],

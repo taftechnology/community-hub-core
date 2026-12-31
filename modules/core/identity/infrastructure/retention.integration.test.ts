@@ -10,7 +10,7 @@ import type { Sql } from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { OtpMail } from "../domain/otp-mail.js";
-import { purgeOldChallenges, startEmailOtp } from "../public/index.js";
+import { purgeOldChallenges, startEmailChange, startEmailOtp } from "../public/index.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 // Long before any row another test makes, so only this file's rows are old enough to go.
@@ -131,8 +131,10 @@ describe("purgeOldChallenges", () => {
     });
   });
 
+  // The identity keys are made once and wrapped under one KMS key, so both limit tests share it.
+  const limitKms = createLocalKmsPort();
+
   it("leaves the hourly limit on sign-in codes counting", async () => {
-    const kms = createLocalKmsPort();
     const sent: string[] = [];
     const mail: OtpMail = {
       send: (input) => {
@@ -141,10 +143,40 @@ describe("purgeOldChallenges", () => {
       },
     };
     const email = `retention-${newId()}@example.org`;
-    const start = () => startEmailOtp(identity, kms, KEY_ARN, mail, { email, now: NOW });
+    const start = () => startEmailOtp(identity, limitKms, KEY_ARN, mail, { email, now: NOW });
     for (let i = 0; i < 5; i += 1) await start();
     await purgeOldChallenges(identity, NOW);
     await start();
     expect(sent).toHaveLength(5);
+  });
+
+  it("leaves the hourly limit on email changes counting", async () => {
+    const userId = newId();
+    users.push(userId);
+    await direct`
+      insert into identity.users (id, region, email, email_bidx)
+      values (${userId}, 'au', ${randomBytes(32)}, ${randomBytes(32)})
+    `;
+    // Three in the last hour, each already expired.
+    for (let i = 0; i < 3; i += 1) {
+      await direct`
+        insert into identity.email_changes (id, user_id, code_hash, expires_at, created_at, consumed_at)
+        values (${newId()}, ${userId}, ${randomBytes(32)},
+          ${before(HOUR / 4).toISOString()}::timestamptz,
+          ${before(HOUR / 2).toISOString()}::timestamptz,
+          ${before(HOUR / 4).toISOString()}::timestamptz)
+      `;
+    }
+    await purgeOldChallenges(identity, NOW);
+    const answer = await startEmailChange(
+      identity,
+      limitKms,
+      KEY_ARN,
+      { send: () => Promise.resolve() },
+      { userId, sessionId: newId(), newEmail: `retention-${newId()}@example.org`, now: NOW },
+    );
+    // A limited start answers "sent" and mails nothing. With the rows gone, it would get as far as
+    // the session, which does not exist, and answer "fresh_required".
+    expect(answer).toEqual({ outcome: "sent" });
   });
 });

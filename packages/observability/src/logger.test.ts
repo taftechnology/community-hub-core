@@ -67,6 +67,40 @@ describe("createLogger", () => {
     expect(logger.getDroppedFieldCount()).toBe(6);
   });
 
+  it("keeps the retention pass's counts, and only as whole numbers", () => {
+    const lines: string[] = [];
+    const logger = createLogger({ write: (line) => lines.push(line) });
+    const counts = {
+      contacts: 1,
+      families: 2,
+      lifeEvents: 3,
+      enquiries: 4,
+      supportRequests: 5,
+      certificateRequests: 6,
+      releasedFiles: 7,
+      sweptFiles: 8,
+      invitationEmails: 9,
+      signInCodes: 10,
+      emailChanges: 11,
+      broadcastRecipients: 12,
+      newsletterSignUps: 13,
+      pushRows: 0,
+    };
+    logger.info("retention_pass", counts);
+    logger.info("retention_pass", {
+      contacts: -1,
+      families: 1.5,
+      enquiries: "4" as unknown as number,
+    });
+    expect(JSON.parse(lines[0] ?? "{}")).toEqual({
+      level: "info",
+      message: "retention_pass",
+      ...counts,
+    });
+    expect(JSON.parse(lines[1] ?? "{}")).toEqual({ level: "info", message: "retention_pass" });
+    expect(logger.getDroppedFieldCount()).toBe(3);
+  });
+
   it("keeps the two community-host gate reasons (ADR 0041)", () => {
     const lines: string[] = [];
     const logger = createLogger({ write: (line) => lines.push(line) });
