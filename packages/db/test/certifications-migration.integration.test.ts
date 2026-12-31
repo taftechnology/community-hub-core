@@ -209,9 +209,10 @@ describe("certifications migration 0056", () => {
 
     it("has the standard community policy on each table", async () => {
       for (const table of ["certificate_requests", "certificate_request_keys"]) {
+        // 0081 adds a read for the retention scan, to migrator only.
         const policies = await sql<{ policyname: string; cmd: string; qual: string }[]>`
           select policyname, cmd, qual from pg_policies
-          where schemaname = 'app' and tablename = ${table}
+          where schemaname = 'app' and tablename = ${table} and roles::text <> '{migrator}'
         `;
         expect(policies, table).toHaveLength(1);
         expect(policies[0]?.policyname).toBe("community_isolation");
