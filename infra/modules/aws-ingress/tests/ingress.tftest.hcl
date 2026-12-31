@@ -1692,7 +1692,7 @@ run "retention_job_switched_off_in_task" {
 
   assert {
     condition     = output.service_environment["RETENTION_JOB_ENABLED"] == "false"
-    error_message = "retention_job_enabled    = false sets RECORD_REMINDERS_ENABLED to true"
+    error_message = "retention_job_enabled = false sets RETENTION_JOB_ENABLED to false"
   }
 }
 
