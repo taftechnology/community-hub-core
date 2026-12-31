@@ -15,6 +15,8 @@ Each batch also writes an audit event with the ids, in the community it belongs 
 
 A failure that comes back every hour needs a look. `retention_enquiries_failed` and `retention_certificate_requests_failed` also appear when a record has a file and the files bucket isn't set up.
 
+Without a files bucket the timer still deletes records that have no file, and leaves stored files alone.
+
 A large backlog takes several passes: at most 500 of a kind in a community each hour.
 
 ## Stop it

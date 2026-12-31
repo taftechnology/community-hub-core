@@ -16,7 +16,7 @@ Each feature set its own period and left the deleting to a job that didn't exist
 1. **One timer in the regional service,** once an hour, for every decided period. Not EventBridge: the service's own timers are how all other background work runs, and a second scheduler is a second thing to watch.
 2. **It finds communities through a definer function that returns ids,** then works in one community's scope at a time, in small batches.
 3. **It doesn't ask whether the community is suspended, read-only or entitled.** The period is a promise to the person in the record. ADR 0014's "never deleted for non-payment" still holds: nothing goes sooner because a client stopped paying.
-4. **The list routes stop erasing.** One place decides, and a read of a list only reads.
+4. **The list routes stop erasing.** One place decides, and a read of a list only reads. The Deleted lists show what can still be restored, so a contact or family leaves them after 720 hours. One that the purge has to skip, such as a contact who has a sign-in, is then in no list, and goes in the first pass after the reason ends.
 5. **Each batch of a community's records writes an audit row with ids,** in the transaction that deletes. Codes, addresses, message recipients and stored files belong to no record by then, and only their number is logged.
 6. **A switch, on by default,** stops the timer. An expired invitation's address is still erased at the next invitation action, as before.
 7. **No period, no deletion.** Audit, sessions, usage counts and volunteers' checks stay until somebody has decided.
