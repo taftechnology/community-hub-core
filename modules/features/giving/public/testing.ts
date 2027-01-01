@@ -16,7 +16,10 @@ export interface ManualGiftInput {
   readonly note?: Uint8Array;
   readonly anonymous?: boolean;
   readonly personId?: string;
-  readonly receipt?: { readonly number: string; readonly status: "held" | "sent" | "failed" };
+  readonly receipt?: {
+    readonly number: string;
+    readonly status: "pending" | "held" | "sent" | "failed";
+  };
   readonly deleted?: boolean;
 }
 

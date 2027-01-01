@@ -15,6 +15,8 @@ export const MANUAL_GIFT_MAX_AGE_YEARS = 7;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@,;<>"]+@[^\s@,;<>"]+$/;
+// A control character or a line separator. The name goes into a plain-text email.
+const CONTROL_RE = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 
 export type ManualGiftDonor =
   | { readonly kind: "contact"; readonly personId: string }
@@ -66,7 +68,7 @@ function parseDonor(donor: ManualGiftDonor): ManualGiftDonor {
       : invalid();
   }
   const name = donor.name.trim();
-  if (name.length === 0 || [...name].length > MANUAL_GIFT_NAME_MAX) {
+  if (name.length === 0 || [...name].length > MANUAL_GIFT_NAME_MAX || CONTROL_RE.test(name)) {
     invalid();
   }
   const email = donor.email === null ? "" : donor.email.trim().toLowerCase();

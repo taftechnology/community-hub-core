@@ -285,6 +285,14 @@ export function createReceiptsRepository(deps: ReceiptsDeps): ReceiptsRepository
           select r.id from app.giving_receipts r
           where r.org_id = ${scope.orgId}::uuid and r.community_id = ${scope.communityId}::uuid
             and r.status = 'pending'
+            -- A deleted gift added by hand is never sent, so it takes no place in the batch.
+            and not exists (
+              select 1 from app.payments p
+              join app.donations d
+                on d.org_id = p.org_id and d.community_id = p.community_id and d.payment_id = p.id
+              where p.org_id = r.org_id and p.community_id = r.community_id
+                and p.id = r.payment_id and p.provider = 'manual' and d.deleted_at is not null
+            )
           order by r.number
           limit ${options.limit ?? 20}
         `,

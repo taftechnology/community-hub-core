@@ -619,7 +619,7 @@ describe("a receipt of a gift added by hand", () => {
     const w = await world();
     const made = await add(w.scope, fields(w.campaignId));
     await donations().remove(w.scope, [made.donationId], STAFF, {}, { includePaid: true });
-    expect(await receipts().sendPending(w.scope)).toEqual(["skipped"]);
+    expect(await receipts().sendPending(w.scope)).toEqual([]);
     expect(mailed).toEqual([]);
   });
 

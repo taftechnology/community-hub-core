@@ -60,6 +60,14 @@ describe("a gift added by hand", () => {
     expect(parsed.note).toBeNull();
   });
 
+  it("refuses a name with a line break or another control character", () => {
+    // The name goes into a plain-text email.
+    for (const control of ["\n", "\r", "\t", "\u0000", "\u007f", "\u0085", "\u2028", "\u2029"]) {
+      const donor = { kind: "other" as const, name: `Synthetic${control}Donor`, email: null };
+      expect(() => parseManualGift(fields({ donor }), TODAY)).toThrow("invalid_input");
+    }
+  });
+
   it("refuses a missing name, a bad address, a long note and another method", () => {
     const other = (name: string, email: string | null) =>
       fields({ donor: { kind: "other", name, email } });

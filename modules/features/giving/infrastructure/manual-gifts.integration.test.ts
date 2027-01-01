@@ -361,6 +361,29 @@ describe("a gift added by hand and its receipt", () => {
     expect(mailed).toEqual([]);
   });
 
+  it("does not give a deleted gift's receipt a place in a batch of the sweep", async () => {
+    const w = await world({ deleted: true, receipt: { number: "R1", status: "pending" } });
+    const planted = (number: string, deleted: boolean) =>
+      plantManualGift(direct, w.scope, {
+        campaignId: w.campaignId,
+        at: AT,
+        donorName: sealed("Synthetic Donor"),
+        donorEmail: sealed("donor@example.test"),
+        emailBidx: BIDX,
+        deleted,
+        receipt: { number, status: "pending" },
+      });
+    // A deleted gift that was paid online keeps its receipt: the money did arrive.
+    const online = await planted("R2", true);
+    await direct`
+      update app.payments set provider = 'givingjar', provider_account_id = 'acct_synthetic'
+      where id = ${online.paymentId}
+    `;
+    await planted("R3", false);
+    expect(await receipts().sendPending(w.scope, { limit: 2 })).toEqual(["sent", "sent"]);
+    expect(mailed).toHaveLength(2);
+  });
+
   it("keeps a held receipt held when there is no email to send it to", async () => {
     const scope = await makeScope();
     const campaignId = await plantCampaign(scope);
