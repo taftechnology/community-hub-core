@@ -47,6 +47,10 @@ Migration `0075` redefines `app.purge_deleted_persons` for `Membership`. The pur
 
 Migration `0078` redefines `app.purge_deleted_persons` for `Commerce`. The purge unlinks the contact's shop orders and erases their phone and note. The order stays for 7 years with the buyer's name and email, as the record of a payment, linked to nobody.
 
+## Status note (2027-01-01): a gift stays, without the contact
+
+Migration `0082` redefines `app.purge_deleted_persons` for gifts by hand ([ADR 0055](0055-gifts-by-hand.md)). The purge clears the contact's link and the note on their gifts. The gift stays for 7 years with the donor's name and email, as before.
+
 ## Alternatives considered
 
 - **`DELETE` grants to the `app` role.** Simpler, but any code path could hard-delete any contact of the tenant, visible or not. Rejected.
