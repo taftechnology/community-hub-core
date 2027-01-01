@@ -1556,7 +1556,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
 const WRITE_NAME =
   /^(accept|add|allocate|apply|approve|archive|assign|attach|block|cancel|change|checkout|claim|close|complete|create|deactivate|delete|disable|duplicate|enable|end|finish|generate|grant|import|install|invite|issue|link|merge|move|pin|post|publish|refund|register|reject|remove|rename|renew|reorder|reply|request|resend|reset|resolve|restore|revoke|save|send|set|sign|submit|suspend|toggle|unarchive|unblock|unlink|unpin|unpublish|update|upload)[A-Z]/;
 const READ_PATH =
-  /\/(list|get|read|view|open|export|summary|activity|status|options|plans|family|app-status|contact-status|audience-count|communities\/list|capabilities)$/;
+  /\/(list|get|read|view|open|export|summary|activity|status|options|plans|family|app-status|contact-status|audience-count|communities\/list|capabilities|giving\/contact)$/;
 // The files that only make requests for the screens, and are not checked for writes of their own.
 const API_FILE = /(^|\/)(api|[a-z-]+-api)(\.tsx?)?$/;
 // Where a screen's requests are imported from: the files above, and the helpers that also call the

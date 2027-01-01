@@ -28,6 +28,7 @@ import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { readAccessToken } from "./directory";
 import { type OpenRequest, useOpenRequest } from "./open-request";
+import { useContactGiving } from "./giving/contact-giving";
 import { usePeopleAccess } from "./people-access";
 import {
   type ContactFormData,
@@ -1137,6 +1138,12 @@ function AllContacts() {
     },
   });
 
+  const giving = useContactGiving({
+    slug,
+    personId: view === "detail" ? selectedPersonId : null,
+    canSend: !hideWrites,
+  });
+
   const fetchContacts = useCallback(
     async (
       communitySlug: string,
@@ -2126,6 +2133,16 @@ function AllContacts() {
     );
   }
 
+  // A statement takes the page's place, so that it prints on its own.
+  if (view === "detail" && giving.statement !== null) {
+    return (
+      <>
+        <ScreenTitle>All Contacts</ScreenTitle>
+        {giving.statement}
+      </>
+    );
+  }
+
   if (view === "detail") {
     const detailLoaded = !detailLoading && !detailNotFound && !detailError && detailPerson !== null;
     const canShowAvatar = detailLoaded && detailPerson.isAdultConfirmed;
@@ -2272,6 +2289,7 @@ function AllContacts() {
                 refreshKey={activityVersion}
               />
             ) : null}
+            {giving.panel}
             {notes.panel}
           </>
         ) : null}

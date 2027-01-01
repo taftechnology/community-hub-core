@@ -1,5 +1,6 @@
 import {
   type GivingDonationDetail,
+  givingContactResponse,
   givingDonationsAddResponse,
   givingDonationsLinkResponse,
   givingDonationsReceiptPrintResponse,
@@ -219,6 +220,17 @@ export const METHOD_LABELS: Readonly<Record<DonationMethod, string>> = {
   bank: "Bank transfer",
 };
 
+export const STATUS_LABELS: Readonly<Record<DonationStatus, string>> = {
+  pending: "Pending",
+  paid: "Paid",
+  failed: "Failed",
+  refunded: "Refunded",
+  partly_refunded: "Partly refunded",
+  disputed: "Disputed",
+  review: "In review",
+  expired: "Expired",
+};
+
 /** `none` is a gift added by hand that was given no receipt. */
 export type ReceiptStatus = "sent" | "not_sent" | "failed" | "none";
 
@@ -406,6 +418,8 @@ const parsedBy =
   (value: unknown): value is T =>
     schema.safeParse(value).success;
 
+export const isContactGiving =
+  parsedBy<ReturnType<typeof givingContactResponse.parse>>(givingContactResponse);
 export const isAddedGift = parsedBy<ReturnType<typeof givingDonationsAddResponse.parse>>(
   givingDonationsAddResponse,
 );

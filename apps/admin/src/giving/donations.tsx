@@ -38,6 +38,7 @@ import {
   isResend,
   METHOD_LABELS,
   type Outcome,
+  STATUS_LABELS,
   parseMoney,
   type ReceiptStatus,
   saveCsv,
@@ -55,17 +56,7 @@ import { useFreshAction } from "./use-fresh-action";
 const BASE = "/v1/giving/donations";
 const TITLE = "Donations";
 
-export const STATUS_LABELS: Readonly<Record<DonationStatus, string>> = {
-  pending: "Pending",
-  paid: "Paid",
-  failed: "Failed",
-  refunded: "Refunded",
-  partly_refunded: "Partly refunded",
-  disputed: "Disputed",
-  review: "In review",
-  expired: "Expired",
-};
-const STATUS_TONES: Readonly<Record<DonationStatus, StatusBadgeTone>> = {
+export const STATUS_TONES: Readonly<Record<DonationStatus, StatusBadgeTone>> = {
   pending: "warning",
   paid: "success",
   failed: "danger",
