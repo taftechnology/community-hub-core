@@ -53,9 +53,7 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
-import { type SweepDeps, sweepDeletedContacts } from "./contact-sweep.js";
 import { guardEntitlement } from "./entitlement-guard.js";
-import { sweepDeletedHouseholds } from "./family-sweep.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 
@@ -84,13 +82,6 @@ export type HouseholdDeps = {
   apiHostname: string;
   log: HouseholdLog;
   guardLog: (message: string, fields: BillingLogFields) => void;
-  /** The forms release after a contact purge (spec, Deleting). Absent when no bucket is set up. */
-  releaseFiles?: SweepDeps["releaseFiles"];
-  /**
-   * The files service, for the sweep after a purge. Undefined when no bucket is set up; the key is
-   * required so that the wire cannot be left out.
-   */
-  files: SweepDeps["files"];
 };
 
 function empty(status: number): Response {
@@ -334,17 +325,6 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
     };
   }
 
-  // The sweeps after a child's delete or restore and after a household read (spec Purge): the family
-  // sweep, then the person purge, which now takes children at 720 hours as well.
-  async function sweepAfterChildWrite(
-    scope: Scope,
-    userId: string,
-    context: RouteContext,
-  ): Promise<void> {
-    await sweepDeletedHouseholds(deps, scope, userId, context);
-    await sweepDeletedContacts(deps, scope, userId, context);
-  }
-
   async function list(request: Request, context: RouteContext): Promise<Response> {
     const prep = await prepare(request, context, listHouseholdsBody);
     if (!prep.ok) {
@@ -419,9 +399,6 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
       }
     }
 
-    if (response.status === 200) {
-      await sweepDeletedHouseholds(deps, scope, actor.userId, context);
-    }
     return response;
   }
 
@@ -481,9 +458,6 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
         }
       }
       return finish(request, empty(500));
-    }
-    if (response.status === 200) {
-      await sweepAfterChildWrite(scope, actor.userId, context);
     }
     return response;
   }
@@ -819,9 +793,6 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
     } catch (error) {
       return childWriteFailure(request, error);
     }
-    if (response.status === 200) {
-      await sweepAfterChildWrite(scope, actor.userId, context);
-    }
     return response;
   }
 
@@ -850,9 +821,6 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
       );
     } catch (error) {
       return childWriteFailure(request, error);
-    }
-    if (response.status === 200) {
-      await sweepAfterChildWrite(scope, actor.userId, context);
     }
     return response;
   }
@@ -1188,9 +1156,6 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
       }
       return finish(request, empty(500));
     }
-    if (response.status === 200) {
-      await sweepDeletedHouseholds(deps, scope, actor.userId, context);
-    }
     return response;
   }
 
@@ -1264,9 +1229,6 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
         }
       }
       return finish(request, empty(500));
-    }
-    if (response.status === 200) {
-      await sweepDeletedHouseholds(deps, scope, actor.userId, context);
     }
     return response;
   }

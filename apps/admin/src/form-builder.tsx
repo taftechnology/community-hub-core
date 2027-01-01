@@ -749,7 +749,11 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
 
       <Panel title="Form details" level={2}>
         <div className="grid gap-3">
-          <Field label="Form title" {...(titleError === null ? {} : { error: titleError })}>
+          <Field
+            label="Form title"
+            announceError={false}
+            {...(titleError === null ? {} : { error: titleError })}
+          >
             <Input
               id="form-title"
               value={title}

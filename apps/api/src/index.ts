@@ -135,10 +135,10 @@ import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.j
 import { formsUploadRoutes, type FormsUploadDeps } from "./forms-upload-routes.js";
 import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
 import { createFormFilesFor } from "./forms-files-port.js";
-import type { SweepDeps } from "./contact-sweep.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
 import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
 import { recordsRoutes, type RecordsRouteDeps } from "./records-routes.js";
+import { pastoralNotesRoutes, type PastoralNotesRouteDeps } from "./pastoral-notes-routes.js";
 import { volunteersRoutes, type VolunteersRouteDeps } from "./volunteers-routes.js";
 import { storedZoneIn } from "./community-zone.js";
 import { createMembershipPayments } from "@community-hub/membership";
@@ -190,6 +190,12 @@ import {
 } from "./broadcast-sender.js";
 import { createApiPushSender, startPushTimer } from "./push-sender.js";
 import { createPushSettings, readPushKeys, type PushSettings } from "./push/push-settings.js";
+import {
+  runRetention,
+  startRetentionTimer,
+  type RetentionDeps,
+  type RetentionTimer,
+} from "./retention-timer.js";
 import type { SenderTimer } from "./sender-timer.js";
 import { createSesBulkMail } from "./mail/ses-bulk-mail.js";
 import { createSesSendBrake } from "./mail/ses-send-quota.js";
@@ -315,6 +321,7 @@ function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) |
     bound.membershipEmailTimer,
     bound.membershipPaymentsTimer,
     bound.shopTimer,
+    bound.retentionTimer,
   ].filter((start): start is () => BroadcastTimer => start !== undefined);
   if (starts.length === 0) {
     return undefined;
@@ -440,6 +447,10 @@ export type BoundServices = {
   membershipPaymentsTimer: () => MembershipPaymentsTimer;
   /** The parish shop's emails and cleaning up. */
   shopTimer: () => ShopTimer;
+  /** What a retention pass works with. */
+  retention: RetentionDeps;
+  /** Automatic deletion (ADR 0054). Absent with its switch off. */
+  retentionTimer: (() => RetentionTimer) | undefined;
   auth: AuthDeps;
   access: AccessDeps;
   account: AccountDeps;
@@ -490,6 +501,7 @@ export type BoundServices = {
   certifications: CertificationsRouteDeps;
   certificationsChildView: CertificationsChildViewRouteDeps;
   records: RecordsRouteDeps;
+  pastoralNotes: PastoralNotesRouteDeps;
   volunteers: VolunteersRouteDeps;
   memberships: MembershipsRouteDeps;
   shop: ShopRouteDeps;
@@ -782,14 +794,14 @@ export function bindServices(
     buildFilesService === undefined
       ? undefined
       : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]);
-  // The files service for the sweep after a purge. Absent when no bucket is set up.
-  const sweepFilesFor: SweepDeps["files"] =
+  // The files service for the retention timer. Absent when no bucket is set up.
+  const retentionFiles: RetentionDeps["files"] =
     buildFilesService === undefined
       ? undefined
       : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]);
-  // The forms release after a contact purge (spec, Deleting): the same files service, under the forms
-  // module's port. Absent when no bucket is set up.
-  const releaseFilesFor: SweepDeps["releaseFiles"] =
+  // The forms release of an erased contact's attachments (spec, Deleting): the same files service,
+  // under the forms module's port. Absent when no bucket is set up.
+  const releaseFiles: RetentionDeps["releaseFiles"] =
     buildFilesService === undefined
       ? undefined
       : (sql) =>
@@ -798,6 +810,25 @@ export function bindServices(
             buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
             { now: shared.now },
           );
+  // Automatic deletion (ADR 0054). Off, nothing is built and nothing is read.
+  const retentionDeps: RetentionDeps = {
+    checkout: shared.checkout,
+    now: shared.now,
+    files: retentionFiles,
+    releaseFiles,
+    log: (message, fields) => {
+      logger.info(message, fields);
+    },
+  };
+  const retentionTimer = !env.RETENTION_JOB_ENABLED
+    ? undefined
+    : () =>
+        startRetentionTimer({
+          pass: (stopping) => runRetention(retentionDeps, stopping),
+          log: (message, fields) => {
+            logger.info(message, fields);
+          },
+        });
   const formFiles: FormsRouteDeps["files"] =
     buildFilesService === undefined
       ? undefined
@@ -1337,6 +1368,8 @@ export function bindServices(
     membershipEmailTimer,
     membershipPaymentsTimer,
     shopTimer,
+    retention: retentionDeps,
+    retentionTimer,
     deferred,
     newsletter: {
       checkout: shared.checkout,
@@ -1419,8 +1452,6 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
-      files: sweepFilesFor,
-      releaseFiles: releaseFilesFor,
     },
     groups: {
       checkout: shared.checkout,
@@ -1447,8 +1478,6 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
-      files: sweepFilesFor,
-      releaseFiles: releaseFilesFor,
     },
     lifeEvents: {
       checkout: shared.checkout,
@@ -1733,6 +1762,19 @@ export function bindServices(
         buildFilesService === undefined
           ? undefined
           : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+    },
+    pastoralNotes: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
     },
     records: {
       checkout: shared.checkout,
@@ -2343,6 +2385,7 @@ export function buildRoutes(
     ...certificationsRoutes(bound.certifications),
     ...certificationsChildViewRoutes(bound.certificationsChildView),
     ...recordsRoutes(bound.records),
+    ...pastoralNotesRoutes(bound.pastoralNotes),
     ...volunteersRoutes(bound.volunteers),
     ...membershipsRoutes(bound.memberships),
     ...shopRoutes(bound.shop),

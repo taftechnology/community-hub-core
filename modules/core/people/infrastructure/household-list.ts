@@ -300,6 +300,8 @@ export async function listDeletedHouseholds(
     where h.org_id = current_setting('app.org_id')::uuid
       and h.community_id = current_setting('app.community_id')::uuid
       and h.deleted_at is not null
+      -- Only what can still be restored: the hourly timer erases the rest.
+      and h.deleted_at > now() - interval '720 hours'
       ${cursorClause}
     order by h.deleted_at desc, h.id asc
     limit ${limit + 1}

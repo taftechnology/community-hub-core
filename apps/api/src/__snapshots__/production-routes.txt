@@ -314,6 +314,10 @@ POST /v1/records/documents/list tenant read
 POST /v1/records/documents/add tenant write
 POST /v1/records/documents/open tenant read
 POST /v1/records/documents/remove tenant write
+POST /v1/pastoral-notes/list tenant read
+POST /v1/pastoral-notes/create tenant write
+POST /v1/pastoral-notes/update tenant write
+POST /v1/pastoral-notes/delete tenant write
 POST /v1/volunteers/list tenant read
 POST /v1/volunteers/read tenant read
 POST /v1/volunteers/create tenant write

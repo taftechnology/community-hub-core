@@ -173,6 +173,8 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     MEMBERSHIP_PAYMENTS_ENABLED: true,
     SHOP_PAYMENTS_ENABLED: true,
     SHOP_EMAILS_ENABLED: true,
+    // Off: a pass would delete rows while a journey is using them.
+    RETENTION_JOB_ENABLED: false,
     BROADCAST_MAIL_ENABLED: true,
     BULK_MAIL_PER_SECOND: 1,
     // Uploads are on locally so that the stand-in is reached (Gate B). The bucket names and the

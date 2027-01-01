@@ -282,19 +282,18 @@ describe("bindServices overrides", () => {
     expect(spies.sesOtp).not.toHaveBeenCalled();
   });
 
-  it("FU-72 the people and household binds hand one forms release to the contact sweep, and the forms binds the files service", () => {
+  it("FU-72 the retention pass is bound to the files service and the forms release, and the forms binds the files service", () => {
     const bound = bindServices(fullEnv(), pem);
-    expect(bound.people.releaseFiles).toBeTypeOf("function");
-    expect(bound.households.releaseFiles).toBe(bound.people.releaseFiles);
+    expect(bound.retention.files).toBeTypeOf("function");
     expect(bound.forms.files).toBeTypeOf("function");
-    const release = bound.people.releaseFiles?.({} as never);
+    const release = bound.retention.releaseFiles?.({} as never);
     expect(release).toEqual(expect.objectContaining({ releaseFiles: expect.any(Function) }));
   });
 
-  it("FU-72 without a bucket the contact sweep gets no forms release and the forms binds no files service", () => {
+  it("FU-72 without a bucket the retention pass gets neither, and the forms binds no files service", () => {
     const bound = bindServices(baseEnv(), pem);
-    expect(bound.people.releaseFiles).toBeUndefined();
-    expect(bound.households.releaseFiles).toBeUndefined();
+    expect(bound.retention.files).toBeUndefined();
+    expect(bound.retention.releaseFiles).toBeUndefined();
     expect(bound.forms.files).toBeUndefined();
   });
 
@@ -421,6 +420,17 @@ describe("bindServices record reminders", () => {
     expect(
       bindServices(baseEnv(), pem, undefined, { recordReminderMail }).recordReminderTimer,
     ).toBeUndefined();
+  });
+});
+
+describe("bindServices automatic deletion", () => {
+  it("has a timer only with the switch on, with or without mail and files", () => {
+    const on = (env: ServiceEnv): ServiceEnv => ({ ...env, RETENTION_JOB_ENABLED: true });
+    expect(bindServices(on(fullEnv()), pem).retentionTimer).toBeTypeOf("function");
+    expect(bindServices(on(baseEnv()), pem).retentionTimer).toBeTypeOf("function");
+    // Off, there is nothing to start, so nothing is ever read.
+    expect(bindServices(fullEnv(), pem).retentionTimer).toBeUndefined();
+    expect(bindServices(baseEnv(), pem).retentionTimer).toBeUndefined();
   });
 });
 

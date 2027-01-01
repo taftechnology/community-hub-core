@@ -13,8 +13,8 @@ import { withRequest } from "@community-hub/kernel";
 import { createPerson, hidePerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { sweepDeletedContacts, type SweepDeps } from "./contact-sweep.js";
 import { createFormFilesFor } from "./forms-files-port.js";
+import { runRetention, type RetentionDeps } from "./retention-timer.js";
 import {
   createEnquiriesHarness,
   type EnquiriesHarness,
@@ -57,7 +57,7 @@ type Purged = {
 };
 
 describe(
-  "contact purge releases the attachments of the purged contact's submissions",
+  "the retention pass releases the attachments of a purged contact's submissions",
   { timeout: 900_000 },
   () => {
     let t: EnquiriesHarness;
@@ -193,15 +193,14 @@ describe(
       });
     }
 
-    /** The sweep's dependencies, as apps/api/src/index.ts builds them, with the release counted. */
-    function sweepDeps(overrides: Partial<SweepDeps> = {}): SweepDeps {
+    /** The pass's dependencies, as apps/api/src/index.ts builds them. */
+    function sweepDeps(overrides: Partial<RetentionDeps> = {}): RetentionDeps {
       return {
         checkout: ((role: string, run: (sql: never) => Promise<unknown>) =>
           run(
-            (role === "platform" ? t.platform : t.app) as never,
-          )) as unknown as SweepDeps["checkout"],
+            (role === "identity" ? t.identity : t.app) as never,
+          )) as unknown as RetentionDeps["checkout"],
         now: () => CLOCK,
-        guardLog: () => undefined,
         log: (message, fields) => {
           logs.push({ message, fields });
         },
@@ -212,16 +211,9 @@ describe(
       };
     }
 
-    async function runSweep(deps: SweepDeps, scope: World["scope"], actor: Session): Promise<void> {
-      await withRequest({ requestId: REQUEST_ID }, () =>
-        sweepDeletedContacts(deps, scope, actor.userId, {
-          billing: "write",
-          pattern: "/v1/people/list",
-        }),
-      );
-    }
+    const runSweep = (deps: RetentionDeps) => runRetention(deps);
 
-    it("FU-72 right after the purge answers, neither key of a purged contact's file remains, and the file and link rows are gone", async () => {
+    it("FU-72 after the pass, neither key of a purged contact's file remains, and the file and link rows are gone", async () => {
       const gone = await adultWithFiles(w.scope, form, 2, "Gone", owner);
       await hideAndAge(w.scope, gone.personId, owner);
       expect(
@@ -231,7 +223,7 @@ describe(
         ),
       ).toHaveLength(4);
       logs.length = 0;
-      await runSweep(sweepDeps(), w.scope, owner);
+      await runSweep(sweepDeps());
       expect(logs.filter((line) => line.message.includes("failed"))).toEqual([]);
       expect(
         liveKeys(
@@ -253,31 +245,11 @@ describe(
       ).toBe(0);
     });
 
-    it("FU-72 an empty purge result still runs the release (A26, M1), which leaves a live contact's file alone; a purge that removes a contact does release", async () => {
+    it("FU-72 a live contact's file is left alone while a purged contact's goes", async () => {
       const live = await adultWithFiles(w.scope, form, 1, "Live", owner);
-      let releases = 0;
-      const deps = sweepDeps({
-        releaseFiles: (sql) => {
-          releases += 1;
-          return createFormFilesFor(sql as never, t.h.deps.files!(sql as never), {
-            now: () => CLOCK,
-          });
-        },
-      });
-      await runSweep(deps, w.scope, owner);
-      expect(releases).toBe(1);
-      expect(
-        liveKeys(
-          w.scope,
-          live.files.map((f) => f.fileId),
-        ),
-      ).toHaveLength(2);
-
-      // The positive control: the same counting dependencies release again when a contact is purged.
       const gone = await adultWithFiles(w.scope, form, 1, "Counted", owner);
       await hideAndAge(w.scope, gone.personId, owner);
-      await runSweep(deps, w.scope, owner);
-      expect(releases).toBe(2);
+      await runSweep(sweepDeps());
       expect(
         liveKeys(
           w.scope,
@@ -300,53 +272,36 @@ describe(
       await hideAndAge(plain.scope, gone.personId, plainOwner);
       const ids = gone.files.map((f) => f.fileId);
       expect(liveKeys(plain.scope, ids)).toHaveLength(2);
-      await runSweep(sweepDeps(), plain.scope, plainOwner);
+      await runSweep(sweepDeps());
       expect(liveKeys(plain.scope, ids)).toEqual([]);
       expect(await countWhere("files", ids)).toBe(0);
     });
 
-    it("FU-72 at most 50 files per call: 55 files of one contact release 50 in the purge, and the rest on the next release", async () => {
+    it("FU-72 55 files of one contact go in one pass, at most 50 in a call", async () => {
       const bulk = await adultWithFiles(w.scope, form, 55, "Bulk", owner);
       await hideAndAge(w.scope, bulk.personId, owner);
       const fileIds = bulk.files.map((f) => f.fileId);
       expect(liveKeys(w.scope, fileIds)).toHaveLength(110);
 
-      // The store deletes made by this one sweep: the measurement for the PR body (counts, never durations).
-      const store = t.h.store;
-      const before = store.callsOf("delete").length;
-      await runSweep(sweepDeps(), w.scope, owner);
-      const deletesThisRequest = store.callsOf("delete").length - before;
-      const releasedNow = fileIds.filter((id) =>
-        keysOf(w.scope, id).every((key) => !store.objects.has(key)),
+      const limits: number[] = [];
+      await runSweep(
+        sweepDeps({
+          releaseFiles: (sql) => {
+            const real = createFormFilesFor(sql as never, t.h.deps.files!(sql as never), {
+              now: () => CLOCK,
+            });
+            return {
+              releaseFiles: (scope, options) => {
+                if (scope.communityId === w.scope.communityId) {
+                  limits.push(options.limit);
+                }
+                return real.releaseFiles(scope, options);
+              },
+            };
+          },
+        }),
       );
-      expect(releasedNow).toHaveLength(50);
-      expect(deletesThisRequest).toBe(100);
-      expect(await countWhere("files", fileIds)).toBe(5);
-
-      // A later release (the upload route's, at most 50) takes the rest.
-      const rest = createFormFilesFor(t.app as never, t.h.deps.files!(t.app as never), {
-        now: () => CLOCK,
-      });
-      await rest.releaseFiles(w.scope, { limit: 50 });
-      expect(liveKeys(w.scope, fileIds)).toEqual([]);
-      expect(await countWhere("files", fileIds)).toBe(0);
-    });
-
-    it("FU-A26-M1 a sweep that purges nobody still releases the rest of a purged contact's files", async () => {
-      const bulk = await adultWithFiles(w.scope, form, 55, "Rest", owner);
-      await hideAndAge(w.scope, bulk.personId, owner);
-      const fileIds = bulk.files.map((f) => f.fileId);
-
-      await runSweep(sweepDeps(), w.scope, owner);
-      expect(await countWhere("files", fileIds)).toBe(5);
-
-      // The contact is already purged, so this sweep purges nobody. The release still runs.
-      const store = t.h.store;
-      const before = store.callsOf("delete").length;
-      logs.length = 0;
-      await runSweep(sweepDeps(), w.scope, owner);
-      expect(logs.filter((line) => line.message.includes("failed"))).toEqual([]);
-      expect(store.callsOf("delete").length - before).toBe(10);
+      expect(limits).toEqual([50, 50]);
       expect(liveKeys(w.scope, fileIds)).toEqual([]);
       expect(await countWhere("files", fileIds)).toBe(0);
     });
@@ -366,6 +321,9 @@ describe(
           });
           return {
             releaseFiles: async (scope, options) => {
+              if (scope.communityId !== w.scope.communityId) {
+                return real.releaseFiles(scope, options);
+              }
               // The purge has committed: the link is released and the file row is still ready.
               await withAppTransaction(t.app as never, scope, async (tx) => {
                 const rows = await tx<{ status: string }[]>`
@@ -391,19 +349,20 @@ describe(
           };
         },
       });
-      await runSweep(deps, w.scope, owner);
+      await runSweep(deps);
       expect(probe.status).toBe("ready");
       expect(probe.claimed).toBeNull();
       expect(liveKeys(w.scope, [only!.fileId])).toEqual([]);
       expect(await countWhere("files", [only!.fileId])).toBe(0);
     });
 
-    it("FU-72 a store failure in the release is logged by class and path only: the purge still happens and the sweep completes", async () => {
+    it("FU-A26-M1 a failed release is logged by class only, and a later pass that purges nobody does it", async () => {
       const failure = Object.assign(new Error("store unavailable"), { name: "StoreError" });
       const gone = await adultWithFiles(w.scope, form, 1, "Release fails", owner);
       await hideAndAge(w.scope, gone.personId, owner);
+      const ids = gone.files.map((f) => f.fileId);
       logs.length = 0;
-      const outcome = await runSweep(
+      await runSweep(
         sweepDeps({
           releaseFiles: () => ({
             releaseFiles: async () => {
@@ -411,23 +370,20 @@ describe(
             },
           }),
         }),
-        w.scope,
-        owner,
-      ).then(
-        () => "completed",
-        () => "threw",
       );
-      expect(outcome).toBe("completed");
-      expect(logs.filter((line) => line.message === "contact_release_failed")).toEqual([
-        {
-          message: "contact_release_failed",
-          fields: { errorClass: "StoreError", path: "/v1/people/list" },
-        },
-      ]);
+      expect(logs.filter((line) => line.message.endsWith("_failed"))).toContainEqual({
+        message: "retention_released_files_failed",
+        fields: { errorClass: "StoreError" },
+      });
       const people = await t.direct<{ n: string }[]>`
         select count(*)::text as n from app.persons where id = ${gone.personId}::uuid
       `;
       expect(Number(people[0]?.n ?? 0)).toBe(0);
+      expect(liveKeys(w.scope, ids)).toHaveLength(2);
+
+      await runSweep(sweepDeps());
+      expect(liveKeys(w.scope, ids)).toEqual([]);
+      expect(await countWhere("files", ids)).toBe(0);
     });
   },
 );

@@ -17,6 +17,7 @@ export type PeopleAccess = {
     "people.view": boolean;
     "people.manage": boolean;
     "people.restricted.read": boolean;
+    "people.pastoral_notes"?: boolean;
     "people.delete": boolean;
     "service_times.manage": boolean;
     "bulletins.manage": boolean;
@@ -98,6 +99,7 @@ export const defaultAccess: PeopleAccess = {
     "people.view": false,
     "people.manage": false,
     "people.restricted.read": false,
+    "people.pastoral_notes": false,
     "people.delete": false,
     "service_times.manage": false,
     "bulletins.manage": false,
@@ -180,6 +182,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "people.view": perms["people.view"] === true,
       "people.manage": perms["people.manage"] === true,
       "people.restricted.read": perms["people.restricted.read"] === true,
+      "people.pastoral_notes": perms["people.pastoral_notes"] === true,
       "people.delete": perms["people.delete"] === true,
       "service_times.manage": perms["service_times.manage"] === true,
       "bulletins.manage": perms["bulletins.manage"] === true,

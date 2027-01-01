@@ -196,6 +196,8 @@ export function LatestTab({ slug, home, onSaved, onReload, onDirtyChange }: TabP
               label="Banner title"
               help={`${LATEST_TEXT.placeholderNote} Up to ${String(MOBILE_HOME_LIMITS.welcomeTitle)} characters.`}
               {...err("welcome.title")}
+              // The message above the buttons announces this one.
+              announceError={false}
             >
               <Input
                 value={draft.title}
@@ -209,6 +211,8 @@ export function LatestTab({ slug, home, onSaved, onReload, onDirtyChange }: TabP
               label="Banner description"
               help={`Up to ${String(MOBILE_HOME_LIMITS.welcomeDescription)} characters.`}
               {...err("welcome.description")}
+              // The message above the buttons announces this one.
+              announceError={false}
             >
               <Textarea
                 rows={3}

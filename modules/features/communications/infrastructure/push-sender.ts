@@ -28,7 +28,6 @@ import {
   scoped as scopedOn,
   settle as settleQueued,
   stopQueued,
-  unscoped,
   type Claim,
   type Leased,
   type QueueApp,
@@ -53,7 +52,6 @@ const KEY_WAIT_MS = 15 * MINUTE;
 const SILENT_WAIT_MS = 15 * MINUTE;
 // Settings that are off, a request that wasn't sent and an item not yet public: look again soon.
 const RETRY_MS = MINUTE;
-const PURGE_SIZE = 10_000;
 
 export type PushPlatform = (typeof PUSH_PLATFORMS)[number];
 
@@ -100,8 +98,6 @@ export interface PushSenderDeps {
 export interface PushSender {
   // Sends one batch of one due notification. False when there was none, or when stopping.
   pass(stopping?: () => boolean): Promise<boolean>;
-  // Removes phones unseen for a year and the recipient rows of long-finished notifications.
-  purge(): Promise<number>;
 }
 
 interface Phone {
@@ -469,19 +465,6 @@ export function createPushSender(deps: PushSenderDeps): PushSender {
       // The audit event needs a request id, and no request is behind this work.
       await withRequest({ requestId: newId() }, () => work(claim));
       return true;
-    },
-    async purge() {
-      let total = 0;
-      let removed: number;
-      do {
-        const rows = await unscoped(
-          deps.app,
-          (tx) => tx<{ removed: number }[]>`select app.purge_push(${PURGE_SIZE}) as removed`,
-        );
-        removed = rows[0]?.removed ?? 0;
-        total += removed;
-      } while (removed >= PURGE_SIZE);
-      return total;
     },
   };
 }

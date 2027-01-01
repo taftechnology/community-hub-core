@@ -29,6 +29,7 @@ const PURGE_HANDLED_FOREIGN_KEY_TABLES = [
   "invitations",
   "life_events",
   "memberships",
+  "pastoral_notes",
   "person_activity",
   "person_tag_links",
   "shop_orders",

@@ -127,6 +127,22 @@ describe("Enquiries list", () => {
       await screen.findByText("No enquiries yet.");
     });
 
+    it("says when enquiries are deleted, on a list with rows and on an empty one", async () => {
+      const line =
+        "Enquiries are deleted 24 months after they arrive. Export them if you need to keep them longer.";
+      for (const rows of [[makeRow()], []]) {
+        installApi({
+          [LIST]: () => json(200, listBody(rows)),
+          [SUMMARY]: () => json(200, summaryBody()),
+        });
+        renderEnquiries();
+        await screen.findAllByText(rows.length === 0 ? "No enquiries yet." : "Contact Us");
+        expect(screen.getAllByText(line)).toHaveLength(1);
+        cleanup();
+        vi.restoreAllMocks();
+      }
+    });
+
     it("pin 57: a child's row shows Child's submission and Withheld and no value", async () => {
       const child = makeChildRow();
       installApi({

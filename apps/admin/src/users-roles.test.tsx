@@ -993,7 +993,7 @@ it("calls users/list again after a grant change through the form", async () => {
   expect(await screen.findAllByText("Morgan Finch")).not.toHaveLength(0);
   expect(usersCalls).toBe(1);
 
-  const revokeButton = screen.getByRole("button", { name: "Revoke" });
+  const revokeButton = screen.getByRole("button", { name: /^Revoke / });
   fireEvent.click(revokeButton);
 
   expect(await screen.findAllByText("Morgan Finch-Lee")).not.toHaveLength(0);
@@ -1450,8 +1450,8 @@ it("hides Grant, Revoke, and Delete without access.roles.manage", async () => {
   await communitiesLoaded();
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Delete custom role" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Revoke / })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Delete custom role / })).toBeNull();
   expect(screen.getByRole("button", { name: "Link" })).toBeTruthy();
 });
 
@@ -1497,8 +1497,8 @@ it("hides Link without access.users.manage", async () => {
   await showUsers();
   await communitiesLoaded();
   expect(await screen.findByRole("button", { name: "Grant" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Delete custom role" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Revoke / })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Delete custom role / })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
 });
 
@@ -1520,7 +1520,7 @@ it("hides the grant form without access.users.view", async () => {
   installCommunitiesList(["parish"]);
   await showUsers();
   await communitiesLoaded();
-  expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /^Revoke / })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
 });
 
@@ -1542,7 +1542,7 @@ it("hides the grant form without access.roles.view", async () => {
   installCommunitiesList(["parish"]);
   await showUsers();
   await communitiesLoaded();
-  expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /^Revoke / })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
 });
 
@@ -1564,7 +1564,7 @@ it("hides the link form without access.users.view", async () => {
   installCommunitiesList(["parish"]);
   await showUsers();
   await communitiesLoaded();
-  expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /^Revoke / })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
 });
@@ -1587,7 +1587,7 @@ it("hides the link form without access.roles.view", async () => {
   installCommunitiesList(["parish"]);
   await showUsers();
   await communitiesLoaded();
-  expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /^Revoke / })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
 });
@@ -1661,7 +1661,7 @@ it("clears rows and write controls when switching to a community that answers 40
   expect(await screen.findByText("You cannot manage roles")).toBeTruthy();
   expect(screen.queryByText(USER, { exact: false })).toBeNull();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Revoke / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Create custom role" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
 });
@@ -1785,7 +1785,7 @@ it("ignores a write that finishes after switching to a forbidden community", asy
   await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
-  const revokeButton = screen.getByRole("button", { name: "Revoke" });
+  const revokeButton = screen.getByRole("button", { name: /^Revoke / });
 
   fireEvent.click(revokeButton);
 
@@ -1801,7 +1801,7 @@ it("ignores a write that finishes after switching to a forbidden community", asy
   expect(screen.getByText("You cannot manage roles")).toBeTruthy();
   expect(screen.queryByText(USER, { exact: false })).toBeNull();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Revoke / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Create custom role" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
 });
@@ -1851,7 +1851,7 @@ it("ends the session when a write from the community that was left finishes with
   await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
-  const revokeButton = screen.getByRole("button", { name: "Revoke" });
+  const revokeButton = screen.getByRole("button", { name: /^Revoke / });
 
   fireEvent.click(revokeButton);
 
@@ -1870,7 +1870,7 @@ it("ends the session when a write from the community that was left finishes with
   expect(parishLists).toBe(1);
   expect(screen.queryByText(USER, { exact: false })).toBeNull();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Revoke / })).toBeNull();
 });
 
 it("ignores a follow-up reload that finishes after switching to a forbidden community", async () => {
@@ -1913,7 +1913,7 @@ it("ignores a follow-up reload that finishes after switching to a forbidden comm
   await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
-  const revokeButton = screen.getByRole("button", { name: "Revoke" });
+  const revokeButton = screen.getByRole("button", { name: /^Revoke / });
 
   fireEvent.click(revokeButton);
 
@@ -1940,7 +1940,7 @@ it("ignores a follow-up reload that finishes after switching to a forbidden comm
   expect(screen.getByText("You cannot manage roles")).toBeTruthy();
   expect(screen.queryByText(USER, { exact: false })).toBeNull();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Revoke / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Create custom role" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
 });
@@ -2002,9 +2002,9 @@ it.each(["none", "read_only"])(
     expect(screen.getByText("role_0", { exact: false })).toBeTruthy();
 
     expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Revoke / })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create custom role" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete custom role" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Delete custom role / })).toBeNull();
     expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Custom role key" })).toBeNull();
@@ -2055,9 +2055,9 @@ it.each(["grace", "retrying", "ok", "invoiced"])(
     await communitiesLoaded();
 
     expect(await screen.findByRole("button", { name: "Grant" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Revoke / })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Create custom role" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Delete custom role" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Delete custom role / })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Link" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Unlink" })).toBeTruthy();
     expect(screen.queryByText("Read-only until billing is settled")).toBeNull();
@@ -2098,7 +2098,7 @@ it("keeps write controls visible and hides read-only alert when billing status i
   await communitiesLoaded();
 
   expect(await screen.findByRole("button", { name: "Grant" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Revoke / })).toBeTruthy();
   expect(screen.queryByText("Read-only until billing is settled")).toBeNull();
 });
 
@@ -2201,7 +2201,7 @@ it("handles 402 on mutation by showing read-only alert, hiding write controls, a
   await showUsers();
   await communitiesLoaded();
 
-  const revokeButton = await screen.findByRole("button", { name: "Revoke" });
+  const revokeButton = await screen.findByRole("button", { name: /^Revoke / });
   expect(statusCalls).toBe(1);
 
   fireEvent.click(revokeButton);
@@ -2213,9 +2213,9 @@ it("handles 402 on mutation by showing read-only alert, hiding write controls, a
   expect(statusCalls).toBe(2);
 
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Revoke / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Create custom role" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Delete custom role" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Delete custom role / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
 });
@@ -2263,7 +2263,7 @@ it("ignores a 402 mutation response that arrives after switching community", asy
   await showUsers();
   await communitiesLoaded();
 
-  const revokeButton = await screen.findByRole("button", { name: "Revoke" });
+  const revokeButton = await screen.findByRole("button", { name: /^Revoke / });
   expect(statusCalls).toBe(1);
 
   fireEvent.click(revokeButton);
@@ -2280,7 +2280,7 @@ it("ignores a 402 mutation response that arrives after switching community", asy
 
   expect(screen.queryByText("Read-only until billing is settled")).toBeNull();
   expect(screen.getByRole("button", { name: "Grant" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Revoke / })).toBeTruthy();
   expect(statusCalls).toBe(2);
 });
 
@@ -2327,10 +2327,10 @@ it("resets read-only blocked state when switching community after a 402 write", 
   await showUsers();
   await communitiesLoaded();
 
-  const revokeButton = await screen.findByRole("button", { name: "Revoke" });
+  const revokeButton = await screen.findByRole("button", { name: /^Revoke / });
   expect(screen.getByRole("button", { name: "Grant" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Create custom role" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Delete custom role" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Delete custom role / })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Link" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Unlink" })).toBeTruthy();
   expect(screen.queryByText("Read-only until billing is settled")).toBeNull();
@@ -2347,18 +2347,18 @@ it("resets read-only blocked state when switching community after a 402 write", 
   expect(revokeCalls).toBe(1);
 
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Revoke / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Create custom role" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Delete custom role" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Delete custom role / })).toBeNull();
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
 
   chooseCommunity("cathedral");
 
-  expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /^Revoke / })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Grant" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Create custom role" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Delete custom role" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Delete custom role / })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Link" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Unlink" })).toBeTruthy();
   expect(screen.queryByText("Read-only until billing is settled")).toBeNull();
@@ -3134,7 +3134,7 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     await open({ billing: "read_only" });
     await action(STAFF);
     await screen.findByText("Read-only until billing is settled");
-    expect(screen.queryAllByRole("button", { name: "Revoke" })).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: /^Revoke / })).toEqual([]);
     expect(actionsIn(STAFF).length).toBe(1);
   });
 
@@ -3788,7 +3788,7 @@ describe("Issue set-up code (staff 2FA set-up code, task 8)", () => {
     await screen.findByText("Read-only until billing is settled");
     expect(rows(STAFF).length).toBe(3);
     expect(actionsIn(STAFF).length).toBe(1);
-    expect(screen.queryAllByRole("button", { name: "Revoke" })).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: /^Revoke / })).toEqual([]);
   });
 
   it("sends one POST with no cache and the id in the body only, then shows the code once with the instructions and axe passes", async () => {
@@ -4397,7 +4397,7 @@ describe("Custom role name, description and edit (b2b task 6)", () => {
   }
 
   async function openEditDialog(text = "Ministry Leader"): Promise<HTMLElement> {
-    fireEvent.click(within(roleRow(text)).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(roleRow(text)).getByRole("button", { name: /^Edit / }));
     return screen.findByRole("dialog");
   }
 
@@ -4583,6 +4583,31 @@ describe("Custom role name, description and edit (b2b task 6)", () => {
     expect(screen.queryByText(/^Custom role:/)).toBeNull();
   });
 
+  // ---- Row button names
+
+  it("names Edit, Revoke and Delete by their row, the visible words first", async () => {
+    const grant = {
+      grantId: GRANT_ID,
+      scope: "community",
+      userId: USER,
+      roleKey: null,
+      customRoleId: ROLE_A,
+      customRoleKey: "ministry_leader",
+    };
+    await open({ grants: [grant], permissions: MANAGER });
+    expect(
+      await screen.findByRole("button", { name: "Revoke Ministry Leader from Morgan Finch" }),
+    ).toHaveProperty("textContent", "Revoke");
+    expect(screen.getByRole("button", { name: "Edit Ministry Leader" })).toHaveProperty(
+      "textContent",
+      "Edit",
+    );
+    expect(screen.getByRole("button", { name: "Edit usher" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Delete custom role Ministry Leader" }),
+    ).toHaveProperty("textContent", "Delete custom role");
+  });
+
   // ---- Edit visibility
 
   it("b2b pin 30: Edit is drawn only for a holder of access.roles.manage who holds every permission of the role", async () => {
@@ -4597,18 +4622,18 @@ describe("Custom role name, description and edit (b2b task 6)", () => {
       },
     ];
     await open({ roles, permissions: MANAGER });
-    expect(within(roleRow("Ministry Leader")).getByRole("button", { name: "Edit" })).toBeTruthy();
-    expect(within(roleRow("usher")).getByRole("button", { name: "Edit" })).toBeTruthy();
-    expect(within(roleRow("Treasurer")).queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
+    expect(within(roleRow("Ministry Leader")).getByRole("button", { name: /^Edit / })).toBeTruthy();
+    expect(within(roleRow("usher")).getByRole("button", { name: /^Edit / })).toBeTruthy();
+    expect(within(roleRow("Treasurer")).queryByRole("button", { name: /^Edit / })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Edit / })).toHaveLength(2);
     // Delete is still there for every role.
-    expect(screen.getAllByRole("button", { name: "Delete custom role" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: /^Delete custom role / })).toHaveLength(3);
   });
 
   it("draws no Edit without access.roles.manage", async () => {
     await open({ permissions: ["access.users.view", "access.roles.view"] });
-    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Delete custom role" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Delete custom role / })).toBeNull();
   });
 
   // ---- the dialog
@@ -4675,7 +4700,7 @@ describe("Custom role name, description and edit (b2b task 6)", () => {
     expect(within(roleRow("Team Leader")).getByText("Leads a team")).toBeTruthy();
     await waitFor(() => {
       expect(document.activeElement).toBe(
-        within(roleRow("Team Leader")).getByRole("button", { name: "Edit" }),
+        within(roleRow("Team Leader")).getByRole("button", { name: /^Edit / }),
       );
     });
   });
@@ -4788,7 +4813,7 @@ describe("Custom role name, description and edit (b2b task 6)", () => {
 
   it("Escape and Cancel close the dialog without a request and return focus to Edit", async () => {
     const { calls } = await open();
-    const edit = within(roleRow("Ministry Leader")).getByRole("button", { name: "Edit" });
+    const edit = within(roleRow("Ministry Leader")).getByRole("button", { name: /^Edit / });
     let dialog = await openEditDialog();
     fireEvent.keyDown(dialog, { key: "Escape" });
     await closed();
@@ -4816,7 +4841,7 @@ describe("Custom role name, description and edit (b2b task 6)", () => {
 
   it("renders and saves once under StrictMode", async () => {
     const { calls } = await open({}, true);
-    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: /^Edit / })).toHaveLength(2);
     const dialog = await openEditDialog();
     save(dialog);
     expect(await screen.findByText("Role Ministry Leader updated.")).toBeTruthy();
@@ -4836,7 +4861,7 @@ describe("Custom role name, description and edit (b2b task 6)", () => {
     save(dialog);
     expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
     chooseCommunity("cathedral");
-    await screen.findAllByRole("button", { name: "Edit" });
+    await screen.findAllByRole("button", { name: /^Edit / });
     await waitFor(() => {
       expect(count(calls, "/v1/access/grants/list", "cathedral")).toBe(1);
     });
@@ -5374,7 +5399,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
 
   it("when the users list is refused there are no rows and no menu", async () => {
     const { calls } = await open({ usersList: () => json(403, { error: "forbidden" }) });
-    await screen.findAllByRole("button", { name: "Revoke" });
+    await screen.findAllByRole("button", { name: /^Revoke / });
     expect(count(calls, "/v1/access/users/list")).toBe(1);
     expect(screen.queryByRole("list", { name: "Users" })).toBeNull();
     expect(menus()).toEqual([]);

@@ -6,8 +6,6 @@ import { startBroadcastTimer } from "./broadcast-sender.js";
 
 // The timer alone, on fake timers: no database and no mail.
 
-const HOUR = 3_600_000;
-
 beforeEach(() => {
   vi.useFakeTimers();
 });
@@ -19,11 +17,9 @@ afterEach(() => {
 function fake() {
   const state = {
     passes: 0,
-    purges: 0,
     running: 0,
     most: 0,
     onPass: (async () => false) as (stopping: () => boolean) => Promise<boolean>,
-    onPurge: async (): Promise<number> => 0,
   };
   const sender: BroadcastSender = {
     async pass(stopping = () => false) {
@@ -35,10 +31,6 @@ function fake() {
       } finally {
         state.running -= 1;
       }
-    },
-    purge() {
-      state.purges += 1;
-      return state.onPurge();
     },
   };
   return { state, sender };
@@ -71,24 +63,11 @@ describe("the broadcast timer", () => {
     void timer.stop();
   });
 
-  it("purges when it starts and then once an hour", async () => {
-    const { state, sender } = fake();
-    const timer = startBroadcastTimer({ sender, log: nothing });
-    await vi.advanceTimersByTimeAsync(HOUR - 20_000);
-    expect(state.purges).toBe(1);
-    await vi.advanceTimersByTimeAsync(40_000);
-    expect(state.purges).toBe(2);
-    await timer.stop();
-  });
-
-  it("logs a failed pass or purge by class only, and goes on", async () => {
+  it("logs a failed pass by class only, and goes on", async () => {
     const { state, sender } = fake();
     const address = "someone@mail.example.test";
     state.onPass = async () => {
       throw new TypeError(`could not send to ${address}`);
-    };
-    state.onPurge = async () => {
-      throw new RangeError(address);
     };
     const lines: string[] = [];
     const logger = createLogger({ write: (line) => lines.push(line) });
@@ -100,7 +79,6 @@ describe("the broadcast timer", () => {
     expect(state.passes).toBe(3);
     const logged = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(logged.map((line) => [line.message, line.errorClass])).toEqual([
-      ["broadcast_purge_failed", "RangeError"],
       ["broadcast_pass_failed", "TypeError"],
       ["broadcast_pass_failed", "TypeError"],
       ["broadcast_pass_failed", "TypeError"],

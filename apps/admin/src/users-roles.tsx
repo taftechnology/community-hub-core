@@ -290,6 +290,22 @@ function lastSignInLine(user: UserDetailView): string | null {
   return `Last sign-in: ${date}`;
 }
 
+/** Who a grant row is about, in words the row itself shows. */
+function rowUserName(userId: string, user: UserDetailView | undefined): string {
+  if (user && !user.minor) {
+    const name = user.name
+      ? `${user.name.given} ${user.name.family}`.trim()
+      : user.personId === null
+        ? (user.accountName ?? "")
+        : "";
+    const shown = name || user.email;
+    if (shown) {
+      return shown;
+    }
+  }
+  return `User without details · ${userId.slice(-4)}`;
+}
+
 function renderUserDetails(
   userId: string,
   user: UserDetailView | undefined,
@@ -1693,6 +1709,7 @@ export function UsersRolesPage() {
                         {canManageRoles && !hideWrites ? (
                           <Button
                             type="button"
+                            aria-label={`Revoke ${roleText} from ${rowUserName(grant.userId, user)}`}
                             onClick={() => {
                               void mutate("/v1/access/grants/revoke", {
                                 communitySlug: slug,
@@ -1728,6 +1745,7 @@ export function UsersRolesPage() {
                       holdsEveryPermission(permissions, customRole) ? (
                         <Button
                           type="button"
+                          aria-label={`${ROLE_TEXT.edit} ${customRoleName(customRole)}`}
                           disabled={edit !== null}
                           focusableWhenDisabled
                           ref={(element) => {
@@ -1747,6 +1765,7 @@ export function UsersRolesPage() {
                       {canManageRoles && !hideWrites ? (
                         <Button
                           type="button"
+                          aria-label={`Delete custom role ${customRoleName(customRole)}`}
                           onClick={() => {
                             void mutate("/v1/access/custom-roles/delete", {
                               communitySlug: slug,

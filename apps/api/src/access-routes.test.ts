@@ -483,6 +483,7 @@ describe("access routes", () => {
       "volunteers.manage",
       "membership.manage",
       "commerce.manage",
+      "people.pastoral_notes",
     ]);
     expect(body.grants).toEqual([
       {
@@ -1180,6 +1181,7 @@ describe("access routes", () => {
           "volunteers.manage": true,
           "membership.manage": true,
           "commerce.manage": true,
+          "people.pastoral_notes": true,
         },
         entitlements: {
           "people.directory": true,
@@ -1437,6 +1439,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
@@ -1561,6 +1564,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only people.manage
@@ -1604,6 +1608,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only people.restricted.read
@@ -1647,6 +1652,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only service_times.manage
@@ -1690,6 +1696,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only people.delete
@@ -1733,6 +1740,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only groups.manage
@@ -1776,6 +1784,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only groups.export
@@ -1819,6 +1828,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // only notices.manage (a content editor), then only notices.approve
@@ -1863,6 +1873,7 @@ describe("access routes", () => {
           "volunteers.manage": false,
           "membership.manage": false,
           "commerce.manage": false,
+          "people.pastoral_notes": false,
         });
       }
 
@@ -1907,6 +1918,7 @@ describe("access routes", () => {
         "volunteers.manage": false,
         "membership.manage": false,
         "commerce.manage": false,
+        "people.pastoral_notes": false,
       });
 
       // Entitlements toggles

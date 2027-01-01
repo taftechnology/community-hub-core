@@ -7,6 +7,7 @@
 - Related: [ADR 0004](0004-four-roles-and-migrator-ownership.md) (the four database roles), [ADR 0014](0014-platform-billing-state.md) (billing read-only and the write guard), [ADR 0017](0017-childrens-data-access.md) (minor data access, points 3 and 4), [ADR 0027](0027-ops-console-first-owner.md) (suspension), [ADR 0030](0030-account-name-and-sign-in-email-change.md) (O1, Help & Support split from Profile Settings)
 - Amends: `architecture.md` §6.4 ("Moving a community"), §11.4 ("Platform support access"), §12.1 ("Classification"), §12.2.1 ("Encryption versus queryability"), §12.4 ("Retention and privacy requests")
 - Notes against: [ADR 0017](0017-childrens-data-access.md) point 3 (an author-only exception, point 5 below)
+- Built by: [ADR 0054](0054-automatic-deletion.md) (point 13: the hourly timer deletes a request 24 months after it was closed)
 
 ## Context
 

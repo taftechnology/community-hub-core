@@ -24,6 +24,7 @@ export type PeopleErrorCode =
   | "subject_hidden"
   | "invalid_life_event"
   | "too_many"
+  | "not_note_writer"
   | "linked_user"
   | "pending_invitation"
   | "sole_guardian"

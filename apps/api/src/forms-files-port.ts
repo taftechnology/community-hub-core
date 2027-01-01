@@ -8,7 +8,7 @@ import {
   type FormScope,
 } from "@community-hub/forms";
 
-import { errorClassFor } from "./contact-sweep.js";
+import { errorClassFor } from "./error-class.js";
 
 /**
  * The forms module's view of core/files, over the files service. The forms module imports nothing

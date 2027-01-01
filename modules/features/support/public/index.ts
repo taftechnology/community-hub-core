@@ -6,6 +6,8 @@ defineAuditAction("support.request.message_added");
 defineAuditPurpose("support.request.message_added");
 defineAuditAction("support.request.closed");
 defineAuditPurpose("support.request.closed");
+defineAuditAction("support.request.purged");
+defineAuditPurpose("support.request.purged");
 defineAuditAction("support.permission.denied");
 defineAuditPurpose("support.permission.denied");
 defineAuditAction("support.request.opened_by_support");
@@ -67,3 +69,4 @@ export {
   type SupportMailKind,
   type SupportReceiptMail,
 } from "../domain/support-mail.js";
+export { purgeClosedRequests } from "../infrastructure/retention.js";
