@@ -19,6 +19,8 @@ export interface Who {
   export?: boolean;
   settings?: boolean;
   entitled?: boolean;
+  /** May see contacts, in a community that has them. */
+  people?: boolean;
 }
 
 /** The capabilities a person holds. Everything is false unless named. */
@@ -32,8 +34,13 @@ export function givingAccess(who: Who = {}): PeopleAccess {
       "giving.refund": who.refund ?? false,
       "giving.export": who.export ?? false,
       "giving.settings": who.settings ?? false,
+      "people.view": who.people ?? false,
     },
-    entitlements: { ...defaultAccess.entitlements, "module.giving": who.entitled ?? true },
+    entitlements: {
+      ...defaultAccess.entitlements,
+      "module.giving": who.entitled ?? true,
+      "people.directory": who.people ?? false,
+    },
   };
 }
 
@@ -103,6 +110,7 @@ export function donationDetail(over: Partial<DonationDetail> = {}): DonationDeta
     refundableCents: 5000,
     pendingRefund: null,
     recurring: null,
+    note: null,
     ...over,
   };
 }
