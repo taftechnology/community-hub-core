@@ -7729,6 +7729,29 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       expect(link?.getAttribute("href") ?? null).toBe(commerce ? `/shop/orders/${orderId}` : null);
     });
 
+    it("names the financial year of a statement that was sent", async () => {
+      await openContact({
+        activity: () =>
+          json(200, {
+            items: [
+              {
+                id: "00000000-0000-4000-8000-0000000000f4",
+                kind: "giving_statement_sent",
+                detail: { financialYear: 2027 },
+                actorName: "Grace Hopper",
+                actorKind: "staff",
+                occurredAt: localIso(2026, 1, 5, 9, 15),
+              },
+            ],
+          }),
+      });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      const row = await within(feed).findByRole("listitem");
+      expect(row.textContent).toBe(
+        "GivingSentSent a yearly statement: 2026-275 Jan 2026, 9:15 am. By: Grace Hopper",
+      );
+    });
+
     it("says 1 entry for one entry and No activity yet for none", async () => {
       await openContact({ activity: () => json(200, { items: [ENTRIES[1]] }) });
       const feed = await screen.findByRole("region", { name: "Activity Logs" });

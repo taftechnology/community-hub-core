@@ -39,6 +39,7 @@ export const PERSON_ACTIVITY_KINDS = [
   "membership_expired",
   "membership_status_changed",
   "order_placed",
+  "giving_statement_sent",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -80,6 +81,8 @@ export type PersonActivityDetail =
   // The plan's name as the term was made with. Never an amount.
   | { membershipId: string; planName: string }
   | { membershipId: string; planName: string; status: "active" | "inactive" }
+  // The year the statement's financial year ends in. Never an amount or an address.
+  | { financialYear: number }
   // Never an amount or a product.
   | { orderId: string; number: number }
   | {
@@ -112,6 +115,11 @@ function isOrderNumber(value: unknown): value is number {
 
 function isField(value: unknown): value is PersonActivityField {
   return typeof value === "string" && (PERSON_ACTIVITY_FIELDS as readonly string[]).includes(value);
+}
+
+// The year a statement's financial year ends in.
+function isFinancialYear(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 2000 && value <= 9999;
 }
 
 // The detail a kind may carry, or null when the input is not exactly that shape: only the keys
@@ -191,6 +199,10 @@ function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDeta
         isPlanName(input.planName) &&
         (input.status === "active" || input.status === "inactive")
         ? { membershipId: input.membershipId, planName: input.planName, status: input.status }
+        : "bad";
+    case "giving_statement_sent":
+      return onlyKeys(input, ["financialYear"]) && isFinancialYear(input.financialYear)
+        ? { financialYear: input.financialYear }
         : "bad";
     case "order_placed":
       return onlyKeys(input, ["orderId", "number"]) &&

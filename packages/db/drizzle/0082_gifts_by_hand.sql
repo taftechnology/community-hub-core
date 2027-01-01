@@ -1,6 +1,6 @@
 -- Gifts by hand (spec docs/specs/2026-12-31-gifts-by-hand.md, plan task 1, ADR 0055). Expand only.
 --
--- app.payments may hold the provider 'manual', which alone has no provider account and is always a paid gift with nothing refunded. app.donations gains method, person_id, note, entered_by and entered_at, and app.giving_receipts the status 'held'. A trigger refuses a link to anyone but a visible adult contact of the same community. app.self_delete_member and app.purge_deleted_persons are replaced with their bodies from 0080_pastoral_notes.sql and one block that unlinks a contact's gifts and erases their notes. Same signatures, owner and grants.
+-- app.payments may hold the provider 'manual', which alone has no provider account and is always a paid gift with nothing refunded. app.donations gains method, person_id, note, entered_by and entered_at, and app.giving_receipts the status 'held'. A trigger refuses a link to anyone but a visible adult contact of the same community. app.self_delete_member and app.purge_deleted_persons are replaced with their bodies from 0080_pastoral_notes.sql and one block that unlinks a contact's gifts and erases their notes. Same signatures, owner and grants. app.person_activity gains the kind giving_statement_sent.
 --> statement-breakpoint
 ALTER TABLE "app"."giving_receipts" DROP CONSTRAINT "giving_receipts_status";--> statement-breakpoint
 ALTER TABLE "app"."payments" DROP CONSTRAINT "payments_provider";--> statement-breakpoint
@@ -788,4 +788,11 @@ BEGIN
   SELECT unnest(v_target_ids);
 END;
 $$;
--- Recovery note: expand only. Deploy the previous build: it writes card gifts, which the new columns' defaults and nulls allow. Gifts added by hand stay and are counted; that build shows them as card gifts and offers a refund, which it refuses for want of a payment intent. The two functions keep clearing the link and the note, which is harmless. To go back further, a new migration replaces app.self_delete_member and app.purge_deleted_persons with their bodies from 0080_pastoral_notes.sql and drops the trigger, only once no row holds the provider 'manual', a link or a note.
+--> statement-breakpoint
+-- A statement sent to a contact is a line of their activity (spec 2026-12-31-gifts-by-hand, "Yearly statement").
+ALTER TABLE "app"."person_activity" DROP CONSTRAINT "person_activity_kind";
+--> statement-breakpoint
+ALTER TABLE "app"."person_activity" ADD CONSTRAINT "person_activity_kind" CHECK ("app"."person_activity"."kind" in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked', 'updated', 'group_added', 'group_removed', 'group_role_changed', 'household_joined', 'household_left', 'life_event_added', 'life_event_updated', 'status_changed', 'event_rsvp', 'life_event_deleted', 'life_event_restored', 'form_submission', 'newsletter_signed_up', 'volunteer_added', 'volunteer_approved', 'volunteer_rejected', 'volunteer_archived', 'membership_added', 'membership_renewed', 'membership_expired', 'membership_status_changed', 'order_placed', 'giving_statement_sent')) NOT VALID;
+--> statement-breakpoint
+ALTER TABLE "app"."person_activity" VALIDATE CONSTRAINT "person_activity_kind";
+-- Recovery note: expand only. Deploy the previous build: it writes card gifts, which the new columns' defaults and nulls allow. It reads a statement activity line as a line without detail; re-create person_activity_kind without that kind only after no row holds it. Gifts added by hand stay and are counted; that build shows them as card gifts and offers a refund, which it refuses for want of a payment intent. The two functions keep clearing the link and the note, which is harmless. To go back further, a new migration replaces app.self_delete_member and app.purge_deleted_persons with their bodies from 0080_pastoral_notes.sql and drops the trigger, only once no row holds the provider 'manual', a link or a note.

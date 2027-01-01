@@ -52,7 +52,7 @@ const FREQUENCY_WORDS: Record<Exclude<ReceiptFrequency, "once">, string> = {
   year: "yearly gift",
 };
 
-const PAID_BY: Record<DonationMethod, string | null> = {
+export const PAID_BY: Record<DonationMethod, string | null> = {
   card: null,
   cash: "Cash",
   cheque: "Cheque",
@@ -74,13 +74,25 @@ export function formatSydneyDate(date: Date): string {
   }).format(date);
 }
 
-function formatAbn(abn: string): string {
+export function formatAbn(abn: string): string {
   return `${abn.slice(0, 2)} ${abn.slice(2, 5)} ${abn.slice(5, 8)} ${abn.slice(8)}`;
 }
 
 export interface RenderedReceipt {
   readonly subject: string;
   readonly text: string;
+}
+
+/** The closing sentence about tax, the same on a receipt and on a statement. */
+export function taxSentence(input: {
+  legalName: string | null;
+  abn: string | null;
+  isDgr: boolean;
+}): string {
+  const organisation = input.legalName ?? "Your parish";
+  return mayClaimTax(input)
+    ? `${organisation} is a deductible gift recipient (DGR). This gift is tax deductible in Australia.`
+    : "Thank you for your gift.";
 }
 
 export function renderReceipt(input: ReceiptInput): RenderedReceipt {
@@ -109,10 +121,6 @@ export function renderReceipt(input: ReceiptInput): RenderedReceipt {
   }
   lines.push(`Reference: ${input.reference}`);
   lines.push("");
-  lines.push(
-    mayClaimTax(input)
-      ? `${organisation} is a deductible gift recipient (DGR). This gift is tax deductible in Australia.`
-      : "Thank you for your gift.",
-  );
+  lines.push(taxSentence(input));
   return { subject: `Your receipt ${input.number} from ${organisation}`, text: lines.join("\n") };
 }

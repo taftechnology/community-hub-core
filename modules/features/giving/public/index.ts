@@ -25,6 +25,16 @@ defineAuditAction("giving.donation.added");
 defineAuditPurpose("giving.donation.added");
 defineAuditAction("giving.receipt.printed");
 defineAuditPurpose("giving.receipt.printed");
+defineAuditAction("giving.donation.linked");
+defineAuditPurpose("giving.donation.linked");
+defineAuditAction("giving.donation.unlinked");
+defineAuditPurpose("giving.donation.unlinked");
+defineAuditAction("giving.contact.read");
+defineAuditPurpose("giving.contact.read");
+defineAuditAction("giving.statement.read");
+defineAuditPurpose("giving.statement.read");
+defineAuditAction("giving.statement.sent");
+defineAuditPurpose("giving.statement.sent");
 
 export { GivingError, PAYMENT_NOT_SUCCEEDED, type GivingErrorCode } from "../domain/error.js";
 export {
@@ -279,3 +289,17 @@ export {
   type ManualGiftsDeps,
   type ManualGiftsRepository,
 } from "../infrastructure/add-gift.js";
+export {
+  createGiftLinksRepository,
+  LINK_MAX,
+  type GiftLink,
+  type GiftLinksRepository,
+} from "../infrastructure/link-gift.js";
+export {
+  createStatementsRepository,
+  type ContactGiving,
+  type Statement,
+  type StatementSelector,
+  type StatementsRepository,
+} from "../infrastructure/statements.js";
+export { financialYearDays, financialYearOf } from "../domain/statement.js";

@@ -20,6 +20,10 @@ export type GivingErrorCode =
   | "id_conflict"
   | "legal_name_required"
   | "no_receipt"
+  | "link_first"
+  | "contact_view_required"
+  | "no_email"
+  | "no_gifts"
   | "membership_unplaced"
   | "order_unplaced";
 

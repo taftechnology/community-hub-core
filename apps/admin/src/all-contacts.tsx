@@ -849,6 +849,15 @@ function activityLabels(
         title: `Membership status changed${now}${planOf(detail)}`,
       };
     }
+    case "giving_statement_sent":
+      return {
+        type: "Giving",
+        action: "Sent",
+        title:
+          typeof detail?.financialYear === "number"
+            ? `Sent a yearly statement: ${String(detail.financialYear - 1)}-${String(detail.financialYear % 100).padStart(2, "0")}`
+            : "Sent a yearly statement",
+      };
     case "order_placed":
       return {
         type: "Order",

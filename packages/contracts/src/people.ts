@@ -207,6 +207,7 @@ export const PERSON_ACTIVITY_KINDS = [
   "membership_expired",
   "membership_status_changed",
   "order_placed",
+  "giving_statement_sent",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -226,6 +227,7 @@ const personActivityDetail = z
     planName: z.string().min(1).max(120).optional(),
     orderId: uuid.optional(),
     number: z.number().int().positive().optional(),
+    financialYear: z.number().int().min(2000).max(9999).optional(),
     status: personStatus.optional(),
     eventId: uuid.optional(),
     action: z.enum(["added", "removed", "changed"]).optional(),
