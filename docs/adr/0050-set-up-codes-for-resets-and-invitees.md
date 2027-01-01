@@ -62,7 +62,7 @@ Marking the invitee's account when the invitation is made (ADR 0024's mark) was 
 - **A failed last step of accepting** erases the address and code while the invitation stays pending. It must be revoked and made again.
 - **An accept that overlaps a reset** can finish just after it. The person had already passed their factor and held the code.
 - **Invitations made before this change** have no code and must be resent. No production database exists.
-- **Not verified on staging.** Staging is parked. The next proof covers one reset with its code and one invitation accepted with its code.
+- **Verified on the staging hostname on 2027-01-01,** in the milestone proof `parish-office-proof`: one reset with its set-up code, and one invitation accepted with its code.
 - **Rollback.** Revert the merge. The migration only adds two columns, which old code ignores. Accepting then needs only the link. People already marked stay gated.
 
 ## Alternatives rejected

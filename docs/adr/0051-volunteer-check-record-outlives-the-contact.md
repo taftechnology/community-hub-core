@@ -26,6 +26,7 @@ In core, a contact that staff delete is erased after 720 hours, and a parishione
 
 - A person's name, birth date and check number stay after they ask to be deleted. The states' rules are the reason, and only staff who manage volunteers can read them.
 - The two deletion functions change in a migration of their own.
+- **Verified on the staging hostname on 2027-01-01,** in the milestone proof `parish-office-proof`: a volunteer with a check and a document, the approval that needs them, and the reminder email, which names nobody.
 
 ## Alternatives considered
 

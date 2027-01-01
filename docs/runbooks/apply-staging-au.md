@@ -5462,6 +5462,10 @@ Then park: commit `enable_database = false` and `desired_count = 0`, with no `se
 - Park at `c56eff7a`, 2026-12-26 from 02:03Z to 02:07Z. The Plan line was 0 to add, 0 to change, 18 to destroy. The follow-up plan showed no changes (detailed exit code 0). A live read-only check found 0 RDS instances, 0 manual snapshots and 0 ECS clusters.
   - Before it, the four open test subscriptions were cancelled in the Stripe sandbox and their four webhooks answered 200 while the service was still up. Three made-up logo files were deleted from the two files buckets.
 - The cost clock ran about 1 hour 43 minutes (target 8, hard stop 24), about USD 0.08.
+- Unpark for `parish-office-proof` at `f1ab0c73`, completed 2027-01-01 at 10:34Z. The Plan line was 18 to add, 1 to change, 0 to destroy; the change was the admin's content policy. The follow-up plan showed no changes, and the one-offs exited 0. The service's log had no error. It had one `send_brake_on` without an error class, when 100 of the 200 emails a day were sent: broadcasts then wait, and sign-in codes go on.
+- Park at `381b24a3`, 2027-01-01 from 11:45Z to 11:49Z. The Plan line was 0 to add, 0 to change, 18 to destroy. The follow-up plan showed no changes (detailed exit code 0). A live read-only check found 0 RDS instances and 0 ECS clusters.
+  - Before it, the one open test subscription was cancelled in the Stripe sandbox and its webhook answered 200 while the service was still up. Seven made-up files were deleted from the two files buckets.
+- The cost clock ran about 1 hour 15 minutes (target 6, hard stop 24), about USD 0.06.
 
 ## Restore drill
 
