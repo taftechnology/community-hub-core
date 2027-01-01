@@ -5,6 +5,7 @@ import {
   type OpsBillingOrganisationDetailResponse,
 } from "@community-hub/contracts/ops-billing";
 import { ArrowUpRight, CircleCheck, CreditCard, Percent, RefreshCw, Undo2, X } from "lucide-react";
+import { Link } from "react-router";
 import { Alert, Button, DescriptionList, Panel } from "@community-hub/ui";
 
 import { formatAud, planAmountText, type GstBasis } from "./amount-words.js";
@@ -54,6 +55,7 @@ import {
   moveDoneWithDate,
   MOVE_START_LABEL,
   PRICE_PLAN_NAMES,
+  PRICES_HEADING,
   SETUP_FEE_DONE_MESSAGE,
   SETUP_FEE_OVERRIDE_LABEL,
   setupFeeOverrideText,
@@ -63,6 +65,8 @@ import {
   SPECIAL_DONE_NOT_EMAILED_MESSAGE,
   SPECIAL_END_LABEL,
   SPECIAL_LABEL,
+  SPECIAL_NEEDS_PRICE_AFTER,
+  SPECIAL_NEEDS_PRICE_BEFORE,
   SPECIAL_ON_CURRENT_PRICE,
   SPECIAL_PRICE_MOVE_LABEL,
   SPECIAL_SET_LABEL,
@@ -285,6 +289,16 @@ export function OrganisationBilling({
         billing.planChoices.some((choice) => choice.listPriceMinor !== null)
       : billing.listPriceMinor !== null);
   const canSetSpecial = selfServe && !openSpecial && !openMove && hasPrice;
+  // Said only when a missing price is the one thing that hides the button. A client with no plan
+  // who has already started paying is not waiting for a price.
+  const needsPrice =
+    canEdit &&
+    billing !== undefined &&
+    selfServe &&
+    !openSpecial &&
+    !openMove &&
+    !hasPrice &&
+    (billing.planKey !== null || billing.state === "none");
   const canCancelSpecial =
     special !== null && (special.state === "waiting" || special.state === "scheduled");
   const canEndSpecial = special !== null && special.state === "active";
@@ -361,6 +375,15 @@ export function OrganisationBilling({
         </div>
       )}
       {state.status === "loaded" && <Details billing={state.billing} basis={basis} />}
+      {needsPrice && (
+        <p className="m-0 text-sm text-muted-foreground">
+          {SPECIAL_NEEDS_PRICE_BEFORE}
+          <Link to="/billing/prices" className="text-primary-ink underline underline-offset-4">
+            {PRICES_HEADING}
+          </Link>
+          {SPECIAL_NEEDS_PRICE_AFTER}
+        </p>
+      )}
       {billing !== undefined && action === "mode" && (
         <BillingDialog
           title={MODE_DIALOG_TITLES[nextMode]}
