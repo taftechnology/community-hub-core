@@ -13,6 +13,17 @@ describe("TopBar", () => {
     expect(h1s[0]?.getAttribute("tabindex")).toBe("-1");
   });
 
+  // An empty heading is read out as a heading with no words (axe empty-heading).
+  it("renders no heading while the title is empty or only spaces, and keeps its height", () => {
+    const { container, rerender } = render(<TopBar title="" />);
+    expect(container.querySelector("h1")).toBeNull();
+    rerender(<TopBar title="   " />);
+    expect(container.querySelector("h1")).toBeNull();
+    expect(container.querySelector("header")?.className).toContain("h-(--ch-size-top-bar)");
+    rerender(<TopBar title="Dashboard" />);
+    expect(container.querySelector("h1")?.textContent).toBe("Dashboard");
+  });
+
   it("attaches titleRef to the h1 element", () => {
     let capturedRef: HTMLHeadingElement | null = null;
     function TestWrapper() {

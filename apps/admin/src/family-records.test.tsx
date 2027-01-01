@@ -359,6 +359,18 @@ describe("Admin Nav Family Records item (Pin 21)", () => {
     expect(within(nav).queryByRole("link", { name: "Family Records" })).toBeNull();
   });
 
+  it("focuses the screen title when the screen is the first one loaded", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    mockApi();
+
+    installCommunitiesList([SLUG]);
+    await showFamilyRecords();
+    await communitiesLoaded();
+
+    const heading = await screen.findByRole("heading", { name: "Family Records", level: 1 });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
   it("hides Family Records when caller lacks people.view even if canManage is true", async () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({
