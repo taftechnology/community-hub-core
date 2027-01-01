@@ -77,7 +77,25 @@ export async function settleAnimations(page: Page): Promise<void> {
   }, SETTLE_CAP_MS);
 }
 
+/** The longest the harness waits for a screen still loading to give its title. */
+export const TITLE_CAP_MS = 5_000;
+
+/**
+ * The admin's title is empty until the screen's own code has loaded, which takes longer on staging.
+ * A title that stays empty is still reported: the wait ends and axe reads the page as it is.
+ */
+async function settleTitle(page: Page): Promise<void> {
+  await page
+    .waitForFunction(
+      () => [...document.querySelectorAll("h1")].every((title) => title.textContent?.trim() !== ""),
+      undefined,
+      { timeout: TITLE_CAP_MS },
+    )
+    .catch(() => undefined);
+}
+
 export async function checkAxe(page: Page, allow: readonly string[] = []): Promise<AxeSummary> {
+  await settleTitle(page);
   await settleAnimations(page);
   const results = await new AxeBuilder({ page })
     .withTags([...AXE_TAGS])

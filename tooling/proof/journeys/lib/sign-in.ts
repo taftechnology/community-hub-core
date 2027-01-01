@@ -4,6 +4,7 @@ import { captureBackupCodes, captureTotpStart } from "../../src/capture.js";
 import { readMessage } from "../../src/inbox.js";
 import type { JourneyContext } from "../../src/journey.js";
 import { goToScreen } from "../../src/screens.js";
+import { breathe } from "./pace.js";
 
 // Steps shared by the sign-in journeys. Every value read (email code, TOTP code, backup code) goes
 // from the inbox, the store or the clock straight into a field. Nothing is returned for printing.
@@ -114,6 +115,8 @@ export async function secondFactorWithBackupCode(page: Page, ctx: JourneyContext
  * nothing itself: a second navigation here would hide a `/sign-in` that fails to load.
  */
 export async function signOut(page: Page): Promise<void> {
+  // A screen still reading would have its requests refused once the session has ended.
+  await breathe(page);
   await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   await page.waitForURL((url) => url.pathname === "/sign-in", { timeout: STEP_TIMEOUT_MS });
