@@ -77,7 +77,7 @@ On a contact's page, staff who hold both `people.view` and `giving.view` get a "
 
 From the Giving panel, or from a gift. It covers one donor and one financial year, 1 July to 30 June. The years offered are those with gifts.
 
-- **Which gifts.** For a linked gift, every gift linked to that contact. For one that isn't linked but has an email, every gift from that address that isn't linked to anybody; if they carry different names, each line says its name. For a gift with a name only, it says to link it to a contact first. The contact's statement needs `people.view` as well; the one by address doesn't, so a treasurer can make it.
+- **Which gifts.** For a linked gift, every gift linked to that contact. For one that isn't linked but has an email, every gift from that address that isn't linked to anybody; if they carry different names, each line says its name. For a gift with a name only, or one whose contact was erased, it says to link it to a contact first. The contact's statement needs `people.view` as well; the one by address doesn't, so a treasurer can make it.
 - **What counts.** Paid gifts received in the year, each less what has been refunded of it by now, whenever that was. The statement says the day it was made. Not deleted, disputed or waiting for review.
 - **What it says.** The parish's legal name and ABN, the donor's name, the year, then each gift: date, campaign, method, receipt number, amount, and any refund. The total. The same tax sentence as a receipt, under the same rule. Then: "This lists gifts you already have receipts for. Don't claim them twice."
 - **Print or email.** Email shows the address first: the contact's, or the gift's. Each one sent is in the audit log and the contact's activity.
