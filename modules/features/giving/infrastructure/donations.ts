@@ -26,6 +26,7 @@ import {
   type DonorSealer,
   type LedgerScope,
 } from "./ledger.js";
+import { DONATION_NOTE_LABEL } from "./add-gift.js";
 import type { SendOutcome } from "./receipts.js";
 import { refundedSoFar, refundRecords, runRefund, type RefundProvider } from "./refunds.js";
 
@@ -118,6 +119,8 @@ export interface DonationDetail extends DonationRow {
   readonly refundableCents: number;
   readonly pendingRefund: RefundRecord | null;
   readonly recurring: RecurringDetail | null;
+  /** What staff wrote when they added the gift. In this view only. */
+  readonly note: string | null;
 }
 
 export interface RefundInput {
@@ -460,10 +463,11 @@ export function createDonationsRepository(deps: DonationsDeps) {
             splits: { name: string; cents: number }[] | null;
             recurring_id: string | null;
             receipt_sent_at: Date | null;
+            note: Uint8Array | null;
           })[]
         >`
           select ${tx.unsafe(LIST_COLUMNS)}, d.donor_email, p.reference, p.id as payment_id,
-                 d.splits, d.recurring_id, r.sent_at as receipt_sent_at
+                 d.splits, d.recurring_id, r.sent_at as receipt_sent_at, d.note
           ${fromClause(tx)}
           where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
             and d.id = ${id}::uuid and d.deleted_at is null
@@ -557,6 +561,14 @@ export function createDonationsRepository(deps: DonationsDeps) {
           refundableCents: refundable,
           pendingRefund: pending,
           recurring,
+          note:
+            row.note === null
+              ? null
+              : await deps.sealer.open(tx, {
+                  label: DONATION_NOTE_LABEL,
+                  rowId: row.id,
+                  bytes: row.note,
+                }),
         };
       });
     },
@@ -777,11 +789,22 @@ export function createDonationsRepository(deps: DonationsDeps) {
         throw new Error("receipts are not configured");
       }
       const paymentId = await withAppTransaction(sql, scope, async (tx) => {
-        const rows = await tx<{ payment_id: string }[]>`
-          select payment_id from app.donations
-          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
-            and id = ${id}::uuid and deleted_at is null
+        const rows = await tx<{ payment_id: string; unnamed: boolean }[]>`
+          select d.payment_id, (p.provider = 'manual' and r.id is not null
+            and s.legal_name is null) as unnamed
+          from app.donations d
+          join app.payments p
+            on p.org_id = d.org_id and p.community_id = d.community_id and p.id = d.payment_id
+          left join app.giving_receipts r
+            on r.org_id = p.org_id and r.community_id = p.community_id and r.payment_id = p.id
+          left join app.giving_settings s
+            on s.org_id = d.org_id and s.community_id = d.community_id
+          where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
+            and d.id = ${id}::uuid and d.deleted_at is null
         `;
+        if (rows[0]?.unnamed === true) {
+          throw new GivingError("legal_name_required");
+        }
         return rows[0]?.payment_id;
       });
       if (paymentId === undefined) {

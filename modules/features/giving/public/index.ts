@@ -21,6 +21,10 @@ defineAuditAction("giving.recurring.cancelled");
 defineAuditPurpose("giving.recurring.cancelled");
 defineAuditAction("giving.receipt.resent");
 defineAuditPurpose("giving.receipt.resent");
+defineAuditAction("giving.donation.added");
+defineAuditPurpose("giving.donation.added");
+defineAuditAction("giving.receipt.printed");
+defineAuditPurpose("giving.receipt.printed");
 
 export { GivingError, PAYMENT_NOT_SUCCEEDED, type GivingErrorCode } from "../domain/error.js";
 export {
@@ -195,6 +199,8 @@ export {
   ReceiptMailUnavailable,
   createReceiptsRepository,
   writeReceipt,
+  type PrintHooks,
+  type PrintedReceipt,
   type ReceiptMail,
   type ReceiptsDeps,
   type ReceiptsRepository,
@@ -254,3 +260,22 @@ export {
   type DonorHistory,
   type DonorHistoryInput,
 } from "../infrastructure/donor-history.js";
+export {
+  MANUAL_GIFT_METHODS,
+  MANUAL_GIFT_NAME_MAX,
+  MANUAL_GIFT_NOTE_MAX,
+  MANUAL_GIFTS_PER_DAY,
+  oldestReceivedOn,
+  type ManualGiftDonor,
+  type ManualGiftFields,
+  type ManualGiftMethod,
+} from "../domain/manual-gift.js";
+export {
+  DONATION_NOTE_LABEL,
+  createManualGiftsRepository,
+  type AddGiftHooks,
+  type AddedGift,
+  type GiftContacts,
+  type ManualGiftsDeps,
+  type ManualGiftsRepository,
+} from "../infrastructure/add-gift.js";

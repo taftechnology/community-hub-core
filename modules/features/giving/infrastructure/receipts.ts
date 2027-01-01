@@ -3,7 +3,14 @@ import type { Sql } from "postgres";
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import { formatReceiptNumber } from "@community-hub/kernel/receipt-number";
 
-import { chooseWording, renderReceipt, type ReceiptFrequency } from "../domain/receipt.js";
+import type { DonationMethod } from "../domain/donation.js";
+import { GivingError } from "../domain/error.js";
+import {
+  chooseWording,
+  renderReceipt,
+  type ReceiptFrequency,
+  type RenderedReceipt,
+} from "../domain/receipt.js";
 import {
   DONOR_EMAIL_LABEL,
   DONOR_NAME_LABEL,
@@ -46,6 +53,20 @@ export interface ReceiptsRepository {
   sendPending(scope: LedgerScope, options?: { limit?: number }): Promise<readonly SendOutcome[]>;
   /** Puts a Failed receipt back to pending and sends it. */
   resend(scope: LedgerScope, paymentId: string): Promise<SendOutcome>;
+  /** The words of a gift's receipt, for a printed page. Nothing is sent. */
+  print(scope: LedgerScope, donationId: string, hooks?: PrintHooks): Promise<PrintedReceipt>;
+}
+
+export interface PrintedReceipt extends RenderedReceipt {
+  readonly number: string;
+}
+
+export interface PrintHooks {
+  /** Runs in the read's transaction: the audit row of a printed receipt. */
+  readonly onPrinting?: (
+    tx: AppTransaction,
+    ids: { donationId: string; paymentId: string },
+  ) => Promise<void>;
 }
 
 /**
@@ -57,6 +78,7 @@ export async function writeReceipt(
   tx: AppTransaction,
   scope: LedgerScope,
   paid: PaidPayment,
+  status: "pending" | "held" = "pending",
 ): Promise<{ id: string; number: string } | null> {
   const existing = await tx<{ id: string; number: string }[]>`
     select id, number from app.giving_receipts
@@ -81,7 +103,7 @@ export async function writeReceipt(
   await tx`
     insert into app.giving_receipts (org_id, community_id, id, payment_id, number, status)
     values (${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid,
-            ${paid.paymentId}::uuid, ${number}, 'pending')
+            ${paid.paymentId}::uuid, ${number}, ${status})
   `;
   return { id, number };
 }
@@ -104,19 +126,24 @@ interface ReceiptRow {
   is_dgr: boolean;
   wording: string | null;
   use_default_wording: boolean;
+  method: DonationMethod;
+  provider: "givingjar" | "manual";
+  deleted_at: Date | null;
 }
 
 export function createReceiptsRepository(deps: ReceiptsDeps): ReceiptsRepository {
   async function loadRow(
     tx: AppTransaction,
     scope: LedgerScope,
-    where: { receiptId?: string; paymentId?: string },
+    where: { receiptId?: string; paymentId?: string; donationId?: string },
+    lock: "send" | "none" = "send",
   ): Promise<ReceiptRow | null> {
     const rows = await tx<ReceiptRow[]>`
       select r.id, r.number, r.status, r.payment_id, p.amount_cents, p.reference, p.settled_at,
              d.id as donation_id, d.frequency, d.donor_name, d.donor_email,
              c.title as campaign_title,
-             s.legal_name, s.abn, s.is_dgr, s.wording, s.use_default_wording
+             s.legal_name, s.abn, s.is_dgr, s.wording, s.use_default_wording,
+             d.method, p.provider, d.deleted_at
       from app.giving_receipts r
       join app.payments p
         on p.org_id = r.org_id and p.community_id = r.community_id and p.id = r.payment_id
@@ -129,9 +156,43 @@ export function createReceiptsRepository(deps: ReceiptsDeps): ReceiptsRepository
       where r.org_id = ${scope.orgId}::uuid and r.community_id = ${scope.communityId}::uuid
         and (${where.receiptId ?? null}::uuid is null or r.id = ${where.receiptId ?? null}::uuid)
         and (${where.paymentId ?? null}::uuid is null or r.payment_id = ${where.paymentId ?? null}::uuid)
-      for update of r skip locked
+        and (${where.donationId ?? null}::uuid is null or d.id = ${where.donationId ?? null}::uuid)
+      ${lock === "send" ? tx`for update of r skip locked` : tx``}
     `;
     return rows[0] ?? null;
+  }
+
+  /** The words of one receipt: what is emailed and what is printed. */
+  async function render(
+    tx: AppTransaction,
+    row: ReceiptRow,
+    platformDefault: string | null,
+  ): Promise<RenderedReceipt> {
+    const name =
+      row.donor_name === null
+        ? null
+        : await deps.sealer.open(tx, {
+            label: DONOR_NAME_LABEL,
+            rowId: row.donation_id,
+            bytes: row.donor_name,
+          });
+    return renderReceipt({
+      number: row.number,
+      paidAt: row.settled_at ?? deps.now(),
+      donorName: name,
+      amountCents: row.amount_cents,
+      frequency: row.frequency,
+      method: row.method,
+      campaignTitle: row.campaign_title,
+      legalName: row.legal_name,
+      abn: row.abn,
+      isDgr: row.is_dgr,
+      wording: chooseWording(
+        { useDefaultWording: row.use_default_wording, wording: row.wording },
+        platformDefault,
+      ),
+      reference: row.reference,
+    });
   }
 
   /** Locks the receipt, sends it and records the result in one transaction. */
@@ -151,6 +212,20 @@ export function createReceiptsRepository(deps: ReceiptsDeps): ReceiptsRepository
       }
       if (row.status === "failed" && !options.reopen) {
         return "skipped";
+      }
+      if (row.provider === "manual") {
+        // A deleted gift's receipt is cancelled.
+        if (row.deleted_at !== null) {
+          return "skipped";
+        }
+        // Without the legal name it says nothing of who received the gift: it waits, held.
+        if (row.legal_name === null) {
+          await tx`
+            update app.giving_receipts set status = 'held'
+            where org_id = ${scope.orgId}::uuid and id = ${row.id}::uuid
+          `;
+          return "skipped";
+        }
       }
       const email =
         row.donor_email === null
@@ -182,30 +257,7 @@ export function createReceiptsRepository(deps: ReceiptsDeps): ReceiptsRepository
         }
         return "waiting";
       }
-      const name =
-        row.donor_name === null
-          ? null
-          : await deps.sealer.open(tx, {
-              label: DONOR_NAME_LABEL,
-              rowId: row.donation_id,
-              bytes: row.donor_name,
-            });
-      const rendered = renderReceipt({
-        number: row.number,
-        paidAt: settledAt,
-        donorName: name,
-        amountCents: row.amount_cents,
-        frequency: row.frequency,
-        campaignTitle: row.campaign_title,
-        legalName: row.legal_name,
-        abn: row.abn,
-        isDgr: row.is_dgr,
-        wording: chooseWording(
-          { useDefaultWording: row.use_default_wording, wording: row.wording },
-          platformDefault,
-        ),
-        reference: row.reference,
-      });
+      const rendered = await render(tx, row, platformDefault);
       try {
         await deps.mail.send({ to: email, subject: rendered.subject, text: rendered.text });
       } catch {
@@ -245,6 +297,29 @@ export function createReceiptsRepository(deps: ReceiptsDeps): ReceiptsRepository
     },
     async resend(scope, paymentId) {
       return sendOne(scope, { paymentId }, { reopen: true });
+    },
+    async print(scope, donationId, hooks = {}) {
+      const platformDefault = await deps.defaultWording();
+      return withAppTransaction(deps.sql, scope, async (tx) => {
+        const gift = await tx`
+          select 1 from app.donations
+          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+            and id = ${donationId}::uuid and deleted_at is null
+        `;
+        if (gift.length === 0) {
+          throw new GivingError("not_found");
+        }
+        const row = await loadRow(tx, scope, { donationId }, "none");
+        if (row === null) {
+          throw new GivingError("no_receipt");
+        }
+        if (row.legal_name === null) {
+          throw new GivingError("legal_name_required");
+        }
+        const rendered = await render(tx, row, platformDefault);
+        await hooks.onPrinting?.(tx, { donationId, paymentId: row.payment_id });
+        return { number: row.number, ...rendered };
+      });
     },
   };
 }

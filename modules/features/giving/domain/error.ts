@@ -12,6 +12,14 @@ export type GivingErrorCode =
   | "not_refundable"
   | "not_cancellable"
   | "export_too_large"
+  | "contact_gone"
+  | "campaign_gone"
+  | "date_out_of_range"
+  | "likely_duplicate"
+  | "daily_limit"
+  | "id_conflict"
+  | "legal_name_required"
+  | "no_receipt"
   | "membership_unplaced"
   | "order_unplaced";
 
