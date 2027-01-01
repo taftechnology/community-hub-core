@@ -106,16 +106,15 @@ export function createStatementsRepository(deps: StatementsDeps) {
 
   /**
    * One donor's gifts that aren't deleted, newest first: a contact's, or an address's unlinked.
-   * An erased donor's gifts and the others of an address are never listed together.
+   * An erased donor's gifts are no address's: several erased donors can share one.
    */
   function giftsOf(
     tx: AppTransaction,
     scope: LedgerScope,
-    donor: { personId: string } | { emailIndex: Buffer; erased: boolean },
+    donor: { personId: string } | { emailIndex: Buffer },
   ) {
     const personId = "personId" in donor ? donor.personId : null;
     const emailIndex = "emailIndex" in donor ? donor.emailIndex : null;
-    const erased = "erased" in donor && donor.erased;
     return tx<GiftRow[]>`
       select d.id::text as id,
              to_char(coalesce(p.settled_at, p.created_at) at time zone ${zone}, 'YYYY-MM-DD')
@@ -132,8 +131,7 @@ export function createStatementsRepository(deps: StatementsDeps) {
       where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
         and d.deleted_at is null
         and case when ${personId}::uuid is not null then d.person_id = ${personId}::uuid
-          else d.person_id is null and d.donor_email_bidx = ${emailIndex}::bytea
-            and d.donor_erased = ${erased} end
+          else d.person_id is null and d.donor_email_bidx = ${emailIndex}::bytea and not d.donor_erased end
       order by coalesce(p.settled_at, p.created_at) desc, d.id desc
     `;
   }
@@ -155,9 +153,12 @@ export function createStatementsRepository(deps: StatementsDeps) {
     options: StatementOptions,
   ): Promise<Statement> {
     let personId = "personId" in selector ? selector.personId : null;
-    let gift: { donor_name: Uint8Array | null; donor_email: Uint8Array | null } | null = null;
+    let gift: {
+      donor_name: Uint8Array | null;
+      donor_email: Uint8Array | null;
+      donor_erased: boolean;
+    } | null = null;
     let emailIndex: Buffer | null = null;
-    let erased = false;
     if ("donationId" in selector) {
       const [row] = await tx<
         {
@@ -179,7 +180,6 @@ export function createStatementsRepository(deps: StatementsDeps) {
       }
       personId = row.person_id;
       gift = row;
-      erased = row.donor_erased;
       emailIndex = row.donor_email_bidx === null ? null : Buffer.from(row.donor_email_bidx);
     }
     if (personId !== null && !options.mayReadContacts) {
@@ -195,8 +195,9 @@ export function createStatementsRepository(deps: StatementsDeps) {
       email = contact.email;
       rows = await giftsOf(tx, scope, { personId });
     } else {
-      // A name alone is not one donor: the gift has to be linked to a contact first.
-      if (gift === null || gift.donor_email === null || emailIndex === null) {
+      // A name alone is not one donor, and neither is the address of an erased donor's gift: the
+      // gift has to be linked to a contact first.
+      if (gift === null || gift.donor_erased || gift.donor_email === null || emailIndex === null) {
         throw new GivingError("link_first");
       }
       const donationId = (selector as { donationId: string }).donationId;
@@ -213,7 +214,7 @@ export function createStatementsRepository(deps: StatementsDeps) {
               rowId: donationId,
               bytes: gift.donor_name,
             });
-      rows = await giftsOf(tx, scope, { emailIndex, erased });
+      rows = await giftsOf(tx, scope, { emailIndex });
     }
 
     const [settings] = await tx<

@@ -9,6 +9,7 @@ import { GIVING_TIME_ZONE, todayInZone } from "../domain/campaign.js";
 import { GivingError } from "../domain/error.js";
 import {
   MANUAL_GIFTS_PER_DAY,
+  oneLine,
   parseManualGift,
   type ManualGiftDonor,
   type ManualGiftFields,
@@ -186,7 +187,11 @@ export function createManualGiftsRepository(deps: ManualGiftsDeps) {
     if (read === null) {
       throw new GivingError("contact_gone");
     }
-    return { personId: donor.personId, name: read.name, email: normaliseDonorEmail(read.email) };
+    return {
+      personId: donor.personId,
+      name: oneLine(read.name),
+      email: normaliseDonorEmail(read.email),
+    };
   }
 
   /**

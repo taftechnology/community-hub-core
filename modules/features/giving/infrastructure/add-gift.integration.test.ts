@@ -333,6 +333,20 @@ describe("adding a gift by hand", () => {
     expect((await donations().list(w.scope, { email: "adult@example.test" })).total).toBe(1);
   });
 
+  it("puts a contact's name on one line, without refusing the gift", async () => {
+    const w = await world();
+    const personId = await contact(w.scope, {
+      email: "adult@example.test",
+      family: "Line\r\nTwo\u2028Three\t",
+    });
+    const made = await add(w.scope, fields(w.campaignId, { donor: { kind: "contact", personId } }));
+    expect((await donations().get(w.scope, made.donationId)).donor).toBe(
+      "Synthetic Line Two Three",
+    );
+    await receipts().sendPending(w.scope);
+    expect(mailed[0]?.text).toContain("Dear Synthetic Line Two Three,");
+  });
+
   it("refuses a child, a hidden contact and another community's, and writes nothing", async () => {
     const w = await world();
     const other = await world();

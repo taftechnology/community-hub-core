@@ -598,7 +598,7 @@ describe("the yearly statement", () => {
     ).rejects.toMatchObject({ code: "legal_name_required" });
   });
 
-  it("is gone with a hidden contact, and an erased one's gifts fall back to the address", async () => {
+  it("is gone with a hidden contact, and an erased one's gift needs a new link", async () => {
     const w = await world();
     const me = await contact(w.scope);
     const a = await gift(w, { personId: me });
@@ -614,13 +614,9 @@ describe("the yearly statement", () => {
     ).rejects.toMatchObject({ code: "contact_gone" });
     await withAppTransaction(appSql, w.scope, (tx) => tx`select app.purge_deleted_persons(50)`);
     expect(await linkedTo(a.donationId)).toBeNull();
-    const statement = await statements().readStatement(
-      w.scope,
-      { donationId: a.donationId },
-      null,
-      mayNot,
-    );
-    expect(statement.lines).toHaveLength(1);
+    await expect(
+      statements().readStatement(w.scope, { donationId: a.donationId }, null, mayNot),
+    ).rejects.toMatchObject({ code: "link_first" });
   });
 });
 
@@ -755,14 +751,41 @@ describe("an erased contact's gifts and another person at the same address", () 
     expect(await linkedTo(e.gone.donationId)).toBeNull();
   });
 
-  it("are on no statement by address with the others, in either direction", async () => {
+  it("are on no statement by address, and neither asked for nor sent that way", async () => {
     const e = await erased();
-    const numbers = async (donationId: string) =>
-      (await statements().readStatement(e.w.scope, { donationId }, null, mayNot)).lines
-        .map((l) => l.receiptNumber)
-        .sort();
-    expect(await numbers(e.kept.donationId)).toEqual([e.kept.number, e.also.number].sort());
-    expect(await numbers(e.gone.donationId)).toEqual([e.gone.number]);
+    const theirs = await statements().readStatement(
+      e.w.scope,
+      { donationId: e.kept.donationId },
+      null,
+      mayNot,
+    );
+    expect(theirs.lines.map((l) => l.receiptNumber).sort()).toEqual(
+      [e.kept.number, e.also.number].sort(),
+    );
+    const selector = { donationId: e.gone.donationId };
+    await expect(statements().readStatement(e.w.scope, selector, null, may)).rejects.toMatchObject({
+      code: "link_first",
+    });
+    await expect(
+      statements().sendStatement(e.w.scope, selector, 2027, { ...may, actorUserId: STAFF }),
+    ).rejects.toMatchObject({ code: "link_first" });
+    expect(mailed).toEqual([]);
+  });
+
+  it("are never listed with those of another erased donor at the address", async () => {
+    const w = await world();
+    const ids = [];
+    for (const family of ["One", "Two"]) {
+      const personId = await contact(w.scope, { family });
+      const given = await gift(w, { personId, name: `Synthetic ${family}` });
+      await sweep(w.scope, personId);
+      ids.push(given.donationId);
+    }
+    for (const donationId of ids) {
+      await expect(
+        statements().readStatement(w.scope, { donationId }, null, may),
+      ).rejects.toMatchObject({ code: "link_first" });
+    }
   });
 
   it("can be linked again, and then show for that contact", async () => {
