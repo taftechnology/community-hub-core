@@ -533,6 +533,15 @@ describe("the yearly statement", () => {
     ).rejects.toMatchObject({ code: "contact_view_required" });
   });
 
+  it("puts the contact's name on one line", async () => {
+    const w = await world();
+    const me = await contact(w.scope, { family: "Line\r\nTwo\u2028Three\t" });
+    await gift(w, { personId: me });
+    const statement = await statements().readStatement(w.scope, { personId: me }, null, may);
+    expect(statement.donorName).toBe("Synthetic Line Two Three");
+    expect(statement.text).toContain("Synthetic Line Two Three");
+  });
+
   it("takes off what has been refunded since, and leaves out what does not count", async () => {
     const w = await world();
     const me = await contact(w.scope);

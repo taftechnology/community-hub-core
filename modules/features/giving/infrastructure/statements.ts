@@ -7,6 +7,7 @@ import { recordPersonActivity, visiblePersonIds } from "@community-hub/people";
 import { GIVING_TIME_ZONE, todayInZone } from "../domain/campaign.js";
 import type { DonationMethod } from "../domain/donation.js";
 import { GivingError } from "../domain/error.js";
+import { oneLine } from "../domain/manual-gift.js";
 import {
   financialYearDays,
   financialYearOf,
@@ -191,7 +192,7 @@ export function createStatementsRepository(deps: StatementsDeps) {
     let rows: readonly GiftRow[];
     if (personId !== null) {
       const contact = await contactOf(tx, personId);
-      donorName = contact.name;
+      donorName = oneLine(contact.name);
       email = contact.email;
       rows = await giftsOf(tx, scope, { personId });
     } else {
