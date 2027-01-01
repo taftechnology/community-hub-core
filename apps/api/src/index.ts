@@ -95,6 +95,9 @@ import {
   createCampaignRepository,
   createDonationsRepository,
   createFinanceRepository,
+  createGiftLinksRepository,
+  createManualGiftsRepository,
+  createStatementsRepository,
   createLedgerRepository,
   createPaymentsRepository,
   createRateLimiter,
@@ -117,6 +120,8 @@ import { createDeferredTracker, type DeferredTracker } from "./deferred.js";
 import type { PublicConfig } from "./public-submit-kit.js";
 import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
+import { createGiftContacts } from "./giving-gift-contacts.js";
+import { givingGiftRoutes, type GivingGiftPorts } from "./giving-gift-routes.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { createRecordsSealer } from "./records-sealer.js";
 import { createVolunteersSealer } from "./volunteers-sealer.js";
@@ -909,6 +914,9 @@ export function bindServices(
     now: shared.now,
   });
   const shopSealer = createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn });
+
+  // A contact's name and address, for gifts added by hand, links and statements.
+  const giftContacts = createGiftContacts({ kms: () => shared.kms, keyArn: shared.keyArn });
 
   const billing: BillingDeps = {
     checkout,
@@ -2163,49 +2171,65 @@ export function bindServices(
         logger.info(message, fields);
       },
       adminOrigin: env.ADMIN_ORIGIN,
-      ports: (sql) => ({
-        // The provider reads its secret on first use, so nothing here touches the network.
-        payments: givingProvider,
-        settings: createSettingsRepository({
-          sql: sql as unknown as Parameters<typeof createSettingsRepository>[0]["sql"],
-          now: shared.now,
-        }),
-        donations: createDonationsRepository({
-          sql: sql as unknown as Parameters<typeof createDonationsRepository>[0]["sql"],
+      ports: (sql) => {
+        const receipts = createReceiptsRepository({
+          sql: sql as unknown as Parameters<typeof createReceiptsRepository>[0]["sql"],
           now: shared.now,
           sealer: donorSealer,
-          provider: givingProvider,
-          receipts: createReceiptsRepository({
-            sql: sql as unknown as Parameters<typeof createReceiptsRepository>[0]["sql"],
+          mail: givingReceiptMail,
+          defaultWording: async () =>
+            (
+              await shared.checkout("platform", (platform) =>
+                getGivingReceiptDefault(platform as never),
+              )
+            )?.wording ?? null,
+        });
+        const giftDeps = {
+          sql: sql as unknown as Parameters<typeof createManualGiftsRepository>[0]["sql"],
+          sealer: donorSealer,
+          contacts: giftContacts,
+        };
+        return {
+          // The provider reads its secret on first use, so nothing here touches the network.
+          payments: givingProvider,
+          settings: createSettingsRepository({
+            sql: sql as unknown as Parameters<typeof createSettingsRepository>[0]["sql"],
+            now: shared.now,
+          }),
+          donations: createDonationsRepository({
+            sql: sql as unknown as Parameters<typeof createDonationsRepository>[0]["sql"],
             now: shared.now,
             sealer: donorSealer,
-            mail: givingReceiptMail,
-            defaultWording: async () =>
-              (
-                await shared.checkout("platform", (platform) =>
-                  getGivingReceiptDefault(platform as never),
-                )
-              )?.wording ?? null,
+            provider: givingProvider,
+            receipts,
           }),
-        }),
-        finance: createFinanceRepository({
-          sql: sql as unknown as Parameters<typeof createFinanceRepository>[0]["sql"],
-          sealer: donorSealer,
-        }),
-        campaigns: createCampaignRepository({
-          sql: sql as unknown as Parameters<typeof createCampaignRepository>[0]["sql"],
-          now: shared.now,
-          logger: {
-            log: (event) => {
-              // The campaign id, an outcome and an error class only: never a title or description.
-              logger.info(event.event, {
-                ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
-                ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
-              });
+          receipts,
+          gifts: createManualGiftsRepository({ ...giftDeps, now: shared.now }),
+          links: createGiftLinksRepository(giftDeps),
+          statements: createStatementsRepository({
+            ...giftDeps,
+            now: shared.now,
+            mail: givingReceiptMail,
+          }),
+          finance: createFinanceRepository({
+            sql: sql as unknown as Parameters<typeof createFinanceRepository>[0]["sql"],
+            sealer: donorSealer,
+          }),
+          campaigns: createCampaignRepository({
+            sql: sql as unknown as Parameters<typeof createCampaignRepository>[0]["sql"],
+            now: shared.now,
+            logger: {
+              log: (event) => {
+                // The campaign id, an outcome and an error class only: never a title or description.
+                logger.info(event.event, {
+                  ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
+                  ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
+                });
+              },
             },
-          },
-        }),
-      }),
+          }),
+        };
+      },
     },
     support: {
       checkout: shared.checkout,
@@ -2300,7 +2324,10 @@ export function bindServices(
   };
 }
 
-export type GivingPorts = GivingCampaignPorts & GivingSettingsPorts & GivingDonationPorts;
+export type GivingPorts = GivingCampaignPorts &
+  GivingSettingsPorts &
+  GivingDonationPorts &
+  GivingGiftPorts;
 
 export function buildRoutes(
   bound: BoundServices,
@@ -2331,6 +2358,7 @@ export function buildRoutes(
     ...eventRoutes(bound.events),
     ...givingCampaignRoutes(bound.giving),
     ...givingDonationRoutes(bound.giving),
+    ...givingGiftRoutes(bound.giving),
     ...givingSettingsRoutes(bound.giving),
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingReturnRoutes(bound.givingCheckout),

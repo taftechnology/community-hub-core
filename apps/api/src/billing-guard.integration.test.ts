@@ -72,6 +72,7 @@ import { eventRoutes } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes } from "./giving-donation-routes.js";
+import { givingGiftRoutes } from "./giving-gift-routes.js";
 import { givingSettingsRoutes } from "./giving-settings-routes.js";
 import { broadcastRoutes } from "./broadcast-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
@@ -235,7 +236,7 @@ const GIVING_PROVIDER_WRITE_ROUTE_KEYS = [
   "POST /v1/giving/settings/refresh-status",
 ];
 
-// The four donation write routes are refused in read_only before they reach a handler. Their
+// The donation write routes are refused in read_only before they reach a handler. Their
 // handlers spend a fresh second factor or call GivingJar or the mail provider, so they are
 // exercised up to the guard here and end to end in giving-donation-routes.integration.test.ts.
 const GIVING_DONATION_WRITE_ROUTE_KEYS = [
@@ -243,6 +244,9 @@ const GIVING_DONATION_WRITE_ROUTE_KEYS = [
   "POST /v1/giving/donations/resend-receipt",
   "POST /v1/giving/donations/delete",
   "POST /v1/giving/recurring/cancel",
+  "POST /v1/giving/donations/add",
+  "POST /v1/giving/donations/link",
+  "POST /v1/giving/statement/send",
 ];
 
 function envFor(port: number): ServiceEnv {
@@ -3576,6 +3580,47 @@ describe("billing guard against a real database", () => {
               throw new Error("no finance repository in this test");
             },
           }),
+          links: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no links repository in this test");
+            },
+          }),
+        }),
+      }),
+      ...givingGiftRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        ports: () => ({
+          gifts: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no gifts repository in this test");
+            },
+          }),
+          links: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no links repository in this test");
+            },
+          }),
+          statements: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no statements repository in this test");
+            },
+          }),
+          receipts: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no receipts repository in this test");
+            },
+          }),
+          donations: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no donations repository in this test");
+            },
+          }),
         }),
       }),
       ...givingSettingsRoutes({
@@ -3773,7 +3818,7 @@ describe("billing guard against a real database", () => {
     }
   }, 30_000);
 
-  it("refuses the four giving donation write routes with 402 and an empty body in the read_only state, before any handler work", async () => {
+  it("refuses the giving donation write routes with 402 and an empty body in the read_only state, before any handler work", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
       .filter((r) => (r as { billing?: string }).billing === "write")
@@ -3788,6 +3833,25 @@ describe("billing guard against a real database", () => {
       "/v1/giving/donations/resend-receipt": { communitySlug: setup.slug, id },
       "/v1/giving/donations/delete": { communitySlug: setup.slug, ids: [id] },
       "/v1/giving/recurring/cancel": { communitySlug: setup.slug, recurringId: id },
+      "/v1/giving/donations/add": {
+        communitySlug: setup.slug,
+        id,
+        campaignId: id,
+        amountCents: 100,
+        method: "cash",
+        receivedOn: "2026-01-01",
+        donor: { kind: "none" },
+        anonymous: false,
+        note: null,
+        emailReceipt: false,
+        confirmDuplicate: false,
+      },
+      "/v1/giving/donations/link": { communitySlug: setup.slug, id, personId: null },
+      "/v1/giving/statement/send": {
+        communitySlug: setup.slug,
+        donationId: id,
+        financialYear: 2026,
+      },
     };
     for (const key of GIVING_DONATION_WRITE_ROUTE_KEYS) {
       const path = key.slice("POST ".length);

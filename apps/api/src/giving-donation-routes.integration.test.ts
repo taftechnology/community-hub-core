@@ -29,6 +29,7 @@ import {
   createCampaignRepository,
   createDonationsRepository,
   createFinanceRepository,
+  createGiftLinksRepository,
   createLedgerRepository,
   createPaymentsRepository,
   createReceiptsRepository,
@@ -54,6 +55,7 @@ import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
+import { createGiftContacts } from "./giving-gift-contacts.js";
 import { startServer } from "./server.js";
 import { SUPPORT_SESSION_ROUTES } from "./support-actor.js";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
@@ -383,6 +385,11 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
         }),
       }),
       finance: createFinanceRepository({ sql: sql as typeof app, sealer }),
+      links: createGiftLinksRepository({
+        sql: sql as typeof app,
+        sealer,
+        contacts: createGiftContacts({ kms: () => kms, keyArn: KEY_ARN }),
+      }),
     };
   }
 
