@@ -150,6 +150,22 @@ describe("gifts by hand, migration 0082", () => {
     return id;
   }
 
+  // A repeating gift, and its payments among the gifts given to it.
+  async function repeating(scope: Scope, ...donationIds: string[]): Promise<void> {
+    const id = newId();
+    const campaignId = await campaign(scope);
+    await asApp(sql, scope, async (tx) => {
+      await tx`
+        insert into app.giving_recurring
+          (org_id, community_id, id, campaign_id, provider_subscription_id, interval, amount_cents,
+           status)
+        values (${scope.orgId}, ${scope.communityId}, ${id}, ${campaignId},
+          ${`sub_${id.replaceAll("-", "")}`}, 'month', 5000, 'active')
+      `;
+    });
+    await sql`update app.donations set recurring_id = ${id}, frequency = 'month' where id in ${sql(donationIds)}`;
+  }
+
   const rowsOf = async (...ids: string[]) => [
     ...(await sql`select * from app.donations where id in ${sql(ids)} order by id`),
   ];
@@ -441,6 +457,31 @@ describe("gifts by hand, migration 0082", () => {
         expect(row.donor_email_bidx).not.toBeNull();
         expect(row.entered_by).not.toBeNull();
       }
+    });
+
+    it("marks the unlinked payments of their repeating gifts, and no other gift", async () => {
+      const scope = await community();
+      const sibling = await community(scope.orgId);
+      const adult = await person(scope);
+      const mine = await gift(scope, { personId: adult });
+      // Arrived while the contact was deleted but not erased, so it has no link. One is binned.
+      const meanwhile = await gift(scope);
+      const binned = await gift(scope, { deleted: true });
+      // Linked by staff to somebody else.
+      const theirs = await gift(scope, { personId: await person(scope) });
+      await repeating(scope, mine, meanwhile, binned, theirs);
+      const apart = await gift(scope);
+      await repeating(scope, apart);
+      const elsewhere = await gift(sibling);
+      await repeating(sibling, elsewhere);
+      const noted = await rowsOf(meanwhile, binned);
+      const others = [theirs, apart, await gift(scope), elsewhere];
+      const before = await rowsOf(...others);
+      await erase(scope, adult);
+      expect(await rowsOf(meanwhile, binned)).toEqual(
+        noted.map((row) => ({ ...row, donor_erased: true })),
+      );
+      expect(await rowsOf(...others)).toEqual(before);
     });
 
     it("leaves the other gifts of this and another community untouched", async () => {

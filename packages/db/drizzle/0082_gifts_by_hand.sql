@@ -369,6 +369,20 @@ BEGIN
     AND community_id = v_community_uuid
     AND person_id = ANY(v_all);
 
+  -- Gifts (ADR 0055): a payment of these contacts' repeating gifts that arrived while they were deleted has no link. It is marked before their own gifts lose the link that finds it.
+  UPDATE app.donations
+  SET donor_erased = true
+  WHERE org_id = v_org_uuid
+    AND community_id = v_community_uuid
+    AND person_id IS NULL
+    AND recurring_id IN (
+      SELECT d.recurring_id
+      FROM app.donations d
+      WHERE d.org_id = v_org_uuid
+        AND d.community_id = v_community_uuid
+        AND d.person_id = ANY(v_all)
+    );
+
   -- Gifts (ADR 0055): a gift of these contacts is unlinked and its note erased; its name and email stay with the record for the 7 years.
   UPDATE app.donations
   SET person_id = null,
@@ -700,6 +714,20 @@ BEGIN
   WHERE org_id = v_org_uuid
     AND community_id = v_community_uuid
     AND person_id = ANY(v_target_ids);
+
+  -- Gifts (ADR 0055): a payment of these contacts' repeating gifts that arrived while they were deleted has no link. It is marked before their own gifts lose the link that finds it.
+  UPDATE app.donations
+  SET donor_erased = true
+  WHERE org_id = v_org_uuid
+    AND community_id = v_community_uuid
+    AND person_id IS NULL
+    AND recurring_id IN (
+      SELECT d.recurring_id
+      FROM app.donations d
+      WHERE d.org_id = v_org_uuid
+        AND d.community_id = v_community_uuid
+        AND d.person_id = ANY(v_target_ids)
+    );
 
   -- Gifts (ADR 0055): a gift of these contacts is unlinked and its note erased; its name and email stay with the record for the 7 years.
   UPDATE app.donations

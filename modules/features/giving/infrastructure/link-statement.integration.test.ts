@@ -688,13 +688,18 @@ describe("sending a statement", () => {
 });
 
 /** Staff delete the contact, and the sweep erases it after 720 hours. */
-async function sweep(scope: Scope, personId: string): Promise<void> {
+async function sweep(
+  scope: Scope,
+  personId: string,
+  meanwhile: () => Promise<void> = async () => undefined,
+): Promise<void> {
   await direct.begin(async (tx) => {
     await tx.unsafe("ALTER TABLE app.persons DISABLE TRIGGER USER");
     await tx`update app.persons set deleted_at = now() - interval '800 hours',
       deleted_by = ${STAFF} where id = ${personId}`;
     await tx.unsafe("ALTER TABLE app.persons ENABLE TRIGGER USER");
   });
+  await meanwhile();
   await withAppTransaction(appSql, scope, (tx) => tx`select app.purge_deleted_persons(50)`);
 }
 
@@ -842,6 +847,22 @@ describe("the next payment of an erased contact's repeating gift", () => {
     const after = await p.r.pay();
     expect(await linkedTo(after)).toBe(p.other);
     expect(await markOf(after)).toBe(true);
+  });
+
+  it("is marked when it arrived while the contact was deleted but not erased", async () => {
+    const w = await world();
+    const me = await contact(w.scope);
+    const other = await contact(w.scope, { family: "Second" });
+    const r = await repeating(w);
+    await links().link(w.scope, { donationId: r.first.donationId, personId: me });
+    let meanwhile = "";
+    await sweep(w.scope, me, async () => {
+      meanwhile = await r.pay();
+      expect(await linkedTo(meanwhile)).toBeNull();
+    });
+    expect(await markOf(meanwhile)).toBe(true);
+    expect((await historyOf(w.scope, other)).gifts).toEqual([]);
+    expect(await markOf(await r.pay())).toBe(true);
   });
 
   it("is unmarked for a donor who isn't erased", async () => {
