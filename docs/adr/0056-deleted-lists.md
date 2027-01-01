@@ -4,7 +4,7 @@
 - Date: 2027-01-01
 - Spec: docs/specs/2027-01-01-deleted-lists.md
 - Plan: docs/plans/2027-01-01-deleted-lists.md
-- Amends: [ADR 0054](0054-automatic-deletion.md) (six more kinds on the timer) and [ADR 0043](0043-form-attachments-restricted-purpose.md) point 8 (an adult's attachment stays while its form can be restored)
+- Amends: [ADR 0054](0054-automatic-deletion.md) (six more kinds on the timer) and [ADR 0043](0043-form-attachments-restricted-purpose.md) point 8 (an adult's attachment stays while its form can be restored). [ADR 0035](0035-child-form-submissions.md) point 5 stands: a child's key goes with the submission, which now goes when its form is deleted for good
 
 ## Context
 
@@ -12,8 +12,8 @@ Notices, bulletins, events, records, volunteers and forms were deleted at once. 
 
 ## Decision
 
-1. **Deleting sets `deleted_at` and `deleted_by`.** The item and everything that belongs to it stay as they are for 720 hours. The hourly timer then deletes them for good.
-2. **A restrictive row rule hides them.** On each of the six tables, `app` sees a row only when `deleted_at` is null, or when the transaction has set `app.show_deleted` to `on`. Tables that belong to one of the six follow their parent. Only the Deleted lists, Restore, Delete now and the timer set it, through one helper in `packages/db`, for one transaction. A test keeps the list of its callers.
+1. **Deleting sets `deleted_at` and `deleted_by`.** Public copies come down at once and their keys are cleared (ADR 0025). The rest of the item and what belongs to it stay for 720 hours. The hourly timer then deletes them for good.
+2. **A restrictive row rule hides them.** It covers every command, and its check is the same as its condition. On each of the six tables, `app` sees or writes a row only when `deleted_at` is null, or when the transaction has set `app.show_deleted` to `on`. Tables that belong to one of the six follow their parent. Only deleting, the Deleted lists, Restore, Delete now and the timer set it, through one helper in `packages/db`, for one transaction that does nothing else. A test keeps the list of its callers.
 3. **Unique rules count only rows that aren't deleted.** A restore that meets a newer item is refused. Nothing is renamed.
 4. **Things come back switched off,** and public copies are made again only when staff publish.
 5. **A child's attachment is still deleted at once.** An adult's stays until the form is deleted for good.
@@ -22,7 +22,8 @@ Notices, bulletins, events, records, volunteers and forms were deleted at once. 
 ## Consequences
 
 - A new query on these tables is safe without knowing about deletion.
-- A function that runs as `migrator` isn't under the rule and needs the condition itself. There are two today, for due reminders.
+- A function that runs as `migrator` isn't under the rule. The ones that look for due bulletins, records and volunteers need the condition themselves. The ones that erase a contact see hidden rows, and must.
+- The release that is running before this one hides deleted rows too, but can't restore them.
 - A check on a child table costs a look at its parent.
 - "Delete" no longer means at once for a volunteer's papers and a form's enquiries. The question says so, and Delete now does.
 

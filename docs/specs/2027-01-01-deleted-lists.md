@@ -28,7 +28,7 @@ Out:
 
 The Delete buttons stay where they are, with the same permissions. The question changes: "It is hidden now and can be restored until 31 January 2027. Then it is deleted for good." It still says what goes with it, such as the number of RSVPs or enquiries.
 
-From that moment the item is gone everywhere but in its Deleted list: admin lists, counts, the Dashboard, exports, search, reminders, the website, the app and contacts' pages. Its public pictures and PDFs leave the public address at once, as now. An announcement that hasn't gone out is withdrawn, as now.
+From that moment the item is gone everywhere but in its Deleted list: admin lists, counts, the Dashboard, exports, search, reminders, the website, the app and contacts' pages. Its public pictures and PDFs leave the public address at once, as now. An announcement that hasn't gone out is withdrawn, as now, and so is a broadcast to an event's RSVPs. Restoring doesn't start them again.
 
 ### The Deleted list
 
@@ -50,6 +50,8 @@ Each of the six screens gets "Deleted" in its status filter, for staff who may d
 | Volunteer | As they were, with checks and documents. If their contact is deleted, the contact comes back first |
 | Form      | Inactive, with its versions, its recipients and its enquiries, less a child's attachments (D2)     |
 
+If a volunteer's contact has been erased for good in the meantime, the volunteer is as erasing leaves one today: gone, or archived with the checks and no contact.
+
 Nothing goes on the website or into the app by itself. Something that was announced once isn't announced again.
 
 Restoring is refused, with the reason in plain words, when:
@@ -61,7 +63,7 @@ Restoring is refused, with the reason in plain words, when:
 
 ### After 30 days
 
-The hourly timer deletes it for good, with everything that belongs to it and its files, 720 hours after it was deleted. That is the same time, timer and switch as for contacts (ADR 0054).
+The hourly timer deletes it for good, with everything that belongs to it and its files, 720 hours after it was deleted. A volunteer's checks go with them, as they do today at once when staff delete a volunteer. How long to keep the checks of a volunteer nobody deletes stays open (ADR 0051). That is the same time, timer and switch as for contacts (ADR 0054).
 
 Two things can go sooner. An enquiry older than 24 months is deleted also when its form is in the Deleted list. And when somebody closes their account or their contact is erased, their RSVPs, enquiries and volunteer papers go as now, also from deleted items.
 
@@ -69,14 +71,17 @@ Two things can go sooner. An enquiry older than 24 months is deleted also when i
 
 Migration 0083. `deleted_at` and `deleted_by` on `app.notices`, `app.bulletins`, `app.events`, `app.records`, `app.volunteers` and `app.forms`: `internal`, clear, because the lists sort and filter on them. Both are set or neither. A guard, as on contacts, allows only the present moment.
 
-- The unique rules for a form's address and a volunteer's contact apply only to rows that aren't deleted.
+- The unique rules for a form's address and a volunteer's contact are replaced by ones, with the same names, that count only rows that aren't deleted.
+- A public copy's key is cleared when the item is deleted, so publishing it again makes a new copy.
+- `migrator` may read deleted rows of these tables, to find the communities where something is due.
 - `app` may update the two new columns on records and volunteers, where its rights are by column.
 - No new encrypted column. Files stay `ready` until the item is deleted for good.
 
-**The database hides deleted rows, not each query.** A restrictive row rule on the six tables, and on the tables that belong to them, shows the `app` role no deleted item unless the transaction has asked for deleted ones. Only the Deleted lists, Restore, Delete now and the timer ask. So a screen, an export or a public page that somebody forgets, or writes later, can't show one. The rule is on top of the community rule and can't widen it.
+**The database hides deleted rows, not each query.** A restrictive row rule on the six tables, and on the tables that belong to them, shows the `app` role no deleted item, and lets it write none, unless the transaction has asked for deleted ones. Only deleting, the Deleted lists, Restore, Delete now and the timer ask. So a screen, an export or a public page that somebody forgets, or writes later, can't show one. The rule is on top of the community rule and can't widen it.
 
 ## Rules touched
 
+- **Entitlements.** The same module check as on each screen, before the permission.
 - **Permissions.** No new key. Seeing the Deleted list, restoring and deleting now need what deleting needs today: `notices.manage`, `bulletins.manage`, `events.manage`, `records.manage`, `volunteers.manage`, `forms.manage`, and `enquiries.view` as well for a form with enquiries.
 - **Children.** A child's attachment is deleted at once, also when a whole form is deleted, so AGENTS §1 rule 4 stays as it is. A child's answers stay sealed under their own key for the 30 days and can't be read from the Deleted list. Their key goes with them.
 - **Retention.** 30 days is added for these six kinds to §12.4.
@@ -90,7 +95,7 @@ For each of the six: `…/deleted/list`, `…/restore` and `…/delete-now`, all
 
 ## Risks
 
-- **A deleted item shows somewhere.** The row rule is the answer, with a test for each table as the `app` role, one for the website's and the app's readers, and one for the two functions that look for due reminders, which run as another role and get their own condition.
+- **A deleted item shows somewhere.** The row rule is the answer, with a test for each table as the `app` role, one for the website's and the app's readers, and one for each function that runs as another role: those that look for due bulletins, records and volunteers get their own condition.
 - **Something is deleted that could still come back.** Each kind has a test on both sides of 720 hours, and one in which restoring and the timer meet.
 - **A file is deleted too early.** Today a delete marks files for the sweep at once. Each kind has a test that a file can be opened again after a restore.
 - **A public copy stays up.** Taking it down stays part of deleting, with its tests.
@@ -104,7 +109,7 @@ For each of the six: `…/deleted/list`, `…/restore` and `…/delete-now`, all
 | Delete on notices, bulletins, events, records, volunteers and forms removes it at once | Changed: hidden for 30 days, then removed. Delete now removes it at once |
 | Deleting an event removes its RSVPs; a form, its responses                             | Changed: they go and come back with it                                   |
 | No way back                                                                            | New: the Deleted list                                                    |
-| Bulk delete of bulletins                                                               | Kept, and for notices                                                    |
+| Bulk delete of bulletins                                                               | Kept, also for notices, where core added it. Each item lands in the list |
 
 ## Out-of-band
 
@@ -117,7 +122,7 @@ Staging: the milestone proof after the next one is planned.
 ## Decisions for the project owner
 
 - **D1. Groups stay as they are.** Recommended: archiving already does this job.
-- **D2. A child's attachments are deleted at once, also with a whole form.** Recommended: it keeps the rule we have for children. The form, its enquiries and adults' attachments come back; a child's enquiry comes back without its files.
+- **D2. A child's attachments are deleted at once, also with a whole form.** Recommended: it keeps the rule we have for children. The form, its enquiries and adults' attachments come back; a child's enquiry comes back without its files. Until the 30 days are over, a child's answers stay stored, sealed under their own key, where today they go at once with the form. Nobody can read them from the Deleted list, and Delete now removes them.
 - **D3. Things come back switched off.** Recommended: nothing should appear on a parish's website or app because somebody pressed Restore.
 - **D4. "Delete now" on each row of the Deleted list.** Recommended: a parish must be able to remove something for good the same day.
 - **D5. Whoever may delete may restore.** Recommended: no new permission to explain.
