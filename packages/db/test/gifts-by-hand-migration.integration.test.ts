@@ -285,6 +285,7 @@ describe("gifts by hand, migration 0082", () => {
         note: null,
         entered_by: null,
         entered_at: null,
+        donor_erased: false,
       });
     });
 
@@ -429,7 +430,12 @@ describe("gifts by hand, migration 0082", () => {
       const rows = await rowsOf(mine, gone);
       expect(rows).toHaveLength(2);
       for (const row of rows) {
-        expect(row).toMatchObject({ person_id: null, note: null, method: "cash" });
+        expect(row).toMatchObject({
+          person_id: null,
+          note: null,
+          method: "cash",
+          donor_erased: true,
+        });
         expect(row.donor_name).not.toBeNull();
         expect(row.donor_email).not.toBeNull();
         expect(row.donor_email_bidx).not.toBeNull();
@@ -448,6 +454,7 @@ describe("gifts by hand, migration 0082", () => {
         await gift(sibling, { personId: await person(sibling) }),
       ];
       const before = await rowsOf(...others);
+      expect(before.map((row) => row.donor_erased)).toEqual([false, false, false]);
       await erase(scope, adult);
       expect(await rowsOf(...others)).toEqual(before);
     });

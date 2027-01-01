@@ -102,6 +102,7 @@ export default defineModule({
     "donations.note": "confidential",
     "donations.entered_by": "internal",
     "donations.entered_at": "internal",
+    "donations.donor_erased": "internal",
     "giving_receipts.org_id": "internal",
     "giving_receipts.community_id": "internal",
     "giving_receipts.id": "internal",

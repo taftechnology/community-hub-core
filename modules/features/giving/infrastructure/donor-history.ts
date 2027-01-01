@@ -43,7 +43,8 @@ export interface DonorHistory {
 
 /**
  * The gifts one donor's address has made to one community: those paid at some point and not
- * deleted, matched by equality on the blind index, and linked to no other contact (ADR 0055). The donor's name and email are never selected.
+ * deleted, matched by equality on the blind index, and linked to no other contact (ADR 0055). An
+ * unlinked gift of an erased donor is nobody's by its address. The donor's name and email are never selected.
  */
 export async function readDonorHistoryIn(
   tx: AppTransaction,
@@ -69,7 +70,7 @@ export async function readDonorHistoryIn(
       and c.deleted_at is null
     where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
       and d.donor_email_bidx = ${input.emailBidx} and d.deleted_at is null
-      and (d.person_id is null or d.person_id = ${input.personId}::uuid)
+      and ((d.person_id is null and not d.donor_erased) or d.person_id = ${input.personId}::uuid)
       and p.status in ('paid', 'review', 'disputed', 'dispute_lost')
   `;
   const rows = await tx<

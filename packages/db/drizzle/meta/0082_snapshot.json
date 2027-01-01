@@ -3219,6 +3219,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "donor_erased": {
+          "name": "donor_erased",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "note": {
           "name": "note",
           "type": "bytea",

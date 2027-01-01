@@ -10,6 +10,7 @@ import { createPlaintextAppSql, createPlaintextDirectSql } from "@community-hub/
 
 import { plantManualGift } from "../public/testing.js";
 import type { GiftContacts } from "./add-gift.js";
+import { readDonorHistoryIn } from "./donor-history.js";
 import { createLedgerRepository, type DonorSealer } from "./ledger.js";
 import { createGiftLinksRepository } from "./link-gift.js";
 import { createStatementsRepository } from "./statements.js";
@@ -683,6 +684,93 @@ describe("sending a statement", () => {
       code: "no_gifts",
     });
     expect(mailed).toEqual([]);
+  });
+});
+
+/** Staff delete the contact, and the sweep erases it after 720 hours. */
+async function sweep(scope: Scope, personId: string): Promise<void> {
+  await direct.begin(async (tx) => {
+    await tx.unsafe("ALTER TABLE app.persons DISABLE TRIGGER USER");
+    await tx`update app.persons set deleted_at = now() - interval '800 hours',
+      deleted_by = ${STAFF} where id = ${personId}`;
+    await tx.unsafe("ALTER TABLE app.persons ENABLE TRIGGER USER");
+  });
+  await withAppTransaction(appSql, scope, (tx) => tx`select app.purge_deleted_persons(50)`);
+}
+
+// Both erasing functions set the mark: the migration test runs each. Here the sweep stands for both.
+describe("an erased contact's gifts and another person at the same address", () => {
+  async function erased() {
+    const w = await world();
+    const me = await contact(w.scope);
+    const other = await contact(w.scope, { family: "Second" });
+    const gone = await gift(w, { personId: me, name: "Synthetic Gone", cents: 100 });
+    const kept = await gift(w, { name: "Synthetic Kept", cents: 200 });
+    const also = await gift(w, { name: "Synthetic Kept", cents: 400 });
+    await sweep(w.scope, me);
+    expect(await linkedTo(gone.donationId)).toBeNull();
+    return { w, other, gone, kept, also };
+  }
+
+  const history = (scope: Scope, personId: string | null) =>
+    withAppTransaction(appSql, scope, (tx) =>
+      readDonorHistoryIn(tx, scope, {
+        emailBidx: indexOf("shared@example.test"),
+        personId,
+        timeZone: "Australia/Sydney",
+        now: NOW,
+        limit: 50,
+      }),
+    );
+
+  it("are not in the other member's history", async () => {
+    const e = await erased();
+    for (const personId of [e.other, null]) {
+      const seen = await history(e.w.scope, personId);
+      expect(seen.gifts.map((g) => g.id).sort()).toEqual(
+        [e.kept.donationId, e.also.donationId].sort(),
+      );
+      expect(seen.currentYearCents).toBe(600);
+    }
+  });
+
+  it("are not offered or taken with the other gifts of the address", async () => {
+    const e = await erased();
+    expect((await links().read(e.w.scope, e.kept.donationId)).sameEmail).toEqual({
+      count: 1,
+      names: ["Synthetic Kept"],
+    });
+    expect(
+      await links().link(e.w.scope, {
+        donationId: e.kept.donationId,
+        personId: e.other,
+        includeSameEmail: true,
+      }),
+    ).toEqual({ linked: 2, more: false });
+    expect(await linkedTo(e.gone.donationId)).toBeNull();
+  });
+
+  it("are on no statement by address with the others, in either direction", async () => {
+    const e = await erased();
+    const numbers = async (donationId: string) =>
+      (await statements().readStatement(e.w.scope, { donationId }, null, mayNot)).lines
+        .map((l) => l.receiptNumber)
+        .sort();
+    expect(await numbers(e.kept.donationId)).toEqual([e.kept.number, e.also.number].sort());
+    expect(await numbers(e.gone.donationId)).toEqual([e.gone.number]);
+  });
+
+  it("can be linked again, and then show for that contact", async () => {
+    const e = await erased();
+    await links().link(e.w.scope, { donationId: e.gone.donationId, personId: e.other });
+    expect((await history(e.w.scope, e.other)).gifts.map((g) => g.id)).toContain(e.gone.donationId);
+    const theirs = await statements().readStatement(e.w.scope, { personId: e.other }, null, may);
+    expect(theirs.lines.map((l) => l.receiptNumber)).toEqual([e.gone.number]);
+    // The mark stays: unlinked again, it is nobody's by address.
+    await links().link(e.w.scope, { donationId: e.gone.donationId, personId: null });
+    expect((await history(e.w.scope, e.other)).gifts.map((g) => g.id)).not.toContain(
+      e.gone.donationId,
+    );
   });
 });
 

@@ -19,7 +19,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export interface GiftLink {
   /** `name` is null for a contact who has been deleted since. */
   readonly contact: { readonly personId: string; readonly name: string | null } | null;
-  /** The other gifts from this gift's address that are linked to nobody. */
+  /** The other gifts from this gift's address that are linked to nobody, an erased donor's left out. */
   readonly sameEmail: { readonly count: number; readonly names: readonly string[] };
 }
 
@@ -104,7 +104,7 @@ export function createGiftLinksRepository(deps: GiftLinksDeps) {
           join app.payments p
             on p.org_id = d.org_id and p.community_id = d.community_id and p.id = d.payment_id
           where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
-            and d.deleted_at is null and d.person_id is null
+            and d.deleted_at is null and d.person_id is null and not d.donor_erased
             and d.donor_email_bidx = ${Buffer.from(target.donor_email_bidx)}
             and d.id <> ${target.id}::uuid
             and (${target.recurring_id}::uuid is null
@@ -164,7 +164,7 @@ export function createGiftLinksRepository(deps: GiftLinksDeps) {
           const others = await tx<{ id: string }[]>`
             select id::text as id from app.donations
             where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
-              and deleted_at is null and person_id is null
+              and deleted_at is null and person_id is null and not donor_erased
               and donor_email_bidx = ${Buffer.from(target.donor_email_bidx)}
               and not (id = any(${ids}::uuid[]))
             order by entered_at desc nulls last, id desc

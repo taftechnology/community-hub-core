@@ -1,6 +1,6 @@
 -- Gifts by hand (spec docs/specs/2026-12-31-gifts-by-hand.md, plan task 1, ADR 0055). Expand only.
 --
--- app.payments may hold the provider 'manual', which alone has no provider account and is always a paid gift with nothing refunded. app.donations gains method, person_id, note, entered_by and entered_at, and app.giving_receipts the status 'held'. A trigger refuses a link to anyone but a visible adult contact of the same community. app.self_delete_member and app.purge_deleted_persons are replaced with their bodies from 0080_pastoral_notes.sql and one block that unlinks a contact's gifts and erases their notes. Same signatures, owner and grants. app.person_activity gains the kind giving_statement_sent.
+-- app.payments may hold the provider 'manual', which alone has no provider account and is always a paid gift with nothing refunded. app.donations gains method, person_id, note, entered_by, entered_at and donor_erased, and app.giving_receipts the status 'held'. A trigger refuses a link to anyone but a visible adult contact of the same community. app.self_delete_member and app.purge_deleted_persons are replaced with their bodies from 0080_pastoral_notes.sql and one block that unlinks a contact's gifts, erases their notes and marks them so that their address no longer matches them to anyone else. Same signatures, owner and grants. app.person_activity gains the kind giving_statement_sent.
 --> statement-breakpoint
 ALTER TABLE "app"."giving_receipts" DROP CONSTRAINT "giving_receipts_status";--> statement-breakpoint
 ALTER TABLE "app"."payments" DROP CONSTRAINT "payments_provider";--> statement-breakpoint
@@ -10,6 +10,7 @@ ALTER TABLE "app"."donations" ADD COLUMN "person_id" uuid;--> statement-breakpoi
 ALTER TABLE "app"."donations" ADD COLUMN "note" "bytea";--> statement-breakpoint
 ALTER TABLE "app"."donations" ADD COLUMN "entered_by" uuid;--> statement-breakpoint
 ALTER TABLE "app"."donations" ADD COLUMN "entered_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "app"."donations" ADD COLUMN "donor_erased" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 -- Validating this key reads both tables, whose policies cast the tenant settings to uuid. The column is new, so every row is null, and a nil scope lets the check run (precedent: 0071).
 SELECT set_config('app.org_id', '00000000-0000-0000-0000-000000000000', true), set_config('app.community_id', '00000000-0000-0000-0000-000000000000', true);--> statement-breakpoint
 ALTER TABLE "app"."donations" ADD CONSTRAINT "donations_person_fk" FOREIGN KEY ("org_id","community_id","person_id") REFERENCES "app"."persons"("org_id","community_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
@@ -371,7 +372,8 @@ BEGIN
   -- Gifts (ADR 0055): a gift of these contacts is unlinked and its note erased; its name and email stay with the record for the 7 years.
   UPDATE app.donations
   SET person_id = null,
-      note = null
+      note = null,
+      donor_erased = true
   WHERE org_id = v_org_uuid
     AND community_id = v_community_uuid
     AND person_id = ANY(v_all);
@@ -702,7 +704,8 @@ BEGIN
   -- Gifts (ADR 0055): a gift of these contacts is unlinked and its note erased; its name and email stay with the record for the 7 years.
   UPDATE app.donations
   SET person_id = null,
-      note = null
+      note = null,
+      donor_erased = true
   WHERE org_id = v_org_uuid
     AND community_id = v_community_uuid
     AND person_id = ANY(v_target_ids);

@@ -361,6 +361,9 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
         // The adult contact staff linked, or null. Clear, because the list by contact looks it up
         // (ADR 0055). A trigger in the migration refuses anyone else.
         personId: uuid("person_id"),
+        // True once an erasure cleared the link. The gift is then no longer matched by its address
+        // to anyone else who shares it. Only the erasing functions set it.
+        donorErased: boolean("donor_erased").notNull().default(false),
         note: refs.encryptedColumn("note", { label: "giving.donations.note" }),
         // Who added a gift by hand and when. Null for online gifts.
         enteredBy: uuid("entered_by"),

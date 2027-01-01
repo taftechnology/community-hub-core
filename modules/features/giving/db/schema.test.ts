@@ -115,6 +115,7 @@ describe("giving manifest", () => {
     expect(classes["donations.donor_email_bidx"]).toBe("confidential-blind");
     expect(classes["donations.note"]).toBe("confidential");
     expect(classes["donations.person_id"]).toBe("internal");
+    expect(classes["donations.donor_erased"]).toBe("internal");
     const sensitive = Object.entries(classes)
       .filter(([, value]) => value.startsWith("confidential") || value === "restricted")
       .map(([key]) => key)
