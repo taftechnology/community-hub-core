@@ -90,12 +90,13 @@ Empty: "No gifts in this year." Errors: a plain message, and what was typed stay
 
 `app.donations` (existing), new columns:
 
-| Column                     | Classification | Notes                                                                             |
-| -------------------------- | -------------- | --------------------------------------------------------------------------------- |
-| `method`                   | `internal`     | `card` for all earlier gifts, `cash`, `cheque`, `bank`. Filtered on               |
-| `person_id`                | `internal`     | The linked adult contact, or null. Clear, because the list by contact looks it up |
-| `note`                     | `confidential` | Encrypted. Never searched                                                         |
-| `entered_by`, `entered_at` | `internal`     | Who added it and when. Null for online gifts                                      |
+| Column                     | Classification | Notes                                                                                                             |
+| -------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `method`                   | `internal`     | `card` for all earlier gifts, `cash`, `cheque`, `bank`. Filtered on                                               |
+| `person_id`                | `internal`     | The linked adult contact, or null. Clear, because the list by contact looks it up                                 |
+| `note`                     | `confidential` | Encrypted. Never searched                                                                                         |
+| `entered_by`, `entered_at` | `internal`     | Who added it and when. Null for online gifts                                                                      |
+| `donor_erased`             | `internal`     | True once an erasure cleared the link. Set by the erasing functions, and by the next payments of a repeating gift |
 
 `app.giving_receipts` (existing): a new status `held`, for a receipt that wasn't emailed.
 
@@ -107,7 +108,7 @@ Empty: "No gifts in this year." Errors: a plain message, and what was typed stay
 - **Entitlement.** `module.giving`.
 - **Children.** The link is to an adult only, checked by the server and by a trigger, as for Volunteers. The help text says not to enter a child as the donor.
 - **Money.** Whole cents. No call goes to GivingJar or Stripe for a gift added by hand, and Community Hub takes no fee on one.
-- **Retention.** Gifts are kept 7 years, as now. Erasing a contact, or a person closing their account, removes the link and the note, and keeps the gift with its name and email.
+- **Retention.** Gifts are kept 7 years, as now. Erasing a contact, or a person closing their account, removes the link and the note, and keeps the gift with its name and email. A gift that loses its link this way isn't shown to, linked with or listed for anybody else who shares the address (added after the security review, 2027-01-01).
 - **Audit.** Added, linked, unlinked, statement opened, statement sent, receipt printed: ids only.
 - **Residency.** Email goes through the same mail service as receipts.
 - **Read-only community.** Nothing can be added, linked or sent. Reading and printing work.
