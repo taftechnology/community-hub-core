@@ -270,6 +270,7 @@ module "ingress" {
   support_requests_enabled    = var.support_requests_enabled
   form_mail_enabled           = var.form_mail_enabled
   record_reminders_enabled    = var.record_reminders_enabled
+  retention_job_enabled       = var.retention_job_enabled
   volunteer_reminders_enabled = var.volunteer_reminders_enabled
   membership_emails_enabled   = var.membership_emails_enabled
   membership_payments_enabled = var.membership_payments_enabled

@@ -6,11 +6,10 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { newId } from "@community-hub/db";
-import { withRequest } from "@community-hub/kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { sweepDeletedContacts } from "../contact-sweep.js";
 import { createGate } from "../gate.js";
+import { runRetention } from "../retention-timer.js";
 import { ZONE, createCompatHarness } from "../test-support/compat-harness.js";
 import { TOO_MANY_MESSAGE } from "./router.js";
 import { compatAuthRoutes } from "./auth-routes.js";
@@ -406,7 +405,7 @@ describe("compat certificate routes, real database", { timeout: 180_000 }, () =>
     expect(h.store.callsOf("delete").length).toBeGreaterThan(0);
   });
 
-  it("the contact purge's sweep deletes the PDF of a purged contact", async () => {
+  it("the retention pass deletes the PDF of a purged contact", async () => {
     const w = await h.world("ce-purge");
     const m = await member(w);
     const made = await request(w, adultBody, m.auth);
@@ -424,22 +423,15 @@ describe("compat certificate routes, real database", { timeout: 180_000 }, () =>
       `;
       await tx.unsafe("ALTER TABLE app.persons ENABLE TRIGGER USER");
     });
-    await withRequest({ requestId: newId() }, () =>
-      sweepDeletedContacts(
-        {
-          checkout: h.checkout as never,
-          now: () => new Date(),
-          guardLog: () => undefined,
-          log: (message, fields) => {
-            h.logs.push({ message, fields });
-          },
-          files: (sql) => h.filesFor(sql),
-        },
-        { orgId: w.orgId, communityId: w.communityId },
-        newId(),
-        { pattern: "/v1/people/contacts/list", billing: "read" },
-      ),
-    );
+    await runRetention({
+      checkout: h.checkout as never,
+      now: () => new Date(),
+      log: (message, fields) => {
+        h.logs.push({ message, fields });
+      },
+      files: (sql) => h.filesFor(sql),
+      releaseFiles: undefined,
+    });
     expect(await rows(w)).toEqual([]);
     expect(await fileStatus(file)).toBeUndefined();
     expect(h.store.callsOf("delete").length).toBeGreaterThan(0);

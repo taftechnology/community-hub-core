@@ -14,6 +14,7 @@ import {
   type PushRoutes,
   type PushSend,
   type PushSenderDeps,
+  purgeSenderRows,
 } from "../public/index.js";
 import { KEY_ARN, openHarness, type Harness, type Scope } from "../test/fixtures/harness.js";
 
@@ -926,8 +927,7 @@ describe("the purge", () => {
       update app.push_devices set last_seen_at = now() - interval '13 months'
       where id = ${made[0]!.id}
     `;
-    const { sender } = world();
-    expect(await sender.purge()).toBeGreaterThanOrEqual(1);
+    expect(await purgeSenderRows(database().run, "push")).toBeGreaterThanOrEqual(1);
     expect(await deviceIds(scope)).toEqual([made[1]!.id]);
   });
 });

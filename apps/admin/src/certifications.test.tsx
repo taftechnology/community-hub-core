@@ -161,6 +161,22 @@ describe("Certifications screen", () => {
     });
   });
 
+  it("says when requests are deleted, on a list with rows and on an empty one", async () => {
+    const row = makeRow();
+    for (const rows of [[row], []]) {
+      installApi({ [LIST]: () => json(200, listBody(rows)) });
+      renderCertifications();
+      await screen.findByText(
+        rows.length === 0 ? "No certification requests found" : row.referenceNo,
+      );
+      expect(
+        screen.getAllByText("Requests are deleted 24 months after they are closed."),
+      ).toHaveLength(1);
+      cleanup();
+      vi.restoreAllMocks();
+    }
+  });
+
   describe("the request sheet", () => {
     it("an adult's request reads its person and purpose and shows its fields", async () => {
       const row = makeRow({ deliveryMethod: "PICKUP" });

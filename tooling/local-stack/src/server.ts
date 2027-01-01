@@ -166,6 +166,7 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     FORM_MAIL_ENABLED: true,
     // Off: the reminder has no mail sink adapter.
     RECORD_REMINDERS_ENABLED: false,
+    RETENTION_JOB_ENABLED: false,
     VOLUNTEER_REMINDERS_ENABLED: false,
     MEMBERSHIP_EMAILS_ENABLED: false,
     MEMBERSHIP_PAYMENTS_ENABLED: false,

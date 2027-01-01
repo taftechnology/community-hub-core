@@ -338,6 +338,15 @@ run "staging_happy" {
 
   assert {
     condition = (
+      var.retention_job_enabled == true &&
+      !strcontains(file("${path.module}/env/staging.tfvars"), "retention_job_enabled") &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "retention_job_enabled")
+    )
+    error_message = "retention_job_enabled defaults to true, and neither staging.tfvars nor prod.tfvars turns it off"
+  }
+
+  assert {
+    condition = (
       var.membership_emails_enabled == false &&
       length(regexall("(?m)^\\s*membership_emails_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
       !strcontains(file("${path.module}/env/prod.tfvars"), "membership_emails_enabled")
@@ -1356,6 +1365,11 @@ run "staging_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["RETENTION_JOB_ENABLED"] == "true"
+    error_message = "a staging task carries RETENTION_JOB_ENABLED = true"
+  }
+
+  assert {
     condition     = module.ingress.service_environment["RECORD_REMINDERS_ENABLED"] == "true"
     error_message = "the staging region passes record_reminders_enabled through to RECORD_REMINDERS_ENABLED"
   }
@@ -1597,6 +1611,11 @@ run "prod_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["RETENTION_JOB_ENABLED"] == "true"
+    error_message = "a prod task carries RETENTION_JOB_ENABLED = true"
+  }
+
+  assert {
     condition     = module.ingress.service_environment["RECORD_REMINDERS_ENABLED"] == "false"
     error_message = "a prod task carries RECORD_REMINDERS_ENABLED = false"
   }
@@ -1648,12 +1667,12 @@ run "prod_image_set" {
 
   assert {
     condition = (
-      length(module.ingress.service_environment) == 37 &&
+      length(module.ingress.service_environment) == 38 &&
       contains(keys(module.ingress.service_environment), "COMMUNITY_HOST_ZONE") &&
       !contains(keys(module.ingress.service_environment), "MAIL_FROM_ADDRESS") &&
       !contains(keys(module.ingress.service_environment), "SES_CONFIGURATION_SET")
     )
-    error_message = "prod service environment has 37 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
+    error_message = "prod service environment has 38 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
   }
 
   assert {

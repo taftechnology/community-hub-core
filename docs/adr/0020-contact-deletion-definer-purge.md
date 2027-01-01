@@ -5,6 +5,7 @@
 - Spec: docs/specs/2026-11-22-contact-delete.md
 - See also: [ADR 0040](0040-member-self-deletion.md) (a parishioner deletes their own contact at once, through a second definer function, and does not wait 720 hours)
 - Amended by: [ADR 0053](0053-pastoral-notes.md) (the purge also erases the contact's pastoral notes)
+- Amended by: [ADR 0054](0054-automatic-deletion.md) (point 3: an hourly timer runs the purge, and the contact list, delete and restore no longer do)
 
 ## Context
 

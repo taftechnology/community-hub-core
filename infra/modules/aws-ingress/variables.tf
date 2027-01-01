@@ -377,6 +377,12 @@ variable "record_reminders_enabled" {
   description = "Sets RECORD_REMINDERS_ENABLED on the task: true turns the email before a record is due on. Staging only until the proof; production stays false."
 }
 
+variable "retention_job_enabled" {
+  type        = bool
+  default     = true
+  description = "Sets RETENTION_JOB_ENABLED on the task: the hourly timer that deletes what is past its retention time (ADR 0054). On everywhere; false stops it."
+}
+
 variable "volunteer_reminders_enabled" {
   type        = bool
   default     = false

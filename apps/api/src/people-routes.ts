@@ -57,7 +57,6 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
-import { sweepDeletedContacts, type SweepDeps } from "./contact-sweep.js";
 import { checkEntitlement, guardEntitlement } from "./entitlement-guard.js";
 import { FORMS_ENTITLEMENT } from "./forms-public-routes.js";
 import type { GateRoute, RouteContext } from "./gate.js";
@@ -89,10 +88,6 @@ export type PeopleDeps = {
   apiHostname: string;
   log: PeopleLog;
   guardLog: (message: string, fields: BillingLogFields) => void;
-  /** The files service, for the sweep after a contact purge. Absent when no bucket is set up. */
-  files?: SweepDeps["files"];
-  /** The forms release after a contact purge (spec, Deleting). Absent when no bucket is set up. */
-  releaseFiles?: SweepDeps["releaseFiles"];
 };
 
 export function empty(status: number): Response {
@@ -317,8 +312,6 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
       return finish(request, noStore(empty(403)));
     }
 
-    // Set only on the two 200 answers that sweep: the adult list and the Deleted list.
-    let sweepAfter = false;
     const response = await deps.checkout("app", (sql) =>
       withAppTransaction(sql, scope, async (tx) => {
         try {
@@ -388,7 +381,6 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
               ...(body.limit !== undefined ? { limit: body.limit } : {}),
               actorUserId: actor.userId,
             });
-            sweepAfter = true;
             return finish(
               request,
               noStore(Response.json({ items: deleted.items, nextCursor: deleted.nextCursor })),
@@ -427,7 +419,6 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
             }));
           }
 
-          sweepAfter = true;
           return finish(request, noStore(Response.json({ items, nextCursor: result.nextCursor })));
         } catch (error) {
           if (error instanceof PeopleError) {
@@ -440,9 +431,6 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
         }
       }),
     );
-    if (sweepAfter && response.status === 200) {
-      await sweepDeletedContacts(deps, scope, actor.userId, context);
-    }
     return response;
   }
 
@@ -1063,9 +1051,6 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
       }
       throw error;
     }
-    if (response.status === 200) {
-      await sweepDeletedContacts(deps, scope, actor.userId, context);
-    }
     return response;
   }
 
@@ -1123,9 +1108,6 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
         }
       }),
     );
-    if (response.status === 200) {
-      await sweepDeletedContacts(deps, scope, actor.userId, context);
-    }
     return response;
   }
 

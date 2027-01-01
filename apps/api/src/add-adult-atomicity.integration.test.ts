@@ -202,7 +202,6 @@ describe("household routes atomicity (finding IA)", () => {
       keyArn: KEY_ARN,
       now: () => now,
       apiHostname: API_HOSTNAME,
-      files: undefined,
       log: (() => undefined) as HouseholdLog,
       guardLog: () => undefined,
     });

@@ -46,7 +46,6 @@ const PASS_SIZE = 25;
 // After an answer that says, or may mean, that the mail service can't take mail.
 const PAUSE_MS = 15 * 60_000;
 const SEND_WINDOW_MS = 48 * 60 * 60_000;
-const PURGE_SIZE = 10_000;
 
 // Why a community can't send, and why the sender stops a message ('deleted' is staff's own).
 export type CommunityBlock = "suspended" | "read_only" | "no_plan";
@@ -107,9 +106,6 @@ export interface BroadcastSenderDeps {
 export interface BroadcastSender {
   // Sends for one due message. False when there was none, or when stopping.
   pass(stopping?: () => boolean): Promise<boolean>;
-  // Removes recipient rows more than a year old and newsletter sign-ups past their time, in
-  // every community.
-  purge(): Promise<number>;
 }
 
 // Where the words come from. An announcement's are read again for each person.
@@ -131,8 +127,6 @@ type Prepared = Omit<Content, "community"> & { community: SenderCommunity };
 export function hashUnsubscribeToken(token: string): Buffer {
   return createHash("sha256").update(token).digest();
 }
-
-type Unscoped = Parameters<Parameters<typeof unscoped>[1]>[0];
 
 export interface UnsubscribeLink {
   scope: AudienceScope;
@@ -522,34 +516,6 @@ export function createBroadcastSender(deps: BroadcastSenderDeps): BroadcastSende
       // The audit event needs a request id, and no request is behind this work.
       await withRequest({ requestId: newId() }, () => work(claim, stopping));
       return true;
-    },
-    async purge() {
-      let total = 0;
-      let failure: { error: unknown } | undefined;
-      // One failing doesn't stop the other.
-      for (const purgeOne of [
-        (tx: Unscoped) => tx<{ removed: number }[]>`
-          select app.purge_broadcast_recipients(${PURGE_SIZE}) as removed
-        `,
-        (tx: Unscoped) => tx<{ removed: number }[]>`
-          select app.purge_newsletter_sign_ups(${PURGE_SIZE}) as removed
-        `,
-      ]) {
-        try {
-          let removed: number;
-          do {
-            const rows = await unscoped(deps.app, purgeOne);
-            removed = rows[0]?.removed ?? 0;
-            total += removed;
-          } while (removed >= PURGE_SIZE);
-        } catch (error) {
-          failure ??= { error };
-        }
-      }
-      if (failure !== undefined) {
-        throw failure.error;
-      }
-      return total;
     },
   };
 }

@@ -7,6 +7,7 @@
 - Amends: `AGENTS.md` §1 rule 4 and architecture §12.3 (one new sentence each)
 - Related: [ADR 0017](0017-childrens-data-access.md). This ADR applies its per-field View to certificate requests; ADR 0017 itself is unchanged
 - Precedent: [ADR 0035](0035-child-form-submissions.md) (a child's form submission under its own key)
+- See also: [ADR 0054](0054-automatic-deletion.md) (a request is deleted, with its key and PDF, 24 months after it was closed)
 
 ## Context
 

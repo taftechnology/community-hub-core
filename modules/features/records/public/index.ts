@@ -107,3 +107,4 @@ export {
   finishReminderIn,
   type ReminderClaim,
 } from "../infrastructure/reminders.js";
+export { purgeOldRequests, type PurgedRequests } from "../infrastructure/retention.js";

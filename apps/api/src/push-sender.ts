@@ -123,10 +123,7 @@ export function createApiPushSender(options: {
 
 export function startPushTimer(options: {
   readonly sender: ApiPushSender;
-  readonly log: (
-    message: "push_pass_failed" | "push_purge_failed",
-    fields: { errorClass: string },
-  ) => void;
+  readonly log: (message: "push_pass_failed", fields: { errorClass: string }) => void;
 }): SenderTimer {
   const timer = startSenderTimer({
     sender: options.sender,

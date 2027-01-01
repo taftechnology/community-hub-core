@@ -70,7 +70,7 @@ describe("reads outside pastoral notes", { timeout: 240_000 }, () => {
       ...compatRsvpRoutes(h.compatDeps, h.handlers),
       ...compatCertificateRoutes(h.compatDeps, h.handlers),
       ...peopleRoutes(deps),
-      ...householdRoutes({ ...deps, files: undefined }),
+      ...householdRoutes(deps),
       ...lifeEventRoutes({ ...deps, files: undefined }),
       ...groupsRoutes(deps),
       ...accessRoutes(deps),

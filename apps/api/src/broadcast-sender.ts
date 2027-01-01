@@ -59,13 +59,10 @@ export type BroadcastTimer = SenderTimer;
 
 export { recordedCommunityName };
 
-// One pass at a time, and an hourly purge of old recipient rows.
+// One pass at a time.
 export function startBroadcastTimer(options: {
   readonly sender: BroadcastSender;
-  readonly log: (
-    message: "broadcast_pass_failed" | "broadcast_purge_failed",
-    fields: { errorClass: string },
-  ) => void;
+  readonly log: (message: "broadcast_pass_failed", fields: { errorClass: string }) => void;
 }): BroadcastTimer {
   return startSenderTimer({
     sender: options.sender,
