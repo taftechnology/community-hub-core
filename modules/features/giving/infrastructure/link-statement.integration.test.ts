@@ -774,6 +774,93 @@ describe("an erased contact's gifts and another person at the same address", () 
   });
 });
 
+const markOf = async (donationId: string) =>
+  (
+    await direct<{ donor_erased: boolean }[]>`
+    select donor_erased from app.donations where id = ${donationId}
+  `
+  )[0]?.donor_erased;
+
+const historyOf = (scope: Scope, personId: string) =>
+  withAppTransaction(appSql, scope, (tx) =>
+    readDonorHistoryIn(tx, scope, {
+      emailBidx: indexOf("shared@example.test"),
+      personId,
+      timeZone: "Australia/Sydney",
+      now: NOW,
+      limit: 50,
+    }),
+  );
+
+describe("the next payment of an erased contact's repeating gift", () => {
+  async function paid() {
+    const w = await world();
+    const me = await contact(w.scope);
+    const other = await contact(w.scope, { family: "Second" });
+    const r = await repeating(w);
+    await links().link(w.scope, { donationId: r.first.donationId, personId: me });
+    await sweep(w.scope, me);
+    const next = await r.pay();
+    const kept = await gift(w, { name: "Synthetic Kept", cents: 200 });
+    return { w, other, r, next, kept };
+  }
+
+  it("is not in another member's history", async () => {
+    const p = await paid();
+    expect(await markOf(p.next)).toBe(true);
+    const seen = await historyOf(p.w.scope, p.other);
+    expect(seen.gifts.map((g) => g.id)).toEqual([p.kept.donationId]);
+  });
+
+  it("is not offered or taken with the other gifts of the address", async () => {
+    const p = await paid();
+    expect((await links().read(p.w.scope, p.kept.donationId)).sameEmail.count).toBe(0);
+    expect(
+      await links().link(p.w.scope, {
+        donationId: p.kept.donationId,
+        personId: p.other,
+        includeSameEmail: true,
+      }),
+    ).toEqual({ linked: 1, more: false });
+    expect(await linkedTo(p.next)).toBeNull();
+  });
+
+  it("is on no statement of the others at the address", async () => {
+    const p = await paid();
+    const theirs = await statements().readStatement(
+      p.w.scope,
+      { donationId: p.kept.donationId },
+      null,
+      mayNot,
+    );
+    expect(theirs.lines.map((l) => l.receiptNumber)).toEqual([p.kept.number]);
+  });
+
+  it("follows a link staff make again, and keeps the mark", async () => {
+    const p = await paid();
+    await links().link(p.w.scope, { donationId: p.next, personId: p.other });
+    const after = await p.r.pay();
+    expect(await linkedTo(after)).toBe(p.other);
+    expect(await markOf(after)).toBe(true);
+  });
+
+  it("is unmarked for a donor who isn't erased", async () => {
+    const w = await world();
+    const me = await contact(w.scope);
+    // Another repeating gift of the community is marked; it says nothing about this one.
+    const gone = await repeating(w);
+    await links().link(w.scope, { donationId: gone.first.donationId, personId: me });
+    await sweep(w.scope, me);
+    const other = await contact(w.scope, { family: "Second" });
+    const r = await repeating(w);
+    const next = await r.pay();
+    expect(await markOf(next)).toBe(false);
+    expect((await historyOf(w.scope, other)).gifts.map((g) => g.id).sort()).toEqual(
+      [r.first.donationId, next].sort(),
+    );
+  });
+});
+
 describe("on a connection past row security", () => {
   it("links and states nothing of another community", async () => {
     const mine = await world();

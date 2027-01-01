@@ -1198,16 +1198,24 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
           )
         `;
         const personId = await linkedContactOf(ctx, recurringId);
+        // An erased donor's mark carries to the next payments of their repeating gift. It is read
+        // here, after the lock above, so an erasure that just finished is seen.
         await ctx.tx`
           insert into app.donations (
             org_id, community_id, id, campaign_id, payment_id, frequency, recurring_id, splits,
-            anonymous, person_id
+            anonymous, person_id, donor_erased
           ) values (
             ${ctx.scope.orgId}::uuid, ${ctx.scope.communityId}::uuid, ${donationId}::uuid,
             ${baseDonation.campaign_id}::uuid, ${paymentId}::uuid, ${baseDonation.frequency},
             ${recurringId}::uuid,
             ${baseDonation.splits === null ? null : JSON.stringify(baseDonation.splits)}::text::jsonb,
-            ${baseDonation.anonymous}, ${personId}::uuid
+            ${baseDonation.anonymous}, ${personId}::uuid,
+            exists (
+              select 1 from app.donations
+              where org_id = ${ctx.scope.orgId}::uuid
+                and community_id = ${ctx.scope.communityId}::uuid
+                and recurring_id = ${recurringId}::uuid and donor_erased
+            )
           )
         `;
         await storeDonor(
