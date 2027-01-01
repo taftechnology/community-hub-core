@@ -182,8 +182,11 @@ async function managedByOwner(
     .getByRole("listitem")
     .filter({ hasText: who });
   const grants = owner.getByRole("listitem").filter({ hasText: who });
+  // The button's name says whose role it is: "Revoke Staff from <name>".
+  const revoke = (role: string) =>
+    owner.getByRole("button", { name: `Revoke ${role} from ${details.accountName}`, exact: true });
   const grant = (role: string) =>
-    grants.filter({ has: text(owner, role) }).filter({ has: button(owner, "Revoke") });
+    grants.filter({ has: text(owner, role) }).filter({ has: revoke(role) });
   const shows = async (value: string | RegExp) =>
     listed.getByText(value, { exact: true }).waitFor({ timeout: STEP_MS });
 
@@ -197,7 +200,7 @@ async function managedByOwner(
   await form.getByLabel("Role", { exact: true }).fill("staff");
   await form.getByRole("button", { name: "Grant", exact: true }).click();
   await grant("Staff").waitFor({ timeout: STEP_MS });
-  await grant("Community Admin").getByRole("button", { name: "Revoke", exact: true }).click();
+  await revoke("Community Admin").click();
   await shows("Roles: Staff");
   await grant("Staff")
     .getByText(/^Last sign-in: \d/)
