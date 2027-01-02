@@ -1,6 +1,7 @@
 export { withAppTransaction, withUnscopedAppTransaction } from "./app-transaction.js";
 export { appendAuditEvent } from "./audit-append.js";
 export { verifyAuditChain } from "./audit-verify.js";
+export { withDeletedItemsTransaction } from "./deleted-transaction.js";
 export { createOutbox } from "./outbox-adapter.js";
 export { withOrgTransaction } from "./tx.js";
 export type { AppTransaction, OrgTransaction } from "./tx.js";

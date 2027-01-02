@@ -22,6 +22,22 @@ function communityPredicate(orgId: PgColumn, communityId: PgColumn): SQL {
   return sql`${orgId} = current_setting('app.org_id')::uuid and ${communityId} = current_setting('app.community_id')::uuid`;
 }
 
+// Deleted items and what belongs to them are hidden from `app` unless the transaction asked
+// (ADR 0056). An unset or empty setting means no.
+function shownDeleted(deletedAt: PgColumn): SQL {
+  return sql`${deletedAt} is null or current_setting('app.show_deleted', true) = 'on'`;
+}
+
+function hideDeleted(shown: SQL) {
+  return pgPolicy("hide_deleted", {
+    as: "restrictive",
+    for: "all",
+    to: "app",
+    using: shown,
+    withCheck: shown,
+  });
+}
+
 export interface EngagementSchemaRefs {
   readonly files: {
     readonly orgId: PgColumn;
@@ -81,6 +97,9 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
         authorUserId: uuid("author_user_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
         updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
+        // Both set or neither. The trigger in the migration takes only the present moment.
+        deletedAt: timestamp("deleted_at", { withTimezone: true, mode: "date" }),
+        deletedBy: uuid("deleted_by"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -100,11 +119,13 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
         ),
         check("bulletins_views", sql`${t.views} >= 0`),
         check("bulletins_downloads", sql`${t.downloads} >= 0`),
+        check("bulletins_deleted_pair", sql`(${t.deletedAt} is null) = (${t.deletedBy} is null)`),
         pgPolicy("community_isolation", {
           for: "all",
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(shownDeleted(t.deletedAt)),
       ],
     )
     .enableRLS();
@@ -137,6 +158,9 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
         views: integer("views").default(0).notNull(),
         // The version used by update, approve and reject. Pin, unpin and a counted view leave it.
         updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
+        // Both set or neither. The trigger in the migration takes only the present moment.
+        deletedAt: timestamp("deleted_at", { withTimezone: true, mode: "date" }),
+        deletedBy: uuid("deleted_by"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -177,11 +201,13 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
           sql`${t.rejectReason} is null or char_length(${t.rejectReason}) between 1 and 500`,
         ),
         check("notices_views", sql`${t.views} >= 0`),
+        check("notices_deleted_pair", sql`(${t.deletedAt} is null) = (${t.deletedBy} is null)`),
         pgPolicy("community_isolation", {
           for: "all",
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(shownDeleted(t.deletedAt)),
       ],
     )
     .enableRLS();
@@ -221,6 +247,9 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
         authorUserId: uuid("author_user_id").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
         updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
+        // Both set or neither. The trigger in the migration takes only the present moment.
+        deletedAt: timestamp("deleted_at", { withTimezone: true, mode: "date" }),
+        deletedBy: uuid("deleted_by"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -281,11 +310,13 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
           sql`${t.status} = 'draft' or (${t.startDate} is not null and ${t.endDate} is not null and ${t.description} is not null and cardinality(${t.categories}) >= 1)`,
         ),
         check("events_views", sql`${t.views} >= 0`),
+        check("events_deleted_pair", sql`(${t.deletedAt} is null) = (${t.deletedBy} is null)`),
         pgPolicy("community_isolation", {
           for: "all",
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(shownDeleted(t.deletedAt)),
       ],
     )
     .enableRLS();
@@ -333,6 +364,7 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(sql`${t.eventId} in (select p.id from app.events p)`),
       ],
     )
     .enableRLS();
@@ -395,6 +427,7 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(sql`${t.eventId} in (select p.id from app.events p)`),
       ],
     )
     .enableRLS();

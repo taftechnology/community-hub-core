@@ -54,6 +54,8 @@ export default defineModule({
     "records.reminded_at": "internal",
     "records.reminder_next_at": "internal",
     "records.reminder_attempts": "internal",
+    "records.deleted_at": "internal",
+    "records.deleted_by": "internal",
     // The file name the uploader gave is confidential; the file itself is restricted.
     "record_documents.org_id": "internal",
     "record_documents.community_id": "internal",

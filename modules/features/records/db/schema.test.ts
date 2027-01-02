@@ -39,6 +39,8 @@ const RECORD_COLUMNS = [
   "reminded_at",
   "reminder_next_at",
   "reminder_attempts",
+  "deleted_at",
+  "deleted_by",
 ];
 
 // The classification of every column, restated here from the spec's Data section so a change to
