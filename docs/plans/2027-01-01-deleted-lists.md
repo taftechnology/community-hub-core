@@ -1,7 +1,7 @@
 # Plan: Deleted lists
 
 Spec: docs/specs/2027-01-01-deleted-lists.md
-Status: draft
+Status: approved (2027-01-02, Abdus Salam)
 Slug: deleted-lists
 
 One pull request. Each task is one commit, with its tests first. Sensitive: children's data, tenancy, deletion that can't be undone.

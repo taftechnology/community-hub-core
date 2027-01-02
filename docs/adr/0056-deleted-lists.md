@@ -1,6 +1,6 @@
 # ADR 0056: Deleted items stay for 30 days, and the database hides them
 
-- Status: proposed
+- Status: accepted (2027-01-02, Abdus Salam)
 - Date: 2027-01-01
 - Spec: docs/specs/2027-01-01-deleted-lists.md
 - Plan: docs/plans/2027-01-01-deleted-lists.md

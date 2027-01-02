@@ -1,7 +1,7 @@
 # Spec: Deleted lists
 
 Slug: deleted-lists
-Status: draft
+Status: approved (2027-01-02, Abdus Salam)
 Architecture refs: §6.3, §12.4, §15; AGENTS.md §1 rules 2, 4 and 5; ADR 0020, ADR 0021, ADR 0025, ADR 0035, ADR 0043, ADR 0054; new ADR 0056
 Row: replaces `Restore one community` for a parish that deletes something by mistake (project owner, 2027-01-01)
 
@@ -120,6 +120,8 @@ Treated as sensitive: children's data, tenancy and deletion that can't be undone
 Staging: the milestone proof after the next one is planned.
 
 ## Decisions for the project owner
+
+All five were approved as recommended on 2027-01-02.
 
 - **D1. Groups stay as they are.** Recommended: archiving already does this job.
 - **D2. A child's attachments are deleted at once, also with a whole form.** Recommended: it keeps the rule we have for children. The form, its enquiries and adults' attachments come back; a child's enquiry comes back without its files. Until the 30 days are over, a child's answers stay stored, sealed under their own key, where today they go at once with the form. Nobody can read them from the Deleted list, and Delete now removes them.
