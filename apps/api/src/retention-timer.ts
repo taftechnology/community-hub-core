@@ -30,8 +30,9 @@ import { errorClassFor } from "./error-class.js";
 import { discardAttachments } from "./forms-files-port.js";
 
 // Automatic deletion (ADR 0054). Once an hour, in each community that holds something past its time,
-// the kinds in turn (the Deleted lists of ADR 0056 among them), then what belongs to no community. It asks nothing about billing, suspension or
-// entitlements: a period ends for every community. Nothing but counts and error classes is logged.
+// the kinds in turn (the Deleted lists of ADR 0056 among them), then what belongs to no community.
+// It asks nothing about billing, suspension or entitlements: a period ends for every community.
+// Nothing but counts and error classes is logged.
 
 const FIRST_PASS_AFTER_MS = 5 * 60_000;
 const PASS_EVERY_MS = 60 * 60_000;
