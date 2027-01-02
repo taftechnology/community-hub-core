@@ -1569,6 +1569,15 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/records/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
+  ["POST /v1/records/deleted/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/records/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/records/delete-now",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
   ["POST /v1/records/documents/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/records/documents/add",
@@ -1631,6 +1640,15 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ],
   [
     "POST /v1/volunteers/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/volunteers/deleted/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/volunteers/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/volunteers/delete-now",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
   [

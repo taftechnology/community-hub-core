@@ -325,6 +325,9 @@ POST /v1/records/read tenant read
 POST /v1/records/create tenant write
 POST /v1/records/update tenant write
 POST /v1/records/delete tenant write
+POST /v1/records/deleted/list tenant read
+POST /v1/records/restore tenant write
+POST /v1/records/delete-now tenant write
 POST /v1/records/documents/list tenant read
 POST /v1/records/documents/add tenant write
 POST /v1/records/documents/open tenant read
@@ -339,6 +342,9 @@ POST /v1/volunteers/create tenant write
 POST /v1/volunteers/update tenant write
 POST /v1/volunteers/status tenant write
 POST /v1/volunteers/delete tenant write
+POST /v1/volunteers/deleted/list tenant read
+POST /v1/volunteers/restore tenant write
+POST /v1/volunteers/delete-now tenant write
 POST /v1/volunteers/identity-checked tenant write
 POST /v1/volunteers/checks/add tenant write
 POST /v1/volunteers/checks/remove tenant write

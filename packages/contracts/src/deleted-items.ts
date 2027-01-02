@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 // The three routes every Deleted list has (ADR 0056): …/deleted/list, …/restore and …/delete-now.
-// Restore and Delete now answer 204 with nothing in it. A refusal is 409 `not_restorable`.
+// Restore and Delete now answer 204 with nothing in it. A refusal is 409 `{ error }`:
+// `not_restorable` for any of them, and for Restore also `contact_deleted`, `already_volunteer`
+// (volunteers) and `limit_reached` (records and volunteers).
 
 const slug = z.string().min(1);
 const uuid = z.string().uuid();

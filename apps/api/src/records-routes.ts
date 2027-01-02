@@ -1,5 +1,6 @@
 import { holdsPermission } from "@community-hub/access";
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
+import { deletedItemBody, deletedItemsListBody } from "@community-hub/contracts/deleted-items";
 import {
   recordsCreateBody,
   recordsDeleteBody,
@@ -27,7 +28,10 @@ import { getRequestContext } from "@community-hub/kernel";
 import {
   addDocumentsIn,
   createRecordIn,
-  deleteRecordIn,
+  deleteRecord,
+  deleteRecordNow,
+  listDeletedRecords,
+  restoreRecord,
   listDocumentsIn,
   listRecordDocumentsIn,
   listRecordsIn,
@@ -46,6 +50,7 @@ import {
 } from "@community-hub/records";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 
+import { deletedItemsRefusal, deletedListAnswer } from "./deleted-items.js";
 import { bearer, empty, presentedHostname } from "./auth-routes.js";
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
@@ -125,6 +130,10 @@ export function recordsRoutes(deps: RecordsRouteDeps): GateRoute[] {
   }
 
   function mapError(request: Request, error: unknown): Response {
+    const refused = deletedItemsRefusal(error);
+    if (refused !== null) {
+      return finish(request, refused);
+    }
     if (error instanceof RecordsError) {
       switch (error.code) {
         case "invalid_input":
@@ -330,16 +339,28 @@ export function recordsRoutes(deps: RecordsRouteDeps): GateRoute[] {
     }),
 
     route("/delete", "write", recordsDeleteBody, async ({ body, userId, scope, sql }) => {
-      const files = filesOf(sql);
-      const deleted = await withAppTransaction(sql, scope, (tx) =>
-        deleteRecordIn(tx, files, scope, { actorUserId: userId, id: body.id }),
-      );
-      if (deleted === null) {
+      const deleted = await deleteRecord(sql, scope, { actorUserId: userId, id: body.id });
+      if (!deleted) {
         return empty(404);
       }
-      await sweep(sql, scope);
       const response: RecordsDeleteResponse = { deleted: true };
       return answer(response);
+    }),
+
+    route("/deleted/list", "read", deletedItemsListBody, async ({ body, userId, scope, sql }) => {
+      const page = await listDeletedRecords(sql, scope, body);
+      return deletedListAnswer(deps, sql, scope, userId, page);
+    }),
+
+    route("/restore", "write", deletedItemBody, async ({ body, userId, scope, sql }) => {
+      await restoreRecord(sql, scope, { actorUserId: userId, id: body.id });
+      return empty(204);
+    }),
+
+    route("/delete-now", "write", deletedItemBody, async ({ body, userId, scope, sql }) => {
+      await deleteRecordNow(sql, filesOf(sql), scope, { actorUserId: userId, id: body.id });
+      await sweep(sql, scope);
+      return empty(204);
     }),
 
     route("/documents/list", "read", recordsDocumentsListBody, async ({ body, scope, sql }) => {

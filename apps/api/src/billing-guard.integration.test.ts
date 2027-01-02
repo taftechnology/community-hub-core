@@ -178,6 +178,8 @@ const RECORDS_WRITE_ROUTE_KEYS = [
   "POST /v1/records/create",
   "POST /v1/records/update",
   "POST /v1/records/delete",
+  "POST /v1/records/restore",
+  "POST /v1/records/delete-now",
   "POST /v1/records/documents/add",
   "POST /v1/records/documents/remove",
 ];
@@ -189,6 +191,8 @@ const VOLUNTEERS_WRITE_ROUTE_KEYS = [
   "POST /v1/volunteers/update",
   "POST /v1/volunteers/status",
   "POST /v1/volunteers/delete",
+  "POST /v1/volunteers/restore",
+  "POST /v1/volunteers/delete-now",
   "POST /v1/volunteers/identity-checked",
   "POST /v1/volunteers/checks/add",
   "POST /v1/volunteers/checks/remove",
@@ -4077,7 +4081,7 @@ describe("billing guard against a real database", () => {
     }
   }, 30_000);
 
-  it("refuses the five records write routes with 402 and an empty body in the read_only state", async () => {
+  it("refuses the seven records write routes with 402 and an empty body in the read_only state", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
       .filter((r) => (r as { billing?: string }).billing === "write")
@@ -4098,6 +4102,8 @@ describe("billing guard against a real database", () => {
         state: "open",
       },
       "/v1/records/delete": { communitySlug: setup.slug, id },
+      "/v1/records/restore": { communitySlug: setup.slug, id },
+      "/v1/records/delete-now": { communitySlug: setup.slug, id },
       "/v1/records/documents/add": {
         communitySlug: setup.slug,
         recordId: id,
@@ -4111,9 +4117,16 @@ describe("billing guard against a real database", () => {
       expect(response.status, route).toBe(402);
       expect(await response.text()).toBe("");
     }
+    // The Deleted list is a read: a read-only community still sees it.
+    const listed = await post(
+      "/v1/records/deleted/list",
+      { communitySlug: setup.slug },
+      setup.token,
+    );
+    expect(listed.status).toBe(200);
   }, 30_000);
 
-  it("refuses the nine volunteers write routes with 402 and an empty body in the read_only state", async () => {
+  it("refuses the eleven volunteers write routes with 402 and an empty body in the read_only state", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
       .filter((r) => (r as { billing?: string }).billing === "write")
@@ -4140,6 +4153,8 @@ describe("billing guard against a real database", () => {
       "/v1/volunteers/update": { communitySlug, ...fields, id, version: 1 },
       "/v1/volunteers/status": { communitySlug, id, status: "rejected" },
       "/v1/volunteers/delete": { communitySlug, id },
+      "/v1/volunteers/restore": { communitySlug, id },
+      "/v1/volunteers/delete-now": { communitySlug, id },
       "/v1/volunteers/identity-checked": { communitySlug, id, checked: true },
       "/v1/volunteers/checks/add": {
         communitySlug,
@@ -4164,6 +4179,13 @@ describe("billing guard against a real database", () => {
       expect(response.status, route).toBe(402);
       expect(await response.text()).toBe("");
     }
+    // The Deleted list is a read: a read-only community still sees it.
+    const listed = await post(
+      "/v1/volunteers/deleted/list",
+      { communitySlug: setup.slug },
+      setup.token,
+    );
+    expect(listed.status).toBe(200);
   }, 30_000);
 
   it("refuses the fifteen membership write routes with 402 and an empty body in the read_only state", async () => {

@@ -57,6 +57,8 @@ export const RECORD_AUDIT = {
   created: "records.record.created",
   updated: "records.record.updated",
   deleted: "records.record.deleted",
+  restored: "records.record.restored",
+  deletedNow: "records.record.deleted_now",
   documentAdded: "records.document.added",
   documentOpened: "records.document.opened",
   documentRemoved: "records.document.removed",
@@ -69,6 +71,10 @@ defineAuditAction("records.record.updated");
 defineAuditPurpose("records.record.updated");
 defineAuditAction("records.record.deleted");
 defineAuditPurpose("records.record.deleted");
+defineAuditAction("records.record.restored");
+defineAuditPurpose("records.record.restored");
+defineAuditAction("records.record.deleted_now");
+defineAuditPurpose("records.record.deleted_now");
 defineAuditAction("records.document.added");
 defineAuditPurpose("records.document.added");
 defineAuditAction("records.document.opened");

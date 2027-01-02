@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { applyProductMigrations, newId, type AppTransaction } from "@community-hub/db";
+import { applyProductMigrations, type AppTransaction } from "@community-hub/db";
 
 import { RecordsError } from "../domain/error.js";
 import type { RecordInput } from "../domain/record.js";
@@ -9,9 +9,6 @@ import {
   allAuditText,
   auditRows,
   connect,
-  createFakeFiles,
-  documentFile,
-  fileStatus,
   inScope,
   leaks,
   makeScope,
@@ -20,22 +17,14 @@ import {
   type Scope,
 } from "../test/fixtures/support.js";
 import { RECORD_AUDIT } from "./audit.js";
-import {
-  createRecordIn,
-  deleteRecordIn,
-  listRecordsIn,
-  readRecordIn,
-  updateRecordIn,
-} from "./records.js";
+import { createRecordIn, listRecordsIn, readRecordIn, updateRecordIn } from "./records.js";
 
 const NOW = new Date("2027-01-10T01:00:00Z");
 const TODAY = "2027-01-10";
 const ACTOR = randomUUID();
-const BLOB = Buffer.from("0123456789abcdef0123456789abcdef");
 
 let direct: Direct;
 let app: AppSql;
-const files = createFakeFiles();
 
 beforeAll(async () => {
   const connection = connect();
@@ -88,15 +77,6 @@ async function reminderOf(id: string) {
     from app.records where id = ${id}
   `;
   return row;
-}
-
-async function attach(scope: Scope, recordId: string): Promise<string> {
-  const fileId = await documentFile(direct, scope);
-  await direct`
-    insert into app.record_documents (org_id, community_id, id, record_id, file_id, name, created_by, created_at)
-    values (${scope.orgId}, ${scope.communityId}, ${newId()}, ${recordId}, ${fileId}, ${BLOB}, ${ACTOR}, now())
-  `;
-  return fileId;
 }
 
 describe("create, list and read", () => {
@@ -195,47 +175,12 @@ describe("update", () => {
   });
 });
 
-describe("delete", () => {
-  it("removes the record and its documents and discards every file", async () => {
-    const scope = await makeScope(direct);
-    const id = await create(scope);
-    const kept = await create(scope);
-    const gone = [await attach(scope, id), await attach(scope, id)];
-    const stays = await attach(scope, kept);
-    const out = await inScope(app, scope, (tx) =>
-      deleteRecordIn(tx, files, scope, { actorUserId: ACTOR, id }),
-    );
-    expect(out?.fileIds.sort()).toEqual([...gone].sort());
-    for (const fileId of gone) {
-      expect(await fileStatus(direct, fileId)).toBe("discarded");
-    }
-    expect(await fileStatus(direct, stays)).toBe("ready");
-    expect(await read(scope, id)).toBeNull();
-    const [left] = await direct<{ n: number }[]>`
-      select count(*)::int as n from app.record_documents where community_id = ${scope.communityId}
-    `;
-    expect(left?.n).toBe(1);
-  });
-
-  it("answers null for another community's record and leaves it", async () => {
-    const mine = await makeScope(direct);
-    const other = await makeScope(direct);
-    const id = await create(other);
-    const out = await inScope(app, mine, (tx) =>
-      deleteRecordIn(tx, files, mine, { actorUserId: ACTOR, id }),
-    );
-    expect(out).toBeNull();
-    expect(await read(other, id)).not.toBeNull();
-  });
-});
-
 describe("audit", () => {
   it("writes one row for each change, holding ids only", async () => {
     const scope = await makeScope(direct);
     const id = await create(scope, { title: "Sentinel title" });
     await update(scope, id, 1, { title: "Sentinel renamed" });
-    await inScope(app, scope, (tx) => deleteRecordIn(tx, files, scope, { actorUserId: ACTOR, id }));
-    for (const action of [RECORD_AUDIT.created, RECORD_AUDIT.updated, RECORD_AUDIT.deleted]) {
+    for (const action of [RECORD_AUDIT.created, RECORD_AUDIT.updated]) {
       expect(await auditRows(direct, scope, action), action).toEqual([
         { actor_id: ACTOR, purpose: action, target_ids: [id] },
       ]);

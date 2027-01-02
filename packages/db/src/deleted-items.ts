@@ -11,8 +11,12 @@ export const DELETED_ITEMS_HOURS = 720;
 export const DELETED_ITEMS_PAGE_SIZE = 50;
 export const DELETED_ITEMS_PAGE_MAX = 100;
 
-/** `not_restorable`: gone, over its time, or somebody else restored or deleted it first. */
-export type DeletedItemsErrorCode = "not_restorable" | "invalid_cursor";
+/**
+ * `not_restorable`: gone, over its time, or somebody else restored or deleted it first. The next
+ * three refuse a Restore: the contact is deleted, was made a volunteer again, or the list is full.
+ */
+export type DeletedItemsErrorCode =
+  "not_restorable" | "contact_deleted" | "already_volunteer" | "limit_reached" | "invalid_cursor";
 
 export class DeletedItemsError extends Error {
   readonly code: DeletedItemsErrorCode;
@@ -78,11 +82,12 @@ export function stillRestorable(tx: AppTransaction) {
 
 /**
  * One page of a table's Deleted list, newest first and then by id. The transaction must be one that
- * sees deleted rows. Only for a table whose rows are named by a clear `title` column.
+ * sees deleted rows. The title is the table's clear `title` column. A volunteer has none: their
+ * titles are empty, and the volunteers module fills them in from the ids.
  */
 export async function listDeletedItems(
   tx: AppTransaction,
-  table: "app.notices" | "app.bulletins" | "app.events",
+  table: "app.notices" | "app.bulletins" | "app.events" | "app.records" | "app.volunteers",
   scope: { orgId: string; communityId: string },
   query: DeletedItemsQuery,
 ): Promise<DeletedItemsPage> {
@@ -108,7 +113,8 @@ export async function listDeletedItems(
       purge_after: Date;
     }[]
   >`
-    select id, title, deleted_by::text as deleted_by, deleted_at,
+    select id, ${table === "app.volunteers" ? tx`''` : tx`title`} as title,
+           deleted_by::text as deleted_by, deleted_at,
            deleted_at::text as deleted_at_text,
            deleted_at + make_interval(hours => ${DELETED_ITEMS_HOURS}) as purge_after
     from ${tx(table)}

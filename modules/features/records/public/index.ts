@@ -83,7 +83,6 @@ export {
 } from "../domain/record.js";
 export {
   createRecordIn,
-  deleteRecordIn,
   listRecordsIn,
   readRecordIn,
   updateRecordIn,
@@ -108,3 +107,9 @@ export {
   type ReminderClaim,
 } from "../infrastructure/reminders.js";
 export { purgeOldRequests, type PurgedRequests } from "../infrastructure/retention.js";
+export {
+  deleteRecord,
+  deleteRecordNow,
+  listDeletedRecords,
+  restoreRecord,
+} from "../infrastructure/deleted-records.js";
