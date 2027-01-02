@@ -43,7 +43,7 @@ The rules are those of the single statement.
 
 Some addresses have both gifts that are linked to a contact and gifts that aren't. That person would get two statements. The screen counts those addresses and says "Link the other gifts first, or these donors get two statements". It doesn't stop the sending. It can't notice a contact who gave from an address that none of their linked gifts has.
 
-Two contacts can share one address, such as a couple. Each gets their own statement, by name, in the same inbox, as with the single statement today.
+Two adult contacts never have the same address. A couple who give from one address without being contacts are one donor, and each line says whose gift it is, as with the single statement today.
 
 ### The list
 
