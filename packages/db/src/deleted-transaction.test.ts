@@ -30,6 +30,7 @@ describe("who may ask for deleted items", () => {
   it("is called by the named files only", () => {
     expect(naming("withDeletedItemsTransaction")).toEqual([
       "modules/features/engagement/infrastructure/bulletins.ts",
+      "modules/features/engagement/infrastructure/events.ts",
       "modules/features/engagement/infrastructure/notices.ts",
       "packages/db/src/deleted-transaction.ts",
       "packages/db/src/index.ts",

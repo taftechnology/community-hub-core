@@ -1391,6 +1391,18 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/engagement/events/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
+  [
+    "POST /v1/engagement/events/deleted/list",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  [
+    "POST /v1/engagement/events/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/engagement/events/delete-now",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
   ["POST /v1/forms/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/forms/get",

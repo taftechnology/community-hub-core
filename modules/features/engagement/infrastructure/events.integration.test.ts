@@ -797,7 +797,7 @@ describe("isolation and mismatched scope", () => {
       rsvpId: ownRsvp.id,
       actorUserId: ACTOR_A,
     });
-    await repo.delete(ownScope, { id: copyOwn.id });
+    await repo.delete(ownScope, { id: copyOwn.id, actorUserId: ACTOR_A });
 
     // Cross-scope attempts from ownScope targeting foreignScope's rows
     const foreignRawBefore = await rawEvent(foreignEvent.id);
@@ -822,7 +822,9 @@ describe("isolation and mismatched scope", () => {
     await expect(
       repo.duplicate(ownScope, { id: foreignEvent.id, timeZone: SYDNEY }, actorA),
     ).rejects.toMatchObject({ code: "not_found" });
-    await expect(repo.delete(ownScope, { id: foreignEvent.id })).rejects.toMatchObject({
+    await expect(
+      repo.delete(ownScope, { id: foreignEvent.id, actorUserId: ACTOR_A }),
+    ).rejects.toMatchObject({
       code: "not_found",
     });
     await expect(
@@ -952,7 +954,9 @@ describe("isolation and mismatched scope", () => {
       await expect(
         unsafe.duplicate(scope, { id: eventId, timeZone: SYDNEY }, actorA),
       ).rejects.toMatchObject({ code: "not_found" });
-      await expect(unsafe.delete(scope, { id: eventId })).rejects.toMatchObject({
+      await expect(
+        unsafe.delete(scope, { id: eventId, actorUserId: ACTOR_A }),
+      ).rejects.toMatchObject({
         code: "not_found",
       });
       await expect(
@@ -1845,7 +1849,7 @@ describe("RSVPs: capacity, locking, duplicates, limit, contacts, report, and del
     expect(added.status).toBe("attending");
   });
 
-  it("pin 54: delete removes the event and its RSVPs in one transaction and leaves other events untouched", async () => {
+  it("pin 54: delete hides the event and keeps its RSVPs; Delete now removes both and leaves other events untouched", async () => {
     const p1 = await seedPerson(a1);
     const p2 = await seedPerson(a1);
     const ev1 = await repo.create(a1, fields({ title: "To Delete" }), actorA);
@@ -1863,17 +1867,25 @@ describe("RSVPs: capacity, locking, duplicates, limit, contacts, report, and del
       actorA,
     );
 
-    expect(await repo.delete(a1, { id: ev1.id })).toEqual({ deleted: 1 });
+    expect(await repo.delete(a1, { id: ev1.id, actorUserId: ACTOR_A })).toEqual({ deleted: 1 });
+    const deletedBy = async (id: string) =>
+      (await direct`select deleted_by::text as by from app.events where id = ${id}::uuid`)[0]?.by;
+    expect(await deletedBy(ev1.id)).toBe(ACTOR_A);
+    expect(await rawRsvp(r1.id)).toBeDefined();
+    await repo.deleteNow(a1, ev1.id);
     expect(await rawEvent(ev1.id)).toBeUndefined();
     expect(await rawRsvp(r1.id)).toBeUndefined();
     expect(await rawRsvp(r2.id)).toBeUndefined();
 
     expect(await rawEvent(ev2.id)).toBeDefined();
+    expect(await deletedBy(ev2.id)).toBeNull();
     expect(await rawRsvp(rKeep.id)).toBeDefined();
 
-    await expect(repo.delete(a1, { id: randomUUID() })).rejects.toMatchObject({
-      code: "not_found",
-    });
+    await expect(repo.delete(a1, { id: randomUUID(), actorUserId: ACTOR_A })).rejects.toMatchObject(
+      {
+        code: "not_found",
+      },
+    );
   });
 
   it("pin 55: deleteRsvp is scoped to the event, community and organisation", async () => {
@@ -2316,7 +2328,9 @@ describe("hooks, usage, audit names, logs, and time", () => {
         noopRsvpDeleteHook,
       ),
     );
-    await inRequest(() => repo.delete(a1, { id: copy.id }, noopEventDeleteHook));
+    await inRequest(() =>
+      repo.delete(a1, { id: copy.id, actorUserId: ACTOR_A }, noopEventDeleteHook),
+    );
 
     expect(await usageCount(a1)).toBe(3);
     expect(await usageCount(b1)).toBe(0);
@@ -2382,7 +2396,9 @@ describe("hooks, usage, audit names, logs, and time", () => {
     expect(await rawRsvp(rsvp.id)).toBeDefined();
 
     // delete event
-    await expect(repo.delete(a1, { id: ev.id }, failingDeleteHook())).rejects.toThrow("audit down");
+    await expect(
+      repo.delete(a1, { id: ev.id, actorUserId: ACTOR_A }, failingDeleteHook()),
+    ).rejects.toThrow("audit down");
     expect(await rawEvent(ev.id)).toBeDefined();
     expect(await rawRsvp(rsvp.id)).toBeDefined();
   });
@@ -2450,7 +2466,7 @@ describe("hooks, usage, audit names, logs, and time", () => {
       timeZone: SYDNEY,
     });
     await repo.duplicate(a1, { id: current.id, timeZone: SYDNEY }, actorA);
-    await repo.delete(a1, { id: current.id });
+    await repo.delete(a1, { id: current.id, actorUserId: ACTOR_A });
     await repo.get(a1, { id: randomUUID(), timeZone: SYDNEY }).catch(() => undefined);
 
     expect(logs.length).toBeGreaterThan(0);

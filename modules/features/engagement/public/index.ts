@@ -42,6 +42,10 @@ defineAuditAction("engagement.event.duplicated");
 defineAuditPurpose("engagement.event.duplicated");
 defineAuditAction("engagement.event.deleted");
 defineAuditPurpose("engagement.event.deleted");
+defineAuditAction("engagement.event.restored");
+defineAuditPurpose("engagement.event.restored");
+defineAuditAction("engagement.event.deleted_now");
+defineAuditPurpose("engagement.event.deleted_now");
 defineAuditAction("engagement.event.pictures_confirmed");
 defineAuditPurpose("engagement.event.pictures_confirmed");
 defineAuditAction("engagement.event.rsvp_added");
@@ -278,6 +282,7 @@ export {
   type DeleteRsvpInput,
   type DeletedRsvp,
   type EventActor,
+  type DeletedEventHooks,
   type EventDeleteHooks,
   type EventDetail,
   type EventFilters,

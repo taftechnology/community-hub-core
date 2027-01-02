@@ -1,6 +1,16 @@
 import type { Sql } from "postgres";
 
-import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import {
+  DeletedItemsError,
+  listDeletedItems,
+  newId,
+  stillRestorable,
+  withAppTransaction,
+  withDeletedItemsTransaction,
+  type AppTransaction,
+  type DeletedItemsPage,
+  type DeletedItemsQuery,
+} from "@community-hub/db";
 
 import {
   EVENT_ACTIONS,
@@ -255,6 +265,10 @@ export interface EventDeleteHooks {
     pictureIds: readonly string[],
   ) => Promise<void>;
   readonly afterRead?: (tx: AppTransaction) => Promise<void>;
+}
+
+export interface DeletedEventHooks {
+  readonly onCommitting?: (tx: AppTransaction, id: string) => Promise<void>;
 }
 
 export interface RsvpListRow {
@@ -2202,23 +2216,28 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
     });
   }
 
+  /**
+   * Hides the event for 30 days (ADR 0056). Its public pictures are taken down and an announcement
+   * that hasn't gone out is withdrawn; its files, RSVPs and picture rows stay. The transaction sees
+   * deleted rows, so the lock names a live one.
+   */
   function deleteEvent(
     scope: EventScope,
-    input: { id: string; actorUserId?: string; announcement?: unknown },
+    input: { id: string; actorUserId: string; announcement?: unknown },
     hooks?: EventDeleteHooks,
   ): Promise<{ readonly deleted: 1 }> {
     return run("events.delete", { eventId: input.id }, "write", async () => {
       assertScope(scope);
       assertId(input.id);
-      const actorUserId = actorOf(input.actorUserId);
-      let aftermath = NO_PICTURES;
-      const result = await withAppTransaction(sql, scope, async (tx) => {
+      assertId(input.actorUserId);
+      const result = await withDeletedItemsTransaction(sql, scope, async (tx) => {
         const locked = await tx<EventDbRow[]>`
           select ${tx.unsafe(columns())}
           from app.events
           where org_id = ${scope.orgId}::uuid
             and community_id = ${scope.communityId}::uuid
             and id = ${input.id}::uuid
+            and deleted_at is null
           for update
         `;
         if (locked[0] === undefined) {
@@ -2226,42 +2245,108 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         }
         await hooks?.afterRead?.(tx);
         const current = await loadPictures(tx, scope, [input.id]);
+        await pictures?.takeDown(tx, scope, current);
+        await tx`
+          update app.events set deleted_at = now(), deleted_by = ${input.actorUserId}::uuid
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${input.id}::uuid
+        `;
+        await announce(tx, scope, {
+          id: input.id.toLowerCase(),
+          before: locked[0],
+          after: null,
+          actorUserId: input.actorUserId,
+          request: input.announcement,
+          timeZone: undefined,
+          now: now(),
+        });
+        const pictureIds = current.map((picture) => picture.id);
+        await hooks?.onCommitting?.(tx, locked[0].id, pictureIds);
+        return { deleted: 1 } as const;
+      });
+      await pictures?.settle(scope, new Map(), NO_PICTURES);
+      return result;
+    });
+  }
+
+  function listDeleted(
+    scope: EventScope,
+    query: DeletedItemsQuery = {},
+  ): Promise<DeletedItemsPage> {
+    return run("events.deleted.list", {}, "read", async () => {
+      assertScope(scope);
+      return withDeletedItemsTransaction(sql, scope, (tx) =>
+        listDeletedItems(tx, "app.events", scope, query),
+      );
+    });
+  }
+
+  /**
+   * Brings a deleted event back as a draft, so that nothing is published, announced or sent by it.
+   * Its RSVPs and pictures were never removed.
+   */
+  function restore(scope: EventScope, id: string, hooks?: DeletedEventHooks): Promise<void> {
+    return run("events.restore", { eventId: id }, "write", async () => {
+      assertScope(scope);
+      assertId(id);
+      await withDeletedItemsTransaction(sql, scope, async (tx) => {
+        const restored = await tx<{ id: string }[]>`
+          update app.events set
+            deleted_at = null, deleted_by = null, status = 'draft', publish_at = null,
+            updated_at = ${now()}
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${id}::uuid
+            and ${stillRestorable(tx)}
+          returning id
+        `;
+        if (restored[0] === undefined) {
+          throw new DeletedItemsError("not_restorable");
+        }
+        await hooks?.onCommitting?.(tx, restored[0].id);
+      });
+    });
+  }
+
+  /** Removes an event in the Deleted list for good, with its RSVPs, pictures and files. */
+  function deleteNow(scope: EventScope, id: string, hooks?: DeletedEventHooks): Promise<void> {
+    return run("events.delete_now", { eventId: id }, "write", async () => {
+      assertScope(scope);
+      assertId(id);
+      let aftermath = NO_PICTURES;
+      await withDeletedItemsTransaction(sql, scope, async (tx) => {
+        const locked = await tx<{ id: string }[]>`
+          select id from app.events
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${id}::uuid
+            and ${stillRestorable(tx)}
+          for update
+        `;
+        if (locked[0] === undefined) {
+          throw new DeletedItemsError("not_restorable");
+        }
         if (pictures !== undefined) {
-          const change = { eventId: input.id, current, next: [], live: false, copies: new Map() };
+          const current = await loadPictures(tx, scope, [id]);
+          const change = { eventId: id, current, next: [], live: false, copies: new Map() };
           ({ aftermath } = await pictures.write(tx, scope, change));
         }
         await tx`
           delete from app.event_rsvps
           where org_id = ${scope.orgId}::uuid
             and community_id = ${scope.communityId}::uuid
-            and event_id = ${input.id}::uuid
+            and event_id = ${id}::uuid
         `;
-        const deleted = await tx<{ id: string }[]>`
+        await tx`
           delete from app.events
           where org_id = ${scope.orgId}::uuid
             and community_id = ${scope.communityId}::uuid
-            and id = ${input.id}::uuid
-          returning id
+            and id = ${id}::uuid
         `;
-        const removed = deleted[0];
-        if (removed === undefined) {
-          throw new EventsError("not_found");
-        }
-        await announce(tx, scope, {
-          id: removed.id,
-          before: locked[0],
-          after: null,
-          actorUserId,
-          request: input.announcement,
-          timeZone: undefined,
-          now: now(),
-        });
-        const pictureIds = current.map((picture) => picture.id);
-        await hooks?.onCommitting?.(tx, removed.id, pictureIds);
-        return { deleted: 1 } as const;
+        await hooks?.onCommitting?.(tx, locked[0].id);
       });
       await pictures?.settle(scope, new Map(), aftermath);
-      return result;
     });
   }
 
@@ -2637,6 +2722,9 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
     unpublish,
     duplicate,
     delete: deleteEvent,
+    listDeleted,
+    restore,
+    deleteNow,
     listRsvps,
     listRsvpsForExport,
     addRsvp,

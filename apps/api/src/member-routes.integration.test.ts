@@ -11,6 +11,7 @@ import {
   createPlaintextIdentitySql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
+import { createEventsRepository } from "@community-hub/engagement";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFilesService, uploadKey } from "@community-hub/files";
 import { FakeObjectStore, FakePublicFileCdn, jpeg } from "@community-hub/files/test-support";
@@ -32,6 +33,7 @@ import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createDeferredTracker, type DeferredJob, type DeferredTracker } from "./deferred.js";
+import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { MemoryInvitationAddresses } from "../../../modules/core/access/infrastructure/testing.js";
 import { createSessionWithoutRecord } from "../../../modules/core/identity/infrastructure/session.js";
 import {
@@ -1413,6 +1415,49 @@ describe("member start, verify and register routes, real database", { timeout: 1
     address: IP_SENTINEL as string | undefined,
   });
 
+  /** Holds an event's delete open until `run` is waiting for it, then lets it commit. */
+  async function behindDelete<T>(
+    scope: { orgId: string; communityId: string },
+    eventId: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    let holding = () => {};
+    let open = () => {};
+    const held = new Promise<void>((resolve) => (holding = resolve));
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const repo = createEventsRepository({
+      sql: app as never,
+      people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
+      now: () => new Date(),
+    });
+    const deleting = withRequest({ requestId: newId() }, () =>
+      repo.delete(
+        { orgId: scope.orgId, communityId: scope.communityId },
+        { id: eventId, actorUserId: newId() },
+        {
+          onCommitting: async () => {
+            holding();
+            await gate;
+          },
+        },
+      ),
+    );
+    await held;
+    const racing = run();
+    for (let turn = 0; ; turn += 1) {
+      const [waiting] = await direct<{ n: number }[]>`
+        select count(*)::int as n from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'
+      `;
+      if (waiting!.n > 0) break;
+      expect(turn, "the write never waited for the delete").toBeLessThan(500);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    open();
+    await deleting;
+    return racing;
+  }
+
   async function rsvpRows(eventId: string) {
     return direct<{ person_id: string; status: string; source: string }[]>`
       select person_id::text, status, source from app.event_rsvps
@@ -1583,6 +1628,46 @@ describe("member start, verify and register routes, real database", { timeout: 1
       beforeAppCheckout = null;
     }
     expect((await rsvpRows(ev)).map((r) => r.status)).toEqual(["attending"]);
+  });
+
+  it("answers not_found for an RSVP made while the event is being deleted", async () => {
+    const h = rsvpHandlers();
+    const w = await world("rs-race");
+    const m = await member(w);
+    const ev = await seedOpenEvent(w);
+    const answer = await behindDelete(w, ev, () =>
+      h.rsvp({ ...call(w, m.token), eventId: ev, status: "attending" }),
+    );
+    expect(answer).toEqual({ kind: "not_found" });
+    expect(await rsvpRows(ev)).toEqual([]);
+  });
+
+  it("hides a deleted event's RSVP from the app, and account deletion still removes it", async () => {
+    const h = rsvpHandlers();
+    const w = await world("rs-del");
+    const m = await member(w);
+    const ev = await seedOpenEvent(w);
+    expect(await h.rsvp({ ...call(w, m.token), eventId: ev, status: "attending" })).toEqual({
+      kind: "done",
+    });
+    await withRequest({ requestId: randomUUID() }, () =>
+      createEventsRepository({
+        sql: app as never,
+        people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
+        now: () => new Date(),
+      }).delete({ orgId: w.orgId, communityId: w.communityId }, { id: ev, actorUserId: newId() }),
+    );
+    expect(await h.myRsvps(call(w, m.token))).toMatchObject({ kind: "list", items: [] });
+    for (const answer of [
+      await h.rsvpStatus({ ...call(w, m.token), eventId: ev }),
+      await h.rsvp({ ...call(w, m.token), eventId: ev, status: "declined" }),
+    ]) {
+      expect(answer).toEqual({ kind: "not_found" });
+    }
+    expect((await rsvpRows(ev)).map((r) => r.status)).toEqual(["attending"]);
+    expect((await remove(w, m.token)).status).toBe(200);
+    await drain();
+    expect(await rsvpRows(ev)).toEqual([]);
   });
 
   it("writes one audit row when an app RSVP adds a row, and none for a status change or a repeat", async () => {

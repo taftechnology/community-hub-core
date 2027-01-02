@@ -167,7 +167,7 @@ function envFor(port: number): ServiceEnv {
 type Scope = { orgId: string; communityId: string };
 type Session = { userId: string; accessToken: string };
 
-type Answer = { status: number; text: string };
+type Answer = { status: number; text: string; cacheControl: string | null };
 
 let clock = new Date(T0);
 // Whether the service can send a notification, as the push keys and the app registry would say.
@@ -221,7 +221,11 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
       },
       body: JSON.stringify(body),
     });
-    return { status: response.status, text: await response.text() };
+    return {
+      status: response.status,
+      text: await response.text(),
+      cacheControl: response.headers.get("cache-control"),
+    };
   }
 
   function ok<T>(answer: Answer, schema: { parse(value: unknown): T }): T {
@@ -1995,10 +1999,21 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
       make: async (token: string, slug: string, title: string) =>
         (await createNotice(token, slug, { title })).id,
     },
+    {
+      base: EVENTS,
+      kind: "event",
+      make: async (token: string, slug: string, title: string) =>
+        (await createEvent(token, slug, { title })).id,
+    },
   ] as const;
 
+  /** Events are deleted one at a time; the others take a list. */
   const remove = (base: string, slug: string, ids: string[], token: string) =>
-    post(`${base}/delete`, { communitySlug: slug, ids }, token);
+    post(
+      `${base}/delete`,
+      { communitySlug: slug, ...(base === EVENTS ? { id: ids[0] } : { ids }) },
+      token,
+    );
 
   async function deletedList(
     base: string,
@@ -2006,10 +2021,10 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
     token: string,
     over: Record<string, unknown> = {},
   ) {
-    return ok(
-      await post(`${base}/deleted/list`, { communitySlug: slug, ...over }, token),
-      deletedItemsListResponse,
-    );
+    const answer = await post(`${base}/deleted/list`, { communitySlug: slug, ...over }, token);
+    // The list holds staff names.
+    expect(answer.cacheControl, base).toBe("private, no-store");
+    return ok(answer, deletedItemsListResponse);
   }
 
   /** The three routes of a Deleted list, for one item. */
@@ -2236,5 +2251,97 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
     await drain();
     expect(sent).toHaveLength(1);
     expect(await emails(live.id)).toHaveLength(1);
+  });
+
+  it("withdraws a deleted event's announcement and its RSVPs' message, and restores neither", async () => {
+    await quiet();
+    const own = await newOrg("dle");
+    const token = own.owner.accessToken;
+    const rsvp = await person(own, "Ray");
+    const later = new Date(T0.getTime() + HOUR).toISOString();
+    const announced = { announcement: EVERYONE, emailConfirmed: true };
+    const live = await createEvent(token, own.slug, announced);
+    const added = await post(
+      `${EVENTS}/rsvps/add`,
+      { communitySlug: own.slug, eventId: live.id, personId: rsvp, status: "attending" },
+      token,
+    );
+    expect(added.status, added.text).toBe(200);
+    const sent: unknown[] = [];
+    const sender = createApiBroadcastSender({
+      checkout,
+      kms,
+      keyArn: KEY_ARN,
+      mail: {
+        async send(mail) {
+          sent.push(mail);
+          return "sent";
+        },
+      },
+      brake: { holds: async () => false, sent: () => undefined },
+      items: createAnnouncementItems({ publicBaseUrl: "https://files.example.test" }),
+      events: { rsvpPersonIds: eventRsvpPersonIds, eventExists },
+      now: () => clock,
+      unsubscribeBaseUrl: "https://api.example.test",
+      mailPerSecond: 50,
+    });
+    const drain = async () => {
+      while (await sender.pass()) {
+        // Until nothing is due.
+      }
+    };
+    await drain();
+    expect(sent).toHaveLength(1);
+
+    // Made after the first send: the database's own clock would call them due already.
+    const due = await createEvent(token, own.slug, { publishAt: later, ...announced });
+    const created = await post(
+      `${BROADCASTS}/create`,
+      {
+        communitySlug: own.slug,
+        clientKey: newId(),
+        subject: "Synthetic subject",
+        body: "Synthetic body",
+        schedule: { date: "2026-12-14", time: "10:00" },
+        eventId: live.id,
+      },
+      token,
+    );
+    expect(created.status, created.text).toBe(200);
+    const message = (JSON.parse(created.text) as { id: string }).id;
+    for (const id of [due.id, live.id]) {
+      expect((await remove(EVENTS, own.slug, [id], token)).status).toBe(200);
+    }
+    const withdrawn = await emails(due.id);
+    const stopped = () => direct<{ status: string; stop_reason: string | null }[]>`
+      select status, stop_reason from app.broadcasts where id = ${message}::uuid
+    `;
+    // Stopped at once, not when the sender next reaches it.
+    expect(await stopped()).toEqual([{ status: "stopped", stop_reason: "event_deleted" }]);
+    expect(await audits(own.orgId, "communications.broadcast.stopped", "system")).toBe(1);
+    for (const id of [due.id, live.id]) {
+      const restored = await post(`${EVENTS}/restore`, { communitySlug: own.slug, id }, token);
+      expect(restored.status, restored.text).toBe(204);
+    }
+    // Restoring queues and restarts nothing.
+    expect(await emails(due.id)).toEqual(withdrawn);
+    expect(withdrawn.filter((row) => row.status !== "stopped")).toEqual([]);
+    const draft = ok(
+      await post(`${EVENTS}/get`, { communitySlug: own.slug, id: live.id, timeZone: ZONE }, token),
+      eventDetail,
+    );
+    ok(
+      await post(
+        `${EVENTS}/update`,
+        { ...eventBody(own.slug), id: live.id, expectedUpdatedAt: draft.updatedAt },
+        token,
+      ),
+      eventDetail,
+    );
+    clock = new Date("2026-12-15T02:00:00Z");
+    await drain();
+    expect(sent).toHaveLength(1);
+    expect(await emails(live.id)).toHaveLength(1);
+    expect(await stopped()).toEqual([{ status: "stopped", stop_reason: "event_deleted" }]);
   });
 });

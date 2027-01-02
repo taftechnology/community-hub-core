@@ -82,7 +82,7 @@ export function stillRestorable(tx: AppTransaction) {
  */
 export async function listDeletedItems(
   tx: AppTransaction,
-  table: "app.notices" | "app.bulletins",
+  table: "app.notices" | "app.bulletins" | "app.events",
   scope: { orgId: string; communityId: string },
   query: DeletedItemsQuery,
 ): Promise<DeletedItemsPage> {

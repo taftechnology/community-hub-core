@@ -9,6 +9,7 @@ import {
   applyProductMigrations,
   newId,
   withAppTransaction,
+  withDeletedItemsTransaction,
   type AppTransaction,
 } from "@community-hub/db";
 import {
@@ -738,6 +739,22 @@ describe("POST /v1/people/activity", () => {
     expect(titleFor(second.items, own)).toBe("Harvest Supper Renamed");
     expect(titleFor(second.items, gone)).toBe("an event");
     expect(second.text).not.toContain("Soon Deleted Fete");
+
+    // In the Deleted list it is "an event" too, and restoring brings the title back.
+    const scope = { orgId: w.scopeA.orgId, communityId: w.scopeA.communityId };
+    await withDeletedItemsTransaction(app, scope, async (tx) => {
+      await tx`
+        update app.events set deleted_at = now(), deleted_by = ${w.owner.userId}::uuid
+        where id = ${own}::uuid
+      `;
+    });
+    expect(titleFor((await feed(w, w.owner.accessToken, person)).items, own)).toBe("an event");
+    await withDeletedItemsTransaction(app, scope, async (tx) => {
+      await tx`update app.events set deleted_at = null, deleted_by = null where id = ${own}::uuid`;
+    });
+    expect(titleFor((await feed(w, w.owner.accessToken, person)).items, own)).toBe(
+      "Harvest Supper Renamed",
+    );
 
     // Storage half: the title is never in the stored detail.
     const stored = await inScope(

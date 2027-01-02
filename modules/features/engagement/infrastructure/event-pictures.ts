@@ -343,6 +343,25 @@ export function createEventPictures(sql: Sql, deps: EventPicturesDeps, log: Log)
     return { rows, aftermath: { dropped, used } };
   }
 
+  /** Queues every public copy for removal and forgets its key. The rows and files stay. */
+  async function takeDown(
+    tx: AppTransaction,
+    scope: Scope,
+    pictures: readonly StoredPicture[],
+  ): Promise<void> {
+    for (const { id, publicObjectKey } of pictures) {
+      if (publicObjectKey !== null) {
+        await files.queueRemoval(tx, scope, publicObjectKey);
+        await tx`
+          update app.event_pictures set public_object_key = null
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${id}::uuid
+        `;
+      }
+    }
+  }
+
   /**
    * After a committed write: unused copies go, then the removal list is drained, which also retries
    * what an earlier save could not remove.
@@ -432,7 +451,17 @@ export function createEventPictures(sql: Sql, deps: EventPicturesDeps, log: Log)
     };
   }
 
-  return { prepare, copy, deleteCopies, write, settle, copyFiles, discardNew, linked };
+  return {
+    prepare,
+    copy,
+    deleteCopies,
+    write,
+    takeDown,
+    settle,
+    copyFiles,
+    discardNew,
+    linked,
+  };
 }
 
 export type EventPictures = ReturnType<typeof createEventPictures>;

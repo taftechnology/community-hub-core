@@ -33,7 +33,7 @@ export async function deletedListAnswer(
     })),
     nextCursor: page.nextCursor,
   };
-  return Response.json(body);
+  return Response.json(body, { headers: { "cache-control": "private, no-store" } });
 }
 
 /** The answer to a refusal of a Deleted list, Restore or Delete now, or null for another error. */

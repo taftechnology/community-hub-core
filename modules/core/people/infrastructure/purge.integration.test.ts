@@ -4,7 +4,12 @@ import { fileURLToPath } from "node:url";
 import type { Sql, TransactionSql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
+import {
+  applyProductMigrations,
+  newId,
+  withAppTransaction,
+  withDeletedItemsTransaction,
+} from "@community-hub/db";
 import {
   createPlaintextAppSql,
   createPlaintextDirectSql,
@@ -1034,6 +1039,13 @@ describe("purgeDeletedPersons", () => {
       `;
     });
 
+    // An event in the Deleted list: its RSVPs go with the erased contact all the same.
+    await withDeletedItemsTransaction(migrator, scopeA1, async (tx) => {
+      await tx`
+        update app.events set deleted_at = now(), deleted_by = ${newId()} where id = ${event1}
+      `;
+    });
+
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, scopeA1, async (tx) => {
         await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([purgedContact]);
@@ -1042,7 +1054,7 @@ describe("purgeDeletedPersons", () => {
 
     expect(await getPerson(scopeA1, purgedContact)).toBeUndefined();
 
-    const purgedRsvps = await withAppTransaction(
+    const purgedRsvps = await withDeletedItemsTransaction(
       migrator,
       scopeA1,
       async (tx) =>
@@ -1056,7 +1068,7 @@ describe("purgeDeletedPersons", () => {
     );
     expect(purgedRsvps).toEqual([]);
 
-    const a1Rows = await withAppTransaction(
+    const a1Rows = await withDeletedItemsTransaction(
       migrator,
       scopeA1,
       async (tx) =>
@@ -1070,7 +1082,7 @@ describe("purgeDeletedPersons", () => {
     );
     expect(a1Rows).toEqual([{ id: rsvpKept, person_id: keptContact }]);
 
-    const a2Rows = await withAppTransaction(
+    const a2Rows = await withDeletedItemsTransaction(
       migrator,
       scopeA2,
       async (tx) =>

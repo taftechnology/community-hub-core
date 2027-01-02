@@ -1025,23 +1025,38 @@ describe("billing guard against a real database", () => {
   // A number that changes when the named event or RSVP write lands.
   async function eventMeasure(
     setup: OrgSetup,
-    measure: "events" | "drafts" | "edited" | "rsvps",
+    measure: "events" | "drafts" | "edited" | "rsvps" | "stored",
   ): Promise<number> {
-    return withAppTransaction(
-      app,
-      { orgId: setup.orgId, communityId: setup.communityId },
-      async (tx) => {
-        const rows = await tx<{ n: number }[]>`
+    // "stored" counts deleted events too.
+    const within = measure === "stored" ? withDeletedItemsTransaction : withAppTransaction;
+    return within(app, { orgId: setup.orgId, communityId: setup.communityId }, async (tx) => {
+      const rows = await tx<{ n: number }[]>`
           select case ${measure}::text
             when 'events' then (select count(*) from app.events)
+            when 'stored' then (select count(*) from app.events)
             when 'drafts' then (select count(*) from app.events where status = 'draft')
             when 'rsvps' then (select count(*) from app.event_rsvps)
             else (select count(*) from app.events where title = ${EVENT_EDITED_TITLE})
           end::int as n
         `;
-        return rows[0]!.n;
-      },
+      return rows[0]!.n;
+    });
+  }
+
+  async function seedDeletedEvent(setup: OrgSetup): Promise<string> {
+    const { id } = await seedEvent(setup);
+    const repo = createEventsRepository({
+      sql: app,
+      people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
+      now: () => setup.now,
+    });
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.delete(
+        { orgId: setup.orgId, communityId: setup.communityId },
+        { id, actorUserId: setup.ownerUserId },
+      ),
     );
+    return id;
   }
 
   async function seedEvent(
@@ -3128,6 +3143,32 @@ describe("billing guard against a real database", () => {
           return {
             body: { communitySlug: setup.slug, id: seeded.id },
             count: () => eventMeasure(setup, "events"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/events/restore",
+      {
+        path: "/v1/engagement/events/restore",
+        prepare: async (setup) => {
+          const id = await seedDeletedEvent(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => eventMeasure(setup, "events"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/events/delete-now",
+      {
+        path: "/v1/engagement/events/delete-now",
+        prepare: async (setup) => {
+          const id = await seedDeletedEvent(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => eventMeasure(setup, "stored"),
           };
         },
       },

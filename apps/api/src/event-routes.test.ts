@@ -3,6 +3,7 @@ import type { EntitlementSnapshot } from "@community-hub/entitlements-eval";
 import { EventsError } from "@community-hub/engagement";
 import { withRequest } from "@community-hub/kernel";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DeletedItemsError } from "@community-hub/db";
 
 const identity = vi.hoisted(() => ({ readSession: vi.fn() }));
 const tenancy = vi.hoisted(() => ({
@@ -33,6 +34,13 @@ vi.mock("@community-hub/access", async () => {
     holdsPermission: access.holdsPermission,
     holdsAnyGrant: access.holdsAnyGrant,
   };
+});
+const communications = vi.hoisted(() => ({ stopEventMessages: vi.fn() }));
+vi.mock("@community-hub/communications", async () => {
+  const actual = await vi.importActual<typeof import("@community-hub/communications")>(
+    "@community-hub/communications",
+  );
+  return { ...actual, stopEventMessages: communications.stopEventMessages };
 });
 vi.mock("@community-hub/billing", async () => {
   const actual =
@@ -129,9 +137,21 @@ const BODIES: Record<string, unknown> = {
   "rsvps/export": { communitySlug: SLUG, timeZone: ZONE, eventId: ID },
   "rsvps/add": { communitySlug: SLUG, eventId: ID, personId: PERSON_ID, status: "attending" },
   "rsvps/delete": { communitySlug: SLUG, eventId: ID, rsvpId: RSVP_ID },
+  "deleted/list": { communitySlug: SLUG },
+  restore: { communitySlug: SLUG, id: ID },
+  "delete-now": { communitySlug: SLUG, id: ID },
 };
 const NAMES = Object.keys(BODIES);
-const READS = ["list", "recent", "get", "view", "export", "rsvps/list", "rsvps/export"];
+const READS = [
+  "list",
+  "recent",
+  "get",
+  "view",
+  "export",
+  "rsvps/list",
+  "rsvps/export",
+  "deleted/list",
+];
 const WRITES = [
   "create",
   "update",
@@ -140,7 +160,11 @@ const WRITES = [
   "delete",
   "rsvps/add",
   "rsvps/delete",
+  "restore",
+  "delete-now",
 ];
+/** Restore and Delete now answer with nothing in it. */
+const success = (name: string): number => (name === "restore" || name === "delete-now" ? 204 : 200);
 const RSVP_ROUTES = ["rsvps/list", "rsvps/export", "rsvps/add", "rsvps/delete"];
 const TIMEZONE_ROUTES = [
   "list",
@@ -280,6 +304,9 @@ describe("event routes", () => {
     listRsvpsForExport: vi.fn(),
     addRsvp: vi.fn(),
     deleteRsvp: vi.fn(),
+    listDeleted: vi.fn(),
+    restore: vi.fn(),
+    deleteNow: vi.fn(),
   };
   const logged: unknown[] = [];
   let held = new Set<string>();
@@ -407,6 +434,18 @@ describe("event routes", () => {
       await h?.onCommitting?.(TX, ID, []);
       return { deleted: 1 as const };
     });
+    for (const write of [events.restore, events.deleteNow]) {
+      write.mockImplementation(
+        async (
+          _scope: unknown,
+          _id: unknown,
+          hooks?: { onCommitting?: (tx: unknown, id: string) => Promise<void> },
+        ) => {
+          await hooks?.onCommitting?.(TX, ID);
+        },
+      );
+    }
+    events.listDeleted.mockResolvedValue({ items: [], nextCursor: null });
     events.listRsvps.mockImplementation(async (_s: unknown, _q: unknown, h?: Hooks) =>
       runHook(h, {
         event: record(),
@@ -430,7 +469,7 @@ describe("event routes", () => {
     });
   });
 
-  it("registers the fourteen routes as tenant POSTs with read/write billing marks and no IDs in paths", () => {
+  it("registers the seventeen routes as tenant POSTs with read/write billing marks and no IDs in paths", () => {
     const routes = eventRoutes(makeDeps());
     expect(routes.map((r) => `${r.method} ${r.pattern}`).sort()).toEqual(
       NAMES.map((n) => `POST ${BASE}/${n}`).sort(),
@@ -481,14 +520,14 @@ describe("event routes", () => {
     });
 
     it("answers 200 with the right permission, the positive control of every refusal below", async () => {
-      expect((await call(name)).status).toBe(200);
+      expect((await call(name)).status).toBe(success(name));
     });
   });
 
   it("pin 85: every route needs events.manage and audits a denial (positive control first)", async () => {
     for (const name of NAMES) {
       grant(MANAGE, PEOPLE_VIEW);
-      expect((await call(name)).status, `${name} positive control`).toBe(200);
+      expect((await call(name)).status, `${name} positive control`).toBe(success(name));
 
       grant(PEOPLE_VIEW);
       vi.mocked(db.appendAuditEvent).mockClear();
@@ -566,7 +605,7 @@ describe("event routes", () => {
 
   it("pin 88: entitlement module.engagement is checked before permission with no denial audit row", async () => {
     for (const name of NAMES) {
-      expect((await call(name)).status, `${name} positive control`).toBe(200);
+      expect((await call(name)).status, `${name} positive control`).toBe(success(name));
     }
     const callsAfterControls = repositoryCalls();
 
@@ -586,7 +625,7 @@ describe("event routes", () => {
   it("pin 89: writes answer 402 when billing is read-only and 423 when suspended while reads and view answer 200 and view counts", async () => {
     for (const name of WRITES) {
       billing.assertWritable.mockResolvedValue(undefined);
-      expect((await call(name)).status, `${name} positive control`).toBe(200);
+      expect((await call(name)).status, `${name} positive control`).toBe(success(name));
     }
     const callsAfterControls = repositoryCalls();
 
@@ -705,6 +744,9 @@ describe("event routes", () => {
       "rsvps/export": events.listRsvpsForExport,
       "rsvps/add": events.addRsvp,
       "rsvps/delete": events.deleteRsvp,
+      "deleted/list": events.listDeleted,
+      restore: events.restore,
+      "delete-now": events.deleteNow,
     };
     for (const name of NAMES) {
       methodMap[name]!.mockRejectedValueOnce(new Error(SECRET_FAILURE));
@@ -729,7 +771,7 @@ describe("event routes", () => {
       return callback(tx as never);
     });
     for (const name of NAMES) {
-      expect((await call(name)).status, name).toBe(200);
+      expect((await call(name)).status, name).toBe(success(name));
     }
     events.create.mockRejectedValueOnce(new EventsError("invalid_input"));
     events.get.mockRejectedValueOnce(new Error(`${TITLE_SENTINEL} ${CONTACT_NAME}`));
@@ -768,8 +810,10 @@ describe("event routes", () => {
       "rsvps/export",
       "rsvps/add",
       "rsvps/delete",
+      "restore",
+      "delete-now",
     ]) {
-      expect((await call(name)).status, name).toBe(200);
+      expect((await call(name)).status, name).toBe(success(name));
     }
     const calls = db.appendAuditEvent.mock.calls as unknown as [unknown, Record<string, unknown>][];
     expect(calls.map(([, event]) => event.action)).toEqual([
@@ -782,6 +826,8 @@ describe("event routes", () => {
       "engagement.event.rsvps_exported",
       "engagement.event.rsvp_added",
       "engagement.event.rsvp_deleted",
+      "engagement.event.restored",
+      "engagement.event.deleted_now",
     ]);
     for (const [txArg, event] of calls) {
       expect(txArg).toBe(TX);
@@ -837,14 +883,47 @@ describe("event routes", () => {
       expect(usage.recordEventUsage).toHaveBeenCalledWith(TX, CLOCK);
     }
     usage.recordEventUsage.mockClear();
-    for (const name of ["unpublish", "delete", "rsvps/add", "rsvps/delete", ...READS]) {
-      expect((await call(name)).status, name).toBe(200);
+    for (const name of [
+      "unpublish",
+      "delete",
+      "rsvps/add",
+      "rsvps/delete",
+      "restore",
+      "delete-now",
+      ...READS,
+    ]) {
+      expect((await call(name)).status, name).toBe(success(name));
     }
     expect(usage.recordEventUsage).not.toHaveBeenCalled();
 
     // Audit failure rolls back with 500
     db.appendAuditEvent.mockRejectedValueOnce(new Error("audit down"));
     expect((await call("create")).status).toBe(500);
+  });
+
+  it("answers 409 not_restorable for an event that is no longer in the Deleted list", async () => {
+    for (const [name, write] of [
+      ["restore", events.restore],
+      ["delete-now", events.deleteNow],
+    ] as const) {
+      write.mockRejectedValueOnce(new DeletedItemsError("not_restorable"));
+      const response = await call(name);
+      expect(response.status, name).toBe(409);
+      expect(await response.json(), name).toEqual({ error: "not_restorable" });
+    }
+  });
+
+  it("stops the messages to the event's RSVPs in the delete's transaction, and no other write does", async () => {
+    for (const name of WRITES.filter((write) => write !== "delete")) {
+      await call(name);
+    }
+    expect(communications.stopEventMessages).not.toHaveBeenCalled();
+    await call("delete");
+    expect(communications.stopEventMessages).toHaveBeenCalledWith(
+      TX,
+      { orgId: ORG, communityId: COMMUNITY },
+      { eventId: ID, now: CLOCK },
+    );
   });
 
   it("pin 96: rsvps/list and rsvps/export carry Cache-Control no-store", async () => {

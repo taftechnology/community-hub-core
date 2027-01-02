@@ -913,6 +913,9 @@ describe("api boot wiring of the billing adapter and logger", () => {
         { method: "POST", pattern: "/v1/engagement/events/unpublish", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/events/duplicate", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/events/delete", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/events/deleted/list", billing: "read" },
+        { method: "POST", pattern: "/v1/engagement/events/restore", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/events/delete-now", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/events/rsvps/list", billing: "read" },
         { method: "POST", pattern: "/v1/engagement/events/rsvps/export", billing: "read" },
         { method: "POST", pattern: "/v1/engagement/events/rsvps/add", billing: "write" },
@@ -1004,7 +1007,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(502);
+    expect(routes).toHaveLength(505);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1180,6 +1183,9 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/engagement/events/unpublish", "write"],
         ["POST /v1/engagement/events/duplicate", "write"],
         ["POST /v1/engagement/events/delete", "write"],
+        ["POST /v1/engagement/events/deleted/list", "read"],
+        ["POST /v1/engagement/events/restore", "write"],
+        ["POST /v1/engagement/events/delete-now", "write"],
         ["POST /v1/engagement/events/rsvps/add", "write"],
         ["POST /v1/engagement/events/rsvps/delete", "write"],
         ["POST /v1/giving/campaigns/list", "read"],

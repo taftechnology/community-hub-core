@@ -414,6 +414,9 @@ describe("event pictures: save", () => {
     expect(publicKeys()).toEqual([]);
     expect(cdn.invalidations.flat()).toHaveLength(2);
     expect(await removals()).toBe(0);
+    // The files stay until the event goes for good.
+    expect(await fileCount()).toBe(2);
+    await repo.deleteNow(a1, event.id);
     expect(await fileCount()).toBe(0);
     expect([...store.objects.keys()].filter((key) => key.startsWith("files/"))).toEqual([]);
   });
@@ -589,7 +592,7 @@ describe("event pictures: the confirmation hook", () => {
       hooks,
     );
     await repo.duplicate(a1, { id: out.id, timeZone: SYDNEY }, actor, hooks);
-    await repo.delete(a1, { id: out.id });
+    await repo.delete(a1, { id: out.id, actorUserId: ACTOR });
     expect(calls).toEqual([]);
   });
 

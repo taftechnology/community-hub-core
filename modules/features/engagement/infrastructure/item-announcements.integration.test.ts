@@ -701,7 +701,8 @@ describe("every repository method is decided", () => {
     },
     events: {
       tells: ["create", "update", "unpublish", "duplicate", "delete"],
-      // An RSVP does not change the event.
+      // An RSVP does not change the event. A restored event is a draft, and Delete now takes one
+      // that is hidden already.
       never: [
         "list",
         "recent",
@@ -715,6 +716,9 @@ describe("every repository method is decided", () => {
         "readPublic",
         // Makes the public copies of an event that is already live.
         "promotePictures",
+        "listDeleted",
+        "restore",
+        "deleteNow",
       ],
     },
   };

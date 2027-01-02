@@ -108,7 +108,7 @@ describe("event routes in the production table", () => {
       r.pattern.startsWith("/v1/engagement/events/"),
     );
 
-  it("pin 106: the fourteen event routes are POST tenant routes, seven reads and seven writes, with no id or path parameter", () => {
+  it("pin 106: the seventeen event routes are POST tenant routes, eight reads and nine writes, with no id or path parameter", () => {
     const routes = eventRoutes();
     expect(routes.map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`)).toEqual([
       "POST /v1/engagement/events/list tenant read",
@@ -121,16 +121,19 @@ describe("event routes in the production table", () => {
       "POST /v1/engagement/events/unpublish tenant write",
       "POST /v1/engagement/events/duplicate tenant write",
       "POST /v1/engagement/events/delete tenant write",
+      "POST /v1/engagement/events/deleted/list tenant read",
+      "POST /v1/engagement/events/restore tenant write",
+      "POST /v1/engagement/events/delete-now tenant write",
       "POST /v1/engagement/events/rsvps/list tenant read",
       "POST /v1/engagement/events/rsvps/export tenant read",
       "POST /v1/engagement/events/rsvps/add tenant write",
       "POST /v1/engagement/events/rsvps/delete tenant write",
     ]);
-    expect(routes).toHaveLength(14);
+    expect(routes).toHaveLength(17);
     for (const route of routes) {
       expect(route.method, route.pattern).toBe("POST");
       expect(route.pattern, route.pattern).toMatch(
-        /^\/v1\/engagement\/events\/(?:rsvps\/)?[a-z]+$/,
+        /^\/v1\/engagement\/events\/(?:rsvps\/|deleted\/)?[a-z-]+$/,
       );
       expect(route.pattern, route.pattern).not.toMatch(/[:{}]|[0-9a-f]{8}-/);
     }

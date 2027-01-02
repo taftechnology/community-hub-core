@@ -162,6 +162,9 @@ POST /v1/engagement/events/update tenant write
 POST /v1/engagement/events/unpublish tenant write
 POST /v1/engagement/events/duplicate tenant write
 POST /v1/engagement/events/delete tenant write
+POST /v1/engagement/events/deleted/list tenant read
+POST /v1/engagement/events/restore tenant write
+POST /v1/engagement/events/delete-now tenant write
 POST /v1/engagement/events/rsvps/list tenant read
 POST /v1/engagement/events/rsvps/export tenant read
 POST /v1/engagement/events/rsvps/add tenant write
