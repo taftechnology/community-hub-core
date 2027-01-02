@@ -141,7 +141,7 @@ describe("event routes in the production table", () => {
 });
 
 describe("forms staff routes in the production table", () => {
-  it("pin 90: the twelve staff forms routes are POST tenant routes, four reads and eight writes, with no id or path parameter", () => {
+  it("pin 90: the fifteen staff forms routes are POST tenant routes, five reads and ten writes, with no id or path parameter", () => {
     const routes = productionRoutes(serviceEnv(), pem).filter((r) =>
       r.pattern.startsWith("/v1/forms/"),
     );
@@ -154,6 +154,9 @@ describe("forms staff routes in the production table", () => {
       "POST /v1/forms/set-status tenant write",
       "POST /v1/forms/duplicate tenant write",
       "POST /v1/forms/delete tenant write",
+      "POST /v1/forms/deleted/list tenant read",
+      "POST /v1/forms/restore tenant write",
+      "POST /v1/forms/delete-now tenant write",
       "POST /v1/forms/recipient-candidates tenant read",
       "POST /v1/forms/origins/get tenant read",
       "POST /v1/forms/origins/save tenant write",

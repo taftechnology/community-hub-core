@@ -1,5 +1,6 @@
 import { holdsPermission, listMembersHoldingPermission } from "@community-hub/access";
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
+import { deletedItemBody, deletedItemsListBody } from "@community-hub/contracts/deleted-items";
 import {
   formsCreateBody,
   formsDeleteBody,
@@ -40,6 +41,7 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
+import { deletedItemsRefusal, deletedListAnswer } from "./deleted-items.js";
 import { discardAttachments, purgeAttachments } from "./forms-files-port.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
@@ -60,6 +62,8 @@ const PUBLISHED = "forms.form.published";
 const STATUS_CHANGED = "forms.form.status_changed";
 const DUPLICATED = "forms.form.duplicated";
 const DELETED = "forms.form.deleted";
+const RESTORED = "forms.form.restored";
+const DELETED_NOW = "forms.form.deleted_now";
 const ORIGINS_CHANGED = "forms.form.origins_changed";
 
 type Schema<T> = { safeParse(data: unknown): { success: true; data: T } | { success: false } };
@@ -76,6 +80,9 @@ export type FormsPorts = {
     | "setStatus"
     | "duplicateForm"
     | "deleteForm"
+    | "listDeletedForms"
+    | "restoreForm"
+    | "deleteFormNow"
     | "installReadyMade"
   >;
   recipients: Pick<RecipientsRepository, "read" | "save">;
@@ -230,6 +237,10 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
   }
 
   function mapError(request: Request, error: unknown): Response {
+    const refused = deletedItemsRefusal(error);
+    if (refused !== null) {
+      return finish(request, refused);
+    }
     if (error instanceof FormsError) {
       switch (error.code) {
         case "invalid_input":
@@ -537,27 +548,87 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
       return answer(detailBody(detail, []));
     });
 
+  /**
+   * The rule for a delete, and so for Restore and Delete now: a form with enquiries needs
+   * `enquiries.view` as well. Asked in the write's transaction, with the form row locked.
+   */
+  function enquiriesRule(sql: FormsSql, scope: FormScope, userId: string) {
+    return {
+      onLocked: async (tx: AppTransaction, { submissionCount }: { submissionCount: number }) =>
+        submissionCount === 0 || (await holdsPermission(tx, userId, ENQUIRIES_VIEW)),
+      onRefused: () => deny(sql, scope, userId),
+    };
+  }
+
+  /** Marks the files of a delete, in its transaction. */
+  function discarding(sql: FormsSql, scope: FormScope) {
+    return (tx: AppTransaction, fileIds: readonly string[]) =>
+      discardAttachments(deps.files?.(sql), tx, scope, fileIds);
+  }
+
+  /** Deletes the objects of discarded files, after the commit. Best effort: the sweep retries. */
+  async function purge(sql: FormsSql, scope: FormScope, fileIds: readonly string[]): Promise<void> {
+    await purgeAttachments(deps.files?.(sql), scope, fileIds, (message, fields) =>
+      deps.log(message, fields),
+    );
+  }
+
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
     handle(request, context, formsDeleteBody, async ({ body, userId, scope, sql, ports }) => {
-      const files = deps.files?.(sql);
-      // The form row is locked, its submissions counted, the permission checked and the delete
-      // made in one transaction, so a submission cannot arrive between the check and the delete.
-      const removed = await ports.forms.deleteForm(scope, body.formId, {
-        // A content editor may archive a form with submissions but not destroy what they cannot read.
-        onLocked: async (tx, { submissionCount }) =>
-          submissionCount === 0 || (await holdsPermission(tx, userId, ENQUIRIES_VIEW)),
-        onRefused: (tx) => record(tx, userId, DENIED, [scope.orgId, scope.communityId]),
-        // Every attachment of the form's submissions is marked discarded in this transaction.
-        onDeleting: (tx, fileIds) => discardAttachments(files, tx, scope, fileIds),
-        onCommitting: (tx, gone) => record(tx, userId, DELETED, [gone.formId]),
-      });
+      const removed = await ports.forms.deleteForm(
+        scope,
+        { formId: body.formId, actorUserId: userId },
+        {
+          ...enquiriesRule(sql, scope, userId),
+          onDeleting: discarding(sql, scope),
+          onCommitting: (tx) => record(tx, userId, DELETED, [body.formId]),
+        },
+      );
       if (removed.refused) {
         return empty(403);
       }
-      // After the commit, in this request and before the answer: the objects and rows go now.
-      await purgeAttachments(files, scope, removed.fileIds, deps.log);
+      await purge(sql, scope, removed.fileIds);
       const response: FormsDeleteResponse = { submissionsDeleted: removed.submissionsDeleted };
       return answer(response);
+    });
+
+  const deletedList = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, deletedItemsListBody, async ({ body, userId, scope, sql, ports }) => {
+      const page = await ports.forms.listDeletedForms(scope, body, {
+        canViewEnquiries: (tx) => holdsPermission(tx, userId, ENQUIRIES_VIEW),
+      });
+      return deletedListAnswer(deps, sql, scope, userId, page);
+    });
+
+  const restore = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, deletedItemBody, async ({ body, userId, scope, sql, ports }) => {
+      const restored = await ports.forms.restoreForm(
+        scope,
+        { formId: body.id, actorUserId: userId },
+        {
+          ...enquiriesRule(sql, scope, userId),
+          onCommitting: (tx) => record(tx, userId, RESTORED, [body.id]),
+        },
+      );
+      return restored.refused ? empty(403) : empty(204);
+    });
+
+  const deleteNow = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, deletedItemBody, async ({ body, userId, scope, sql, ports }) => {
+      const removed = await ports.forms.deleteFormNow(
+        scope,
+        { formId: body.id },
+        {
+          ...enquiriesRule(sql, scope, userId),
+          onDeleting: discarding(sql, scope),
+          onCommitting: (tx) => record(tx, userId, DELETED_NOW, [body.id]),
+        },
+      );
+      if (removed.refused) {
+        return empty(403);
+      }
+      await purge(sql, scope, removed.fileIds);
+      return empty(204);
     });
 
   const recipientCandidates = (request: Request, context: RouteContext): Promise<Response> =>
@@ -642,6 +713,27 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
       surface: "tenant",
       billing: write,
       handle: remove,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/deleted/list`,
+      surface: "tenant",
+      billing: read,
+      handle: deletedList,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/restore`,
+      surface: "tenant",
+      billing: write,
+      handle: restore,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/delete-now`,
+      surface: "tenant",
+      billing: write,
+      handle: deleteNow,
     },
     {
       method: "POST",

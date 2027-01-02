@@ -12,6 +12,10 @@ defineAuditAction("forms.form.duplicated");
 defineAuditPurpose("forms.form.duplicated");
 defineAuditAction("forms.form.deleted");
 defineAuditPurpose("forms.form.deleted");
+defineAuditAction("forms.form.restored");
+defineAuditPurpose("forms.form.restored");
+defineAuditAction("forms.form.deleted_now");
+defineAuditPurpose("forms.form.deleted_now");
 defineAuditAction("forms.form.origins_changed");
 defineAuditPurpose("forms.form.origins_changed");
 defineAuditAction("forms.permission.denied");
@@ -71,6 +75,11 @@ export {
   type SystemFormKey,
   type VersionState,
 } from "../infrastructure/forms.js";
+export type {
+  DeletedFormsAccess,
+  FormRemoval,
+  FormRestoreHooks,
+} from "../infrastructure/deleted-forms.js";
 export {
   createRecipientsRepository,
   readRecipientIdsIn,

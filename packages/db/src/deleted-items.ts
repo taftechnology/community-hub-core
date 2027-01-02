@@ -13,10 +13,16 @@ export const DELETED_ITEMS_PAGE_MAX = 100;
 
 /**
  * `not_restorable`: gone, over its time, or somebody else restored or deleted it first. The next
- * three refuse a Restore: the contact is deleted, was made a volunteer again, or the list is full.
+ * four refuse a Restore: the contact is deleted, was made a volunteer again, another form uses the
+ * address, or the list is full.
  */
 export type DeletedItemsErrorCode =
-  "not_restorable" | "contact_deleted" | "already_volunteer" | "limit_reached" | "invalid_cursor";
+  | "not_restorable"
+  | "contact_deleted"
+  | "already_volunteer"
+  | "slug_taken"
+  | "limit_reached"
+  | "invalid_cursor";
 
 export class DeletedItemsError extends Error {
   readonly code: DeletedItemsErrorCode;
@@ -83,13 +89,16 @@ export function stillRestorable(tx: AppTransaction) {
 /**
  * One page of a table's Deleted list, newest first and then by id. The transaction must be one that
  * sees deleted rows. The title is the table's clear `title` column. A volunteer has none: their
- * titles are empty, and the volunteers module fills them in from the ids.
+ * titles are empty, and the volunteers module fills them in from the ids. `only`, starting with
+ * `and`, narrows the rows.
  */
 export async function listDeletedItems(
   tx: AppTransaction,
-  table: "app.notices" | "app.bulletins" | "app.events" | "app.records" | "app.volunteers",
+  table:
+    "app.notices" | "app.bulletins" | "app.events" | "app.records" | "app.volunteers" | "app.forms",
   scope: { orgId: string; communityId: string },
   query: DeletedItemsQuery,
+  only?: ReturnType<typeof stillRestorable>,
 ): Promise<DeletedItemsPage> {
   const limit = Math.min(
     Math.max(Math.trunc(query.limit ?? DELETED_ITEMS_PAGE_SIZE), 1),
@@ -121,6 +130,7 @@ export async function listDeletedItems(
     where org_id = ${scope.orgId}::uuid
       and community_id = ${scope.communityId}::uuid
       and ${stillRestorable(tx)}
+      ${only ?? tx``}
       ${after}
     order by deleted_at desc, id asc
     limit ${limit + 1}

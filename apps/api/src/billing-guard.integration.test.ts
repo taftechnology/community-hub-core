@@ -1149,24 +1149,34 @@ describe("billing guard against a real database", () => {
   // A number that changes when the named forms write lands.
   async function formsMeasure(
     setup: OrgSetup,
-    measure: "forms" | "published" | "inactive" | "edited" | "origins",
+    measure: "forms" | "published" | "inactive" | "edited" | "origins" | "deleted",
   ): Promise<number> {
-    return withAppTransaction(
-      app,
-      { orgId: setup.orgId, communityId: setup.communityId },
-      async (tx) => {
-        const rows = await tx<{ n: number }[]>`
+    // A deleted form is seen only inside the Deleted list's own transaction.
+    const inside = measure === "deleted" ? withDeletedItemsTransaction : withAppTransaction;
+    return inside(app, { orgId: setup.orgId, communityId: setup.communityId }, async (tx) => {
+      const rows = await tx<{ n: number }[]>`
           select case ${measure}::text
             when 'forms' then (select count(*) from app.forms)
+            when 'deleted' then (select count(*) from app.forms where deleted_at is not null)
             when 'published' then (select count(*) from app.form_versions where state = 'published')
             when 'inactive' then (select count(*) from app.forms where status = 'inactive')
             when 'origins' then (select count(*) from app.public_site_origins)
             else (select count(*) from app.forms where title = ${FORMS_EDITED_TITLE})
           end::int as n
         `;
-        return rows[0]!.n;
-      },
+      return rows[0]!.n;
+    });
+  }
+
+  /** A form in the Deleted list. */
+  async function seedDeletedForm(setup: OrgSetup): Promise<string> {
+    const made = await seedForm(setup);
+    const repo = createFormsRepository({ sql: app, clock: { now: () => setup.now } });
+    const scope = { orgId: setup.orgId, communityId: setup.communityId };
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.deleteForm(scope, { formId: made.id, actorUserId: setup.ownerUserId }),
     );
+    return made.id;
   }
 
   async function seedForm(
@@ -1392,6 +1402,32 @@ describe("billing guard against a real database", () => {
           return {
             body: { communitySlug: setup.slug, formId: seeded.id },
             count: () => formsMeasure(setup, "forms"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/forms/restore",
+      {
+        path: "/v1/forms/restore",
+        prepare: async (setup) => {
+          const id = await seedDeletedForm(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => formsMeasure(setup, "forms"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/forms/delete-now",
+      {
+        path: "/v1/forms/delete-now",
+        prepare: async (setup) => {
+          const id = await seedDeletedForm(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => formsMeasure(setup, "deleted"),
           };
         },
       },
@@ -3855,6 +3891,12 @@ describe("billing guard against a real database", () => {
       ).toBe(countBeforeSusp);
     }
   }, 120_000);
+
+  it("still answers the forms' Deleted list in the read_only state, being a read", async () => {
+    const setup = await createFreshSetup("read_only");
+    const listed = await post("/v1/forms/deleted/list", { communitySlug: setup.slug }, setup.token);
+    expect(listed.status).toBe(200);
+  }, 30_000);
 
   it("refuses both files routes with 402 and an empty body in the read_only state, before any S3 call", async () => {
     const routes = productionRoutes(envFor(PORT), pem);

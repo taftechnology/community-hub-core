@@ -1,6 +1,13 @@
 import type { Sql } from "postgres";
 
-import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import {
+  newId,
+  withAppTransaction,
+  withDeletedItemsTransaction,
+  type AppTransaction,
+} from "@community-hub/db";
+
+import { FormsError } from "../domain/error.js";
 
 import type {
   FormClock,
@@ -130,6 +137,17 @@ export function createFormFiles(deps: {
       const now = clock.now();
       const expiresAt = new Date(now.getTime() + FORM_TOKEN_LIFE_MS);
       return withAppTransaction(sql, scope, async (tx) => {
+        // As a submit does: an upload that raced a delete of the form waits, and finds no form.
+        const held = await tx`
+          select 1 from app.forms
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${formId}::uuid
+          for share
+        `;
+        if (held.length === 0) {
+          throw new FormsError("not_found");
+        }
         const rows = await tx<TokenRow[]>`
           insert into app.form_submission_files
             (org_id, community_id, id, form_id, version_id, field_key, file_id, created_at, expires_at)
@@ -189,7 +207,9 @@ export function createFormFiles(deps: {
       requireScope(scope);
       const limit = requireLimit(options.limit);
       const now = clock.now();
-      const released = await withAppTransaction(sql, scope, async (tx: AppTransaction) => {
+      // A deleted form's rows too: an enquiry erased from it leaves a released file, and that must
+      // not wait out the 30 days. A file its enquiry still holds is never selected.
+      const released = await withDeletedItemsTransaction(sql, scope, async (tx: AppTransaction) => {
         const rows = await tx.unsafe<{ file_id: string }[]>(RELEASE_SELECT, [
           scope.orgId,
           scope.communityId,

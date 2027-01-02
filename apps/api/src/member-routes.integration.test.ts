@@ -15,7 +15,11 @@ import { createEventsRepository } from "@community-hub/engagement";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFilesService, uploadKey } from "@community-hub/files";
 import { FakeObjectStore, FakePublicFileCdn, jpeg } from "@community-hub/files/test-support";
-import { createFormsRateLimiter } from "@community-hub/forms";
+import {
+  createFormFiles,
+  createFormsRateLimiter,
+  createFormsRepository,
+} from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
 import { acceptInvitation, bootstrapOwner, createInvitation } from "@community-hub/access";
 import { closedAccountAddress, startMemberSignIn } from "@community-hub/identity";
@@ -802,6 +806,84 @@ describe("member start, verify and register routes, real database", { timeout: 1
     for (const secret of [email, token, w.communityId]) {
       expect(text).not.toContain(secret);
     }
+  });
+
+  it("delete removes the account's enquiry and attachment from a deleted form (ADR 0056)", async () => {
+    const w = await world("del-form");
+    const email = address();
+    const personId = await contact(w, { email });
+    const forms = createFormsRepository({ sql: app as never, clock: { now: () => CLOCK } });
+    const form = await withRequest({ requestId: REQUEST_ID }, async () => {
+      const made = await forms.createForm(w, {
+        actorUserId: newId(),
+        title: "Deleted before the account",
+        definition: {
+          confirmationMessage: "Thank you.",
+          fields: [
+            { key: newId(), type: "name", label: "Your name", required: true, width: "full" },
+          ] as never,
+        },
+        settings: { saveContacts: false, confirmationFieldKey: null },
+      });
+      return forms.publish(w, { formId: made.id, expectedRowVersion: made.rowVersion });
+    });
+    const submissionId = newId();
+    const fileId = newId();
+    await direct`
+      insert into app.form_submissions (
+        org_id, community_id, id, form_id, version_id, reference, token, is_minor, submitted_at,
+        person_id, answers
+      ) values (
+        ${w.orgId}::uuid, ${w.communityId}::uuid, ${submissionId}::uuid, ${form.id}::uuid,
+        ${form.published!.id}::uuid, '20261214-ABCDEF', ${newId()}::uuid, false, ${CLOCK.toISOString()},
+        ${personId}::uuid, ${Buffer.from([1, 2, 3])}
+      )
+    `;
+    await direct`
+      insert into app.files (
+        org_id, community_id, id, purpose, content_type, size_bytes, status, object_key,
+        created_by, created_at, updated_at
+      ) values (
+        ${w.orgId}::uuid, ${w.communityId}::uuid, ${fileId}::uuid, 'form_attachment',
+        'application/pdf', 10, 'ready', ${`files/${fileId}`}, null, ${CLOCK.toISOString()}, ${CLOCK.toISOString()}
+      )
+    `;
+    await direct`
+      insert into app.form_submission_files (
+        org_id, community_id, id, form_id, version_id, field_key, file_id, submission_id,
+        created_at, expires_at, claimed_at
+      ) values (
+        ${w.orgId}::uuid, ${w.communityId}::uuid, ${newId()}::uuid, ${form.id}::uuid,
+        ${form.published!.id}::uuid, ${newId()}::uuid, ${fileId}::uuid, ${submissionId}::uuid,
+        ${CLOCK.toISOString()}, ${CLOCK.toISOString()}, ${CLOCK.toISOString()}
+      )
+    `;
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      forms.deleteForm(w, { formId: form.id, actorUserId: newId() }),
+    );
+
+    const { token } = await signIn(w, email);
+    expect((await remove(w, token)).status).toBe(200);
+    await drain();
+
+    const left = await direct`
+      select 1 from app.form_submissions where id = ${submissionId}::uuid
+    `;
+    expect(left).toHaveLength(0);
+    // The file lost its enquiry, and the release sees it on the deleted form.
+    const released: string[] = [];
+    const port = {
+      discard: async (_tx: unknown, _scope: unknown, id: string) => {
+        released.push(id);
+      },
+      sweepStale: async () => 0,
+    };
+    await createFormFiles({
+      sql: app as never,
+      port: port as never,
+      clock: { now: () => CLOCK },
+    }).releaseFiles(w, { limit: 10 });
+    expect(released).toEqual([fileId]);
   });
 
   it("delete removes the objects of the photos on the contact's life events", async () => {

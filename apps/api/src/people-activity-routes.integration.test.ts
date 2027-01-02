@@ -849,6 +849,21 @@ describe("POST /v1/people/activity", () => {
 
     const direct = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
     try {
+      // A deleted form's title is not named, and is again after a restore (ADR 0056).
+      const ofForm = direct`select form_id from app.form_submissions where id = ${submissionId}::uuid`;
+      await direct`
+        update app.forms set deleted_at = now(), deleted_by = ${newId()}::uuid
+        where id = (${ofForm})
+      `;
+      const hidden = await feed(w, w.owner.accessToken, person);
+      expect(formDetails(hidden.items)).toEqual([{ submissionId }]);
+      expect(hidden.text).not.toContain("Help with rent");
+      await direct`
+        update app.forms set deleted_at = null, deleted_by = null
+        where id = (select form_id from app.form_submissions where id = ${submissionId}::uuid)
+      `;
+      const back = await feed(w, w.owner.accessToken, person);
+      expect(formDetails(back.items)).toEqual([{ submissionId, formTitle: "Help with rent" }]);
       await direct`delete from app.form_submissions where id = ${submissionId}::uuid`;
     } finally {
       await direct.end({ timeout: 1 });

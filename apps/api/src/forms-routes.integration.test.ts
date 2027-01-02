@@ -1339,10 +1339,13 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
     );
     expect(allowed.status, allowed.text).toBe(200);
     expect(formsDeleteResponse.parse(json(allowed))).toEqual({ submissionsDeleted: 1 });
-    const gone = await direct<{ n: string }[]>`
-      select count(*)::text as n from app.form_submissions where form_id = ${withSubmission.id}::uuid
+    // Hidden for 30 days, not removed (ADR 0056).
+    const kept = await direct<{ n: string; hidden: boolean }[]>`
+      select count(s.id)::text as n, bool_and(f.deleted_at is not null) as hidden
+      from app.forms f join app.form_submissions s on s.form_id = f.id
+      where f.id = ${withSubmission.id}::uuid
     `;
-    expect(gone[0]?.n).toBe("0");
+    expect(kept[0]).toEqual({ n: "1", hidden: true });
     const audit = (await auditRows(a.orgId)).filter((row) => row.action === "forms.form.deleted");
     expect(audit.some((row) => row.target_ids.includes(withSubmission.id))).toBe(true);
   });

@@ -515,10 +515,17 @@ export async function submitPublicForm(
         if (isStatementTimeout(error)) {
           throw new FormsError("unavailable");
         }
+        // The form was deleted after step 8 read it: the answer for a form that is not there.
+        if (error instanceof FormsError && error.code === "not_found") {
+          return { gone: true as const };
+        }
         throw error;
       },
     ),
   );
+  if ("gone" in outcome) {
+    return { kind: "not_found" };
+  }
   if (outcome.refused) {
     return { kind: "invalid_answers", fields: [outcome.fieldKey] };
   }

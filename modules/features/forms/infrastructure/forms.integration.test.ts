@@ -329,10 +329,13 @@ describe("forms repository", () => {
   it("deletes a form with its submissions, versions and recipients in one go", async () => {
     const own = await makeScope(direct);
     const made = await publishedForm(forms(), own, "To delete", ACTOR);
-    const result = await forms().deleteForm(own, made.formId);
+    const result = await forms().deleteForm(own, { formId: made.formId, actorUserId: ACTOR });
     expect(result.submissionsDeleted).toBe(0);
     await expectCode(forms().getForm(own, made.formId), "not_found");
-    await expectCode(forms().deleteForm(own, made.formId), "not_found");
+    await expectCode(
+      forms().deleteForm(own, { formId: made.formId, actorUserId: ACTOR }),
+      "not_found",
+    );
   });
 
   it("records a usage fact for each form created", async () => {
@@ -424,6 +427,15 @@ describe("forms repository hooks and the delete lock", () => {
     return Number(rows[0]?.n);
   }
 
+  /** 1 when the form is in the Deleted list: hidden, its row kept. */
+  async function hiddenRows(own: Scope, formId: string): Promise<number> {
+    const rows = await direct<{ n: string }[]>`
+      select count(*)::text as n from app.forms
+      where org_id = ${own.orgId}::uuid and id = ${formId}::uuid and deleted_at is not null
+    `;
+    return Number(rows[0]?.n);
+  }
+
   it("pin 8-audit: a hook that throws rolls back create, save, publish, set-status and delete", async () => {
     const own = await makeScope(direct);
     await expect(
@@ -486,9 +498,13 @@ describe("forms repository hooks and the delete lock", () => {
     expect((await forms().listForms(other)).forms).toHaveLength(0);
 
     const published = await publishedForm(forms(), own, "Delete rolled back", ACTOR);
-    await expect(forms().deleteForm(own, published.formId, { onCommitting: fail })).rejects.toBe(
-      BOOM,
-    );
+    await expect(
+      forms().deleteForm(
+        own,
+        { formId: published.formId, actorUserId: ACTOR },
+        { onCommitting: fail },
+      ),
+    ).rejects.toBe(BOOM);
     expect(await formRows(own, published.formId)).toBe(1);
     expect((await forms().getForm(own, published.formId)).published).not.toBeNull();
   });
@@ -516,14 +532,18 @@ describe("forms repository hooks and the delete lock", () => {
       release = resolve;
     });
     let counted = -1;
-    const deleting = forms().deleteForm(own, made.formId, {
-      onLocked: async (_tx, info) => {
-        counted = info.submissionCount;
-        reached();
-        await gate;
-        return true;
+    const deleting = forms().deleteForm(
+      own,
+      { formId: made.formId, actorUserId: ACTOR },
+      {
+        onLocked: async (_tx, info) => {
+          counted = info.submissionCount;
+          reached();
+          await gate;
+          return true;
+        },
       },
-    });
+    );
     await locked;
     // The form row is locked FOR UPDATE here: the foreign key's key-share lock cannot be taken.
     await expect(rawSubmission(own, made.formId, versionId)).rejects.toMatchObject({
@@ -533,7 +553,7 @@ describe("forms repository hooks and the delete lock", () => {
     const result = await deleting;
     expect(counted).toBe(0);
     expect(result).toEqual({ submissionsDeleted: 0, refused: false, fileIds: [] });
-    expect(await formRows(own, made.formId)).toBe(0);
+    expect(await hiddenRows(own, made.formId)).toBe(1);
   });
 
   it("pin 19b: a submission made before the lock is counted and the refusal leaves every row", async () => {
@@ -543,15 +563,19 @@ describe("forms repository hooks and the delete lock", () => {
     await rawSubmission(own, made.formId, versionId);
     let refusals = 0;
     let committed = 0;
-    const result = await forms().deleteForm(own, made.formId, {
-      onLocked: async (_tx, info) => info.submissionCount === 0,
-      onRefused: async () => {
-        refusals += 1;
+    const result = await forms().deleteForm(
+      own,
+      { formId: made.formId, actorUserId: ACTOR },
+      {
+        onLocked: async (_tx, info) => info.submissionCount === 0,
+        onRefused: async () => {
+          refusals += 1;
+        },
+        onCommitting: async () => {
+          committed += 1;
+        },
       },
-      onCommitting: async () => {
-        committed += 1;
-      },
-    });
+    );
     expect(result).toEqual({ submissionsDeleted: 0, refused: true, fileIds: [] });
     expect(refusals).toBe(1);
     expect(committed).toBe(0);
@@ -559,7 +583,7 @@ describe("forms repository hooks and the delete lock", () => {
     expect((await forms().getForm(own, made.formId)).submissionCount).toBe(1);
   });
 
-  it("FU-70 a form delete calls onDeleting after onLocked and before the first delete, with the claimed file ids of every submission", async () => {
+  it("FU-70 Delete now calls onDeleting after onLocked and before the first delete, with the claimed file ids of every submission", async () => {
     const own = await makeScope(direct);
     const made = await publishedForm(forms(), own, "Files first", ACTOR);
     const versionId = (await forms().getForm(own, made.formId)).published!.id;
@@ -567,27 +591,32 @@ describe("forms repository hooks and the delete lock", () => {
     const second = await rawSubmission(own, made.formId, versionId);
     const fileA = await attachedFile(own, made.formId, versionId, first);
     const fileB = await attachedFile(own, made.formId, versionId, second);
+    await forms().deleteForm(own, { formId: made.formId, actorUserId: ACTOR });
     const order: string[] = [];
     let seen: string[] = [];
     let submissionsAtHook = -1;
-    const result = await forms().deleteForm(own, made.formId, {
-      onLocked: async () => {
-        order.push("locked");
-        return true;
-      },
-      onDeleting: async (tx, fileIds) => {
-        order.push("deleting");
-        seen = [...fileIds];
-        const rows = await tx<{ n: string }[]>`
+    const result = await forms().deleteFormNow(
+      own,
+      { formId: made.formId },
+      {
+        onLocked: async () => {
+          order.push("locked");
+          return true;
+        },
+        onDeleting: async (tx, fileIds) => {
+          order.push("deleting");
+          seen = [...fileIds];
+          const rows = await tx<{ n: string }[]>`
           select count(*)::text as n from app.form_submissions
           where form_id = ${made.formId}::uuid
         `;
-        submissionsAtHook = Number(rows[0]!.n);
+          submissionsAtHook = Number(rows[0]!.n);
+        },
+        onCommitting: async () => {
+          order.push("committed");
+        },
       },
-      onCommitting: async () => {
-        order.push("committed");
-      },
-    });
+    );
     expect(order).toEqual(["locked", "deleting", "committed"]);
     expect(submissionsAtHook).toBe(2);
     expect([...seen].sort()).toEqual([fileA, fileB].sort());
@@ -603,27 +632,32 @@ describe("forms repository hooks and the delete lock", () => {
     const kept = await rawSubmission(own, made.formId, versionId);
     await attachedFile(own, made.formId, versionId, kept);
     let deleting = 0;
-    const result = await forms().deleteForm(own, made.formId, {
-      onLocked: async () => false,
-      onDeleting: async () => {
-        deleting += 1;
+    const result = await forms().deleteForm(
+      own,
+      { formId: made.formId, actorUserId: ACTOR },
+      {
+        onLocked: async () => false,
+        onDeleting: async () => {
+          deleting += 1;
+        },
       },
-    });
+    );
     expect(result).toEqual({ submissionsDeleted: 0, refused: true, fileIds: [] });
     expect(deleting).toBe(0);
     expect(await formRows(own, made.formId)).toBe(1);
   });
 
-  it("FU-70 an unclaimed upload token of the form is not a submission's file, so it is not collected", async () => {
+  it("FU-70 a delete collects an unused upload and keeps an adult's file; Delete now collects what is left", async () => {
     const own = await makeScope(direct);
     const made = await publishedForm(forms(), own, "Unclaimed token", ACTOR);
     const versionId = (await forms().getForm(own, made.formId)).published!.id;
     const claimed = await rawSubmission(own, made.formId, versionId);
     const claimedFile = await attachedFile(own, made.formId, versionId, claimed);
     const unclaimed = await attachedFile(own, made.formId, versionId, null);
-    const result = await forms().deleteForm(own, made.formId);
-    expect(result.fileIds).toEqual([claimedFile]);
-    expect(result.fileIds).not.toContain(unclaimed);
+    const result = await forms().deleteForm(own, { formId: made.formId, actorUserId: ACTOR });
+    expect(result.fileIds).toEqual([unclaimed]);
+    const now = await forms().deleteFormNow(own, { formId: made.formId });
+    expect([...now.fileIds].sort()).toEqual([claimedFile, unclaimed].sort());
   });
 
   it("FU-70 a released row (claimed, no submission) is collected by a form delete, and the delete holds it: a release run inside the delete frees none", async () => {
@@ -649,16 +683,20 @@ describe("forms repository hooks and the delete lock", () => {
     } as unknown as FormFilesPort;
     const release = createFormFiles({ sql: app, port: recordingPort, clock });
     let freedInside = -1;
-    const result = await forms().deleteForm(own, made.formId, {
-      onDeleting: async () => {
-        freedInside = await release.releaseFiles(own, { limit: 50 });
+    const result = await forms().deleteForm(
+      own,
+      { formId: made.formId, actorUserId: ACTOR },
+      {
+        onDeleting: async () => {
+          freedInside = await release.releaseFiles(own, { limit: 50 });
+        },
       },
-    });
+    );
     expect(result.fileIds).toEqual([released]);
     // The delete locked the released row, so the concurrent release skips it (skip locked).
     expect(freedInside).toBe(0);
     expect(marked).toEqual([]);
-    expect(await formRows(own, made.formId)).toBe(0);
+    expect(await hiddenRows(own, made.formId)).toBe(1);
   });
 });
 
@@ -1008,7 +1046,7 @@ describe("the hidden system form (public event RSVP)", () => {
       archive: () => forms().setStatus(own, { formId: id, action: "archive" }),
       restore: () => forms().setStatus(own, { formId: id, action: "restore" }),
       duplicateForm: () => forms().duplicateForm(own, { formId: id, actorUserId: ACTOR }),
-      deleteForm: () => forms().deleteForm(own, id),
+      deleteForm: () => forms().deleteForm(own, { formId: id, actorUserId: ACTOR }),
     };
     for (const [name, call] of Object.entries(calls)) {
       await expectCode(call(), "not_found");
