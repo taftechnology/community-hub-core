@@ -49,6 +49,7 @@ import { GiftContact } from "./gift-contact";
 import { LegalNameNotice } from "./legal-name";
 import { GiftSheet } from "./printing";
 import { StatementView } from "./statement";
+import { Statements } from "./statements";
 import { FreshPrompt, LoadingBlock, LoadProblem } from "./states";
 import { useCall } from "./use-call";
 import { useFreshAction } from "./use-fresh-action";
@@ -149,7 +150,23 @@ function Donations({ slug }: { slug: string }) {
   const [adding, setAdding] = useState(false);
   // Back from the form, focus returns to its button.
   const [added, setAdded] = useState(false);
+  const [yearly, setYearly] = useState(false);
+  const [wasYearly, setWasYearly] = useState(false);
+  const { access } = usePeopleAccess();
   const mayChooseContact = useMaySeeContacts();
+  // Yearly statements name contacts, and can be listed and printed in a read-only community.
+  const mayYearly = holds(access, "giving.manage") && mayChooseContact;
+  if (yearly && mayYearly) {
+    return (
+      <Statements
+        slug={slug}
+        onBack={() => {
+          setYearly(false);
+          setWasYearly(true);
+        }}
+      />
+    );
+  }
   if (adding) {
     return (
       <>
@@ -180,11 +197,22 @@ function Donations({ slug }: { slug: string }) {
     <DonationList
       slug={slug}
       focusAdd={added}
+      focusYearly={wasYearly}
+      onYearly={
+        mayYearly
+          ? () => {
+              setAdded(false);
+              setYearly(true);
+            }
+          : undefined
+      }
       onOpen={(id) => {
         setAdded(false);
+        setWasYearly(false);
         setOpenId(id);
       }}
       onAdd={() => {
+        setWasYearly(false);
         setAdding(true);
       }}
     />
@@ -209,11 +237,15 @@ function cancelledReceipts(gifts: readonly DonationRow[]): string {
 function DonationList({
   slug,
   focusAdd,
+  focusYearly,
+  onYearly,
   onOpen,
   onAdd,
 }: {
   slug: string;
   focusAdd: boolean;
+  focusYearly: boolean;
+  onYearly: (() => void) | undefined;
   onOpen: (id: string) => void;
   onAdd: () => void;
 }) {
@@ -224,9 +256,13 @@ function DonationList({
   // No support route adds a gift.
   const canAdd = canManage && access.supportSession === undefined;
   const addButton = useRef<HTMLButtonElement>(null);
+  const yearlyButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focusAdd) {
       addButton.current?.focus();
+    }
+    if (focusYearly) {
+      yearlyButton.current?.focus();
     }
   }, []);
   const [draft, setDraft] = useState<Filters>(NO_FILTERS);
@@ -381,6 +417,11 @@ function DonationList({
         {canAdd ? (
           <Button ref={addButton} type="button" onClick={onAdd}>
             Add gift
+          </Button>
+        ) : null}
+        {onYearly !== undefined ? (
+          <Button ref={yearlyButton} type="button" variant="outline" onClick={onYearly}>
+            Yearly statements
           </Button>
         ) : null}
         {canExport ? (

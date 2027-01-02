@@ -42,6 +42,7 @@ export function StatementView({
   of,
   canSend,
   backLabel,
+  initialYear,
   onBack,
 }: {
   slug: string;
@@ -49,10 +50,12 @@ export function StatementView({
   /** Whether this person may email it now. */
   canSend: boolean;
   backLabel: string;
+  /** Left out: the newest year with gifts. */
+  initialYear?: number;
   onBack: () => void;
 }) {
   const { writesOff, refused } = useWritesOff();
-  const [year, setYear] = useState<number | null>(null);
+  const [year, setYear] = useState<number | null>(initialYear ?? null);
   const [years, setYears] = useState<readonly number[]>([]);
   const [data, setData] = useState<Statement | null>(null);
   const [failed, setFailed] = useState<Failed | null>(null);

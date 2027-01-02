@@ -70,7 +70,7 @@ function moving(row: BroadcastRow, sendingEnabled: boolean): boolean {
   );
 }
 
-function usePageHidden(): boolean {
+export function usePageHidden(): boolean {
   const [hidden, setHidden] = useState(() => document.visibilityState === "hidden");
   useEffect(() => {
     const change = () => {

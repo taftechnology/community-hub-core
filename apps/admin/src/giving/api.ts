@@ -6,6 +6,10 @@ import {
   givingDonationsReceiptPrintResponse,
   givingStatementResponse,
   givingStatementSendResponse,
+  givingStatementsListResponse,
+  givingStatementsPrintResponse,
+  givingStatementsStartResponse,
+  givingStatementsStopResponse,
 } from "@community-hub/contracts/giving";
 
 import { post, postNoStore } from "../api";
@@ -433,6 +437,19 @@ export const isStatement =
   parsedBy<ReturnType<typeof givingStatementResponse.parse>>(givingStatementResponse);
 export const isStatementSent = parsedBy<ReturnType<typeof givingStatementSendResponse.parse>>(
   givingStatementSendResponse,
+);
+
+export const isStatements = parsedBy<ReturnType<typeof givingStatementsListResponse.parse>>(
+  givingStatementsListResponse,
+);
+export const isStatementsStarted = parsedBy<ReturnType<typeof givingStatementsStartResponse.parse>>(
+  givingStatementsStartResponse,
+);
+export const isStatementsStopped = parsedBy<ReturnType<typeof givingStatementsStopResponse.parse>>(
+  givingStatementsStopResponse,
+);
+export const isStatementsPrinted = parsedBy<ReturnType<typeof givingStatementsPrintResponse.parse>>(
+  givingStatementsPrintResponse,
 );
 
 /** Where a page hands the person to another site (Stripe). A test replaces `to`. */

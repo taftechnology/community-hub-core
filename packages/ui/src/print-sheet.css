@@ -43,3 +43,50 @@
     background: #fff;
   }
 }
+
+/*
+ * PrintPages: in the normal flow, unlike the sheet, so that a page break is honoured. Everything
+ * else under the body is taken out of the page altogether.
+ */
+
+[data-slot="print-pages"] {
+  display: none;
+}
+
+@media print {
+  html:has([data-slot="print-pages"]),
+  body:has(> [data-slot="print-pages"]) {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  body:has(> [data-slot="print-pages"]) {
+    page: print-sheet;
+    margin: 0;
+    color: #000;
+    background: #fff;
+  }
+
+  body:has(> [data-slot="print-pages"]) > :not([data-slot="print-pages"]) {
+    display: none !important;
+  }
+
+  body > [data-slot="print-pages"] {
+    display: block;
+  }
+
+  [data-slot="print-pages"] > * {
+    margin: 0;
+    color: #000;
+    background: #fff;
+    font-size: 11pt;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    orphans: 2;
+    widows: 2;
+  }
+
+  [data-slot="print-pages"] > * + * {
+    break-before: page;
+  }
+}
