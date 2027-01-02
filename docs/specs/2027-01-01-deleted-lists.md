@@ -43,14 +43,14 @@ Each of the six screens gets "Deleted" in its status filter, for staff who may d
 
 ### Restoring
 
-| Item      | Comes back                                                                                         |
-| --------- | -------------------------------------------------------------------------------------------------- |
-| Notice    | Switched off. Staff look and switch it on                                                          |
-| Bulletin  | As a draft with its PDF, or archived if it was archived                                            |
-| Event     | As a draft, with its pictures and RSVPs                                                            |
-| Record    | As it was, with its documents. Its status follows its due date                                     |
-| Volunteer | As they were, with checks and documents. If their contact is deleted, the contact comes back first |
-| Form      | Inactive, with its versions, its recipients and its enquiries, less a child's attachments (D2)     |
+| Item      | Comes back                                                                                                                           |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Notice    | Switched off. Staff look and switch it on                                                                                            |
+| Bulletin  | As a draft with its PDF, or archived if it was archived                                                                              |
+| Event     | As a draft, with its pictures and RSVPs                                                                                              |
+| Record    | As it was, with its documents. Its status follows its due date                                                                       |
+| Volunteer | As they were, with checks and documents. If their contact is deleted, the contact comes back first                                   |
+| Form      | Inactive, or a draft if it was never published, with its versions, its recipients and its enquiries, less a child's attachments (D2) |
 
 If a volunteer's contact has been erased for good in the meantime, the volunteer is as erasing leaves one today: gone, or archived with the checks and no contact.
 
