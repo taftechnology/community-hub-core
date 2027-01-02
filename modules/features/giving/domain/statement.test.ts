@@ -33,8 +33,10 @@ describe("a financial year", () => {
 });
 
 describe("a statement's words", () => {
+  const two = { ...input, lines: [...input.lines, ...input.lines] };
+
   it("lists each gift, the total, the tax sentence for a list and the warning", () => {
-    const { subject, text } = renderStatement(input);
+    const { subject, text } = renderStatement(two);
     expect(subject).toBe("Your giving statement 2025-26 from Synthetic Parish");
     expect(text).toContain("ABN: 51 824 753 556");
     expect(text).toContain("Donor: Synthetic Donor");
@@ -48,9 +50,19 @@ describe("a statement's words", () => {
     );
   });
 
+  it("speaks of one gift when there is only one", () => {
+    expect(renderStatement(input).text).toContain(
+      "\nSynthetic Parish is a deductible gift recipient (DGR). This gift is tax deductible in Australia." +
+        "\nIf you already have a receipt for a gift on this list, don't claim it twice.",
+    );
+    const { text } = renderStatement({ ...input, isDgr: false });
+    expect(text).toContain("\nThank you for your gift.\n");
+    expect(text).not.toContain("your gifts");
+  });
+
   it("makes no tax claim without a DGR tick and an ABN", () => {
     for (const over of [{ isDgr: false }, { abn: null }]) {
-      const { text } = renderStatement({ ...input, ...over });
+      const { text } = renderStatement({ ...two, ...over });
       expect(text).not.toContain("tax deductible");
       expect(text).toContain("Thank you for your gifts.");
     }

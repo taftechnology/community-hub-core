@@ -929,6 +929,67 @@ describe("a run", () => {
     expect(progress(api)).toHaveLength(0);
   });
 
+  const ENDED = { endedAt: "2027-08-02T03:00:00.000Z", endReason: "finished", waiting: 0 };
+  const STARTED = "Sending has started: 212 statements.";
+
+  async function startThen(after: () => unknown, before: unknown = null) {
+    let started = false;
+    const api = await open({
+      [LIST]: (request) => answers(ready({ run: started ? after() : before }))(request),
+      [START]: () => {
+        started = true;
+        return json(200, { queued: 212 });
+      },
+    });
+    press("Email 212 statements");
+    fireEvent.click(dialog().getByRole("button", { name: "Send 212 statements" }));
+    return api;
+  }
+
+  it("takes away that sending has started once a refresh finds the run ended", async () => {
+    timers();
+    let ended = false;
+    await startThen(() => run(ended ? ENDED : {}), run(ENDED));
+    await screen.findByRole("button", { name: "Stop sending" });
+    expect(screen.getByText(STARTED)).toBeTruthy();
+    ended = true;
+    await tick();
+    await waitFor(() => {
+      expect(screen.queryByText(STARTED)).toBeNull();
+    });
+    // On the screen and announced, each once.
+    expect(screen.getAllByText("The run for 2026-27 finished. 12 sent.")).toHaveLength(2);
+  });
+
+  it("takes it away too when the first read already finds the run ended", async () => {
+    await startThen(() => run(ENDED));
+    await screen.findByText("The run for 2026-27 finished. 12 sent.");
+    await waitFor(() => {
+      expect(screen.queryByText(STARTED)).toBeNull();
+    });
+  });
+
+  it("leaves another action's message when the run ends", async () => {
+    timers();
+    let ended = false;
+    await open({
+      [LIST]: (request) =>
+        answers(
+          ready({
+            donors: [donor(6, { state: "unsure", name: "Una Shore" })],
+            run: run(ended ? ENDED : {}),
+          }),
+        )(request),
+      [SETTLE]: () => json(200, { outcome: "sent" }),
+    });
+    press("Mark as sent, Una Shore");
+    await screen.findByText("Una Shore is marked as sent.");
+    ended = true;
+    await tick();
+    await screen.findByRole("heading", { name: "Last run" });
+    expect(screen.getByText("Una Shore is marked as sent.")).toBeTruthy();
+  });
+
   it("reads the list again when the run ends, and keeps the focus somewhere", async () => {
     timers();
     let ended = false;

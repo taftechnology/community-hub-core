@@ -50,6 +50,7 @@ import { LoadingBlock } from "./states";
 const TITLE = "Yearly statements";
 const BASE = "/v1/giving/statements";
 const REFRESH_MS = 15_000;
+const STARTED = "Sending has started:";
 
 type Data = GivingStatementsListResponse;
 type Donor = Data["donors"][number];
@@ -171,6 +172,11 @@ export function Statements({
   const [message, setMessage] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
+  /** A run that has ended makes this untrue. Other actions' messages stay. */
+  const forgetStarted = () => {
+    setMessage((current) => (current?.startsWith(STARTED) === true ? null : current));
+  };
+
   const alive = useRef(true);
   const reads = useRef(0);
   // The year last read, which a page or filter change keeps to.
@@ -218,6 +224,10 @@ export function Statements({
       if (outcome.data.donors.length === 0 && cursor !== null) {
         setCursors((current) => current.slice(0, -1));
         return;
+      }
+      const read = outcome.data.run;
+      if (read !== null && read.endedAt !== null) {
+        forgetStarted();
       }
       shownYear.current = outcome.data.financialYear;
       setYears(outcome.data.years);
@@ -275,6 +285,7 @@ export function Statements({
             : current,
         );
         if (ended) {
+          forgetStarted();
           reread();
         }
       } else if (outcome.kind === "failed" && (outcome.status === 403 || outcome.status === 404)) {
@@ -378,7 +389,7 @@ export function Statements({
           isStatementsStarted,
         ),
       (answer) => {
-        setMessage(`Sending has started: ${many(answer.queued, "statement")}.`);
+        setMessage(`${STARTED} ${many(answer.queued, "statement")}.`);
       },
       "run",
     );
