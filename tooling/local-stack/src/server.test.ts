@@ -149,10 +149,19 @@ describe("the stack refuses names that are not .localhost", () => {
       volunteerReminderTimer: timer("volunteers"),
       membershipEmailTimer: timer("member emails"),
       membershipPaymentsTimer: timer("payments"),
+      statementTimer: timer("statements"),
       shopTimer: timer("shop"),
     });
     await stop();
-    const names = ["list", "records", "volunteers", "member emails", "payments", "shop"];
+    const names = [
+      "list",
+      "records",
+      "volunteers",
+      "member emails",
+      "payments",
+      "statements",
+      "shop",
+    ];
     expect(calls).toEqual([
       ...names.map((name) => `start ${name}`),
       ...names.map((name) => `stop ${name}`),

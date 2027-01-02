@@ -422,6 +422,10 @@ export const GIVING_DONATION_ERROR_CODES = [
   "no_email",
   "no_gifts",
   "statement_queued",
+  "year_not_ended",
+  "run_going",
+  "nobody_to_email",
+  "statement_changed",
   "fresh_required",
   "recovery_session",
   "provider_unavailable",
@@ -841,3 +845,117 @@ export const givingStatementSendResponse = z
   // `unsure`: no clear answer from the mail service, so it may have been sent.
   .object({ outcome: z.enum(["sent", "failed", "unsure"]) })
   .strict();
+
+// Statements for all donors (spec 2027-01-02-statements-for-all-donors).
+
+export const GIVING_STATEMENT_DONOR_STATES = [
+  "to_email",
+  "to_print",
+  "waiting",
+  "sent",
+  "changed",
+  "not_sent",
+  "unsure",
+] as const;
+
+const donorState = z.enum(GIVING_STATEMENT_DONOR_STATES);
+const count = z.number().int().min(0);
+const cursor = z.string().min(1).max(100);
+
+export const givingStatementsListBody = z.strictObject({
+  communitySlug: slug,
+  /** Left out: the newest year that can be chosen. */
+  financialYear: financialYear.optional(),
+  state: donorState.optional(),
+  cursor: cursor.optional(),
+});
+export type GivingStatementsListBody = z.infer<typeof givingStatementsListBody>;
+
+export const givingStatementsListResponse = z.strictObject({
+  /** The year listed, or null when no year can be chosen. */
+  financialYear: financialYear.nullable(),
+  /** The years that have ended and have gifts, newest first. */
+  years: z.array(financialYear),
+  counts: z.strictObject({
+    states: z.record(donorState, count),
+    nobodyGifts: count,
+    deletedContacts: count,
+    mixedAddresses: count,
+  }),
+  donors: z.array(
+    z.strictObject({
+      key: uuid,
+      /** One of the two is the contact or gift the single statement is asked for with. */
+      personId: uuid.nullable(),
+      donationId: uuid.nullable(),
+      name: z.string().nullable(),
+      gifts: count,
+      totalCents: z.number().int(),
+      state: donorState,
+      sentOn: isoDate.nullable(),
+    }),
+  ),
+  nextCursor: cursor.nullable(),
+  /** The run that is going, or the one that went last. */
+  run: z
+    .strictObject({
+      financialYear,
+      startedAt: z.iso.datetime(),
+      endedAt: z.iso.datetime().nullable(),
+      endReason: z.enum(["finished", "stopped", "too_old"]).nullable(),
+      waiting: count,
+      sent: count,
+      failed: count,
+      unsure: count,
+    })
+    .nullable(),
+});
+export type GivingStatementsListResponse = z.infer<typeof givingStatementsListResponse>;
+
+export const givingStatementsStartBody = z.strictObject({
+  communitySlug: slug,
+  financialYear,
+  /** Also those whose statement has changed since it was sent. */
+  includeChanged: z.boolean(),
+});
+export type GivingStatementsStartBody = z.infer<typeof givingStatementsStartBody>;
+
+export const givingStatementsStartResponse = z.strictObject({ queued: count });
+export type GivingStatementsStartResponse = z.infer<typeof givingStatementsStartResponse>;
+
+export const givingStatementsStopBody = z.strictObject({ communitySlug: slug });
+export type GivingStatementsStopBody = z.infer<typeof givingStatementsStopBody>;
+
+/** False: no run was going. */
+export const givingStatementsStopResponse = z.strictObject({ stopped: z.boolean() });
+export type GivingStatementsStopResponse = z.infer<typeof givingStatementsStopResponse>;
+
+export const GIVING_STATEMENT_ACTIONS = ["try_again", "send_again", "mark_sent"] as const;
+
+export const givingStatementsSettleBody = z
+  .strictObject({
+    communitySlug: slug,
+    financialYear,
+    personId: uuid.optional(),
+    donationId: uuid.optional(),
+    action: z.enum(GIVING_STATEMENT_ACTIONS),
+  })
+  .refine((body) => (body.personId === undefined) !== (body.donationId === undefined));
+export type GivingStatementsSettleBody = z.infer<typeof givingStatementsSettleBody>;
+
+export const givingStatementsSettleResponse = givingStatementSendResponse;
+export type GivingStatementsSettleResponse = z.infer<typeof givingStatementsSettleResponse>;
+
+export const givingStatementsPrintBody = z.strictObject({
+  communitySlug: slug,
+  financialYear,
+  cursor: cursor.optional(),
+});
+export type GivingStatementsPrintBody = z.infer<typeof givingStatementsPrintBody>;
+
+/** At most 50 statements of donors without an address, each as the email would have had it. */
+export const givingStatementsPrintResponse = z.strictObject({
+  statements: z.array(z.strictObject({ key: uuid, subject: z.string(), text: z.string() })).max(50),
+  nextCursor: cursor.nullable(),
+});
+export type GivingStatementsPrintResponse = z.infer<typeof givingStatementsPrintResponse>;

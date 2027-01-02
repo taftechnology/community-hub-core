@@ -15,9 +15,12 @@ import type { DonorSealer } from "./ledger.js";
 import {
   createStatementsRepository,
   lockStatementsIn,
+  type QueuedClaim,
+  type StatementAction,
   type StatementMailResult,
   type StatementSelector,
 } from "./statements.js";
+import { STATEMENT_RUN_MAX_MS } from "./statement-runs.js";
 import {
   STATEMENT_DONOR_PAGE,
   STATEMENT_SENDING_TIMEOUT_MS,
@@ -791,5 +794,646 @@ describe("the record of a statement sent", () => {
     );
     expect(mailed).toEqual([]);
     expect(await statementRows(w)).toEqual([]);
+  });
+});
+
+const start = (w: World, includeChanged = false, year = YEAR) =>
+  repository().startRun(w.scope, year, { actorUserId: STAFF, includeChanged });
+const stop = (w: World) => repository().stopRun(w.scope, { actorUserId: STAFF });
+const endRun = (w: World) => repository().endRun(w.scope);
+
+const runs = (w: World) =>
+  direct<{ id: string; end_reason: string | null; stopped_by: string | null }[]>`
+    select id::text as id, end_reason, stopped_by::text as stopped_by
+    from app.giving_statement_runs where community_id = ${w.scope.communityId}
+    order by started_at, id`;
+
+const waiting = async (w: World) =>
+  (await statementRows(w)).filter((row) => row.status === "waiting");
+
+/** Claims and sends one row, as the timer does. */
+async function step(w: World): Promise<QueuedClaim["kind"]> {
+  const repo = repository();
+  const next = await repo.claimQueued(w.scope);
+  if (next.kind === "claimed") {
+    const result = await repo.deliverStatement(next.claim);
+    if (result === "throttled") {
+      await repo.returnQueued(w.scope, next.claim);
+    } else {
+      await repo.settleStatement(w.scope, next.claim, result, { actorUserId: next.startedBy });
+    }
+  }
+  return next.kind;
+}
+
+async function drain(w: World): Promise<QueuedClaim["kind"][]> {
+  const seen: QueuedClaim["kind"][] = [];
+  for (;;) {
+    clock = new Date(clock.getTime() + 1);
+    const kind = await step(w);
+    if (kind === "none" || kind === "wait" || kind === "later") {
+      return seen;
+    }
+    seen.push(kind);
+  }
+}
+
+describe("a run: starting it", () => {
+  it("queues the donors to email, and the changed ones with an address when asked", async () => {
+    const w = await world();
+    const person = async (family: string, email: string | null = `${family}@example.test`) => {
+      const id = await contact(w, { family, email });
+      await gift(w, { personId: id, cents: 100 });
+      return id;
+    };
+    const fresh = await person("fresh");
+    await person("paper", null);
+    const done = await person("done");
+    await planted(w, { personId: done, status: "sent", total: 100 });
+    const grown = await person("grown");
+    await planted(w, { personId: grown, status: "sent", total: 50 });
+    const grownPaper = await person("grownpaper", null);
+    await planted(w, { personId: grownPaper, status: "sent", total: 50 });
+    const refused = await person("refused");
+    await planted(w, { personId: refused, status: "failed" });
+    const doubt = await person("doubt");
+    await planted(w, { personId: doubt, status: "unsure" });
+    const address = await gift(w, { email: "donor@example.test" });
+
+    const queued = async () =>
+      (await waiting(w)).map((r) => [r.person_id ?? r.donation_id, r.again]).sort();
+    expect((await start(w)).queued).toBe(2);
+    expect(await queued()).toEqual(
+      [
+        [fresh, false],
+        [address.donationId, false],
+      ].sort(),
+    );
+    await stop(w);
+
+    expect((await start(w, true)).queued).toBe(3);
+    expect(await queued()).toEqual(
+      [
+        [fresh, false],
+        [grown, true],
+        [address.donationId, false],
+      ].sort(),
+    );
+    expect((await waiting(w)).every((r) => r.total_cents === null && r.gifts.length === 0)).toBe(
+      true,
+    );
+    expect(mailed).toEqual([]);
+  });
+
+  it("refuses a year that has not ended, to the last moment of 30 June", async () => {
+    const w = await world();
+    await gift(w, { on: "2027-03-01" });
+    clock = new Date("2027-06-30T13:59:59.999Z");
+    await expect(start(w)).rejects.toMatchObject({ code: "year_not_ended" });
+    await expect(start(w, false, 2028)).rejects.toMatchObject({ code: "year_not_ended" });
+    expect(await runs(w)).toEqual([]);
+    clock = new Date("2027-06-30T14:00:00.000Z");
+    expect((await start(w)).queued).toBe(1);
+  });
+
+  it("refuses without a legal name, with nobody to email, and while a run is going", async () => {
+    const w = await world();
+    await expect(start(w)).rejects.toMatchObject({ code: "nobody_to_email" });
+    expect(await runs(w)).toEqual([]);
+    await gift(w);
+    await direct`update app.giving_settings set legal_name = null
+      where community_id = ${w.scope.communityId}`;
+    await expect(start(w)).rejects.toMatchObject({ code: "legal_name_required" });
+    await direct`update app.giving_settings set legal_name = 'Synthetic Parish'
+      where community_id = ${w.scope.communityId}`;
+    await start(w);
+    await expect(start(w)).rejects.toMatchObject({ code: "run_going" });
+    expect(await runs(w)).toHaveLength(1);
+    expect(await waiting(w)).toHaveLength(1);
+  });
+
+  it("starts one run when the button is pressed twice at once", async () => {
+    const w = await world();
+    await gift(w);
+    const both = await Promise.all(
+      [1, 2].map(() => start(w).catch((error: { code?: string }) => error.code)),
+    );
+    expect(both.filter((answer) => answer === "run_going")).toHaveLength(1);
+    expect(await runs(w)).toHaveLength(1);
+    expect(await waiting(w)).toHaveLength(1);
+  });
+
+  it("starts under the lock the single send takes", async () => {
+    const w = await world();
+    const a = await gift(w);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const holding = withAppTransaction(appSql, w.scope, async (tx) => {
+      await lockStatementsIn(tx);
+      locked();
+      await released;
+      await tx`
+        insert into app.giving_statements
+          (org_id, community_id, id, financial_year, donation_id, status, status_at)
+        values (${w.scope.orgId}, ${w.scope.communityId}, ${newId()}, ${YEAR}, ${a.donationId},
+          'sending', ${NOW})`;
+    });
+    await isLocked;
+    const starting = start(w).catch((error: { code?: string }) => error.code);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    release();
+    await holding;
+    expect(await starting).toBe("nobody_to_email");
+  });
+
+  it("leaves out a donor whose gift is already on another's sent statement", async () => {
+    const w = await world();
+    const me = await contact(w, { email: "me@example.test" });
+    const a = await gift(w, { cents: 100 });
+    await send(w, { donationId: a.donationId });
+    await link(a.donationId, me);
+    await expect(start(w)).rejects.toMatchObject({ code: "nobody_to_email" });
+    expect((await start(w, true)).queued).toBe(1);
+    expect(await waiting(w)).toMatchObject([{ person_id: me, again: true }]);
+  });
+
+  it("stops and claims nothing of another community on a connection past row security", async () => {
+    const mine = await world();
+    const theirs = await world();
+    await gift(mine);
+    await gift(theirs);
+    await start(theirs);
+    const repo = repository(direct);
+    expect(await repo.stopRun(mine.scope, { actorUserId: STAFF })).toBe(false);
+    expect((await repo.claimQueued(mine.scope)).kind).toBe("none");
+    expect(await repo.endRun(mine.scope)).toBe("none");
+    expect(await waiting(theirs)).toHaveLength(1);
+  });
+});
+
+describe("a run: claiming and sending", () => {
+  it("sends a whole parish what each donor's single statement says, to its address", async () => {
+    const w = await world();
+    const first = await contact(w, { email: "first@example.test" });
+    const second = await contact(w, { email: "second@example.test" });
+    const paper = await contact(w, { family: "NoEmail" });
+    const idle = await contact(w, {
+      family: "Idle",
+      email: "idle@example.test",
+      status: "inactive",
+    });
+    const gone = await contact(w, { family: "Deleted", email: "gone@example.test" });
+    const erased = await contact(w, { family: "Erased" });
+    const linked = await contact(w, { family: "Linked", email: "shared@example.test" });
+    await gift(w, { personId: first, cents: 101 });
+    await gift(w, { personId: first, cents: 102 });
+    await gift(w, { personId: second, cents: 200 });
+    await gift(w, { personId: paper, cents: 300 });
+    await gift(w, { personId: idle, cents: 310 });
+    await gift(w, { personId: gone, cents: 320 });
+    await gift(w, { personId: erased, email: "shared@example.test", cents: 330 });
+    await gift(w, { personId: linked, email: "shared@example.test", cents: 340 });
+    await gift(w, { name: "Synthetic One", cents: 110, on: "2026-11-01" });
+    await gift(w, { name: "Synthetic Two", cents: 120, on: "2026-11-02" });
+    await gift(w, { name: null, email: "quiet@example.test", cents: 130 });
+    await gift(w, { email: "me@example.test", cents: 400 });
+    await gift(w, { email: null, cents: 160 });
+    await card(await gift(w, { email: "me@example.test", cents: 900 }), { refunded: 900 });
+    await hide(gone);
+    await erase(w, erased);
+
+    const listed = (await donors(w)).filter((d) => d.state === "to_email");
+    const expected = [];
+    for (const donor of listed) {
+      const single = await repository().readStatement(w.scope, donor.donor, YEAR, may);
+      expect(donor.totalCents).toBe(single.totalCents);
+      expected.push({ to: single.email, subject: single.subject, text: single.text });
+    }
+    expect(expected.map((m) => m.to).sort()).toEqual([
+      "first@example.test",
+      "me@example.test",
+      "quiet@example.test",
+      "second@example.test",
+      "shared@example.test",
+      "shared@example.test",
+    ]);
+
+    expect((await start(w)).queued).toBe(6);
+    expect(await drain(w)).toEqual(Array(6).fill("claimed"));
+    const byText = (a: { to: string; text: string }, b: { to: string; text: string }) =>
+      `${a.to}${a.text}`.localeCompare(`${b.to}${b.text}`);
+    expect([...mailed].sort(byText)).toEqual([...expected].sort(byText as never));
+    expect(await endRun(w)).toBe("finished");
+    const rows = await statementRows(w);
+    expect(rows.map((r) => [r.status, r.run_id !== null])).toEqual(Array(6).fill(["sent", true]));
+    expect(rows.map((r) => r.total_cents).sort((a, b) => a! - b!)).toEqual(
+      listed.map((d) => d.totalCents).sort((a, b) => a - b),
+    );
+    expect((await count(w)).states).toMatchObject({ sent: 6, to_email: 0, waiting: 0 });
+  });
+
+  it("makes each statement from the gifts as they are when it is sent", async () => {
+    const w = await world();
+    const person = async (family: string) => {
+      const id = await contact(w, { family, email: `${family}@example.test` });
+      const given = await gift(w, { personId: id, cents: 500 });
+      return { id, gift: given };
+    };
+    const added = await person("added");
+    const relinked = await person("relinked");
+    const keeper = await person("keeper");
+    const refunded = await person("refunded");
+    const deleted = await person("deleted");
+    const erased = await person("erased");
+    const hidden = await person("hidden");
+    const idle = await person("idle");
+    await card(refunded.gift);
+    expect((await start(w)).queued).toBe(8);
+
+    await gift(w, { personId: added.id, cents: 125 });
+    await link(relinked.gift.donationId, keeper.id);
+    await card(refunded.gift, { refunded: 500 });
+    await direct`update app.donations set deleted_at = now(), deleted_by = ${STAFF}
+      where id = ${deleted.gift.donationId}`;
+    await erase(w, erased.id);
+    await hide(hidden.id);
+    await direct`update app.persons set status = 'inactive' where id = ${idle.id}`;
+
+    await drain(w);
+    expect(mailed.map((m) => m.to).sort()).toEqual(["added@example.test", "keeper@example.test"]);
+    const sent = (await statementRows(w)).map((r) => [r.person_id, r.status, r.total_cents]);
+    expect(sent.sort()).toEqual(
+      [
+        [added.id, "sent", 625],
+        [keeper.id, "sent", 1000],
+      ].sort(),
+    );
+    expect(await endRun(w)).toBe("finished");
+  });
+
+  it.each(["linked", "deleted", "erased"] as const)(
+    "states an address's other gifts when the gift it was queued by is %s",
+    async (fate) => {
+      const w = await world();
+      const other = await contact(w, { family: "Other" });
+      const rest = await gift(w, { on: "2026-08-01", cents: 100 });
+      const queuedBy = await gift(w, { on: "2026-09-01", cents: 200 });
+      expect((await start(w)).queued).toBe(1);
+      expect(await waiting(w)).toMatchObject([{ donation_id: queuedBy.donationId }]);
+
+      if (fate === "deleted") {
+        await direct`update app.donations set deleted_at = now(), deleted_by = ${STAFF}
+          where id = ${queuedBy.donationId}`;
+      } else {
+        await link(queuedBy.donationId, other);
+        if (fate === "erased") {
+          await erase(w, other);
+        }
+      }
+      await drain(w);
+      expect(mailed.map((m) => m.to)).toEqual(["shared@example.test"]);
+      expect(mailed[0]?.text).toContain("$1.00");
+      expect(mailed[0]?.text).not.toContain("$2.00");
+      expect(await statementRows(w)).toMatchObject([
+        { status: "sent", total_cents: 100, gifts: [rest.donationId] },
+      ]);
+    },
+  );
+
+  it("takes an address with no gift left out of the run", async () => {
+    const w = await world();
+    const a = await gift(w);
+    await start(w);
+    await direct`update app.donations set deleted_at = now(), deleted_by = ${STAFF}
+      where id = ${a.donationId}`;
+    expect(await drain(w)).toEqual(["left"]);
+    expect(mailed).toEqual([]);
+    expect(await statementRows(w)).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "handles a gift sent to an address and then linked to a contact who waits (changed: %s)",
+    async (includeChanged) => {
+      const w = await world();
+      const me = await contact(w, { email: "me@example.test" });
+      await gift(w, { personId: me, cents: 100 });
+      const typed = await gift(w, { cents: 200 });
+      await start(w, includeChanged);
+      // The address's row goes first, then its gift is linked to the contact.
+      await direct`update app.giving_statements set status_at = ${NOW.toISOString()}::timestamptz - interval '1 hour'
+        where donation_id = ${typed.donationId}`;
+      expect(await step(w)).toBe("claimed");
+      await link(typed.donationId, me);
+      expect(await drain(w)).toEqual(["left"]);
+      expect(mailed.map((m) => m.to)).toEqual(["shared@example.test"]);
+    },
+  );
+
+  it("sends a changed one again, although a gift is on another's, as staff asked", async () => {
+    const w = await world();
+    const me = await contact(w, { email: "me@example.test" });
+    const a = await gift(w, { cents: 100 });
+    await send(w, { donationId: a.donationId });
+    await link(a.donationId, me);
+    await start(w, true);
+    expect(await drain(w)).toEqual(["claimed"]);
+    expect(mailed.map((m) => m.to)).toEqual(["shared@example.test", "me@example.test"]);
+  });
+
+  it("waits while a gift is on a send that is going", async () => {
+    const w = await world();
+    const me = await contact(w, { email: "me@example.test" });
+    const typed = await gift(w, { cents: 200 });
+    await gift(w, { personId: me, cents: 100 });
+    const other = await gift(w, { email: "other@example.test" });
+    await start(w);
+    await direct`delete from app.giving_statements
+      where community_id = ${w.scope.communityId} and person_id is null`;
+    const going = await planted(w, {
+      donationId: typed.donationId,
+      status: "sending",
+      gifts: [typed.donationId],
+    });
+    await planted(w, { donationId: other.donationId, status: "failed" });
+    await link(typed.donationId, me);
+    expect((await repository().claimQueued(w.scope)).kind).toBe("later");
+    expect(await waiting(w)).toMatchObject([{ person_id: me }]);
+    await direct`update app.giving_statements set status = 'failed' where id = ${going}`;
+    await direct`delete from app.giving_statement_gifts where statement_id = ${going}`;
+    expect(await drain(w)).toEqual(["claimed"]);
+    expect(mailed.map((m) => m.to)).toEqual(["me@example.test"]);
+  });
+
+  it("refuses the single send while the donor waits, and a run skips one sent singly", async () => {
+    const w = await world();
+    const me = await contact(w, { email: "me@example.test" });
+    await gift(w, { personId: me });
+    const a = await gift(w);
+    await start(w);
+    await expect(send(w, { personId: me })).rejects.toMatchObject({ code: "statement_queued" });
+    await expect(send(w, { donationId: a.donationId })).rejects.toMatchObject({
+      code: "statement_queued",
+    });
+    await stop(w);
+    expect(await send(w, { personId: me })).toBe("sent");
+    expect((await start(w)).queued).toBe(1);
+    expect(await waiting(w)).toMatchObject([{ donation_id: a.donationId }]);
+  });
+
+  it("does not queue a donor whose single send is going", async () => {
+    const w = await world();
+    const a = await gift(w);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    answer = async () => {
+      await released;
+      return "sent";
+    };
+    const sending = send(w, { donationId: a.donationId });
+    for (let i = 0; i < 100 && mailed.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await expect(start(w)).rejects.toMatchObject({ code: "nobody_to_email" });
+    release();
+    expect(await sending).toBe("sent");
+  });
+
+  it("finishes and records the one being sent when the run is stopped", async () => {
+    const w = await world();
+    await gift(w, { email: "one@example.test" });
+    await gift(w, { email: "two@example.test" });
+    await start(w);
+    let stopped: boolean | undefined;
+    answer = async () => {
+      stopped = await stop(w);
+      return "sent";
+    };
+    expect(await step(w)).toBe("claimed");
+    expect(stopped).toBe(true);
+    expect((await statementRows(w)).map((r) => r.status)).toEqual(["sent"]);
+    expect(await runs(w)).toMatchObject([{ end_reason: "stopped", stopped_by: STAFF }]);
+    expect(await step(w)).toBe("none");
+    expect(await stop(w)).toBe(false);
+    expect(mailed).toHaveLength(1);
+  });
+
+  it("puts a throttled one back to wait, without its total and gifts", async () => {
+    const w = await world();
+    await gift(w);
+    await start(w);
+    answer = async () => "throttled";
+    expect(await step(w)).toBe("claimed");
+    expect(await statementRows(w)).toMatchObject([
+      { status: "waiting", total_cents: null, gifts: [] },
+    ]);
+    answer = async () => "sent";
+    await drain(w);
+    expect(await statementRows(w)).toMatchObject([{ status: "sent", total_cents: 5000 }]);
+  });
+
+  it("drops a throttled one whose run was stopped meanwhile", async () => {
+    const w = await world();
+    await gift(w);
+    await start(w);
+    answer = async () => {
+      await stop(w);
+      return "throttled";
+    };
+    await step(w);
+    expect(await statementRows(w)).toEqual([]);
+  });
+
+  it("puts one that can't be made behind the others", async () => {
+    const w = await world();
+    const bad = await gift(w, { email: "bad@example.test", on: "2026-08-01" });
+    await gift(w, { email: "good@example.test" });
+    await start(w);
+    await direct`update app.giving_statements set status_at = ${NOW.toISOString()}::timestamptz - interval '1 hour'
+      where donation_id = ${bad.donationId}`;
+    const broken = createStatementsRepository({
+      sql: appSql,
+      now: () => clock,
+      sealer: {
+        ...sealer,
+        open: async (tx, input) => {
+          if (unsealed(input.bytes) === "bad@example.test") {
+            throw new Error("synthetic: no key");
+          }
+          return sealer.open(tx, input);
+        },
+      },
+      contacts,
+      mailable: async () => null,
+      mail: { send: async () => "sent" },
+    });
+    clock = new Date(NOW.getTime() + 1000);
+    await expect(broken.claimQueued(w.scope)).rejects.toThrow("synthetic: no key");
+    expect((await broken.claimQueued(w.scope)).kind).toBe("claimed");
+    expect((await waiting(w)).map((r) => r.donation_id)).toEqual([bad.donationId]);
+  });
+
+  it("waits without a legal name", async () => {
+    const w = await world();
+    await gift(w);
+    await start(w);
+    await direct`update app.giving_settings set legal_name = null
+      where community_id = ${w.scope.communityId}`;
+    expect((await repository().claimQueued(w.scope)).kind).toBe("wait");
+    expect(await waiting(w)).toHaveLength(1);
+    expect(mailed).toEqual([]);
+  });
+
+  it("ends as too old after 14 days, removing what waits", async () => {
+    const w = await world();
+    await gift(w, { email: "one@example.test" });
+    await gift(w, { email: "two@example.test" });
+    await start(w);
+    clock = new Date(NOW.getTime() + STATEMENT_RUN_MAX_MS - 1);
+    expect(await endRun(w)).toBe("open");
+    clock = new Date(NOW.getTime() + STATEMENT_RUN_MAX_MS);
+    expect((await repository().claimQueued(w.scope)).kind).toBe("none");
+    expect(await endRun(w)).toBe("too_old");
+    expect(await statementRows(w)).toEqual([]);
+    expect(await runs(w)).toMatchObject([{ end_reason: "too_old", stopped_by: null }]);
+    expect((await count(w)).states.to_email).toBe(2);
+    expect(await endRun(w)).toBe("none");
+  });
+
+  it("leaves one being sent for 15 minutes as maybe sent, and then finishes", async () => {
+    const w = await world();
+    await gift(w);
+    await start(w);
+    expect((await repository().claimQueued(w.scope)).kind).toBe("claimed");
+    clock = new Date(NOW.getTime() + STATEMENT_SENDING_TIMEOUT_MS - 1);
+    expect(await endRun(w)).toBe("open");
+    clock = new Date(NOW.getTime() + STATEMENT_SENDING_TIMEOUT_MS);
+    expect(await endRun(w)).toBe("finished");
+    expect((await statementRows(w)).map((r) => r.status)).toEqual(["unsure"]);
+    expect(mailed).toEqual([]);
+  });
+});
+
+describe("what staff decide about one donor", () => {
+  const decide = (
+    w: World,
+    selector: StatementSelector,
+    action: StatementAction,
+    told: string[] = [],
+  ) =>
+    repository().resolveStatement(w.scope, selector, YEAR, action, {
+      ...may,
+      actorUserId: STAFF,
+      onSent: async () => void told.push("sent"),
+      onMarked: async () => void told.push("marked"),
+    });
+
+  async function donorWith(result: StatementMailResult) {
+    const w = await world();
+    const me = await contact(w, { email: "me@example.test" });
+    const a = await gift(w, { personId: me, cents: 100 });
+    answer = async () => result;
+    await send(w, { personId: me });
+    answer = async () => "sent";
+    clock = new Date(NOW.getTime() + 1000);
+    return { w, me, a };
+  }
+
+  it("tries a refused one again, once", async () => {
+    const { w, me } = await donorWith("refused");
+    await expect(decide(w, { personId: me }, "send_again")).rejects.toMatchObject({
+      code: "statement_changed",
+    });
+    await expect(decide(w, { personId: me }, "mark_sent")).rejects.toMatchObject({
+      code: "statement_changed",
+    });
+    const told: string[] = [];
+    expect(await decide(w, { personId: me }, "try_again", told)).toBe("sent");
+    expect(told).toEqual(["sent"]);
+    expect(await stateOf(w, me)).toBe("sent");
+    await expect(decide(w, { personId: me }, "try_again")).rejects.toMatchObject({
+      code: "statement_changed",
+    });
+    expect(mailed).toHaveLength(2);
+  });
+
+  it("does not try again a gift that is by now on another's statement", async () => {
+    const { w, me, a } = await donorWith("refused");
+    const other = await gift(w, { cents: 105 });
+    await planted(w, {
+      donationId: other.donationId,
+      status: "sent",
+      total: 205,
+      gifts: [a.donationId],
+    });
+    await expect(decide(w, { personId: me }, "try_again")).rejects.toMatchObject({
+      code: "statement_changed",
+    });
+    expect(mailed).toHaveLength(1);
+    expect((await statementRows(w)).filter((r) => r.person_id === me)).toMatchObject([
+      { status: "failed" },
+    ]);
+  });
+
+  it("sends an uncertain one again", async () => {
+    const { w, me } = await donorWith("unsure");
+    await expect(decide(w, { personId: me }, "try_again")).rejects.toMatchObject({
+      code: "statement_changed",
+    });
+    expect(await decide(w, { personId: me }, "send_again")).toBe("sent");
+    expect((await statementRows(w)).map((r) => [r.status, r.again])).toEqual([
+      ["unsure", false],
+      ["sent", true],
+    ]);
+    expect(await stateOf(w, me)).toBe("sent");
+  });
+
+  it("marks an uncertain one as sent, with what was kept from the claim", async () => {
+    const { w, me, a } = await donorWith("unsure");
+    const told: string[] = [];
+    expect(await decide(w, { personId: me }, "mark_sent", told)).toBe("sent");
+    expect(told).toEqual(["marked"]);
+    expect(await statementRows(w)).toMatchObject([
+      { status: "sent", total_cents: 100, gifts: [a.donationId] },
+    ]);
+    expect(await activity(me)).toEqual([{ kind: "giving_statement_sent" }]);
+    expect(await stateOf(w, me)).toBe("sent");
+    expect(mailed).toHaveLength(1);
+    await expect(decide(w, { personId: me }, "mark_sent")).rejects.toMatchObject({
+      code: "statement_changed",
+    });
+  });
+
+  it("marks an address's by any of its gifts, and a claim nothing settled", async () => {
+    const w = await world();
+    const a = await gift(w, { cents: 100 });
+    const b = await gift(w, { cents: 200 });
+    await planted(w, { donationId: a.donationId, status: "sending", total: 300 });
+    await expect(decide(w, { donationId: b.donationId }, "mark_sent")).rejects.toMatchObject({
+      code: "statement_queued",
+    });
+    clock = new Date(NOW.getTime() + STATEMENT_SENDING_TIMEOUT_MS);
+    expect(await decide(w, { donationId: b.donationId }, "mark_sent")).toBe("sent");
+    expect((await statementRows(w)).map((r) => r.status)).toEqual(["sent"]);
+  });
+
+  it("needs contacts for a contact's, and says when the row has gone", async () => {
+    const { w, me } = await donorWith("unsure");
+    await expect(
+      repository().resolveStatement(w.scope, { personId: me }, YEAR, "mark_sent", {
+        mayReadContacts: false,
+        actorUserId: STAFF,
+      }),
+    ).rejects.toMatchObject({ code: "contact_view_required" });
+    await direct`delete from app.giving_statements where community_id = ${w.scope.communityId}`;
+    for (const action of ["try_again", "send_again", "mark_sent"] as const) {
+      await expect(decide(w, { personId: me }, action)).rejects.toMatchObject({
+        code: "statement_changed",
+      });
+    }
+    await expect(decide(w, { donationId: newId() }, "mark_sent")).rejects.toMatchObject({
+      code: "not_found",
+    });
   });
 });

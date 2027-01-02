@@ -71,7 +71,7 @@ export const countedCents = (tx: AppTransaction) => tx`(p.amount_cents - p.refun
  * The CTEs `gifts` (the year's counted gifts), `statements` (the year's, with whose each is) and
  * `listed` (one row a donor, with its state). `who` is a contact's id or an address's index.
  */
-function yearCtes(tx: AppTransaction, scope: LedgerScope, financialYear: number, now: Date) {
+export function yearCtes(tx: AppTransaction, scope: LedgerScope, financialYear: number, now: Date) {
   const days = financialYearDays(financialYear);
   // Text, so that it is read the same by a client whose date serialiser was replaced.
   const stale = new Date(now.getTime() - STATEMENT_SENDING_TIMEOUT_MS).toISOString();
@@ -153,7 +153,7 @@ function yearCtes(tx: AppTransaction, scope: LedgerScope, financialYear: number,
     ),
     listed as (
       select coalesce(d.person_id, d.anchor) as key, d.person_id, d.anchor, d.gifts, d.total,
-             d.latest, h.sent_at,
+             d.latest, d.has_address, h.sent_at,
              case
                when h.waiting then 'waiting'
                when h.unsure_at is not null and (h.sent_at is null or h.unsure_at > h.sent_at)

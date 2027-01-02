@@ -298,6 +298,8 @@ export {
 export {
   createStatementsRepository,
   lockStatementsIn,
+  type QueuedClaim,
+  type StatementAction,
   type StatementClaim,
   type StatementMail,
   type StatementMailResult,
@@ -316,4 +318,5 @@ export {
   type YearDonorCounts,
   type YearDonorPage,
 } from "../infrastructure/year-donors.js";
+export { STATEMENT_RUN_MAX_MS, type StatementRunState } from "../infrastructure/statement-runs.js";
 export { financialYearDays, financialYearOf } from "../domain/statement.js";

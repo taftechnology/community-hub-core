@@ -217,6 +217,7 @@ type LocalTimers = Pick<
   | "volunteerReminderTimer"
   | "membershipEmailTimer"
   | "membershipPaymentsTimer"
+  | "statementTimer"
   | "shopTimer"
 >;
 
@@ -231,6 +232,7 @@ export function startLocalTimers(bound: LocalTimers): () => Promise<void> {
     bound.volunteerReminderTimer,
     bound.membershipEmailTimer,
     bound.membershipPaymentsTimer,
+    bound.statementTimer,
     bound.shopTimer,
   ].flatMap((start) => (start === undefined ? [] : [start()]));
   return async () => {

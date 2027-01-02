@@ -167,6 +167,7 @@ import { createOrderPayments } from "@community-hub/commerce";
 import { createBuyerContactResolver } from "./shop-checkout.js";
 import { shopPublicRoutes, type ShopPublicDeps } from "./shop-public-routes.js";
 import { startMembershipEmailTimer, type MembershipEmailTimer } from "./membership-email-timer.js";
+import { startStatementTimer, type StatementTimer } from "./statement-timer.js";
 import { createSesMembershipMail, type MembershipMail } from "./mail/ses-membership.js";
 import {
   certificationsChildViewRoutes,
@@ -327,6 +328,7 @@ function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) |
     bound.volunteerReminderTimer,
     bound.membershipEmailTimer,
     bound.membershipPaymentsTimer,
+    bound.statementTimer,
     bound.shopTimer,
     bound.retentionTimer,
   ].filter((start): start is () => BroadcastTimer => start !== undefined);
@@ -452,6 +454,7 @@ export type BoundServices = {
   volunteerReminderTimer: (() => VolunteerReminderTimer) | undefined;
   /** The emails to members, and the note of each expiry, which goes with them or without. */
   membershipEmailTimer: (() => MembershipEmailTimer) | undefined;
+  statementTimer: (() => StatementTimer) | undefined;
   membershipPaymentsTimer: () => MembershipPaymentsTimer;
   /** The parish shop's emails and cleaning up. */
   shopTimer: () => ShopTimer;
@@ -1389,8 +1392,36 @@ export function bindServices(
       },
     });
 
+  // The runs of yearly statements, only where statement mail is configured: elsewhere none is
+  // taken, and a run waits.
+  const statementTimer =
+    overrides?.givingStatementMail === undefined &&
+    (statementFrom === undefined || statementSet === undefined)
+      ? undefined
+      : () =>
+          startStatementTimer({
+            checkout: shared.checkout,
+            now: shared.now,
+            statements: (sql) =>
+              createStatementsRepository({
+                sql: sql as Parameters<typeof createStatementsRepository>[0]["sql"],
+                now: shared.now,
+                sealer: donorSealer,
+                contacts: giftContacts,
+                mail: givingStatementMail,
+                mailable: (tx, personId) =>
+                  readMailableAddress(tx, shared.kms, shared.keyArn, { personId }),
+              }),
+            brake: sendBrake,
+            mailPerSecond: env.BULK_MAIL_PER_SECOND,
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          });
+
   return {
     broadcasts,
+    statementTimer,
     bulletinTimer,
     pushTimer,
     recordReminderTimer,

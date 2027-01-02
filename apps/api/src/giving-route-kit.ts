@@ -259,6 +259,10 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
         case "no_email":
         case "no_gifts":
         case "statement_queued":
+        case "statement_changed":
+        case "run_going":
+        case "nobody_to_email":
+        case "year_not_ended":
           return finish(request, failure(409, error.code));
         case "contact_view_required":
           return finish(request, empty(403));
