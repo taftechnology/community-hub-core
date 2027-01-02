@@ -9,6 +9,8 @@ import {
   type AppTransaction,
 } from "@community-hub/db";
 
+import { withRequest } from "@community-hub/kernel";
+
 import { FormsError } from "../domain/error.js";
 import {
   adultInput,
@@ -26,6 +28,7 @@ import {
   type Scope,
 } from "../test/fixtures/support.js";
 import { createFormFiles } from "./form-files.js";
+import { purgeDeletedForms } from "../public/index.js";
 import { createFormsRepository, ensureSystemFormIn, type FormDeleteHooks } from "./forms.js";
 import { createRecipientsRepository } from "./recipients.js";
 import { createSubmissionsRepository } from "./submissions.js";
@@ -712,5 +715,194 @@ describe("a delete against the public form, with two connections", () => {
     race.release();
     await race.done;
     await outcome;
+  });
+});
+
+describe("the timer deletes a form that has been in the Deleted list for 720 hours", () => {
+  const port = {
+    discard: async (tx: AppTransaction, _scope: Scope, fileId: string) => {
+      await tx`update app.files set status = 'discarded' where id = ${fileId}::uuid`;
+    },
+  };
+  const purge = (scope: Scope, budget = 500, files: typeof port | null = port) =>
+    withRequest({ requestId: newId() }, () =>
+      purgeDeletedForms(app, files ?? undefined, scope, budget),
+    );
+
+  /** As old as `ago`, which only the migrator can make it. */
+  async function age(formId: string, ago: string): Promise<void> {
+    await direct.begin(async (tx) => {
+      await tx`alter table app.forms disable trigger user`;
+      await tx`update app.forms set deleted_at = now() - ${ago}::interval where id = ${formId}::uuid`;
+      await tx`alter table app.forms enable trigger user`;
+    });
+  }
+
+  const audited = async (scope: Scope, action: string) => [
+    ...(await direct<{ actor_kind: string; actor_id: string | null; target_ids: string[] }[]>`
+      select actor_kind, actor_id, target_ids::text[] as target_ids from app.audit_events
+      where org_id = ${scope.orgId} and action = ${action} order by seq
+    `),
+  ];
+
+  const PARTS = ["form_versions", "form_submissions", "form_recipients", "form_submission_files"];
+
+  it("takes the form with everything in it, and nothing else", async () => {
+    const scope = await makeScope(direct);
+    const other = await makeScope(direct);
+    const due = await made(scope, "Due");
+    const young = await made(scope, "Young");
+    const live = await made(scope, "Live");
+    const theirs = await made(other, "Theirs");
+    await createRecipientsRepository({ sql: app }).save(scope, due.formId, [ACTOR], NOW);
+    const adult = await enquiry(scope, due);
+    const child = await enquiry(scope, due, true);
+    const adultFile = await file(scope, due, adult);
+    const unused = await file(scope, due, null);
+    const youngFile = await file(scope, young, await enquiry(scope, young));
+    await enquiry(scope, live);
+    await remove(scope, due.formId, discards([]));
+    await remove(scope, young.formId);
+    await remove(other, theirs.formId);
+    await age(due.formId, "720 hours 1 second");
+    await age(young.formId, "719 hours 59 minutes");
+    await age(theirs.formId, "721 hours");
+
+    const result = await purge(scope);
+    expect(result.formIds).toEqual([due.formId]);
+    expect([...result.submissionIds].sort()).toEqual([adult, child].sort());
+    expect(result.more).toBe(false);
+    expect(await count("forms", due.formId)).toBe(0);
+    for (const table of PARTS) {
+      expect(await count(table, due.formId), table).toBe(0);
+    }
+    expect(
+      await direct`select 1 from app.form_submission_keys where submission_id = ${child}::uuid`,
+    ).toHaveLength(0);
+    expect(await statusOf(adultFile)).toBe("discarded");
+    expect(await statusOf(unused)).toBe("discarded");
+    expect(await statusOf(youngFile)).toBe("ready");
+    for (const id of [young.formId, live.formId, theirs.formId]) {
+      expect(await count("forms", id)).toBe(1);
+    }
+    expect(await count("form_submissions", young.formId)).toBe(1);
+    expect(await audited(scope, "forms.form.purged")).toEqual([
+      { actor_kind: "system", actor_id: null, target_ids: [due.formId] },
+    ]);
+    const enquiries = await audited(scope, "forms.submission.purged");
+    expect(enquiries.flatMap((row) => row.target_ids).sort()).toEqual([adult, child].sort());
+    expect(enquiries.every((row) => row.actor_kind === "system" && row.actor_id === null)).toBe(
+      true,
+    );
+    expect(await purge(scope)).toEqual({
+      formIds: [],
+      submissionIds: [],
+      fileIds: [],
+      more: false,
+    });
+  });
+
+  it("takes a large form in parts, and never more than the budget in one transaction", async () => {
+    const scope = await makeScope(direct);
+    const form = await made(scope, "Large");
+    const empty = await made(scope, "Empty");
+    const ids = [];
+    for (let i = 0; i < 5; i += 1) {
+      ids.push(await enquiry(scope, form));
+    }
+    await file(scope, form, ids[0]!);
+    await file(scope, form, ids[4]!);
+    await remove(scope, form.formId);
+    await remove(scope, empty.formId);
+    await age(form.formId, "900 hours");
+    await age(empty.formId, "721 hours");
+
+    const first = await purge(scope, 2);
+    expect(first).toMatchObject({ formIds: [], more: true });
+    expect(first.submissionIds).toHaveLength(2);
+    expect(await count("form_submissions", form.formId)).toBe(3);
+    expect(await count("form_submission_files", form.formId)).toBe(2);
+    await expectCode(restore(scope, form.formId), "not_restorable");
+    const second = await purge(scope, 2);
+    expect(second.submissionIds).toHaveLength(2);
+    expect(second.more).toBe(true);
+    const third = await purge(scope, 2);
+    // The last enquiry leaves room in this transaction, so the next form goes with it.
+    expect(third).toMatchObject({ formIds: [form.formId, empty.formId], more: false });
+    expect(third.submissionIds).toHaveLength(1);
+    expect(await count("forms", form.formId)).toBe(0);
+  });
+
+  it("without a files service takes a form without files and leaves one with", async () => {
+    const scope = await makeScope(direct);
+    const filed = await made(scope, "Filed");
+    const plain = await made(scope, "Plain");
+    const fileId = await file(scope, filed, await enquiry(scope, filed));
+    await enquiry(scope, plain);
+    await remove(scope, filed.formId);
+    await remove(scope, plain.formId);
+    await age(filed.formId, "900 hours");
+    await age(plain.formId, "721 hours");
+    expect((await purge(scope, 500, null)).formIds).toEqual([plain.formId]);
+    expect(await count("forms", filed.formId)).toBe(1);
+    expect(await statusOf(fileId)).toBe("ready");
+  });
+
+  it("two at once: the second passes over the form the first holds", async () => {
+    const scope = await makeScope(direct);
+    const held = await made(scope, "Held");
+    const free = await made(scope, "Free");
+    await file(scope, held, await enquiry(scope, held));
+    await remove(scope, held.formId);
+    await remove(scope, free.formId);
+    await age(held.formId, "900 hours");
+    await age(free.formId, "721 hours");
+    let release!: () => void;
+    let reached!: () => void;
+    const open = new Promise<void>((resolve) => (release = resolve));
+    const inside = new Promise<void>((resolve) => (reached = resolve));
+    const slow = {
+      discard: async (...args: Parameters<typeof port.discard>) => {
+        reached();
+        await open;
+        await port.discard(...args);
+      },
+    };
+    // A budget of one: the first transaction takes the older form only.
+    const first = purge(scope, 1, slow);
+    await inside;
+    const second = purge(scope);
+    const early = await Promise.race([
+      second,
+      new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 3000)),
+    ]);
+    release();
+    await first;
+    await second;
+    expect(early).toMatchObject({ formIds: [free.formId] });
+    expect((await count("forms", held.formId)) + (await count("forms", free.formId))).toBe(0);
+  });
+
+  it("and a restore that began before the time was up end in one of the two", async () => {
+    const scope = await makeScope(direct);
+    const form = await made(scope, "Edge");
+    await remove(scope, form.formId);
+    await age(form.formId, "719 hours 59 minutes 59 seconds");
+    let release!: () => void;
+    let reached!: () => void;
+    const open = new Promise<void>((resolve) => (release = resolve));
+    const inside = new Promise<void>((resolve) => (reached = resolve));
+    const holder = direct.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtextextended(${`forms:${scope.communityId}`}, 0))`;
+      reached();
+      await open;
+    });
+    await inside;
+    const restoring = expectCode(restore(scope, form.formId), "not_restorable");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect((await purge(scope)).formIds).toEqual([form.formId]);
+    release();
+    await holder;
+    await restoring;
   });
 });

@@ -16,6 +16,8 @@ defineAuditAction("engagement.bulletin.restored");
 defineAuditPurpose("engagement.bulletin.restored");
 defineAuditAction("engagement.bulletin.deleted_now");
 defineAuditPurpose("engagement.bulletin.deleted_now");
+defineAuditAction("engagement.bulletin.purged");
+defineAuditPurpose("engagement.bulletin.purged");
 defineAuditAction("engagement.notice.saved");
 defineAuditPurpose("engagement.notice.saved");
 defineAuditAction("engagement.notice.approved");
@@ -34,6 +36,8 @@ defineAuditAction("engagement.notice.restored");
 defineAuditPurpose("engagement.notice.restored");
 defineAuditAction("engagement.notice.deleted_now");
 defineAuditPurpose("engagement.notice.deleted_now");
+defineAuditAction("engagement.notice.purged");
+defineAuditPurpose("engagement.notice.purged");
 defineAuditAction("engagement.event.saved");
 defineAuditPurpose("engagement.event.saved");
 defineAuditAction("engagement.event.unpublished");
@@ -46,6 +50,8 @@ defineAuditAction("engagement.event.restored");
 defineAuditPurpose("engagement.event.restored");
 defineAuditAction("engagement.event.deleted_now");
 defineAuditPurpose("engagement.event.deleted_now");
+defineAuditAction("engagement.event.purged");
+defineAuditPurpose("engagement.event.purged");
 defineAuditAction("engagement.event.pictures_confirmed");
 defineAuditPurpose("engagement.event.pictures_confirmed");
 defineAuditAction("engagement.event.rsvp_added");
@@ -103,6 +109,7 @@ export {
 export {
   BULK_DELETE_MAX,
   createBulletinsRepository,
+  purgeDeletedBulletins,
   type BulletinDeleteHooks,
   type DeletedBulletinHooks,
   type BulletinList,
@@ -149,6 +156,7 @@ export {
 } from "../domain/notices-projection.js";
 export {
   createNoticesRepository,
+  purgeDeletedNotices,
   type CreateNoticeInput,
   type DeletedNoticeHooks,
   type NoticeDeleteHooks,
@@ -270,6 +278,7 @@ export {
   setMemberRsvpStatusIn,
   publicRsvpHasRoomIn,
   createEventsRepository,
+  purgeDeletedEvents,
   readEventTitlesIn,
   readOpenEventIn,
   type AddPublicRsvpInput,

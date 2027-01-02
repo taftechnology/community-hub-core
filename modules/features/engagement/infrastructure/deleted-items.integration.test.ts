@@ -17,8 +17,12 @@ import {
   readPublicTitlesIn,
 } from "../public/index.js";
 import { cleanScope, createScope, loadRuntime, roleUrl } from "../test/fixtures/real-scope.js";
-import { createBulletinsRepository, type BulletinsRepository } from "./bulletins.js";
-import { createNoticesRepository, type NoticesRepository } from "./notices.js";
+import {
+  createBulletinsRepository,
+  purgeDeletedBulletins,
+  type BulletinsRepository,
+} from "./bulletins.js";
+import { createNoticesRepository, purgeDeletedNotices, type NoticesRepository } from "./notices.js";
 
 // Delete, the Deleted list, Restore and Delete now of notices and bulletins (ADR 0056). The
 // database's own clock decides when an item was deleted and when its time is up. Synthetic data
@@ -633,5 +637,126 @@ describe("a delete at the same moment as another write", () => {
     winner.release();
     expect(outcomes(await results)).toEqual(["done", "not_found"]);
     expect((await stored("notices", saved.id))?.title).toBe("Synthetic notice");
+  });
+});
+
+describe("the timer deletes what has been in a Deleted list for 720 hours", () => {
+  const OLD = "720 hours 1 second";
+  const YOUNG = "719 hours 59 minutes";
+
+  async function auditOf(action: string) {
+    return direct<{ actor_kind: string; actor_id: string | null; target_ids: string[] }[]>`
+      select actor_kind, actor_id::text as actor_id, target_ids::text[] as target_ids
+      from app.audit_events
+      where org_id = ${scope.orgId}::uuid and action = ${action}
+    `;
+  }
+
+  async function makeOld(table: Table, id: string) {
+    await direct.begin(async (tx) => {
+      await tx.unsafe(`alter table app.${table} disable trigger user`);
+      await tx`
+        update ${tx(`app.${table}`)}
+        set created_at = now() - interval '5 years' where id = ${id}::uuid
+      `;
+      await tx.unsafe(`alter table app.${table} enable trigger user`);
+    });
+  }
+
+  it("notices: takes what is due and nothing else", async () => {
+    const [due, young, live] = [await createNotice(), await createNotice(), await createNotice()];
+    const theirs = await inRequest(() => notices.create(other, noticeFields("Theirs"), approver));
+    await age("notices", due.id, OLD);
+    await age("notices", young.id, YOUNG);
+    await age("notices", theirs.id, OLD);
+    await makeOld("notices", live.id);
+
+    expect(await inRequest(() => purgeDeletedNotices(app, scope, 50))).toEqual([due.id]);
+    expect(await stored("notices", due.id)).toBeUndefined();
+    for (const kept of [young.id, live.id, theirs.id]) {
+      expect(await stored("notices", kept)).toBeDefined();
+    }
+    expect(await auditOf("engagement.notice.purged")).toEqual([
+      { actor_kind: "system", actor_id: null, target_ids: [due.id] },
+    ]);
+    expect(await inRequest(() => purgeDeletedNotices(app, scope, 50))).toEqual([]);
+    expect(await auditOf("engagement.notice.purged")).toHaveLength(1);
+  });
+
+  it("notices: the oldest first, no more than the limit", async () => {
+    const newer = await createNotice("Newer");
+    const older = await createNotice("Older");
+    await age("notices", newer.id, "721 hours");
+    await age("notices", older.id, "900 hours");
+    expect(await inRequest(() => purgeDeletedNotices(app, scope, 1))).toEqual([older.id]);
+    expect(await inRequest(() => purgeDeletedNotices(app, scope, 1))).toEqual([newer.id]);
+  });
+
+  it("notices: passes over a row somebody holds, without waiting", async () => {
+    const held_ = await createNotice("Held");
+    const free = await createNotice("Free");
+    await age("notices", held_.id, OLD);
+    await age("notices", free.id, OLD);
+    const lock = held();
+    const holder = direct.begin(async (tx) => {
+      await tx`select 1 from app.notices where id = ${held_.id}::uuid for update`;
+      await lock.hook();
+    });
+    await lock.inside;
+    const purge = inRequest(() => purgeDeletedNotices(app, scope, 50));
+    const first = await Promise.race([
+      purge,
+      new Promise((resolve) => setTimeout(() => resolve("waited"), 3000)),
+    ]);
+    lock.release();
+    await holder;
+    await purge;
+    expect(first).toEqual([free.id]);
+    expect(await stored("notices", held_.id)).toBeDefined();
+  });
+
+  it("bulletins: takes what is due with its file, and leaves the rest", async () => {
+    const due = await savePdf({ status: "publish" });
+    const young = await savePdf();
+    const live = await savePdf();
+    await bulletins.deleteMany(scope, [due.id, young.id], undefined, by);
+    await age("bulletins", due.id, OLD);
+    await age("bulletins", young.id, YOUNG);
+    await makeOld("bulletins", live.id);
+
+    expect(await inRequest(() => purgeDeletedBulletins(app, files, scope, 50))).toEqual([due.id]);
+    expect(await stored("bulletins", due.id)).toBeUndefined();
+    expect(await fileStatus(due.fileId!)).toBe("discarded");
+    for (const kept of [young, live]) {
+      expect(await stored("bulletins", kept.id)).toBeDefined();
+      expect(await fileStatus(kept.fileId!)).toBe("ready");
+    }
+    expect(await auditOf("engagement.bulletin.purged")).toEqual([
+      { actor_kind: "system", actor_id: null, target_ids: [due.id] },
+    ]);
+  });
+
+  it("bulletins: without a files service one with a file waits, and one without goes", async () => {
+    const withFile = await savePdf();
+    const text = await inRequest(() =>
+      bulletins.save(scope, {
+        title: "Words",
+        kind: "text",
+        html: "<p>Synthetic words</p>",
+        status: "draft",
+        publishAt: null,
+        publishDate: null,
+        timeZone: ZONE,
+        actorUserId: STAFF,
+      }),
+    );
+    await bulletins.deleteMany(scope, [withFile.id, text.id], undefined, by);
+    await age("bulletins", withFile.id, "900 hours");
+    await age("bulletins", text.id, OLD);
+    expect(await inRequest(() => purgeDeletedBulletins(app, undefined, scope, 1))).toEqual([
+      text.id,
+    ]);
+    expect(await stored("bulletins", withFile.id)).toBeDefined();
+    expect(await fileStatus(withFile.fileId!)).toBe("ready");
   });
 });

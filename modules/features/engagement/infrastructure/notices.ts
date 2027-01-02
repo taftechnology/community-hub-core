@@ -1,9 +1,11 @@
 import type { Sql } from "postgres";
 
 import {
+  appendAuditEvent,
   DeletedItemsError,
   listDeletedItems,
   newId,
+  pastRestoring,
   stillRestorable,
   withAppTransaction,
   withDeletedItemsTransaction,
@@ -537,6 +539,55 @@ function liveAtOf(row: LiveColumns, zone: string): Date | null {
   return row.approval_status === "approved" && row.is_active
     ? noticeLiveAt(row.publish_date, zone)
     : null;
+}
+
+const PURGED = "engagement.notice.purged";
+
+/** Removes a deleted notice for good. Delete now and the timer both end here. */
+async function removeNoticeIn(tx: AppTransaction, scope: NoticeScope, id: string): Promise<void> {
+  await tx`
+    delete from app.notices
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and id = ${id}::uuid
+  `;
+}
+
+/**
+ * The hourly timer's part (ADR 0056): removes at most `limit` notices that have been in the Deleted
+ * list for 720 hours, oldest first, and audits their ids. Rows another transaction holds are passed
+ * over.
+ */
+export async function purgeDeletedNotices(
+  sql: Sql,
+  scope: NoticeScope,
+  limit: number,
+): Promise<string[]> {
+  return withDeletedItemsTransaction(sql, scope, async (tx) => {
+    const due = await tx<{ id: string }[]>`
+      select id::text as id from app.notices
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and ${pastRestoring(tx)}
+      order by deleted_at, id
+      limit ${limit}
+      for update skip locked
+    `;
+    const ids = due.map((row) => row.id);
+    for (const id of ids) {
+      await removeNoticeIn(tx, scope, id);
+    }
+    if (ids.length > 0) {
+      await appendAuditEvent(tx, {
+        actorKind: "system",
+        actorId: null,
+        action: PURGED,
+        purpose: PURGED,
+        targetIds: ids,
+      });
+    }
+    return ids;
+  });
 }
 
 export function createNoticesRepository(deps: NoticesRepositoryDeps) {
@@ -1327,17 +1378,18 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
       assertId(id);
       await withDeletedItemsTransaction(sql, scope, async (tx) => {
         const rows = await tx<{ id: string }[]>`
-          delete from app.notices
+          select id from app.notices
           where org_id = ${scope.orgId}::uuid
             and community_id = ${scope.communityId}::uuid
             and id = ${id}::uuid
             and ${stillRestorable(tx)}
-          returning id
+          for update
         `;
         const row = rows[0];
         if (row === undefined) {
           throw new DeletedItemsError("not_restorable");
         }
+        await removeNoticeIn(tx, scope, row.id);
         await hooks?.onCommitting?.(tx, row.id);
       });
     });

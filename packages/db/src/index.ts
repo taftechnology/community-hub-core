@@ -7,6 +7,7 @@ export {
   DELETED_ITEMS_PAGE_SIZE,
   DeletedItemsError,
   listDeletedItems,
+  pastRestoring,
   stillRestorable,
   type DeletedItem,
   type DeletedItemsErrorCode,

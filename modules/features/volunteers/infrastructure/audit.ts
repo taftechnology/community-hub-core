@@ -11,6 +11,7 @@ export const VOLUNTEER_AUDIT = {
   deleted: "volunteers.volunteer.deleted",
   restored: "volunteers.volunteer.restored",
   deletedNow: "volunteers.volunteer.deleted_now",
+  purged: "volunteers.volunteer.purged",
   listedDeleted: "volunteers.volunteer.listed_deleted",
   checkAdded: "volunteers.check.added",
   checkRemoved: "volunteers.check.removed",
@@ -39,6 +40,8 @@ defineAuditAction("volunteers.volunteer.restored");
 defineAuditPurpose("volunteers.volunteer.restored");
 defineAuditAction("volunteers.volunteer.deleted_now");
 defineAuditPurpose("volunteers.volunteer.deleted_now");
+defineAuditAction("volunteers.volunteer.purged");
+defineAuditPurpose("volunteers.volunteer.purged");
 defineAuditAction("volunteers.volunteer.listed_deleted");
 defineAuditPurpose("volunteers.volunteer.listed_deleted");
 defineAuditAction("volunteers.check.added");

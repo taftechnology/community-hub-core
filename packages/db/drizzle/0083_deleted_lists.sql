@@ -254,4 +254,170 @@ BEGIN
   LIMIT p_limit;
 END;
 $$;
--- Recovery note: a code revert leaves this migration in place, and the older build works with it while nothing is deleted. Once items have been deleted the older build still cannot see them, because the database hides them; nothing reappears. To undo the feature, a later migration, after staff have restored or purged every deleted item: drops the hide_deleted policies, the triggers and app.deleted_items_guard(), restores the three due_* functions from 0063, 0071 and 0072, drops the three *_definer_read policies added here, re-creates forms_slug_unique and volunteers_person_unique as constraints, then drops the checks and columns.
+--> statement-breakpoint
+-- The hourly timer (ADR 0054) deletes for good what has been in a Deleted list for 720 hours, so the communities that hold such a row are named too. The function is 0081's with the six kinds added to the union and nothing else changed. OR REPLACE keeps its owner and grants. The enquiries part reads as migrator, whom the hiding rules do not bind, so an old enquiry of a deleted form names its community as before.
+CREATE OR REPLACE FUNCTION app.due_retention_communities(p_limit integer, p_after uuid)
+RETURNS TABLE(org_id uuid, community_id uuid)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+BEGIN
+  IF coalesce(current_setting('app.org_id', true), '') <> ''
+    OR coalesce(current_setting('app.community_id', true), '') <> '' THEN
+    RAISE EXCEPTION 'tenant scope must not be set';
+  END IF;
+
+  IF p_limit IS NULL OR p_limit < 1 OR p_limit > 500 THEN
+    RAISE EXCEPTION 'limit must be between 1 and 500';
+  END IF;
+
+  -- The scan scope: the retention read policies apply to it and to nothing else.
+  PERFORM set_config('app.org_id', '00000000-0000-0000-0000-000000000000', true),
+    set_config('app.community_id', '00000000-0000-0000-0000-000000000000', true);
+
+  RETURN QUERY
+  SELECT d.org_id, d.community_id
+  FROM (
+    SELECT p.org_id, p.community_id
+    FROM app.persons p
+    WHERE p.deleted_at <= now() - interval '720 hours'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM app.user_links ul
+        WHERE ul.org_id = p.org_id
+          AND ul.community_id = p.community_id
+          AND ul.person_id = p.id
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM app.invitations inv
+        WHERE inv.org_id = p.org_id
+          AND inv.community_id = p.community_id
+          AND inv.person_id = p.id
+          AND inv.status = 'pending'
+          AND inv.expires_at > now()
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM app.guardian_links gl
+        JOIN app.persons child
+          ON child.org_id = gl.org_id
+         AND child.id = gl.child_person_id
+        WHERE gl.org_id = p.org_id
+          AND gl.community_id = p.community_id
+          AND gl.guardian_person_id = p.id
+          AND child.is_minor = true
+          AND NOT EXISTS (
+            SELECT 1
+            FROM app.guardian_links other_gl
+            JOIN app.persons other_g
+              ON other_g.org_id = other_gl.org_id
+             AND other_g.id = other_gl.guardian_person_id
+            WHERE other_gl.org_id = p.org_id
+              AND other_gl.community_id = p.community_id
+              AND other_gl.child_person_id = gl.child_person_id
+              AND other_gl.guardian_person_id <> p.id
+              AND other_g.deleted_at IS NULL
+          )
+      )
+
+    UNION
+
+    SELECT h.org_id, h.community_id
+    FROM app.households h
+    WHERE h.deleted_at <= now() - interval '720 hours'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM app.persons m
+        WHERE m.org_id = h.org_id
+          AND m.community_id = h.community_id
+          AND m.household_id = h.id
+          AND m.is_minor = true
+      )
+
+    UNION
+
+    SELECT le.org_id, le.community_id
+    FROM app.life_events le
+    WHERE le.deleted_at < now() - interval '720 hours'
+
+    UNION
+
+    SELECT s.org_id, s.community_id
+    FROM app.form_submissions s
+    WHERE s.submitted_at <= now() - interval '24 months'
+
+    UNION
+
+    SELECT r.org_id, r.community_id
+    FROM app.support_requests r
+    WHERE r.status = 'closed'
+      AND r.closed_at <= now() - interval '24 months'
+
+    UNION
+
+    SELECT c.org_id, c.community_id
+    FROM app.certificate_requests c
+    WHERE c.status IN ('COMPLETED', 'CANCELLED', 'REJECTED')
+      AND c.updated_at <= now() - interval '24 months'
+
+    UNION
+
+    SELECT f.org_id, f.community_id
+    FROM app.files f
+    WHERE f.status = 'discarded'
+      OR (f.status IN ('checked', 'pending') AND f.created_at < now() - interval '24 hours')
+
+    UNION
+
+    SELECT a.org_id, a.community_id
+    FROM app.form_submission_files a
+    WHERE (a.claimed_at IS NOT NULL AND a.submission_id IS NULL)
+      OR (a.claimed_at IS NULL AND a.expires_at <= now())
+
+    UNION
+
+    SELECT n.org_id, n.community_id
+    FROM app.notices n
+    WHERE n.deleted_at <= now() - interval '720 hours'
+
+    UNION
+
+    SELECT bu.org_id, bu.community_id
+    FROM app.bulletins bu
+    WHERE bu.deleted_at <= now() - interval '720 hours'
+
+    UNION
+
+    SELECT e.org_id, e.community_id
+    FROM app.events e
+    WHERE e.deleted_at <= now() - interval '720 hours'
+
+    UNION
+
+    SELECT re.org_id, re.community_id
+    FROM app.records re
+    WHERE re.deleted_at <= now() - interval '720 hours'
+
+    UNION
+
+    SELECT v.org_id, v.community_id
+    FROM app.volunteers v
+    WHERE v.deleted_at <= now() - interval '720 hours'
+
+    UNION
+
+    SELECT fo.org_id, fo.community_id
+    FROM app.forms fo
+    WHERE fo.deleted_at <= now() - interval '720 hours'
+  ) d
+  WHERE p_after IS NULL OR d.community_id > p_after
+  ORDER BY d.community_id
+  LIMIT p_limit;
+
+  PERFORM set_config('app.org_id', '', true), set_config('app.community_id', '', true);
+END;
+$$;
+--> statement-breakpoint
+-- Recovery note: a code revert leaves this migration in place, and the older build works with it while nothing is deleted. Once items have been deleted the older build still cannot see them, because the database hides them; nothing reappears. To undo the feature, a later migration, after staff have restored or purged every deleted item: drops the hide_deleted policies, the triggers and app.deleted_items_guard(), restores the three due_* functions from 0063, 0071 and 0072 and app.due_retention_communities from 0081, drops the three *_definer_read policies added here, re-creates forms_slug_unique and volunteers_person_unique as constraints, then drops the checks and columns.

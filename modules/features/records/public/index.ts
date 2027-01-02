@@ -111,5 +111,6 @@ export {
   deleteRecord,
   deleteRecordNow,
   listDeletedRecords,
+  purgeDeletedRecords,
   restoreRecord,
 } from "../infrastructure/deleted-records.js";

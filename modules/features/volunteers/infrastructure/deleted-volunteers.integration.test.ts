@@ -40,6 +40,7 @@ import {
   deleteVolunteer,
   deleteVolunteerNow,
   listDeletedVolunteers,
+  purgeDeletedVolunteers,
   restoreVolunteer,
 } from "./deleted-volunteers.js";
 import { addDocumentsIn, listDocumentsIn, listVolunteerDocumentsIn } from "./documents.js";
@@ -589,4 +590,94 @@ describe("reminders", () => {
     await restore(scope, gone.id);
     expect((await claim(scope)).map((row) => row.checkId)).toEqual([gone.checkId]);
   });
+});
+
+describe("the timer deletes a volunteer that has been in the Deleted list for 720 hours", () => {
+  const purge = (scope: Scope, service: typeof files | null = files, limit = 50) =>
+    asked(() => purgeDeletedVolunteers(app, service ?? undefined, scope, limit));
+  const erase = (scope: Scope) => run(scope, (tx) => tx`select app.purge_deleted_persons(50)`);
+
+  async function age(id: string, ago: string): Promise<void> {
+    await direct.begin(async (tx) => {
+      await tx.unsafe("ALTER TABLE app.volunteers DISABLE TRIGGER USER");
+      await tx`update app.volunteers set deleted_at = now() - ${ago}::interval where id = ${id}`;
+      await tx.unsafe("ALTER TABLE app.volunteers ENABLE TRIGGER USER");
+    });
+  }
+
+  it("takes the checks, documents and files, and keeps the contact and the others", async () => {
+    const scope = await makeScope(direct);
+    const other = await makeScope(direct);
+    const due = await checked(scope);
+    const young = await checked(scope);
+    const live = await checked(scope);
+    const theirs = await volunteerOf(other);
+    const gone = await attach(scope, due.id);
+    const kept = await attach(scope, young.id);
+    await remove(scope, due.id);
+    await remove(scope, young.id);
+    await remove(other, theirs.id);
+    await age(due.id, "720 hours 1 second");
+    await age(young.id, "719 hours 59 minutes");
+    await age(theirs.id, "721 hours");
+
+    expect(await purge(scope)).toEqual({ ids: [due.id], fileIds: [gone] });
+    expect(await stored(due.id)).toBeUndefined();
+    expect(await partsOf(due.id)).toEqual({ checks: 0, documents: 0 });
+    expect(await fileStatus(direct, gone)).toBe("discarded");
+    expect(await direct`select 1 from app.persons where id = ${due.personId}`).toHaveLength(1);
+    expect(await partsOf(young.id)).toEqual({ checks: 1, documents: 1 });
+    expect(await fileStatus(direct, kept)).toBe("ready");
+    expect(await stored(live.id)).toBeDefined();
+    expect(await stored(theirs.id)).toBeDefined();
+    const audited = await direct`
+      select actor_kind, actor_id, target_ids::text[] as target_ids from app.audit_events
+      where org_id = ${scope.orgId} and action = ${VOLUNTEER_AUDIT.purged}
+    `;
+    expect([...audited]).toEqual([{ actor_kind: "system", actor_id: null, target_ids: [due.id] }]);
+    expect(await purge(scope)).toEqual({ ids: [], fileIds: [] });
+  });
+
+  it("without a files service takes one without documents and leaves one with", async () => {
+    const scope = await makeScope(direct);
+    const filed = await volunteerOf(scope);
+    const plain = await checked(scope);
+    await attach(scope, filed.id);
+    await remove(scope, filed.id);
+    await remove(scope, plain.id);
+    await age(filed.id, "900 hours");
+    await age(plain.id, "721 hours");
+    expect((await purge(scope, null, 1)).ids).toEqual([plain.id]);
+    expect(await stored(filed.id)).toBeDefined();
+  });
+
+  it.each(["before", "after"] as const)(
+    "ends well when the contact is erased %s it, with a check or without",
+    async (when) => {
+      const scope = await makeScope(direct);
+      const named = await checked(scope);
+      const unnamed = await volunteerOf(scope);
+      const fileIds = [await attach(scope, named.id), await attach(scope, unnamed.id)];
+      for (const { id, personId } of [named, unnamed]) {
+        await remove(scope, id);
+        await age(id, "721 hours");
+        await setHidden(direct, personId, true);
+      }
+      if (when === "before") {
+        await erase(scope);
+        await purge(scope);
+      } else {
+        await purge(scope);
+        await erase(scope);
+      }
+      for (const { id, personId } of [named, unnamed]) {
+        expect(await stored(id)).toBeUndefined();
+        expect(await partsOf(id)).toEqual({ checks: 0, documents: 0 });
+        expect(await direct`select 1 from app.persons where id = ${personId}`).toHaveLength(0);
+      }
+      for (const fileId of fileIds) {
+        expect(await fileStatus(direct, fileId)).toBe("discarded");
+      }
+    },
+  );
 });

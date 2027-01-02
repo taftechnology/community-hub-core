@@ -27,6 +27,7 @@ import {
   type EventsRepository,
 } from "./events.js";
 import { eventExists, eventRsvpPersonIds } from "./item-email.js";
+import { purgeDeletedEvents } from "../public/index.js";
 
 // Delete, the Deleted list, Restore and Delete now of events, with their RSVPs and pictures (ADR
 // 0056). The database's own clock decides when an event was deleted and when its time is up.
@@ -605,5 +606,72 @@ describe("two writes to an event at the same moment", () => {
     writer.release();
     expect(outcomes(await results)).toEqual(["done", "done"]);
     expect(await rsvpCount(event.id)).toBe(1);
+  });
+});
+
+describe("the timer deletes an event that has been in the Deleted list for 720 hours", () => {
+  const purge = (service: typeof files | null = files, limit = 50) =>
+    inRequest(() => purgeDeletedEvents(app, service ?? undefined, a1, limit));
+
+  const purged = () =>
+    direct<{ actor_kind: string; actor_id: string | null; target_ids: string[] }[]>`
+      select actor_kind, actor_id::text as actor_id, target_ids::text[] as target_ids
+      from app.audit_events
+      where org_id = ${a1.orgId}::uuid and action = 'engagement.event.purged'
+    `;
+
+  it("takes the event with its RSVPs, pictures and files, and keeps the contact", async () => {
+    const due = await published(2);
+    const young = await published(1);
+    const live = await published(1);
+    const person = await adult();
+    await addRsvp(due.id, person);
+    await addRsvp(young.id);
+    await remove(due.id);
+    await remove(young.id);
+    await age(due.id, "720 hours 1 second");
+    await age(young.id, "719 hours 59 minutes");
+    const gone = [due.banner!.fileId, ...due.gallery.map((p) => p.fileId)];
+
+    const result = await purge();
+    expect(result.ids).toEqual([due.id]);
+    expect([...result.fileIds].sort()).toEqual([...gone].sort());
+    expect(await stored(due.id)).toBeUndefined();
+    expect(await rsvpCount(due.id)).toBe(0);
+    expect(await rows(due.id)).toEqual([]);
+    expect(await fileStatuses(gone)).toEqual(["discarded"]);
+    expect(await direct`select 1 from app.persons where id = ${person}`).toHaveLength(1);
+
+    for (const kept of [young, live]) {
+      expect(await stored(kept.id)).toBeDefined();
+      expect(await fileStatuses([kept.banner!.fileId])).toEqual(["ready"]);
+      expect(await rows(kept.id)).toHaveLength(1);
+    }
+    expect(await rsvpCount(young.id)).toBe(1);
+    expect(await purged()).toEqual([
+      { actor_kind: "system", actor_id: null, target_ids: [due.id] },
+    ]);
+    expect((await purge()).ids).toEqual([]);
+    expect(await purged()).toHaveLength(1);
+  });
+
+  it("without a files service takes an event without pictures and leaves one with", async () => {
+    const pictured = await published(1);
+    const plain = await repo.create(a1, fields(), actor);
+    await remove(pictured.id);
+    await remove(plain.id);
+    await age(pictured.id, "900 hours");
+    await age(plain.id, "721 hours");
+    expect((await purge(null, 1)).ids).toEqual([plain.id]);
+    expect(await stored(pictured.id)).toBeDefined();
+    expect(await fileStatuses([pictured.banner!.fileId])).toEqual(["ready"]);
+  });
+
+  it("leaves another community's event", async () => {
+    const theirs = await repo.create(a2, fields(), actor);
+    await repo.delete(a2, { id: theirs.id, ...actor });
+    await age(theirs.id, "721 hours");
+    expect((await purge()).ids).toEqual([]);
+    expect(await stored(theirs.id)).toBeDefined();
   });
 });

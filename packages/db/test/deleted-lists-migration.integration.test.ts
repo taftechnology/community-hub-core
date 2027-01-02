@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { withAppTransaction } from "../src/app-transaction.js";
+import { pastRestoring, stillRestorable } from "../src/deleted-items.js";
 import { withDeletedItemsTransaction } from "../src/deleted-transaction.js";
 import { newId } from "../src/ids.js";
 import { applyMigrations } from "../src/migrate.js";
@@ -450,6 +451,38 @@ describe("deleted lists migration 0083", () => {
     } finally {
       await owner.unsafe(`alter table app.${item} enable trigger user`);
     }
+  });
+
+  it("has every deleted row restorable or due at every instant, never both or neither", async () => {
+    const scope = await community();
+    const ids = await seed(scope);
+    // What deleted_at is set to, relative to the transaction's own now().
+    const sides: [string, [boolean, boolean]][] = [
+      ["now() - interval '720 hours' + interval '1 microsecond'", [true, false]],
+      ["now() - interval '720 hours'", [false, true]],
+      ["now() - interval '720 hours' - interval '1 microsecond'", [false, true]],
+    ];
+    await owner.begin(async (tx) => {
+      await tx.unsafe("alter table app.records disable trigger user");
+      for (const [ago, [restorable, due]] of sides) {
+        await tx.unsafe(
+          `update app.records set deleted_at = ${ago}, deleted_by = '${newId()}' where id = '${ids.records}'`,
+        );
+        const [row] = await tx<{ restorable: boolean; due: boolean }[]>`
+          select (${stillRestorable(tx as never)}) as restorable, (${pastRestoring(tx as never)}) as due
+          from app.records where id = ${ids.records}
+        `;
+        expect([row?.restorable, row?.due], ago).toEqual([restorable, due]);
+      }
+      // A live row is neither.
+      await tx`update app.records set deleted_at = null, deleted_by = null where id = ${ids.records}`;
+      const [live] = await tx<{ restorable: boolean; due: boolean }[]>`
+        select (${stillRestorable(tx as never)}) as restorable, (${pastRestoring(tx as never)}) as due
+        from app.records where id = ${ids.records}
+      `;
+      expect([live?.restorable, live?.due]).toEqual([false, false]);
+      await tx.unsafe("alter table app.records enable trigger user");
+    });
   });
 
   it("refuses an item inserted as deleted", async () => {

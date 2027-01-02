@@ -34,6 +34,7 @@ describe("who may ask for deleted items", () => {
       "modules/features/engagement/infrastructure/notices.ts",
       "modules/features/forms/infrastructure/deleted-forms.ts",
       "modules/features/forms/infrastructure/form-files.ts",
+      "modules/features/forms/infrastructure/retention.ts",
       "modules/features/records/infrastructure/deleted-records.ts",
       "modules/features/volunteers/infrastructure/deleted-volunteers.ts",
       "packages/db/src/deleted-transaction.ts",

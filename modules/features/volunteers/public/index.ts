@@ -98,5 +98,6 @@ export {
   deleteVolunteer,
   deleteVolunteerNow,
   listDeletedVolunteers,
+  purgeDeletedVolunteers,
   restoreVolunteer,
 } from "../infrastructure/deleted-volunteers.js";

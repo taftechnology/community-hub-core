@@ -1,9 +1,11 @@
 import type { Sql } from "postgres";
 
 import {
+  appendAuditEvent,
   DeletedItemsError,
   listDeletedItems,
   newId,
+  pastRestoring,
   stillRestorable,
   withAppTransaction,
   withDeletedItemsTransaction,
@@ -266,6 +268,68 @@ function assertId(id: unknown): asserts id is string {
   if (!isUuid(id)) {
     throw new BulletinsError("invalid_input");
   }
+}
+
+const PURGED = "engagement.bulletin.purged";
+
+/** Removes a deleted bulletin for good, with its PDF. Delete now and the timer both end here. */
+async function removeBulletinIn(
+  tx: AppTransaction,
+  files: Pick<FilesService, "discard"> | undefined,
+  scope: BulletinScope,
+  row: { readonly id: string; readonly file_id: string | null },
+): Promise<void> {
+  await tx`
+    delete from app.bulletins
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and id = ${row.id}::uuid
+  `;
+  if (row.file_id !== null) {
+    if (files === undefined) {
+      throw new Error("no files service");
+    }
+    await files.discard(tx, scope, row.file_id);
+  }
+}
+
+/**
+ * The hourly timer's part (ADR 0056): removes at most `limit` bulletins that have been in the
+ * Deleted list for 720 hours, oldest first, discards their PDFs and audits their ids. Rows another
+ * transaction holds are passed over. Without a files service one with a PDF waits.
+ */
+export async function purgeDeletedBulletins(
+  sql: Sql,
+  files: Pick<FilesService, "discard"> | undefined,
+  scope: BulletinScope,
+  limit: number,
+): Promise<string[]> {
+  return withDeletedItemsTransaction(sql, scope, async (tx) => {
+    const due = await tx<{ id: string; file_id: string | null }[]>`
+      select id::text as id, file_id::text as file_id from app.bulletins
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and ${pastRestoring(tx)}
+        ${files === undefined ? tx`and file_id is null` : tx``}
+      order by deleted_at, id
+      limit ${limit}
+      for update skip locked
+    `;
+    const ids = due.map((row) => row.id);
+    for (const row of due) {
+      await removeBulletinIn(tx, files, scope, row);
+    }
+    if (ids.length > 0) {
+      await appendAuditEvent(tx, {
+        actorKind: "system",
+        actorId: null,
+        action: PURGED,
+        purpose: PURGED,
+        targetIds: ids,
+      });
+    }
+    return ids;
+  });
 }
 
 export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
@@ -823,20 +887,18 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     assertId(id);
     await withDeletedItemsTransaction(sql, scope, async (tx) => {
       const rows = await tx<{ id: string; file_id: string | null }[]>`
-        delete from app.bulletins
+        select id, file_id from app.bulletins
         where org_id = ${scope.orgId}::uuid
           and community_id = ${scope.communityId}::uuid
           and id = ${id}::uuid
           and ${stillRestorable(tx)}
-        returning id, file_id
+        for update
       `;
       const row = rows[0];
       if (row === undefined) {
         throw new DeletedItemsError("not_restorable");
       }
-      if (row.file_id !== null) {
-        await files.discard(tx, scope, row.file_id);
-      }
+      await removeBulletinIn(tx, files, scope, row);
       await hooks?.onCommitting?.(tx, row.id);
     });
     await drainAfterCommit(scope);

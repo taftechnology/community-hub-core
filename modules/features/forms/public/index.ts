@@ -16,6 +16,8 @@ defineAuditAction("forms.form.restored");
 defineAuditPurpose("forms.form.restored");
 defineAuditAction("forms.form.deleted_now");
 defineAuditPurpose("forms.form.deleted_now");
+defineAuditAction("forms.form.purged");
+defineAuditPurpose("forms.form.purged");
 defineAuditAction("forms.form.origins_changed");
 defineAuditPurpose("forms.form.origins_changed");
 defineAuditAction("forms.permission.denied");
@@ -191,3 +193,4 @@ export {
   type TokenInput,
 } from "../infrastructure/form-files.js";
 export { purgeOldSubmissions, type PurgedSubmissions } from "../infrastructure/retention.js";
+export { purgeDeletedForms, type PurgedForms } from "../infrastructure/deleted-forms.js";

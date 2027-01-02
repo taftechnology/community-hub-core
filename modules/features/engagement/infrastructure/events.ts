@@ -1,9 +1,11 @@
 import type { Sql } from "postgres";
 
 import {
+  appendAuditEvent,
   DeletedItemsError,
   listDeletedItems,
   newId,
+  pastRestoring,
   stillRestorable,
   withAppTransaction,
   withDeletedItemsTransaction,
@@ -60,6 +62,8 @@ import {
   pictureSet,
   picturesChanged,
   type EventPictureSet,
+  type EventPictureFiles,
+  type EventPictures,
   type EventPicturesDeps,
   type PictureAftermath,
   type StoredPicture,
@@ -1455,6 +1459,94 @@ async function reportConfirmed(
   }
 }
 
+const PURGED = "engagement.event.purged";
+
+/**
+ * Removes a deleted event for good, with its RSVPs, pictures and files. Delete now and the timer
+ * both end here. Without `pictures` the caller takes only an event that has none.
+ */
+async function removeEventIn(
+  tx: AppTransaction,
+  pictures: EventPictures | undefined,
+  scope: EventScope,
+  id: string,
+): Promise<{ aftermath: PictureAftermath; fileIds: string[] }> {
+  let aftermath = NO_PICTURES;
+  let fileIds: string[] = [];
+  if (pictures !== undefined) {
+    const current = await loadPictures(tx, scope, [id]);
+    const change = { eventId: id, current, next: [], live: false, copies: new Map() };
+    ({ aftermath } = await pictures.write(tx, scope, change));
+    fileIds = current.map((picture) => picture.fileId);
+  }
+  await tx`
+    delete from app.event_rsvps
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and event_id = ${id}::uuid
+  `;
+  await tx`
+    delete from app.events
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and id = ${id}::uuid
+  `;
+  return { aftermath, fileIds };
+}
+
+/**
+ * The hourly timer's part (ADR 0056): removes at most `limit` events that have been in the Deleted
+ * list for 720 hours, oldest first, with their RSVPs, pictures and files, and audits their ids.
+ * Rows another transaction holds are passed over. Without a files service one with a picture waits.
+ */
+export async function purgeDeletedEvents(
+  sql: Sql,
+  files: EventPictureFiles | undefined,
+  scope: EventScope,
+  limit: number,
+): Promise<{ ids: string[]; fileIds: string[] }> {
+  // No address is given out here, so there is no public base to name.
+  const pictures =
+    files === undefined
+      ? undefined
+      : createEventPictures(sql, { files, publicBaseUrl: "" }, () => {});
+  return withDeletedItemsTransaction(sql, scope, async (tx) => {
+    const due = await tx<{ id: string }[]>`
+      select id::text as id from app.events
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and ${pastRestoring(tx)}
+        ${
+          files === undefined
+            ? tx`and not exists (
+                select 1 from app.event_pictures p
+                where p.org_id = events.org_id and p.community_id = events.community_id
+                  and p.event_id = events.id
+              )`
+            : tx``
+        }
+      order by deleted_at, id
+      limit ${limit}
+      for update skip locked
+    `;
+    const ids = due.map((row) => row.id);
+    const fileIds: string[] = [];
+    for (const id of ids) {
+      fileIds.push(...(await removeEventIn(tx, pictures, scope, id)).fileIds);
+    }
+    if (ids.length > 0) {
+      await appendAuditEvent(tx, {
+        actorKind: "system",
+        actorId: null,
+        action: PURGED,
+        purpose: PURGED,
+        targetIds: ids,
+      });
+    }
+    return { ids, fileIds };
+  });
+}
+
 export function createEventsRepository(deps: EventsRepositoryDeps) {
   const { sql, people } = deps;
   const now = deps.now ?? (() => new Date());
@@ -2327,23 +2419,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         if (locked[0] === undefined) {
           throw new DeletedItemsError("not_restorable");
         }
-        if (pictures !== undefined) {
-          const current = await loadPictures(tx, scope, [id]);
-          const change = { eventId: id, current, next: [], live: false, copies: new Map() };
-          ({ aftermath } = await pictures.write(tx, scope, change));
-        }
-        await tx`
-          delete from app.event_rsvps
-          where org_id = ${scope.orgId}::uuid
-            and community_id = ${scope.communityId}::uuid
-            and event_id = ${id}::uuid
-        `;
-        await tx`
-          delete from app.events
-          where org_id = ${scope.orgId}::uuid
-            and community_id = ${scope.communityId}::uuid
-            and id = ${id}::uuid
-        `;
+        ({ aftermath } = await removeEventIn(tx, pictures, scope, id));
         await hooks?.onCommitting?.(tx, locked[0].id);
       });
       await pictures?.settle(scope, new Map(), aftermath);

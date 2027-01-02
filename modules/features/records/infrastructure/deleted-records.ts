@@ -2,6 +2,7 @@ import {
   appendAuditEvent,
   DeletedItemsError,
   listDeletedItems,
+  pastRestoring,
   stillRestorable,
   withDeletedItemsTransaction,
   type AppTransaction,
@@ -123,6 +124,39 @@ export async function restoreRecord(sql: Sql, scope: RecordsScope, input: Who): 
 }
 
 /**
+ * Removes a deleted record for good, with its documents, and discards their files. Delete now and
+ * the timer both end here. The caller holds the record's row.
+ */
+async function removeRecordIn(
+  tx: AppTransaction,
+  files: Pick<FilesService, "discard"> | undefined,
+  scope: RecordsScope,
+  id: string,
+): Promise<string[]> {
+  const documents = await tx<{ file_id: string }[]>`
+    delete from app.record_documents
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and record_id = ${id}::uuid
+    returning file_id::text as file_id
+  `;
+  const fileIds = documents.map((document) => document.file_id);
+  for (const fileId of fileIds) {
+    if (files === undefined) {
+      throw new Error("no files service");
+    }
+    await files.discard(tx, scope, fileId);
+  }
+  await tx`
+    delete from app.records
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and id = ${id}::uuid
+  `;
+  return fileIds;
+}
+
+/**
  * Removes a record of the Deleted list and its documents and discards every file. The caller purges
  * the returned files after commit.
  */
@@ -139,24 +173,57 @@ export async function deleteRecordNow(
     if (!(await restorable(tx, scope, input.id))) {
       throw new DeletedItemsError("not_restorable");
     }
-    const documents = await tx<{ file_id: string }[]>`
-      delete from app.record_documents
-      where org_id = ${scope.orgId}::uuid
-        and community_id = ${scope.communityId}::uuid
-        and record_id = ${input.id}::uuid
-      returning file_id::text as file_id
-    `;
-    const fileIds = documents.map((document) => document.file_id);
-    for (const fileId of fileIds) {
-      await files.discard(tx, scope, fileId);
-    }
-    await tx`
-      delete from app.records
-      where org_id = ${scope.orgId}::uuid
-        and community_id = ${scope.communityId}::uuid
-        and id = ${input.id}::uuid
-    `;
+    const fileIds = await removeRecordIn(tx, files, scope, input.id);
     await audit(tx, input.actorUserId, RECORD_AUDIT.deletedNow, input.id);
     return { fileIds };
+  });
+}
+
+/**
+ * The hourly timer's part (ADR 0056): removes at most `limit` records that have been in the Deleted
+ * list for 720 hours, oldest first, with their documents, discards their files and audits their
+ * ids. Rows another transaction holds are passed over. Without a files service one with a file
+ * waits.
+ */
+export async function purgeDeletedRecords(
+  sql: Sql,
+  files: Pick<FilesService, "discard"> | undefined,
+  scope: RecordsScope,
+  limit: number,
+): Promise<{ ids: string[]; fileIds: string[] }> {
+  return withDeletedItemsTransaction(sql, scope, async (tx) => {
+    const due = await tx<{ id: string }[]>`
+      select id::text as id from app.records
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and ${pastRestoring(tx)}
+        ${
+          files === undefined
+            ? tx`and not exists (
+                select 1 from app.record_documents d
+                where d.org_id = records.org_id and d.community_id = records.community_id
+                  and d.record_id = records.id
+              )`
+            : tx``
+        }
+      order by deleted_at, id
+      limit ${limit}
+      for update skip locked
+    `;
+    const ids = due.map((row) => row.id);
+    const fileIds: string[] = [];
+    for (const id of ids) {
+      fileIds.push(...(await removeRecordIn(tx, files, scope, id)));
+    }
+    if (ids.length > 0) {
+      await appendAuditEvent(tx, {
+        actorKind: "system",
+        actorId: null,
+        action: RECORD_AUDIT.purged,
+        purpose: RECORD_AUDIT.purged,
+        targetIds: ids,
+      });
+    }
+    return { ids, fileIds };
   });
 }

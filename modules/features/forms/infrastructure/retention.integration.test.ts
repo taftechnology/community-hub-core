@@ -1,12 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import {
-  applyProductMigrations,
-  newId,
-  withAppTransaction,
-  type AppTransaction,
-} from "@community-hub/db";
+import { applyProductMigrations, newId, type AppTransaction } from "@community-hub/db";
 import { withRequest } from "@community-hub/kernel";
 
 import { purgeOldSubmissions } from "../public/index.js";
@@ -57,9 +52,7 @@ const files = {
 };
 
 function purge(scope: Scope, limit = 50, port: typeof files = files, sql: AppSql = app) {
-  return withRequest({ requestId: newId() }, () =>
-    withAppTransaction(sql, scope, (tx) => purgeOldSubmissions(tx, port, scope, limit)),
-  );
+  return withRequest({ requestId: newId() }, () => purgeOldSubmissions(sql, port, scope, limit));
 }
 
 async function enquiry(scope: Scope, age: string, child = false): Promise<string> {
@@ -119,6 +112,23 @@ describe("purgeOldSubmissions", () => {
     ]);
   });
 
+  it("takes an old enquiry of a deleted form, and keeps a young one and the form", async () => {
+    const scope = await makeScope(direct);
+    const old = await enquiry(scope, DUE);
+    const young = await enquiry(scope, NOT_YET);
+    const fileId = await attach(scope, old);
+    const [row] = await direct<{ form_id: string }[]>`
+      select form_id::text as form_id from app.form_submissions where id = ${old}
+    `;
+    await direct`
+      update app.forms set deleted_at = now(), deleted_by = ${ACTOR}
+      where community_id = ${scope.communityId}
+    `;
+    expect(await purge(scope)).toEqual({ submissionIds: [old], fileIds: [fileId] });
+    expect(await left(scope)).toEqual([young]);
+    expect(await direct`select 1 from app.forms where id = ${row!.form_id}`).toHaveLength(1);
+  });
+
   it("writes no audit row when there is nothing to delete", async () => {
     const scope = await makeScope(direct);
     await enquiry(scope, NOT_YET);
@@ -167,9 +177,7 @@ describe("purgeOldSubmissions", () => {
     const scope = await makeScope(direct);
     const old = await enquiry(scope, DUE);
     // No request context, so the audit writer refuses.
-    await expect(
-      withAppTransaction(app, scope, (tx) => purgeOldSubmissions(tx, files, scope, 50)),
-    ).rejects.toThrow();
+    await expect(purgeOldSubmissions(app, files, scope, 50)).rejects.toThrow();
     expect(await left(scope)).toEqual([old]);
   });
 

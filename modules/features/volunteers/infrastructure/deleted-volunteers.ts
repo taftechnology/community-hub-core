@@ -3,6 +3,7 @@ import {
   DeletedItemsError,
   DELETED_ITEMS_HOURS,
   listDeletedItems,
+  pastRestoring,
   stillRestorable,
   withDeletedItemsTransaction,
   type AppTransaction,
@@ -248,6 +249,45 @@ export async function restoreVolunteer(
 }
 
 /**
+ * Removes a deleted volunteer for good, with their checks and documents, and discards the files.
+ * The contact stays. Delete now and the timer both end here. The caller holds the volunteer's row.
+ */
+async function removeVolunteerIn(
+  tx: AppTransaction,
+  files: Pick<FilesService, "discard"> | undefined,
+  scope: VolunteersScope,
+  id: string,
+): Promise<string[]> {
+  const documents = await tx<{ file_id: string }[]>`
+    delete from app.volunteer_documents
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and volunteer_id = ${id}::uuid
+    returning file_id::text as file_id
+  `;
+  const fileIds = documents.map((document) => document.file_id);
+  for (const fileId of fileIds) {
+    if (files === undefined) {
+      throw new Error("no files service");
+    }
+    await files.discard(tx, scope, fileId);
+  }
+  await tx`
+    delete from app.volunteer_checks
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and volunteer_id = ${id}::uuid
+  `;
+  await tx`
+    delete from app.volunteers
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and id = ${id}::uuid
+  `;
+  return fileIds;
+}
+
+/**
  * Removes a volunteer of the Deleted list, the checks and the documents and discards every file. The
  * contact stays. The caller purges the returned files after commit.
  */
@@ -262,30 +302,57 @@ export async function deleteVolunteerNow(
   }
   return withDeletedItemsTransaction(sql, scope, async (tx) => {
     await lockDeleted(tx, scope, input.id);
-    const documents = await tx<{ file_id: string }[]>`
-      delete from app.volunteer_documents
-      where org_id = ${scope.orgId}::uuid
-        and community_id = ${scope.communityId}::uuid
-        and volunteer_id = ${input.id}::uuid
-      returning file_id::text as file_id
-    `;
-    const fileIds = documents.map((document) => document.file_id);
-    for (const fileId of fileIds) {
-      await files.discard(tx, scope, fileId);
-    }
-    await tx`
-      delete from app.volunteer_checks
-      where org_id = ${scope.orgId}::uuid
-        and community_id = ${scope.communityId}::uuid
-        and volunteer_id = ${input.id}::uuid
-    `;
-    await tx`
-      delete from app.volunteers
-      where org_id = ${scope.orgId}::uuid
-        and community_id = ${scope.communityId}::uuid
-        and id = ${input.id}::uuid
-    `;
+    const fileIds = await removeVolunteerIn(tx, files, scope, input.id);
     await audit(tx, input.actorUserId, VOLUNTEER_AUDIT.deletedNow, [input.id]);
     return { fileIds };
+  });
+}
+
+/**
+ * The hourly timer's part (ADR 0056): removes at most `limit` volunteers that have been in the Deleted
+ * list for 720 hours, oldest first, with their checks and documents, discards their files and audits their
+ * ids. Rows another transaction holds are passed over. Without a files service one with a file
+ * waits.
+ */
+export async function purgeDeletedVolunteers(
+  sql: Sql,
+  files: Pick<FilesService, "discard"> | undefined,
+  scope: VolunteersScope,
+  limit: number,
+): Promise<{ ids: string[]; fileIds: string[] }> {
+  return withDeletedItemsTransaction(sql, scope, async (tx) => {
+    const due = await tx<{ id: string }[]>`
+      select id::text as id from app.volunteers
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and ${pastRestoring(tx)}
+        ${
+          files === undefined
+            ? tx`and not exists (
+                select 1 from app.volunteer_documents d
+                where d.org_id = volunteers.org_id and d.community_id = volunteers.community_id
+                  and d.volunteer_id = volunteers.id
+              )`
+            : tx``
+        }
+      order by deleted_at, id
+      limit ${limit}
+      for update skip locked
+    `;
+    const ids = due.map((row) => row.id);
+    const fileIds: string[] = [];
+    for (const id of ids) {
+      fileIds.push(...(await removeVolunteerIn(tx, files, scope, id)));
+    }
+    if (ids.length > 0) {
+      await appendAuditEvent(tx, {
+        actorKind: "system",
+        actorId: null,
+        action: VOLUNTEER_AUDIT.purged,
+        purpose: VOLUNTEER_AUDIT.purged,
+        targetIds: ids,
+      });
+    }
+    return { ids, fileIds };
   });
 }

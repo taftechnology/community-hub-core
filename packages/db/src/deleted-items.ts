@@ -87,6 +87,15 @@ export function stillRestorable(tx: AppTransaction) {
 }
 
 /**
+ * The condition for a deleted row whose time is up, which the timer deletes. It is the exact
+ * complement of `stillRestorable` among deleted rows: at every instant such a row is one of the two.
+ * A live row is neither.
+ */
+export function pastRestoring(tx: AppTransaction) {
+  return tx`deleted_at is not null and deleted_at <= now() - make_interval(hours => ${DELETED_ITEMS_HOURS})`;
+}
+
+/**
  * One page of a table's Deleted list, newest first and then by id. The transaction must be one that
  * sees deleted rows. The title is the table's clear `title` column. A volunteer has none: their
  * titles are empty, and the volunteers module fills them in from the ids. `only`, starting with

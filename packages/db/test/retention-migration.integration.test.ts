@@ -140,6 +140,74 @@ describe("retention migration 0081", () => {
     await setTime("life_events", eventId, "deleted_at", hidden);
   }
 
+  /** One of the six things of a Deleted list: live, and old, or deleted `when`. */
+  async function item(
+    table: "notices" | "bulletins" | "events" | "records" | "volunteers" | "forms",
+    scope: Scope,
+    when: string | null,
+  ): Promise<string> {
+    const itemId = newId();
+    const { orgId: o, communityId: c } = scope;
+    const old = sql.unsafe("now() - interval '5 years'");
+    if (table === "notices") {
+      await sql`
+        insert into app.notices (org_id, community_id, id, title, body_html, category, priority,
+          publish_date, is_active, approval_status, author_user_id, created_at, updated_at)
+        values (${o}, ${c}, ${itemId}, 'Synthetic', '<p>x</p>', 'general', 'low', current_date,
+          true, 'pending', ${newId()}, ${old}, ${old})
+      `;
+    } else if (table === "bulletins") {
+      await sql`
+        insert into app.bulletins (org_id, community_id, id, title, kind, body_html, status,
+          publish_date, author_user_id, created_at, updated_at)
+        values (${o}, ${c}, ${itemId}, 'Synthetic', 'text', '<p>x</p>', 'draft', current_date,
+          ${newId()}, ${old}, ${old})
+      `;
+    } else if (table === "events") {
+      await sql`
+        insert into app.events (org_id, community_id, id, title, status, author_user_id,
+          created_at, updated_at)
+        values (${o}, ${c}, ${itemId}, 'Synthetic', 'draft', ${newId()}, ${old}, ${old})
+      `;
+    } else if (table === "records") {
+      await sql`
+        insert into app.records (org_id, community_id, id, version, title, due_date,
+          notify_before_days, auto_renewal, created_by, created_at, updated_at)
+        values (${o}, ${c}, ${itemId}, 1, 'Synthetic', current_date, 7, false, ${newId()},
+          ${old}, ${old})
+      `;
+    } else if (table === "volunteers") {
+      const personId = await adult(scope);
+      await sql.begin(async (tx) => {
+        await tx.unsafe("alter table app.volunteers disable trigger user");
+        await tx`
+          insert into app.volunteers (org_id, community_id, id, version, person_id, role_title,
+            ministry_areas, works_with_children, status, created_by, created_at, updated_at)
+          values (${o}, ${c}, ${itemId}, 1, ${personId}, ${BLOB}, ${["hospitality"]}, false,
+            'pending_review', ${newId()}, ${old}, ${old})
+        `;
+        await tx.unsafe("alter table app.volunteers enable trigger user");
+      });
+    } else {
+      await sql`
+        insert into app.forms (org_id, community_id, id, slug, title, status, created_by,
+          created_at, updated_at)
+        values (${o}, ${c}, ${itemId}, ${`i-${itemId.slice(-12)}`}, 'Synthetic form', 'active',
+          ${newId()}, ${old}, ${old})
+      `;
+    }
+    if (when !== null) {
+      await sql.begin(async (tx) => {
+        await tx.unsafe(`alter table app.${table} disable trigger user`);
+        await tx.unsafe(
+          `update app.${table} set deleted_at = ${when}, deleted_by = '${newId()}' where id = '${itemId}'`,
+        );
+        await tx.unsafe(`alter table app.${table} enable trigger user`);
+      });
+    }
+    return itemId;
+  }
+
   async function submission(scope: Scope, submittedAt: string): Promise<string> {
     const formId = newId();
     const versionId = newId();
@@ -432,6 +500,13 @@ describe("retention migration 0081", () => {
         (s) => attachment(s, { claimed: false, expiresAt: "now() + interval '1 hour'" }),
         (s) => attachment(s, { claimed: false, expiresAt: "now() - interval '1 hour'" }),
       ],
+      ...(["notices", "bulletins", "events", "records", "volunteers", "forms"] as const).map(
+        (table): (typeof kinds)[number] => [
+          `a deleted one of ${table}`,
+          (s) => item(table, s, HIDDEN_NOT_YET),
+          (s) => item(table, s, HIDDEN_DUE),
+        ],
+      ),
     ];
 
     it.each(kinds)("names %s only once its time has passed", async (_name, young, old) => {
@@ -457,6 +532,54 @@ describe("retention migration 0081", () => {
       await certificate(await community(), "PENDING", old);
       await certificate(await community(), "PROCESSING", old);
       expect(await due()).toEqual([]);
+    });
+
+    it("does not name a community with only live items, however old", async () => {
+      const scope = await community();
+      for (const table of [
+        "notices",
+        "bulletins",
+        "events",
+        "records",
+        "volunteers",
+        "forms",
+      ] as const) {
+        await item(table, scope, null);
+      }
+      expect(await due()).toEqual([]);
+    });
+
+    it("names a deleted item from the very moment it is 720 hours old, and not before", async () => {
+      const scope = await community();
+      const recordId = await item("records", scope, "now()");
+      const named = async (ago: string) =>
+        sql.begin(async (tx) => {
+          await tx.unsafe("alter table app.records disable trigger user");
+          await tx.unsafe(
+            `update app.records set deleted_at = now() - ${ago} where id = '${recordId}'`,
+          );
+          await tx.unsafe("set local role app");
+          const found = await tx`select * from app.due_retention_communities(10, null)`;
+          await tx.unsafe("reset role");
+          await tx.unsafe("alter table app.records enable trigger user");
+          return found.length;
+        });
+      expect(await named("interval '720 hours' + interval '1 microsecond'")).toBe(0);
+      expect(await named("interval '720 hours'")).toBe(1);
+    });
+
+    it("names an old enquiry of a deleted form, which may still be restored", async () => {
+      const scope = await community();
+      const submissionId = await submission(scope, YEARS_DUE);
+      await sql.begin(async (tx) => {
+        await tx.unsafe("alter table app.forms disable trigger user");
+        await tx`
+          update app.forms set deleted_at = now(), deleted_by = ${newId()}
+          where id = (select form_id from app.form_submissions where id = ${submissionId})
+        `;
+        await tx.unsafe("alter table app.forms enable trigger user");
+      });
+      expect(await due()).toEqual(rows(scope));
     });
 
     it("does not name a community that holds only what the purges skip", async () => {

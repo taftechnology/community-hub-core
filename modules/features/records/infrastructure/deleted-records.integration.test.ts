@@ -32,6 +32,7 @@ import {
   deleteRecord,
   deleteRecordNow,
   listDeletedRecords,
+  purgeDeletedRecords,
   restoreRecord,
 } from "./deleted-records.js";
 import {
@@ -446,5 +447,144 @@ describe("the audit log", () => {
     await remove(scope, id);
     await removeNow(scope, id);
     expect(leaks(await allAuditText(direct, scope), "Sentinel")).toBe(false);
+  });
+});
+
+describe("the timer deletes a record that has been in the Deleted list for 720 hours", () => {
+  const purge = (scope: Scope, service: typeof files | null = files, limit = 50) =>
+    asked(() => purgeDeletedRecords(app, service ?? undefined, scope, limit));
+
+  it("takes the record with its documents and files, and nothing else", async () => {
+    const scope = await makeScope(direct);
+    const other = await makeScope(direct);
+    const [due, young, live] = [await create(scope), await create(scope), await create(scope)];
+    const theirs = await create(other);
+    const gone = await attach(scope, due);
+    const kept = [await attach(scope, young), await attach(scope, live)];
+    await remove(scope, due);
+    await remove(scope, young);
+    await remove(other, theirs);
+    await age(due, 721);
+    await age(young, 719);
+    await age(theirs, 721);
+    await direct`update app.records set created_at = now() - interval '5 years' where id = ${live}`;
+
+    expect(await purge(scope)).toEqual({ ids: [due], fileIds: [gone] });
+    expect(await stored(due)).toBeUndefined();
+    expect(await direct`select 1 from app.record_documents where record_id = ${due}`).toHaveLength(
+      0,
+    );
+    expect(await fileStatus(direct, gone)).toBe("discarded");
+    for (const id of [young, live, theirs]) {
+      expect(await stored(id)).toBeDefined();
+    }
+    for (const fileId of kept) {
+      expect(await fileStatus(direct, fileId)).toBe("ready");
+    }
+    const audited = await direct`
+      select actor_kind, actor_id, target_ids::text[] as target_ids from app.audit_events
+      where org_id = ${scope.orgId} and action = ${RECORD_AUDIT.purged}
+    `;
+    expect([...audited]).toEqual([{ actor_kind: "system", actor_id: null, target_ids: [due] }]);
+    expect(await purge(scope)).toEqual({ ids: [], fileIds: [] });
+  });
+
+  it("without a files service takes a record without documents and leaves one with", async () => {
+    const scope = await makeScope(direct);
+    const filed = await create(scope);
+    const plain = await create(scope);
+    const fileId = await attach(scope, filed);
+    await remove(scope, filed);
+    await remove(scope, plain);
+    await age(filed, 900);
+    await age(plain, 721);
+    expect((await purge(scope, null, 1)).ids).toEqual([plain]);
+    expect(await stored(filed)).toBeDefined();
+    expect(await fileStatus(direct, fileId)).toBe("ready");
+  });
+
+  it("two at once take each record once, without waiting for each other", async () => {
+    const scope = await makeScope(direct);
+    const [one, two] = [await create(scope), await create(scope)];
+    await attach(scope, one);
+    await remove(scope, one);
+    await remove(scope, two);
+    await age(one, 900);
+    await age(two, 721);
+    let release!: () => void;
+    let reached!: () => void;
+    const open = new Promise<void>((resolve) => (release = resolve));
+    const inside = new Promise<void>((resolve) => (reached = resolve));
+    const slow = {
+      ...files,
+      discard: async (...args: Parameters<typeof files.discard>) => {
+        reached();
+        await open;
+        return files.discard(...args);
+      },
+    };
+    const first = purge(scope, slow, 1);
+    await inside;
+    const second = purge(scope);
+    const early = await Promise.race([second, pause(3000).then(() => "waited" as const)]);
+    release();
+    expect((await first).ids).toEqual([one]);
+    await second;
+    expect(early).toEqual({ ids: [two], fileIds: [] });
+  });
+
+  it("and a restore that began before the time was up end in one of the two", async () => {
+    const scope = await makeScope(direct);
+    const id = await create(scope);
+    await remove(scope, id);
+    await age(id, 720);
+    await direct.begin(async (tx) => {
+      await tx.unsafe("ALTER TABLE app.records DISABLE TRIGGER USER");
+      await tx`update app.records set deleted_at = now() - interval '720 hours' + interval '1 second' where id = ${id}`;
+      await tx.unsafe("ALTER TABLE app.records ENABLE TRIGGER USER");
+    });
+    // The restore's transaction starts now, inside its time, and then waits for the count's lock.
+    let release!: () => void;
+    let reached!: () => void;
+    const open = new Promise<void>((resolve) => (release = resolve));
+    const inside = new Promise<void>((resolve) => (reached = resolve));
+    const holder = direct.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtextextended(${`records:${scope.communityId}`}, 0))`;
+      reached();
+      await open;
+    });
+    await inside;
+    const restoring = codeOf(restore(scope, id));
+    await pause(1500);
+    expect((await purge(scope)).ids).toEqual([id]);
+    release();
+    await holder;
+    expect(await restoring).toBe("not_restorable");
+    expect(await stored(id)).toBeUndefined();
+  });
+
+  it("passes over a record that a restore holds", async () => {
+    const scope = await makeScope(direct);
+    const id = await create(scope);
+    await remove(scope, id);
+    await age(id, 721);
+    let release!: () => void;
+    let reached!: () => void;
+    const open = new Promise<void>((resolve) => (release = resolve));
+    const inside = new Promise<void>((resolve) => (reached = resolve));
+    // What a restore does once it holds the row.
+    const restoring = withDeletedItemsTransaction(app, scope, async (tx) => {
+      await tx`update app.records set deleted_at = null, deleted_by = null where id = ${id}`;
+      reached();
+      await open;
+    });
+    await inside;
+    const taken = purge(scope);
+    const early = await Promise.race([taken, pause(3000).then(() => "waited" as const)]);
+    release();
+    await restoring;
+    await taken;
+    expect(early).toEqual({ ids: [], fileIds: [] });
+    expect((await stored(id))?.deleted_at).toBeNull();
   });
 });
