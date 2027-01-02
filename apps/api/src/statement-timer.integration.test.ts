@@ -332,6 +332,48 @@ describe("the yearly statement pass", { timeout: 300_000 }, () => {
     },
   );
 
+  it.each(["the mail times out", "the service crashes"] as const)(
+    "does not state an address's gift to a contact who waits when %s",
+    async (how) => {
+      const where = await parish(`stmtgift${how.length}`);
+      const gift = await addressGift(where, "typed@example.test", 200);
+      const personId = await contactGift(where, "contact@example.test", 100);
+      await start(where);
+      // The address's goes first.
+      await t.direct`update app.giving_statements set status_at = ${new Date(NOW.getTime() - 1000)}
+        where community_id = ${where.scope.communityId} and person_id is null`;
+      if (how === "the mail times out") {
+        answer = async () => "unsure";
+        await pass();
+        answer = async () => "sent";
+      } else {
+        await pass({
+          statements: (sql) => ({
+            ...repository(sql),
+            settleStatement: async () => {
+              throw new Error("synthetic: crash");
+            },
+          }),
+        });
+      }
+      expect(to()).toEqual(["typed@example.test"]);
+      await t.direct`update app.donations set person_id = ${personId} where id = ${gift.donationId}`;
+      if (how === "the service crashes") {
+        // Too soon to tell what became of the first: the contact's waits.
+        await pass();
+        expect(await statuses(where)).toEqual(["sending", "waiting"]);
+      }
+      clock = new Date(clock.getTime() + STATEMENT_SENDING_TIMEOUT_MS);
+      await pass();
+
+      expect(to()).toEqual(["typed@example.test"]);
+      expect(await statuses(where)).toEqual(["unsure"]);
+      expect(await ended(where)).toEqual(["finished"]);
+      const listed = await app((repo) => repo.listYearDonors(where.scope, YEAR));
+      expect(listed.donors.map((d) => [d.key, d.state])).toEqual([[personId, "changed"]]);
+    },
+  );
+
   it("stops in the middle of a run while the brake holds, and goes on after", async () => {
     const where = await parishOf("stmtbrake", 3);
     await start(where);

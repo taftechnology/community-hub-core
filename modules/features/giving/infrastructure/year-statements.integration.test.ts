@@ -1512,6 +1512,136 @@ describe("what staff decide about one donor", () => {
   });
 });
 
+// Sent, or it may have been: either way the gift is not stated to somebody else unasked.
+describe("a gift on an uncertain statement", () => {
+  const LATE = new Date(NOW.getTime() - STATEMENT_SENDING_TIMEOUT_MS);
+  const decide = (w: World, selector: StatementSelector, action: StatementAction) =>
+    repository().resolveStatement(w.scope, selector, YEAR, action, {
+      ...may,
+      actorUserId: STAFF,
+    });
+
+  /** A contact with a gift of their own, and an address whose gift can be linked to them. */
+  async function pair(w: World) {
+    const me = await contact(w, { email: "me@example.test" });
+    const own = await gift(w, { personId: me, cents: 100 });
+    const typed = await gift(w, { cents: 200, on: "2026-09-01" });
+    const kept = await gift(w, { cents: 400, on: "2026-10-01" });
+    return { me, own, typed, kept };
+  }
+
+  /** The address's statement, holding the gift that is then the contact's. */
+  async function onTheirs(w: World, status: "unsure" | "sending" | "failed", at = NOW) {
+    const made = await pair(w);
+    await planted(w, {
+      donationId: made.kept.donationId,
+      status,
+      at,
+      total: 600,
+      gifts: [made.typed.donationId, made.kept.donationId],
+    });
+    return made;
+  }
+
+  const uncertain = [
+    ["uncertain", "unsure", NOW],
+    ["never settled", "sending", LATE],
+  ] as const;
+
+  it.each(uncertain)("shows changed and is not queued when it is %s", async (_n, status, at) => {
+    const w = await world();
+    const { me, typed, kept } = await onTheirs(w, status, at);
+    await link(typed.donationId, me);
+    expect(await stateOf(w, me)).toBe("changed");
+    // The address's own keeps its state.
+    expect(await stateOf(w, kept.donationId)).toBe("unsure");
+    expect(await count(w)).toMatchObject({ states: { changed: 1 }, changedToEmail: 1 });
+    await expect(start(w)).rejects.toMatchObject({ code: "nobody_to_email" });
+    expect((await start(w, true)).queued).toBe(1);
+    expect(await waiting(w)).toMatchObject([{ person_id: me, again: true }]);
+  });
+
+  it.each(uncertain)("leaves a run before sending when it is %s", async (_n, status, at) => {
+    const w = await world();
+    const { me, typed, kept } = await pair(w);
+    await start(w);
+    await direct`delete from app.giving_statements
+      where community_id = ${w.scope.communityId} and person_id is null`;
+    await planted(w, {
+      donationId: kept.donationId,
+      status,
+      at,
+      total: 600,
+      gifts: [typed.donationId, kept.donationId],
+    });
+    await link(typed.donationId, me);
+    expect((await repository().claimQueued(w.scope)).kind).toBe("left");
+    expect(await waiting(w)).toEqual([]);
+    expect(mailed).toEqual([]);
+  });
+
+  it("shows changed for a donor who was sent one and has such a gift now", async () => {
+    const w = await world();
+    const { me, own, typed } = await onTheirs(w, "unsure");
+    await planted(w, { personId: me, status: "sent", total: 300, gifts: [own.donationId] });
+    await link(typed.donationId, me);
+    expect(await stateOf(w, me)).toBe("changed");
+  });
+
+  it("does not count a statement that was refused", async () => {
+    const w = await world();
+    const { me, typed } = await onTheirs(w, "failed");
+    await link(typed.donationId, me);
+    expect(await stateOf(w, me)).toBe("to_email");
+    expect(await send(w, { personId: me })).toBe("sent");
+    expect((await statementRows(w)).find((r) => r.person_id === me)?.again).toBe(false);
+  });
+
+  it.each(uncertain)("is sent when staff ask, marked again, when %s", async (_n, status, at) => {
+    const w = await world();
+    const { me, typed } = await onTheirs(w, status, at);
+    await link(typed.donationId, me);
+    expect(await send(w, { personId: me })).toBe("sent");
+    expect((await statementRows(w)).find((r) => r.person_id === me)?.again).toBe(true);
+  });
+
+  it.each(uncertain)("is not tried again by itself when %s", async (_n, status, at) => {
+    const w = await world();
+    const { me, typed } = await onTheirs(w, status, at);
+    await planted(w, { personId: me, status: "failed" });
+    await link(typed.donationId, me);
+    await expect(decide(w, { personId: me }, "try_again")).rejects.toMatchObject({
+      code: "statement_changed",
+    });
+    expect(mailed).toEqual([]);
+  });
+
+  it.each(["mark_sent", "send_again"] as const)(
+    "stays off the contact's after staff %s the address's",
+    async (action) => {
+      const w = await world();
+      const { me, typed, kept } = await pair(w);
+      await start(w);
+      await direct`update app.giving_statements set status_at = ${LATE.toISOString()}
+        where community_id = ${w.scope.communityId} and person_id is null`;
+      answer = async () => "unsure";
+      expect(await step(w)).toBe("claimed");
+      answer = async () => "sent";
+      await link(typed.donationId, me);
+      expect(await drain(w)).toEqual(["left"]);
+      expect(await endRun(w)).toBe("finished");
+
+      clock = new Date(clock.getTime() + 1000);
+      expect(await decide(w, { donationId: kept.donationId }, action)).toBe("sent");
+      // Marked, its total still has the gift that left; sent again, it is made without it.
+      expect(await stateOf(w, kept.donationId)).toBe(action === "mark_sent" ? "changed" : "sent");
+      expect(await stateOf(w, me)).toBe("changed");
+      await expect(start(w)).rejects.toMatchObject({ code: "nobody_to_email" });
+      expect(mailed.map((m) => m.to)).not.toContain("me@example.test");
+    },
+  );
+});
+
 describe("the screen's readers", () => {
   const screen = (
     w: World,

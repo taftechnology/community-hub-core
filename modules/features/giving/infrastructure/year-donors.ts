@@ -81,6 +81,16 @@ export const nobodysGift = (tx: AppTransaction) => tx`(d.person_id is null
   and (d.donor_erased or d.donor_email_bidx is null or d.donor_email is null))`;
 
 /**
+ * Whether statement `s` was sent or may have been: sent, uncertain, or `sending` too long to be
+ * settled. Its gifts go to nobody else unless staff ask. A refused one never counts.
+ */
+export function mayHaveGone(tx: AppTransaction, now: Date) {
+  const stale = new Date(now.getTime() - STATEMENT_SENDING_TIMEOUT_MS).toISOString();
+  return tx`(s.status in ('sent', 'unsure')
+    or (s.status = 'sending' and s.status_at <= ${stale}::text::timestamptz))`;
+}
+
+/**
  * The CTEs `gifts` (the year's counted gifts), `statements` (the year's, with whose each is) and
  * `listed` (one row a donor, with its state). `who` is a contact's id or an address's index.
  */
@@ -152,11 +162,11 @@ export function yearCtes(tx: AppTransaction, scope: LedgerScope, financialYear: 
       join app.giving_statement_gifts sg
         on sg.org_id = ${scope.orgId}::uuid and sg.community_id = ${scope.communityId}::uuid
         and sg.statement_id = s.id
-      where s.status = 'sent'
+      where ${mayHaveGone(tx, now)}
       group by sg.donation_id
     ),
     elsewhere as (
-      -- Donors with a gift that is on a sent statement and on none of their own.
+      -- Donors with a gift that is on a statement that may have gone, and on none of their own.
       select distinct g.who
       from gifts g
       join stated t on t.donation_id = g.id

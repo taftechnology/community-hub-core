@@ -38,6 +38,7 @@ import {
   DONOR_STATES,
   listStatementYears,
   listYearDonors,
+  mayHaveGone,
   readStatementRun,
   receivedDay,
   requireEndedYear,
@@ -232,14 +233,14 @@ async function expireTheirsIn(
   `;
 }
 
-/** Whether a gift is on a row of the year with this status that is none of the donor's own. */
+/** Whether a gift is on a row of the year that `counts` picks and that is none of the donor's own. */
 async function onAnothersIn(
   tx: AppTransaction,
   scope: LedgerScope,
   year: number,
   donor: DonorKey,
   giftIds: readonly string[],
-  status: "sent" | "sending",
+  counts: ReturnType<typeof mayHaveGone>,
 ): Promise<boolean> {
   const [row] = await tx<{ found: boolean }[]>`
     with mine as (
@@ -252,7 +253,7 @@ async function onAnothersIn(
         on s.org_id = g.org_id and s.community_id = g.community_id and s.id = g.statement_id
       where g.org_id = ${scope.orgId}::uuid and g.community_id = ${scope.communityId}::uuid
         and g.donation_id = any(${giftIds as string[]}::uuid[])
-        and s.financial_year = ${year} and s.status = ${status}
+        and s.financial_year = ${year} and ${counts}
       group by g.donation_id
       having bool_and(s.id not in (select id from mine))
     ) as found
@@ -874,7 +875,7 @@ export function createStatementsRepository(deps: StatementsDeps) {
         join app.giving_statements s
           on s.org_id = g.org_id and s.community_id = g.community_id and s.id = g.statement_id
         where g.org_id = ${scope.orgId}::uuid and g.community_id = ${scope.communityId}::uuid
-          and s.financial_year = ${financialYear} and s.status = 'sent'
+          and s.financial_year = ${financialYear} and ${mayHaveGone(tx, deps.now())}
           and g.donation_id = any(${giftIds as string[]}::uuid[])
       ) as again
     `;
@@ -1010,12 +1011,20 @@ export function createStatementsRepository(deps: StatementsDeps) {
       `;
       if (
         sent !== undefined ||
-        (await onAnothersIn(tx, scope, run.financialYear, donor, giftIds, "sent"))
+        (await onAnothersIn(
+          tx,
+          scope,
+          run.financialYear,
+          donor,
+          giftIds,
+          mayHaveGone(tx, deps.now()),
+        ))
       ) {
         return leave();
       }
       // A send that is going may put the gift on another's: wait to see.
-      if (await onAnothersIn(tx, scope, run.financialYear, donor, giftIds, "sending")) {
+      const going = tx`s.status = 'sending'`;
+      if (await onAnothersIn(tx, scope, run.financialYear, donor, giftIds, going)) {
         await toBackIn(tx, scope, row.id);
         return { kind: "later" };
       }
