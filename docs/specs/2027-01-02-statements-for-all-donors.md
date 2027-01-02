@@ -41,13 +41,13 @@ The rules are those of the single statement.
 - A donor whose gifts come to nothing, because all were refunded, is left out. A refunded gift among others is listed with its refund, as now.
 - A deleted contact who can still be restored gets none. The screen says how many there are. After a restore they are on the list again.
 
-Some addresses have both gifts that are linked to a contact and gifts that aren't. That person would get two statements. The screen counts those addresses and says "Link the other gifts first, or these donors get two statements". It doesn't stop the sending.
+Some addresses have both gifts that are linked to a contact and gifts that aren't. That person would get two statements. The screen counts those addresses and says "Link the other gifts first, or these donors get two statements". It doesn't stop the sending. It can't notice a contact who gave from an address that none of their linked gifts has.
 
 Two contacts can share one address, such as a couple. Each gets their own statement, by name, in the same inbox, as with the single statement today.
 
 ### The list
 
-At the top, the numbers: to email, to print, sent, failed, and gifts that belong to nobody. Below, one row for each donor: name, number of gifts, total, and the state.
+At the top, the numbers: to email, to print, waiting, sent, changed since, not sent and uncertain. Then, when there are any: gifts that belong to nobody, donors whose contact is deleted, and addresses with linked and unlinked gifts. Below, one row for each donor: name, number of gifts, total, and the state.
 
 | State              | Meaning                                                                                        |
 | ------------------ | ---------------------------------------------------------------------------------------------- |
@@ -69,6 +69,7 @@ A filter by state, 50 rows to a page, the donor with the latest gift first. Name
 - **Stop** holds back everything that hasn't gone.
 - Each statement is made when it is sent, from the donor's gifts as they are then. So a gift that was added, linked to somebody else, refunded or deleted in the meantime is treated as it is now. A donor with nothing left to state gets none, and leaves the run.
 - A contact's address is read just before sending, by the rule of every other email to contacts: an active adult who isn't deleted.
+- **No gift is stated to two donors unless staff ask.** When any of a donor's gifts is already on somebody else's sent statement for the year, a run leaves that donor out, when it starts and again just before sending. The donor shows "Changed since".
 - One run at a time for a community. Pressing twice starts one.
 - A donor already sent this year's statement is skipped, also when it was sent one at a time. While a donor waits in a run, the single statement can be printed but not emailed.
 - Statements wait for the daily email limit as broadcasts do (ADR 0047), so sign-in codes and receipts still go. A large parish's run can take more than a day, and the screen says it is waiting.
@@ -98,14 +99,15 @@ Three new tables in `app`, with `org_id`, `community_id`, RLS and FORCE RLS. Mig
 
 `app.giving_statements`: one statement to one donor.
 
-| Column                | Classification | Notes                                                                                                                                           |
-| --------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`, `run_id`        | `internal`     | No run for one sent singly                                                                                                                      |
-| `financial_year`      | `internal`     |                                                                                                                                                 |
-| `person_id`           | `internal`     | The contact. The row goes when the contact is erased                                                                                            |
-| `donation_id`         | `internal`     | For an address without a contact: one of its gifts. Its stored index finds the address's other gifts, also after this gift is linked or deleted |
-| `status`, `status_at` | `internal`     | `waiting`, `sending`, `sent`, `failed`, `unsure`                                                                                                |
-| `total_cents`         | `internal`     | What the sent statement came to, as payments keep amounts. For "Changed since"                                                                  |
+| Column                | Classification | Notes                                                                                                                                                                 |
+| --------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `run_id`        | `internal`     | No run for one sent singly                                                                                                                                            |
+| `financial_year`      | `internal`     |                                                                                                                                                                       |
+| `person_id`           | `internal`     | The contact. The row goes when the contact is erased                                                                                                                  |
+| `donation_id`         | `internal`     | For an address without a contact: one of its gifts. That gift keeps its address index when it is linked or deleted, so the address's other gifts are found through it |
+| `status`, `status_at` | `internal`     | `waiting`, `sending`, `sent`, `failed`, `unsure`                                                                                                                      |
+| `again`               | `internal`     | Staff asked for it although one was sent, or a gift was on another's                                                                                                  |
+| `total_cents`         | `internal`     | What the sent statement came to, as payments keep amounts. For "Changed since"                                                                                        |
 
 `app.giving_statement_gifts`: which gifts were on a statement that was sent, as `statement_id` and `donation_id`, both `internal`. Without it, a gift that is linked after its address got a statement would go out again on the contact's.
 
@@ -152,5 +154,5 @@ The accountant who checks the single statement's words also covers this one, wit
 - **S2. Donors who aren't linked to a contact get theirs at the gift's email address.** Recommended: online givers often aren't contacts, and they need it as much.
 - **S3. Donors who unsubscribed from your messages still get it.** Recommended: it is a record of their own gifts, not a newsletter.
 - **S4. Only a year that has ended.** Recommended: otherwise donors get an incomplete one.
-- **S5. A changed total sends nothing by itself.** Staff see "Changed since" and choose. Recommended.
+- **S5. Nobody gets a second statement, and no gift goes to a second donor, by itself.** Staff see "Changed since" and choose. Recommended.
 - **S6. Two sentences on the statement change,** also for a single donor. "This gift is tax deductible in Australia" becomes "These gifts are tax deductible in Australia". "This lists gifts you already have receipts for. Don't claim them twice." becomes "If you already have a receipt for a gift on this list, don't claim it twice.", because a gift can be without a receipt. Recommended, for the accountant to confirm.

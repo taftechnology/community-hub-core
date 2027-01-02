@@ -10,7 +10,7 @@ Each task is one commit, test first. Existing code to follow: `modules/features/
 
 ### 1. The three tables
 
-- Migration 0084: the three tables with RLS and FORCE RLS; the checks (one donor key, the statuses, an end reason exactly when ended); one open run for each community, and one waiting or sending row for each contact and year, as partial unique indexes (an address is kept single by the lock of task 3); `person_id` with the community key and `on delete cascade`; `donation_id` and `run_id` with the community key; `app.due_statement_communities(limit, after)`, which answers only communities with a run that hasn't ended. The new columns' classes go in the giving manifest.
+- Migration 0084: the three tables with RLS and FORCE RLS; the checks (one donor key, the statuses, an end reason exactly when ended); one open run for each community, and one waiting or sending row for each contact and year, as partial unique indexes (an address is kept single by the lock of task 3); `person_id` with the community key and `on delete cascade`; `donation_id` and `run_id` with the community key; `giving_statement_gifts` goes with its statement (`on delete cascade`); `app.due_statement_communities(limit, after)`, which answers only communities with a run that hasn't ended. The new columns' classes go in the giving manifest.
 - Tests: each check from both sides; another community; the grants and the function's search path; `app.purge_deleted_persons` and `app.self_delete_member` with a waiting and a sent row; the function sweeps and registries.
 
 ### 2. The donors of a year
@@ -24,9 +24,9 @@ Each task is one commit, test first. Existing code to follow: `modules/features/
 ### 3. Starting, stopping and sending
 
 - The Zod contracts of the five routes first.
-- `startRun`: under the community's statement lock, which the single send takes too, refuses a year that hasn't ended, a missing legal name and a second run; queues in one statement the donors with an address who haven't been sent one, and the changed ones when asked. `stopRun` removes what waits. `settleStatement` tries a failed one again, and sends an uncertain one again or marks it as sent.
-- `statement-timer.ts` in the service: communities in turn, a few each; suspended, read-only and without Giving wait; the shared brake and pace; claim, build, send, settle; a row left in `sending` for 15 minutes becomes `unsure`; a donor with nothing to state leaves the run; the run ends when nothing waits. Runs older than 14 days are ended before the check that a community may send, so a suspended one ends too.
-- Tests: a whole parish, each email compared with its donor; two timers at once; a single send against a run; the representative gift linked or deleted; a stop during a send; a crash before and after the mail service answers; the brake; a linked, refunded, deleted and erased donor between start and send; 14 days.
+- `startRun`: under the community's statement lock, which the single send takes too, refuses a year that hasn't ended, a missing legal name and a second run; queues in one statement the donors with an address who haven't been sent one and none of whose gifts is on a sent statement of the year, and the "Changed since" ones when asked, marked `again`. `stopRun` removes what waits. `settleStatement` tries a failed one again, and sends an uncertain one again or marks it as sent.
+- `statement-timer.ts` in the service: communities in turn, a few each; suspended, read-only and without Giving wait; the shared brake and pace; claim, build, send, settle; a row left in `sending` for 15 minutes becomes `unsure`; a donor with nothing to state leaves the run, and so does one, unless marked `again`, with a gift that is by now on another sent statement; the run ends when nothing waits. Runs older than 14 days are ended before the check that a community may send, so a suspended one ends too.
+- Tests: a whole parish, each email compared with its donor; two timers at once; a single send against a run; the representative gift linked or deleted; a gift sent to an address and then linked to a contact who waits; a stop during a send; a crash before and after the mail service answers; the brake; a linked, refunded, deleted and erased donor between start and send; 14 days.
 
 ### 4. Printing and the routes
 
@@ -36,7 +36,7 @@ Each task is one commit, test first. Existing code to follow: `modules/features/
 
 ### 5. The screen
 
-- "Yearly statements" in Donations, the numbers, the list with filter and pager, the question with the box, progress that refreshes while the run goes, Stop, Try again, and the print document with a page for each donor. "Changed since" and "May have been sent" say what to do.
+- "Yearly statements" in Donations, the numbers, the list with filter and pager, the question with the box, progress that refreshes while the run goes, Stop, Try again, Send again, Mark as sent, and the print document with a page for each donor. "Changed since" and "May have been sent" say what to do.
 - Checked in a browser at 1280 and 390, light and dark, and as a PDF of several pages.
 - Tests: each state; no button without the permission; a switch of community while loading; focus; axe.
 
@@ -46,16 +46,18 @@ Each task is one commit, test first. Existing code to follow: `modules/features/
 
 ## Settings pinned by a test
 
-| Setting                                       | The change that must make its test fail            |
-| --------------------------------------------- | -------------------------------------------------- |
-| Both permissions on every route               | Drop `people.view` from one                        |
-| One builder for both statements               | Build the yearly one without the "not erased" rule |
-| A timeout is uncertain, not refused           | Map it to refused; the retry test sends twice      |
-| Claimed and marked before the email leaves    | Mark after sending; the crash test sends twice     |
-| The brake                                     | Skip `holds()`                                     |
-| A year that hasn't ended is refused           | Compare with the year's start                      |
-| No transaction is open while the mail is sent | Send inside the claim's transaction                |
-| Row security on the three tables              | Drop FORCE on one                                  |
+| Setting                                                                                      | The change that must make its test fail            |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Both permissions on every route                                                              | Drop `people.view` from one                        |
+| One builder for both statements                                                              | Build the yearly one without the "not erased" rule |
+| A timeout is uncertain, not refused                                                          | Map it to refused; the retry test sends twice      |
+| Claimed and marked before the email leaves                                                   | Mark after sending; the crash test sends twice     |
+| A donor with a gift on another's sent statement is left out, at the start and before sending | Drop the check at either place                     |
+| The single send and a run share one lock                                                     | Take no lock in the single send                    |
+| The brake                                                                                    | Skip `holds()`                                     |
+| A year that hasn't ended is refused                                                          | Compare with the year's start                      |
+| No transaction is open while the mail is sent                                                | Send inside the claim's transaction                |
+| Row security on the three tables                                                             | Drop FORCE on one                                  |
 
 ## Rollback
 

@@ -13,7 +13,7 @@ Parishes send every donor a statement after 30 June. ADR 0055 made one for a sin
 
 1. **That a statement was sent is stored. Its text isn't.** The record is the donor, the year, the day, the total and the ids of the gifts on it, so that a gift linked later isn't stated to somebody else unnoticed. The statement is made when it is sent or printed, from the gifts as they are then.
 2. **A donor is a linked contact, or an address whose gifts aren't linked.** A donor without a contact is recorded by one of their gifts, so no address and no index of it is copied.
-3. **Nothing is sent a second time unless staff ask.** A statement is marked as being sent before the email leaves. After a crash or a timeout it is shown as uncertain, and staff decide. A new one after the total changed is their choice too.
+3. **Nothing is sent a second time unless staff ask.** A statement is marked as being sent before the email leaves. After a crash or a timeout it is shown as uncertain, and staff decide. A new one after the total changed is their choice too, and so is stating a gift that was on somebody else's statement.
 4. **It isn't a broadcast, but it waits like one.** Unsubscribing doesn't stop it. Half of the day's limit stays free for sign-in codes and receipts.
 5. **The list needs `giving.manage` and `people.view`,** because it names contacts.
 
