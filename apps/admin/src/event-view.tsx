@@ -26,6 +26,7 @@ import {
   LOCATION_LABELS,
   unpublishEvent,
 } from "./events-api";
+import { keptUntil } from "./deleted-items-api";
 import { PrivatePicture, usePrivateLinks } from "./event-pictures";
 import { useWritesOff } from "./writes-off";
 
@@ -43,12 +44,14 @@ const TEXT = {
   draftFailed: "The event could not be moved to drafts. Try again.",
 } as const;
 
-export function deleteWording(total: number): string {
+export function deleteWording(total: number, timeZone: string): string {
+  const question = `Delete this event? ${keptUntil(timeZone)}`;
   if (total === 0) {
-    return "Delete this event? This cannot be undone.";
+    return question;
   }
-  const rsvps = total === 1 ? "1 RSVP" : `${total.toLocaleString("en-AU")} RSVPs`;
-  return `Delete this event? This also deletes its ${rsvps} and cannot be undone.`;
+  return total === 1
+    ? `${question} Its 1 RSVP goes with it.`
+    : `${question} Its ${total.toLocaleString("en-AU")} RSVPs go with it.`;
 }
 
 /** The event changed, or went, or is no longer the caller's: what is on the screen is out of date. */
@@ -141,6 +144,8 @@ export interface EventPageProps {
   readonly message: string | undefined;
   /** Whether this person may open the RSVP report (and so see its button at all). */
   readonly canSeeRsvps: boolean;
+  /** The community's zone, for the date in the delete question. The browser's when not known. */
+  readonly timeZone?: string | null;
   readonly onBack: () => void;
   readonly onEdit: () => void;
   readonly onReport: (event: EventDetail) => void;
@@ -154,6 +159,7 @@ export function EventPage({
   initial,
   message,
   canSeeRsvps,
+  timeZone,
   onBack,
   onEdit,
   onReport,
@@ -473,7 +479,7 @@ export function EventPage({
         title={shownAsk === "delete" ? "Delete event?" : "Duplicate event?"}
         description={
           shownAsk === "delete"
-            ? deleteWording(event?.rsvpTotal ?? 0)
+            ? deleteWording(event?.rsvpTotal ?? 0, timeZone ?? browserTimeZone())
             : "Are you sure you want to duplicate this event?"
         }
         confirmLabel={shownAsk === "delete" ? "Delete" : "Duplicate"}

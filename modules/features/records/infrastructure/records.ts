@@ -1,5 +1,4 @@
 import { appendAuditEvent, newId, type AppTransaction } from "@community-hub/db";
-import type { FilesService } from "@community-hub/files";
 
 import { RecordsError } from "../domain/error.js";
 import {
@@ -11,7 +10,6 @@ import {
 } from "../domain/record.js";
 import { RECORD_AUDIT } from "./audit.js";
 import { isUuid } from "./ids.js";
-import type { RecordsScope } from "./ports.js";
 
 // A community's records. Every query names the organisation and community as well as relying on RLS.
 
@@ -196,38 +194,4 @@ export async function updateRecordIn(
       and id = ${input.id}::uuid
   `;
   await audit(tx, input.actorUserId, RECORD_AUDIT.updated, [input.id]);
-}
-
-/**
- * Removes the record and its documents and discards every file. Null when there is no such record.
- * The caller purges the returned files after commit.
- */
-export async function deleteRecordIn(
-  tx: AppTransaction,
-  files: Pick<FilesService, "discard">,
-  scope: RecordsScope,
-  input: { readonly actorUserId: string; readonly id: string },
-): Promise<{ fileIds: string[] } | null> {
-  if ((await lockRecord(tx, input.id)) === null) {
-    return null;
-  }
-  const documents = await tx<{ file_id: string }[]>`
-    delete from app.record_documents
-    where org_id = current_setting('app.org_id')::uuid
-      and community_id = current_setting('app.community_id')::uuid
-      and record_id = ${input.id}::uuid
-    returning file_id::text as file_id
-  `;
-  const fileIds = documents.map((document) => document.file_id);
-  for (const fileId of fileIds) {
-    await files.discard(tx, scope, fileId);
-  }
-  await tx`
-    delete from app.records
-    where org_id = current_setting('app.org_id')::uuid
-      and community_id = current_setting('app.community_id')::uuid
-      and id = ${input.id}::uuid
-  `;
-  await audit(tx, input.actorUserId, RECORD_AUDIT.deleted, [input.id]);
-  return { fileIds };
 }

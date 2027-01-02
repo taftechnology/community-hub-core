@@ -3,6 +3,7 @@ import type { EntitlementSnapshot } from "@community-hub/entitlements-eval";
 import { NoticesError } from "@community-hub/engagement";
 import { withRequest } from "@community-hub/kernel";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DeletedItemsError } from "@community-hub/db";
 
 const identity = vi.hoisted(() => ({ readSession: vi.fn() }));
 const tenancy = vi.hoisted(() => ({
@@ -114,12 +115,19 @@ const BODIES: Record<string, unknown> = {
   reject: { ...ONE, expectedUpdatedAt: VERSION, reason: REASON_SENTINEL },
   pin: ONE,
   unpin: ONE,
+  "deleted/list": { communitySlug: SLUG },
+  restore: { communitySlug: SLUG, id: ID },
+  "delete-now": { communitySlug: SLUG, id: ID },
 };
 const NAMES = Object.keys(BODIES);
 const READS = ["list", "get", "view", "export"];
-const MANAGE_WRITES = ["create", "update", "duplicate", "delete"];
+/** The Deleted list is read with the permission that deletes. */
+const MANAGE_READS = ["deleted/list"];
+const MANAGE_WRITES = ["create", "update", "duplicate", "delete", "restore", "delete-now"];
 const APPROVE_WRITES = ["approve", "reject", "pin", "unpin"];
 const WRITES = [...MANAGE_WRITES, ...APPROVE_WRITES];
+/** Restore and Delete now answer with nothing in it. */
+const success = (name: string): number => (name === "restore" || name === "delete-now" ? 204 : 200);
 
 function snapshot(overrides: Partial<EntitlementSnapshot> = {}): EntitlementSnapshot {
   return {
@@ -209,6 +217,9 @@ describe("notice routes", () => {
     unpin: vi.fn(),
     duplicate: vi.fn(),
     deleteMany: vi.fn(),
+    listDeleted: vi.fn(),
+    restore: vi.fn(),
+    deleteNow: vi.fn(),
   };
   const logged: unknown[] = [];
   let held = new Set<string>();
@@ -340,6 +351,18 @@ describe("notice routes", () => {
     notices.unpin.mockImplementation(async (_s: unknown, _i: unknown, h?: Hooks) =>
       runHook(h, record()),
     );
+    for (const write of [notices.restore, notices.deleteNow]) {
+      write.mockImplementation(
+        async (
+          _scope: unknown,
+          _id: unknown,
+          hooks?: { onCommitting?: (tx: unknown, id: string) => Promise<void> },
+        ) => {
+          await hooks?.onCommitting?.(TX, ID);
+        },
+      );
+    }
+    notices.listDeleted.mockResolvedValue({ items: [], nextCursor: null });
     notices.deleteMany.mockImplementation(
       async (
         _scope: unknown,
@@ -352,7 +375,7 @@ describe("notice routes", () => {
     );
   });
 
-  it("registers the thirteen routes, reads and writes marked as such, with no ID or slug in a path", () => {
+  it("registers the sixteen routes, reads and writes marked as such, with no ID or slug in a path", () => {
     const routes = noticeRoutes(makeDeps());
     expect(routes.map((r) => `${r.method} ${r.pattern}`).sort()).toEqual(
       NAMES.map((n) => `POST ${BASE}/${n}`).sort(),
@@ -415,14 +438,14 @@ describe("notice routes", () => {
     });
 
     it("answers 200 with the right permission, the positive control of every refusal below", async () => {
-      expect((await call(name)).status).toBe(200);
+      expect((await call(name)).status).toBe(success(name));
     });
   });
 
-  it("pin 58: create, update, duplicate and delete need notices.manage and nothing else", async () => {
-    for (const name of MANAGE_WRITES) {
+  it("pin 58: every notice write of a manager, and the Deleted list, need notices.manage and nothing else", async () => {
+    for (const name of [...MANAGE_WRITES, ...MANAGE_READS]) {
       grant(MANAGE);
-      expect((await call(name)).status, `${name} with manage`).toBe(200);
+      expect((await call(name)).status, `${name} with manage`).toBe(success(name));
 
       grant(APPROVE);
       vi.mocked(db.appendAuditEvent).mockClear();
@@ -439,6 +462,9 @@ describe("notice routes", () => {
     expect(notices.update).toHaveBeenCalledTimes(1);
     expect(notices.duplicate).toHaveBeenCalledTimes(1);
     expect(notices.deleteMany).toHaveBeenCalledTimes(1);
+    expect(notices.restore).toHaveBeenCalledTimes(1);
+    expect(notices.deleteNow).toHaveBeenCalledTimes(1);
+    expect(notices.listDeleted).toHaveBeenCalledTimes(1);
   });
 
   it("pin 59: approve, reject, pin and unpin need notices.approve and nothing else", async () => {
@@ -536,7 +562,7 @@ describe("notice routes", () => {
   it("pin 64: a write answers 402 when billing is read-only and 423 when suspended; a read answers 200", async () => {
     for (const name of WRITES) {
       billing.assertWritable.mockResolvedValue(undefined);
-      expect((await call(name)).status, `${name} positive control`).toBe(200);
+      expect((await call(name)).status, `${name} positive control`).toBe(success(name));
     }
     const callsAfterControls = repositoryCalls();
 
@@ -546,10 +572,10 @@ describe("notice routes", () => {
       expect(response.status, `${name} read-only`).toBe(402);
       expect(await response.text()).toBe("");
     }
-    for (const name of READS) {
+    for (const name of [...READS, ...MANAGE_READS]) {
       expect((await call(name)).status, `${name} read-only`).toBe(200);
     }
-    expect(repositoryCalls()).toBe(callsAfterControls + READS.length);
+    expect(repositoryCalls()).toBe(callsAfterControls + READS.length + MANAGE_READS.length);
 
     billing.assertWritable.mockResolvedValue(undefined);
     tenancy.isCommunitySuspended.mockResolvedValue(true);
@@ -558,7 +584,7 @@ describe("notice routes", () => {
       expect(response.status, `${name} suspended`).toBe(423);
       expect(await response.json()).toEqual({ error: "community_suspended" });
     }
-    for (const name of READS) {
+    for (const name of [...READS, ...MANAGE_READS]) {
       expect((await call(name)).status, `${name} suspended`).toBe(200);
     }
   });
@@ -1048,6 +1074,8 @@ describe("notice routes", () => {
         "engagement.notice.saved",
         "engagement.notice.duplicated",
         "engagement.notice.deleted",
+        "engagement.notice.restored",
+        "engagement.notice.deleted_now",
         "engagement.notice.approved",
         "engagement.notice.rejected",
         "engagement.notice.pinned",
@@ -1097,8 +1125,9 @@ describe("notice routes", () => {
         expect(usage.recordNoticeUsage).toHaveBeenCalledWith(TX, CLOCK);
       }
       usage.recordNoticeUsage.mockClear();
-      for (const name of ["approve", "reject", "pin", "unpin", "delete", ...READS]) {
-        expect((await call(name)).status, name).toBe(200);
+      const others = ["approve", "reject", "pin", "unpin", "delete", "restore", "delete-now"];
+      for (const name of [...others, ...READS, ...MANAGE_READS]) {
+        expect((await call(name)).status, name).toBe(success(name));
       }
       expect(usage.recordNoticeUsage).not.toHaveBeenCalled();
     });
@@ -1151,14 +1180,31 @@ describe("notice routes", () => {
       }
     });
 
+    it("the Deleted list routes answer 409 not_restorable and 400 for a bad cursor", async () => {
+      for (const [name, method] of [
+        ["restore", notices.restore],
+        ["delete-now", notices.deleteNow],
+      ] as const) {
+        method.mockRejectedValueOnce(new DeletedItemsError("not_restorable"));
+        const response = await call(name);
+        expect(response.status, name).toBe(409);
+        expect(await response.json(), name).toEqual({ error: "not_restorable" });
+      }
+      notices.listDeleted.mockRejectedValueOnce(new DeletedItemsError("invalid_cursor"));
+      const response = await call("deleted/list");
+      expect(response.status).toBe(400);
+      expect(await response.text()).toBe("");
+    });
+
     it("pin 67: a forced throw answers 500 with an empty body and nothing of the failure is logged", async () => {
       for (const name of NAMES) {
-        const method =
-          name === "delete"
-            ? notices.deleteMany
-            : name === "export"
-              ? notices.listForExport
-              : notices[name as keyof typeof notices];
+        const named: Partial<Record<string, ReturnType<typeof vi.fn>>> = {
+          delete: notices.deleteMany,
+          export: notices.listForExport,
+          "deleted/list": notices.listDeleted,
+          "delete-now": notices.deleteNow,
+        };
+        const method = named[name] ?? notices[name as keyof typeof notices];
         method.mockRejectedValueOnce(new Error(SECRET_FAILURE));
         const response = await call(name);
         expect(response.status, name).toBe(500);
@@ -1181,7 +1227,7 @@ describe("notice routes", () => {
         return callback(tx as never);
       });
       for (const name of NAMES) {
-        expect((await call(name)).status, name).toBe(200);
+        expect((await call(name)).status, name).toBe(success(name));
       }
       // The failure paths too.
       notices.create.mockRejectedValueOnce(new NoticesError("invalid_input"));

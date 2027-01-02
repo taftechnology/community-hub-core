@@ -36,6 +36,7 @@ const CLASSES: Record<string, string> = Object.fromEntries([
   ),
   ...by("volunteers", "internal", "person_id status status_changed_at status_changed_by"),
   ...by("volunteers", "internal", "identity_checked_at identity_checked_by"),
+  ...by("volunteers", "internal", "deleted_at deleted_by"),
   ...by("volunteers", "restricted", "birth_date details"),
   ...by("volunteers", "confidential", "role_title"),
   ...by("volunteers", "confidential-queryable", "ministry_areas works_with_children"),

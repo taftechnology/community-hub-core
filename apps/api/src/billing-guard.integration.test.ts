@@ -12,7 +12,12 @@ import {
 } from "@community-hub/access";
 import { addMember } from "@community-hub/access/testing";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
-import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
+import {
+  applyProductMigrations,
+  newId,
+  withAppTransaction,
+  withDeletedItemsTransaction,
+} from "@community-hub/db";
 import {
   createPlaintextAppSql,
   createPlaintextDirectSql,
@@ -155,6 +160,8 @@ const BULLETIN_WRITE_ROUTE_KEYS = [
   "POST /v1/engagement/bulletins/set-status",
   "POST /v1/engagement/bulletins/duplicate",
   "POST /v1/engagement/bulletins/delete",
+  "POST /v1/engagement/bulletins/restore",
+  "POST /v1/engagement/bulletins/delete-now",
 ];
 
 // The certification write routes sweep the file store after the guard, so they are exercised up to
@@ -171,6 +178,8 @@ const RECORDS_WRITE_ROUTE_KEYS = [
   "POST /v1/records/create",
   "POST /v1/records/update",
   "POST /v1/records/delete",
+  "POST /v1/records/restore",
+  "POST /v1/records/delete-now",
   "POST /v1/records/documents/add",
   "POST /v1/records/documents/remove",
 ];
@@ -182,6 +191,8 @@ const VOLUNTEERS_WRITE_ROUTE_KEYS = [
   "POST /v1/volunteers/update",
   "POST /v1/volunteers/status",
   "POST /v1/volunteers/delete",
+  "POST /v1/volunteers/restore",
+  "POST /v1/volunteers/delete-now",
   "POST /v1/volunteers/identity-checked",
   "POST /v1/volunteers/checks/add",
   "POST /v1/volunteers/checks/remove",
@@ -861,24 +872,23 @@ describe("billing guard against a real database", () => {
   // A number that changes when the named notice write lands.
   async function noticeMeasure(
     setup: OrgSetup,
-    measure: "notices" | "approved" | "rejected" | "pinned" | "edited",
+    measure: "notices" | "approved" | "rejected" | "pinned" | "edited" | "stored",
   ): Promise<number> {
-    return withAppTransaction(
-      app,
-      { orgId: setup.orgId, communityId: setup.communityId },
-      async (tx) => {
-        const rows = await tx<{ n: number }[]>`
+    // "stored" counts deleted notices too.
+    const within = measure === "stored" ? withDeletedItemsTransaction : withAppTransaction;
+    return within(app, { orgId: setup.orgId, communityId: setup.communityId }, async (tx) => {
+      const rows = await tx<{ n: number }[]>`
           select case ${measure}::text
             when 'notices' then (select count(*) from app.notices)
+            when 'stored' then (select count(*) from app.notices)
             when 'approved' then (select count(*) from app.notices where approval_status = 'approved')
             when 'rejected' then (select count(*) from app.notices where approval_status = 'rejected')
             when 'pinned' then (select count(*) from app.notices where pinned_at is not null)
             else (select count(*) from app.notices where title = ${NOTICE_EDITED_TITLE})
           end::int as n
         `;
-        return rows[0]!.n;
-      },
-    );
+      return rows[0]!.n;
+    });
   }
 
   // A synthetic notice written through the repository: Pending (as a user who cannot approve
@@ -1005,26 +1015,52 @@ describe("billing guard against a real database", () => {
     return { id: made.id, updatedAt: made.updatedAt.toISOString() };
   }
 
+  async function seedDeletedNotice(setup: OrgSetup): Promise<string> {
+    const { id } = await seedNotice(setup);
+    const repo = createNoticesRepository({ sql: app, now: () => setup.now });
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.deleteMany({ orgId: setup.orgId, communityId: setup.communityId }, [id], undefined, {
+        actorUserId: setup.ownerUserId,
+      }),
+    );
+    return id;
+  }
+
   // A number that changes when the named event or RSVP write lands.
   async function eventMeasure(
     setup: OrgSetup,
-    measure: "events" | "drafts" | "edited" | "rsvps",
+    measure: "events" | "drafts" | "edited" | "rsvps" | "stored",
   ): Promise<number> {
-    return withAppTransaction(
-      app,
-      { orgId: setup.orgId, communityId: setup.communityId },
-      async (tx) => {
-        const rows = await tx<{ n: number }[]>`
+    // "stored" counts deleted events too.
+    const within = measure === "stored" ? withDeletedItemsTransaction : withAppTransaction;
+    return within(app, { orgId: setup.orgId, communityId: setup.communityId }, async (tx) => {
+      const rows = await tx<{ n: number }[]>`
           select case ${measure}::text
             when 'events' then (select count(*) from app.events)
+            when 'stored' then (select count(*) from app.events)
             when 'drafts' then (select count(*) from app.events where status = 'draft')
             when 'rsvps' then (select count(*) from app.event_rsvps)
             else (select count(*) from app.events where title = ${EVENT_EDITED_TITLE})
           end::int as n
         `;
-        return rows[0]!.n;
-      },
+      return rows[0]!.n;
+    });
+  }
+
+  async function seedDeletedEvent(setup: OrgSetup): Promise<string> {
+    const { id } = await seedEvent(setup);
+    const repo = createEventsRepository({
+      sql: app,
+      people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
+      now: () => setup.now,
+    });
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.delete(
+        { orgId: setup.orgId, communityId: setup.communityId },
+        { id, actorUserId: setup.ownerUserId },
+      ),
     );
+    return id;
   }
 
   async function seedEvent(
@@ -1113,24 +1149,34 @@ describe("billing guard against a real database", () => {
   // A number that changes when the named forms write lands.
   async function formsMeasure(
     setup: OrgSetup,
-    measure: "forms" | "published" | "inactive" | "edited" | "origins",
+    measure: "forms" | "published" | "inactive" | "edited" | "origins" | "deleted",
   ): Promise<number> {
-    return withAppTransaction(
-      app,
-      { orgId: setup.orgId, communityId: setup.communityId },
-      async (tx) => {
-        const rows = await tx<{ n: number }[]>`
+    // A deleted form is seen only inside the Deleted list's own transaction.
+    const inside = measure === "deleted" ? withDeletedItemsTransaction : withAppTransaction;
+    return inside(app, { orgId: setup.orgId, communityId: setup.communityId }, async (tx) => {
+      const rows = await tx<{ n: number }[]>`
           select case ${measure}::text
             when 'forms' then (select count(*) from app.forms)
+            when 'deleted' then (select count(*) from app.forms where deleted_at is not null)
             when 'published' then (select count(*) from app.form_versions where state = 'published')
             when 'inactive' then (select count(*) from app.forms where status = 'inactive')
             when 'origins' then (select count(*) from app.public_site_origins)
             else (select count(*) from app.forms where title = ${FORMS_EDITED_TITLE})
           end::int as n
         `;
-        return rows[0]!.n;
-      },
+      return rows[0]!.n;
+    });
+  }
+
+  /** A form in the Deleted list. */
+  async function seedDeletedForm(setup: OrgSetup): Promise<string> {
+    const made = await seedForm(setup);
+    const repo = createFormsRepository({ sql: app, clock: { now: () => setup.now } });
+    const scope = { orgId: setup.orgId, communityId: setup.communityId };
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.deleteForm(scope, { formId: made.id, actorUserId: setup.ownerUserId }),
     );
+    return made.id;
   }
 
   async function seedForm(
@@ -1356,6 +1402,32 @@ describe("billing guard against a real database", () => {
           return {
             body: { communitySlug: setup.slug, formId: seeded.id },
             count: () => formsMeasure(setup, "forms"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/forms/restore",
+      {
+        path: "/v1/forms/restore",
+        prepare: async (setup) => {
+          const id = await seedDeletedForm(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => formsMeasure(setup, "forms"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/forms/delete-now",
+      {
+        path: "/v1/forms/delete-now",
+        prepare: async (setup) => {
+          const id = await seedDeletedForm(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => formsMeasure(setup, "deleted"),
           };
         },
       },
@@ -2919,6 +2991,32 @@ describe("billing guard against a real database", () => {
       },
     ],
     [
+      "POST /v1/engagement/notices/restore",
+      {
+        path: "/v1/engagement/notices/restore",
+        prepare: async (setup) => {
+          const id = await seedDeletedNotice(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => noticeMeasure(setup, "notices"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/notices/delete-now",
+      {
+        path: "/v1/engagement/notices/delete-now",
+        prepare: async (setup) => {
+          const id = await seedDeletedNotice(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => noticeMeasure(setup, "stored"),
+          };
+        },
+      },
+    ],
+    [
       "POST /v1/engagement/notices/approve",
       {
         path: "/v1/engagement/notices/approve",
@@ -3085,6 +3183,32 @@ describe("billing guard against a real database", () => {
           return {
             body: { communitySlug: setup.slug, id: seeded.id },
             count: () => eventMeasure(setup, "events"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/events/restore",
+      {
+        path: "/v1/engagement/events/restore",
+        prepare: async (setup) => {
+          const id = await seedDeletedEvent(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => eventMeasure(setup, "events"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/events/delete-now",
+      {
+        path: "/v1/engagement/events/delete-now",
+        prepare: async (setup) => {
+          const id = await seedDeletedEvent(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => eventMeasure(setup, "stored"),
           };
         },
       },
@@ -3768,6 +3892,12 @@ describe("billing guard against a real database", () => {
     }
   }, 120_000);
 
+  it("still answers the forms' Deleted list in the read_only state, being a read", async () => {
+    const setup = await createFreshSetup("read_only");
+    const listed = await post("/v1/forms/deleted/list", { communitySlug: setup.slug }, setup.token);
+    expect(listed.status).toBe(200);
+  }, 30_000);
+
   it("refuses both files routes with 402 and an empty body in the read_only state, before any S3 call", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
@@ -3929,7 +4059,7 @@ describe("billing guard against a real database", () => {
     }
   }, 30_000);
 
-  it("refuses the four bulletin write routes with 402 and an empty body in the read_only state, before any S3 call", async () => {
+  it("refuses the six bulletin write routes with 402 and an empty body in the read_only state, before any S3 call", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
       .filter((r) => (r as { billing?: string }).billing === "write")
@@ -3956,6 +4086,8 @@ describe("billing guard against a real database", () => {
       },
       "/v1/engagement/bulletins/duplicate": { communitySlug: setup.slug, id },
       "/v1/engagement/bulletins/delete": { communitySlug: setup.slug, ids: [id] },
+      "/v1/engagement/bulletins/restore": { communitySlug: setup.slug, id },
+      "/v1/engagement/bulletins/delete-now": { communitySlug: setup.slug, id },
     };
     for (const [route, body] of Object.entries(bodies)) {
       const response = await post(route, body, setup.token);
@@ -3991,7 +4123,7 @@ describe("billing guard against a real database", () => {
     }
   }, 30_000);
 
-  it("refuses the five records write routes with 402 and an empty body in the read_only state", async () => {
+  it("refuses the seven records write routes with 402 and an empty body in the read_only state", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
       .filter((r) => (r as { billing?: string }).billing === "write")
@@ -4012,6 +4144,8 @@ describe("billing guard against a real database", () => {
         state: "open",
       },
       "/v1/records/delete": { communitySlug: setup.slug, id },
+      "/v1/records/restore": { communitySlug: setup.slug, id },
+      "/v1/records/delete-now": { communitySlug: setup.slug, id },
       "/v1/records/documents/add": {
         communitySlug: setup.slug,
         recordId: id,
@@ -4025,9 +4159,16 @@ describe("billing guard against a real database", () => {
       expect(response.status, route).toBe(402);
       expect(await response.text()).toBe("");
     }
+    // The Deleted list is a read: a read-only community still sees it.
+    const listed = await post(
+      "/v1/records/deleted/list",
+      { communitySlug: setup.slug },
+      setup.token,
+    );
+    expect(listed.status).toBe(200);
   }, 30_000);
 
-  it("refuses the nine volunteers write routes with 402 and an empty body in the read_only state", async () => {
+  it("refuses the eleven volunteers write routes with 402 and an empty body in the read_only state", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
       .filter((r) => (r as { billing?: string }).billing === "write")
@@ -4054,6 +4195,8 @@ describe("billing guard against a real database", () => {
       "/v1/volunteers/update": { communitySlug, ...fields, id, version: 1 },
       "/v1/volunteers/status": { communitySlug, id, status: "rejected" },
       "/v1/volunteers/delete": { communitySlug, id },
+      "/v1/volunteers/restore": { communitySlug, id },
+      "/v1/volunteers/delete-now": { communitySlug, id },
       "/v1/volunteers/identity-checked": { communitySlug, id, checked: true },
       "/v1/volunteers/checks/add": {
         communitySlug,
@@ -4078,6 +4221,13 @@ describe("billing guard against a real database", () => {
       expect(response.status, route).toBe(402);
       expect(await response.text()).toBe("");
     }
+    // The Deleted list is a read: a read-only community still sees it.
+    const listed = await post(
+      "/v1/volunteers/deleted/list",
+      { communitySlug: setup.slug },
+      setup.token,
+    );
+    expect(listed.status).toBe(200);
   }, 30_000);
 
   it("refuses the fifteen membership write routes with 402 and an empty body in the read_only state", async () => {

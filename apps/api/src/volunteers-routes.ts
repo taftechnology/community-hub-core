@@ -1,5 +1,6 @@
 import { holdsPermission } from "@community-hub/access";
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
+import { deletedItemBody, deletedItemsListBody } from "@community-hub/contracts/deleted-items";
 import {
   volunteersChecksAddBody,
   volunteersChecksNumberBody,
@@ -47,7 +48,10 @@ import {
   addCheckIn,
   addDocumentsIn,
   createVolunteerIn,
-  deleteVolunteerIn,
+  deleteVolunteer,
+  deleteVolunteerNow,
+  listDeletedVolunteers,
+  restoreVolunteer,
   listDocumentsIn,
   listVolunteerDocumentsIn,
   listVolunteersIn,
@@ -69,6 +73,7 @@ import {
   type VolunteersSealer,
 } from "@community-hub/volunteers";
 
+import { deletedItemsRefusal, deletedListAnswer } from "./deleted-items.js";
 import { bearer, empty, presentedHostname } from "./auth-routes.js";
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
@@ -164,6 +169,10 @@ export function volunteersRoutes(deps: VolunteersRouteDeps): GateRoute[] {
   }
 
   function mapError(request: Request, error: unknown): Response {
+    const refused = deletedItemsRefusal(error);
+    if (refused !== null) {
+      return finish(request, refused);
+    }
     if (error instanceof CannotAdd) {
       return finish(request, answer({ code: error.code }, 409));
     }
@@ -508,16 +517,41 @@ export function volunteersRoutes(deps: VolunteersRouteDeps): GateRoute[] {
     }),
 
     route("/delete", "write", volunteersDeleteBody, async ({ body, userId, scope, sql }) => {
-      const files = filesOf(sql);
-      const deleted = await withAppTransaction(sql, scope, (tx) =>
-        deleteVolunteerIn(tx, files, scope, { actorUserId: userId, id: body.id }),
-      );
-      if (deleted === null) {
+      const deleted = await deleteVolunteer(sql, scope, { actorUserId: userId, id: body.id });
+      if (!deleted) {
         return empty(404);
       }
-      await sweep(sql, scope);
       const response: VolunteersDeleteResponse = { deleted: true };
       return answer(response);
+    }),
+
+    route("/deleted/list", "read", deletedItemsListBody, async ({ body, userId, scope, sql }) => {
+      // A deleted contact's name follows the rule of the contacts' Deleted list.
+      const mayNameDeletedContacts = await withAppTransaction(
+        sql,
+        scope,
+        async (tx) =>
+          (await holdsPermission(tx, userId, "people.view")) &&
+          (await holdsPermission(tx, userId, "people.delete")),
+      );
+      const page = await listDeletedVolunteers(sql, { sealer: deps.sealer }, scope, {
+        actorUserId: userId,
+        mayNameDeletedContacts,
+        cursor: body.cursor,
+        limit: body.limit,
+      });
+      return deletedListAnswer(deps, sql, scope, userId, page);
+    }),
+
+    route("/restore", "write", deletedItemBody, async ({ body, userId, scope, sql }) => {
+      await restoreVolunteer(sql, scope, { actorUserId: userId, id: body.id });
+      return empty(204);
+    }),
+
+    route("/delete-now", "write", deletedItemBody, async ({ body, userId, scope, sql }) => {
+      await deleteVolunteerNow(sql, filesOf(sql), scope, { actorUserId: userId, id: body.id });
+      await sweep(sql, scope);
+      return empty(204);
     }),
 
     route("/identity-checked", "write", volunteersIdentityCheckedBody, async (input) => {

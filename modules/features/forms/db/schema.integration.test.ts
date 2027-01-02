@@ -93,9 +93,10 @@ async function insertVersion(
   formId: string,
   number: number,
   state: "draft" | "published" | "retired",
+  sql: AppSql | Direct = appSql,
 ): Promise<string> {
   const id = newId();
-  await withAppTransaction(appSql, scope, async (tx) => {
+  await withAppTransaction(sql, scope, async (tx) => {
     await tx`
       insert into app.form_versions (org_id, community_id, id, form_id, number, state, definition, settings, created_at)
       values (${scope.orgId}, ${scope.communityId}, ${id}, ${formId}, ${number}, ${state},
@@ -111,11 +112,17 @@ async function insertSubmission(
   scope: Scope,
   formId: string,
   versionId: string,
-  opts: { reference?: string; token?: string; minor?: boolean; personId?: string | null } = {},
+  opts: {
+    reference?: string;
+    token?: string;
+    minor?: boolean;
+    personId?: string | null;
+    sql?: Direct;
+  } = {},
 ): Promise<string> {
   const id = newId();
   const minor = opts.minor === true;
-  await withAppTransaction(appSql, scope, async (tx) => {
+  await withAppTransaction(opts.sql ?? appSql, scope, async (tx) => {
     await tx`
       insert into app.form_submissions
         (org_id, community_id, id, form_id, version_id, reference, token, is_minor, submitted_at,
@@ -190,20 +197,22 @@ describe("forms tables", () => {
   });
 
   it("starts every named unique key with org_id: the same slug, reference and token in two organisations", async () => {
-    const keys = await direct<{ conname: string; first: string }[]>`
-      select c.conname, a.attname as first
-      from pg_constraint c
-      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
-      where c.contype = 'u' and c.conname in (
+    // A unique index, not a constraint, keeps the address: it leaves deleted forms out.
+    const keys = await direct<{ name: string; first: string }[]>`
+      select i.relname as name, a.attname as first
+      from pg_index x
+      join pg_class i on i.oid = x.indexrelid
+      join pg_attribute a on a.attrelid = x.indrelid and a.attnum = x.indkey[0]
+      where x.indisunique and i.relname in (
         'forms_slug_unique', 'form_submissions_token_unique',
         'form_submissions_reference_unique', 'public_site_origins_origin_unique')
-      order by c.conname
+      order by i.relname
     `;
     expect(keys).toEqual([
-      { conname: "form_submissions_reference_unique", first: "org_id" },
-      { conname: "form_submissions_token_unique", first: "org_id" },
-      { conname: "forms_slug_unique", first: "org_id" },
-      { conname: "public_site_origins_origin_unique", first: "org_id" },
+      { name: "form_submissions_reference_unique", first: "org_id" },
+      { name: "form_submissions_token_unique", first: "org_id" },
+      { name: "forms_slug_unique", first: "org_id" },
+      { name: "public_site_origins_origin_unique", first: "org_id" },
     ]);
 
     const one = await makeScope();
@@ -261,26 +270,37 @@ describe("forms tables", () => {
     const mine = await seedForm(org);
     const theirs = await seedForm(sibling);
 
+    // Another community's form cannot be seen by the row rule for deleted items either, which
+    // answers before the foreign key (0083). A version of another form is still the key's to refuse.
     await expect(insertSubmission(sibling, mine.formId, theirs.versionId)).rejects.toMatchObject({
-      code: "23503",
-      constraint_name: "form_submissions_form_fk",
+      code: "42501",
     });
     await expect(insertSubmission(sibling, theirs.formId, mine.versionId)).rejects.toMatchObject({
       code: "23503",
       constraint_name: "form_submissions_version_fk",
     });
     await expect(insertVersion(sibling, mine.formId, 2, "draft")).rejects.toMatchObject({
-      code: "23503",
-      constraint_name: "form_versions_form_fk",
+      code: "42501",
     });
-    await expect(
-      withAppTransaction(appSql, sibling, async (tx) => {
+    const recipient = (sql: AppSql | Direct) =>
+      withAppTransaction(sql, sibling, async (tx) => {
         await tx`
           insert into app.form_recipients (org_id, community_id, id, form_id, user_id, created_at)
           values (${sibling.orgId}, ${sibling.communityId}, ${newId()}, ${mine.formId}, ${newId()}, now())
         `;
-      }),
-    ).rejects.toMatchObject({ code: "23503", constraint_name: "form_recipients_form_fk" });
+      });
+    await expect(recipient(appSql)).rejects.toMatchObject({ code: "42501" });
+    await expect(recipient(direct)).rejects.toMatchObject({
+      code: "23503",
+      constraint_name: "form_recipients_form_fk",
+    });
+    await expect(
+      insertSubmission(sibling, mine.formId, theirs.versionId, { sql: direct }),
+    ).rejects.toMatchObject({ code: "23503", constraint_name: "form_submissions_form_fk" });
+    await expect(insertVersion(sibling, mine.formId, 2, "draft", direct)).rejects.toMatchObject({
+      code: "23503",
+      constraint_name: "form_versions_form_fk",
+    });
     // The control: the same insert against its own community's form is accepted.
     await insertSubmission(sibling, theirs.formId, theirs.versionId);
   });
@@ -370,16 +390,18 @@ describe("forms tables", () => {
     const { formId, versionId } = await seedForm(scope);
     const submissionId = await insertSubmission(scope, formId, versionId, { minor: true });
     const keyId = newId();
-    const insertKey = (target: Scope, submission: string) =>
-      withAppTransaction(appSql, target, async (tx) => {
+    const insertKey = (target: Scope, submission: string, sql: AppSql | Direct = appSql) =>
+      withAppTransaction(sql, target, async (tx) => {
         await tx`
           insert into app.form_submission_keys
             (org_id, community_id, id, submission_id, wrapped, key_version, parent_key_id)
           values (${target.orgId}, ${target.communityId}, ${keyId}, ${submission}, ${SEALED}, '1', ${newId()})
         `;
       });
-    // A key row cannot point at another community's submission.
-    await expect(insertKey(sibling, submissionId)).rejects.toMatchObject({
+    // A key row cannot point at another community's submission: the row rule for deleted items
+    // cannot see it and answers first (0083), and the foreign key refuses it without that rule.
+    await expect(insertKey(sibling, submissionId)).rejects.toMatchObject({ code: "42501" });
+    await expect(insertKey(sibling, submissionId, direct)).rejects.toMatchObject({
       code: "23503",
       constraint_name: "form_submission_keys_submission_fk",
     });

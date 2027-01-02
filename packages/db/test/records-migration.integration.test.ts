@@ -33,6 +33,15 @@ async function asApp<T>(sql: Sql, scope: Scope | null, work: (tx: Tx) => Promise
   })) as T;
 }
 
+/** The connection that applied the migrations, which the rule for deleted items does not apply to. */
+async function asOwner<T>(sql: Sql, scope: Scope, work: (tx: Tx) => Promise<T>): Promise<T> {
+  return sql.begin(async (tx) => {
+    await tx`select set_config('app.org_id', ${scope.orgId}, true),
+      set_config('app.community_id', ${scope.communityId}, true)`;
+    return work(tx as unknown as Tx);
+  }) as Promise<T>;
+}
+
 async function failureOf(work: () => Promise<unknown>) {
   let caught: unknown = null;
   try {
@@ -113,9 +122,10 @@ describe("records migration 0071", () => {
     recordId: string,
     fileId: string,
     as: Scope = scope,
+    run: typeof asApp = asApp,
   ): Promise<string> {
     const id = newId();
-    await asApp(sql, as, async (tx) => {
+    await run(sql, as, async (tx) => {
       await tx`
         insert into app.record_documents
           (org_id, community_id, id, record_id, file_id, name, created_by, created_at)
@@ -156,7 +166,9 @@ describe("records migration 0071", () => {
       `;
       expect(policies).toEqual([
         { tablename: "record_documents", policyname: "community_isolation", roles: "{public}" },
+        { tablename: "record_documents", policyname: "hide_deleted", roles: "{app}" },
         { tablename: "records", policyname: "community_isolation", roles: "{public}" },
+        { tablename: "records", policyname: "hide_deleted", roles: "{app}" },
         { tablename: "records", policyname: "records_definer_read", roles: "{migrator}" },
       ]);
     });
@@ -190,7 +202,12 @@ describe("records migration 0071", () => {
       const theirs = await record(sibling);
 
       const wrongRecord = await failureOf(async () => document(first, theirs, await file(first)));
-      expect(wrongRecord.constraint_name).toBe("record_documents_record_fk");
+      // The rule for deleted items cannot see that record either, and answers first (0083).
+      expect(wrongRecord.code).toBe("42501");
+      const byKey = await failureOf(async () =>
+        document(first, theirs, await file(first), first, asOwner),
+      );
+      expect(byKey.constraint_name).toBe("record_documents_record_fk");
       const wrongFile = await failureOf(async () => document(first, mine, await file(sibling)));
       expect(wrongFile.constraint_name).toBe("record_documents_file_fk");
     });
@@ -247,6 +264,8 @@ describe("records migration 0071", () => {
         [
           "auto_renewal",
           "closed_as",
+          "deleted_at",
+          "deleted_by",
           "due_date",
           "notify_before_days",
           "reminded_at",

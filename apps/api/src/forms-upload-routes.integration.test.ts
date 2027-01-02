@@ -875,6 +875,50 @@ describe("public form upload route", { timeout: 300_000 }, () => {
     expect(after.links).toBe(before.links);
   });
 
+  it("an upload that races a delete of the form answers as for a missing form and leaves no file behind (ADR 0056)", async () => {
+    const raced = await h.newWorld("delraceup");
+    const racedForm = await uploadForm(raced.scope, "Raced upload form");
+    const body = bodyFor({ scope: raced.scope }, racedForm);
+    const unknown = await post({ ...body, form: "no-such-form" }, freshAddress());
+    let commit!: () => void;
+    const committing = new Promise<void>((resolve) => (commit = resolve));
+    let reached!: () => void;
+    const deleted = new Promise<void>((resolve) => (reached = resolve));
+    const deleting = direct.begin(async (tx) => {
+      await tx`
+        update app.forms set deleted_at = now(), deleted_by = ${ACTOR}::uuid
+        where id = ${racedForm.formId}::uuid
+      `;
+      reached();
+      await committing;
+    });
+    await deleted;
+    const answering = post(body, freshAddress());
+    for (let tries = 0; ; tries += 1) {
+      const waiting = await runtimes.app`
+        select 1 from pg_stat_activity
+        where datname = current_database() and usename = 'app' and wait_event_type = 'Lock'
+      `;
+      if (waiting.length > 0) {
+        break;
+      }
+      expect(tries, "the upload waits on the form row").toBeLessThan(150);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    commit();
+    await deleting;
+    const answer = await answering;
+    expect(seen(answer)).toEqual(seen(unknown));
+    const files = await direct<{ status: string }[]>`
+      select status from app.files where community_id = ${raced.scope.communityId}::uuid
+    `;
+    expect(files.map((file) => file.status)).toEqual(["discarded"]);
+    const links = await direct`
+      select 1 from app.form_submission_files where community_id = ${raced.scope.communityId}::uuid
+    `;
+    expect(links).toHaveLength(0);
+  });
+
   it("FU-33 a failed release is best effort: the upload still answers 200", async () => {
     hook = (step) => {
       if (step === "release") {

@@ -391,6 +391,38 @@ export async function countBroadcastsStarted(
   return rows[0]?.n ?? 0;
 }
 
+/**
+ * Stops the waiting messages to an event's RSVPs when the event is deleted (ADR 0056), in the
+ * delete's transaction. A restored event starts none of them again.
+ */
+export async function stopEventMessages(
+  tx: AppTransaction,
+  scope: { orgId: string; communityId: string },
+  input: { eventId: string; now: Date },
+): Promise<void> {
+  const stopped = await tx<{ id: string }[]>`
+    update app.broadcasts
+    set status = 'stopped', stop_reason = 'event_deleted', finished_at = ${input.now}
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and kind = 'message'
+      and audience = 'event_rsvps'
+      and audience_ids = array[${input.eventId}]::uuid[]
+      and status in ('scheduled', 'sending')
+      and deleted_at is null
+    returning id
+  `;
+  for (const { id } of stopped) {
+    await appendAuditEvent(tx, {
+      actorKind: "system",
+      actorId: null,
+      action: "communications.broadcast.stopped",
+      purpose: "communications.broadcast.stopped",
+      targetIds: [scope.orgId, scope.communityId, id],
+    });
+  }
+}
+
 // Removes the text and the history entry. A scheduled message is thereby cancelled and a sending
 // one stopped: both end as 'stopped', and the sender no longer claims them. The recipient rows
 // stay, so the unsubscribe links already sent keep working. Deleting twice changes nothing.

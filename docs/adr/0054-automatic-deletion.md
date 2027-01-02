@@ -5,6 +5,7 @@
 - Spec: docs/specs/2026-12-31-automatic-deletion.md
 - Plan: docs/plans/2026-12-31-automatic-deletion.md
 - Amends: [ADR 0014](0014-platform-billing-state.md) (point 7: this job doesn't stop at a read-only community), [ADR 0020](0020-contact-deletion-definer-purge.md) and [ADR 0021](0021-family-deletion-household-key-purge.md) (what starts a purge), and [ADR 0026](0026-community-memberships-and-session-record.md) (how long a sign-in code's row stays)
+- Amended by: [ADR 0056](0056-deleted-lists.md) (six more kinds: notices, bulletins, events, records, volunteers and forms, 720 hours after staff delete them)
 - Related: [ADR 0031](0031-support-requests.md), [ADR 0035](0035-child-form-submissions.md), [ADR 0042](0042-certificate-requests.md), [ADR 0047](0047-announcement-email-and-newsletter-consent.md), architecture §12.4
 
 ## Context

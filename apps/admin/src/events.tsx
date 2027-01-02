@@ -21,6 +21,8 @@ import { isSupportSession } from "./support-session.js";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { useCommunity } from "./community";
+import { useDeletedChoice } from "./deleted-choice";
+import { DeletedList } from "./deleted-list";
 import { EventForm } from "./event-form";
 import { RsvpReport } from "./event-rsvps";
 import { deleteWording, EventPage } from "./event-view";
@@ -46,6 +48,7 @@ import {
   STATUS_LABELS,
   unpublishEvent,
   viewEvent,
+  browserTimeZone,
 } from "./events-api";
 import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
@@ -173,6 +176,9 @@ export function EventsPage() {
   };
   const [queryState, setQueryState] = useState<QueryState>(fresh);
   const query = queryState.key === communityKey ? queryState : fresh;
+  const [deletedChosen, setDeletedChosen] = useDeletedChoice(communityKey);
+  const mayDelete = permitted && !isSupportSession();
+  const showDeleted = deletedChosen && mayDelete;
 
   const [reloadKey, setReloadKey] = useState(0);
   const [modeState, setModeState] = useState<ModeState>({
@@ -566,6 +572,7 @@ export function EventsPage() {
           initial={mode.event}
           message={mode.message}
           canSeeRsvps={canSeeRsvps}
+          timeZone={load.kind === "ready" ? (load.data.timeZone ?? null) : null}
           onBack={() => {
             leaveMode({ kind: "row", id: mode.id });
           }}
@@ -642,6 +649,22 @@ export function EventsPage() {
     query.category !== "" && !categories.includes(query.category)
       ? [...categories, query.category]
       : categories;
+
+  // "Deleted" is a choice of the status filter that the event list itself never sees. Leaving it
+  // reads the list again, which a restore may have changed.
+  function changeStatus(status: string) {
+    if (status === "deleted") {
+      setDeletedChosen(true);
+      setMessage(null);
+      setProblem(null);
+      return;
+    }
+    if (showDeleted) {
+      setDeletedChosen(false);
+      reload();
+    }
+    changeQuery({ status, page: 1 });
+  }
 
   function onSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -789,7 +812,8 @@ export function EventsPage() {
 
   const stats = data?.stats;
   const statsLoading = load.kind === "loading";
-  const showStats = load.kind === "loading" || load.kind === "ready";
+  const zone = data?.timeZone ?? browserTimeZone();
+  const showStats = !showDeleted && (load.kind === "loading" || load.kind === "ready");
   const shownAsk = asked ?? lastAsked.current;
 
   return (
@@ -798,12 +822,12 @@ export function EventsPage() {
       <ZoneNote zone={data?.timeZone ?? null} />
 
       <div className="flex flex-wrap gap-2">
-        {noEvents || writesOff ? null : (
+        {noEvents || writesOff || showDeleted ? null : (
           <Button type="button" onClick={create}>
             Create event
           </Button>
         )}
-        {isSupportSession() ? null : (
+        {isSupportSession() || showDeleted ? null : (
           <Button
             type="button"
             variant="outline"
@@ -832,7 +856,7 @@ export function EventsPage() {
 
       <Panel
         footer={
-          data !== null && data.total > 0 ? (
+          !showDeleted && data !== null && data.total > 0 ? (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <p className="m-0 text-sm text-muted-foreground">
                 {`Showing ${number((data.page - 1) * data.pageSize + 1)} to ${number(
@@ -862,52 +886,58 @@ export function EventsPage() {
           ) : undefined
         }
       >
-        <Tabs
-          label="Events by timing"
-          items={TABS.map((tab) => ({ value: tab.value || ALL, label: tab.label }))}
-          value={query.lifecycle || ALL}
-          onValueChange={(value) => {
-            changeQuery({ lifecycle: value === ALL ? "" : value, page: 1 });
-          }}
-        />
+        {showDeleted ? null : (
+          <Tabs
+            label="Events by timing"
+            items={TABS.map((tab) => ({ value: tab.value || ALL, label: tab.label }))}
+            value={query.lifecycle || ALL}
+            onValueChange={(value) => {
+              changeQuery({ lifecycle: value === ALL ? "" : value, page: 1 });
+            }}
+          />
+        )}
         <div className="flex flex-wrap items-end gap-4">
-          <form
-            role="search"
-            onSubmit={onSearchSubmit}
-            className="flex min-w-[200px] flex-1 flex-wrap items-end gap-2"
-          >
-            <Field label="Search events" className="min-w-0 flex-1">
-              <Input
-                placeholder="Search by title"
-                value={query.draft}
-                onChange={(event) => {
-                  changeQuery({ draft: event.target.value });
-                }}
-              />
-            </Field>
-            <Button type="submit">Search</Button>
-          </form>
+          {showDeleted ? null : (
+            <form
+              role="search"
+              onSubmit={onSearchSubmit}
+              className="flex min-w-[200px] flex-1 flex-wrap items-end gap-2"
+            >
+              <Field label="Search events" className="min-w-0 flex-1">
+                <Input
+                  placeholder="Search by title"
+                  value={query.draft}
+                  onChange={(event) => {
+                    changeQuery({ draft: event.target.value });
+                  }}
+                />
+              </Field>
+              <Button type="submit">Search</Button>
+            </form>
+          )}
           <div className="flex flex-wrap items-end gap-2">
-            <Field label="Category">
-              <Select
-                value={query.category}
-                onChange={(event) => {
-                  changeQuery({ category: event.target.value, page: 1 });
-                }}
-              >
-                <option value="">All categories</option>
-                {categoryOptions.map((category) => (
-                  <option key={category} value={category}>
-                    {category}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            {showDeleted ? null : (
+              <Field label="Category">
+                <Select
+                  value={query.category}
+                  onChange={(event) => {
+                    changeQuery({ category: event.target.value, page: 1 });
+                  }}
+                >
+                  <option value="">All categories</option>
+                  {categoryOptions.map((category) => (
+                    <option key={category} value={category}>
+                      {category}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
             <Field label="Status">
               <Select
-                value={query.status}
+                value={showDeleted ? "deleted" : query.status}
                 onChange={(event) => {
-                  changeQuery({ status: event.target.value, page: 1 });
+                  changeStatus(event.target.value);
                 }}
               >
                 <option value="">All status</option>
@@ -916,18 +946,20 @@ export function EventsPage() {
                     {STATUS_LABELS[status]}
                   </option>
                 ))}
+                {mayDelete ? <option value="deleted">Deleted</option> : null}
               </Select>
             </Field>
           </div>
         </div>
 
-        {load.kind === "loading" ? (
+        {showDeleted ? <DeletedList kind="events" slug={communitySlug} timeZone={zone} /> : null}
+        {!showDeleted && load.kind === "loading" ? (
           <div role="status" aria-live="polite">
             <span className="sr-only">Loading events</span>
             <Skeleton />
           </div>
         ) : null}
-        {load.kind === "error" ? (
+        {!showDeleted && load.kind === "error" ? (
           <div className="flex flex-col items-start gap-3">
             <Alert variant="warning">{TEXT.loadFailed}</Alert>
             <Button type="button" variant="outline" onClick={reload}>
@@ -935,7 +967,7 @@ export function EventsPage() {
             </Button>
           </div>
         ) : null}
-        {load.kind === "offline" ? (
+        {!showDeleted && load.kind === "offline" ? (
           <div className="flex flex-col items-start gap-3">
             <Alert variant="warning">{TEXT.offline}</Alert>
             <Button type="button" variant="outline" onClick={reload}>
@@ -943,7 +975,7 @@ export function EventsPage() {
             </Button>
           </div>
         ) : null}
-        {noEvents ? (
+        {!showDeleted && noEvents ? (
           <div className="grid justify-items-center gap-2 py-4">
             <EmptyState message="No events yet" />
             {writesOff ? null : (
@@ -953,7 +985,7 @@ export function EventsPage() {
             )}
           </div>
         ) : null}
-        {data !== null && !noEvents && rows.length === 0 ? (
+        {!showDeleted && data !== null && !noEvents && rows.length === 0 ? (
           <div className="grid justify-items-center gap-2 py-4">
             <EmptyState message="No events match these filters" />
             <Button type="button" variant="outline" onClick={clearFilters}>
@@ -961,7 +993,7 @@ export function EventsPage() {
             </Button>
           </div>
         ) : null}
-        {rows.length > 0 ? (
+        {!showDeleted && rows.length > 0 ? (
           <DataTable
             aria-label="Events"
             rows={[...rows]}
@@ -982,7 +1014,7 @@ export function EventsPage() {
         title={shownAsk?.kind === "delete" ? "Delete event?" : "Duplicate event?"}
         description={
           shownAsk?.kind === "delete"
-            ? deleteWording(shownAsk.row.rsvpTotal)
+            ? deleteWording(shownAsk.row.rsvpTotal, zone)
             : "Are you sure you want to duplicate this event?"
         }
         confirmLabel={shownAsk?.kind === "delete" ? "Delete" : "Duplicate"}

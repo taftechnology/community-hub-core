@@ -198,6 +198,11 @@ run "staging_happy" {
   }
 
   assert {
+    condition     = length(regexall("(?m)^\\s*backup_retention_days\\s*=\\s*0\\s*$", file("${path.module}/env/staging.tfvars"))) == 1
+    error_message = "env/staging.tfvars must set backup_retention_days = 0"
+  }
+
+  assert {
     condition = (
       module.db_secrets.billing_secret_arn == "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:billing" &&
       !strcontains(regex("db_secret_arns\\s*=\\s*\\[[^\\]]*\\]", file("${path.module}/main.tf")), "billing") &&
@@ -745,6 +750,11 @@ run "prod_tfvars" {
   assert {
     condition     = length(regexall("(?m)^\\s*environment\\s*=\\s*\"prod\"", file("${path.module}/env/prod.tfvars"))) > 0
     error_message = "env/prod.tfvars must set environment = \"prod\""
+  }
+
+  assert {
+    condition     = length(regexall("(?m)^\\s*backup_retention_days\\s*=\\s*30\\s*$", file("${path.module}/env/prod.tfvars"))) == 1
+    error_message = "env/prod.tfvars must set backup_retention_days = 30"
   }
 
   assert {

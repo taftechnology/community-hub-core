@@ -223,6 +223,20 @@ describe("the volunteer reminder pass", { timeout: 300_000 }, () => {
     expect(sent).toHaveLength(3);
   });
 
+  it("leaves a deleted volunteer's check out of the count, and sends nothing for it alone", async () => {
+    const gone = await check(scope);
+    await t.direct`update app.volunteers set deleted_at = now(), deleted_by = ${newId()} where id = ${gone.volunteerId}`;
+    await pass(noon());
+    expect(sent).toEqual([]);
+    await check(scope);
+    await pass(noon());
+    expect(sent).toHaveLength(3);
+    for (const mail of sent) {
+      expect(mail.count).toBe(1);
+    }
+    expect(await state(gone.id)).toEqual({ sent: false, attempts: 0 });
+  });
+
   it("emails a check recorded with 10 days left, and again once it has run out", async () => {
     // The database lists a sent check again only once it has run out by its own clock.
     await check(scope, { expiresOn: YESTERDAY });

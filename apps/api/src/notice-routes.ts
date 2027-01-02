@@ -20,6 +20,7 @@ import {
   type NoticesListResponse,
   type NoticesRecentResponse,
 } from "@community-hub/contracts/notices";
+import { deletedItemBody, deletedItemsListBody } from "@community-hub/contracts/deleted-items";
 import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 import {
   NoticesError,
@@ -38,6 +39,7 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
+import { deletedItemsRefusal, deletedListAnswer } from "./deleted-items.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
@@ -77,6 +79,8 @@ const PINNED = "engagement.notice.pinned";
 const UNPINNED = "engagement.notice.unpinned";
 const DUPLICATED = "engagement.notice.duplicated";
 const DELETED = "engagement.notice.deleted";
+const RESTORED = "engagement.notice.restored";
+const DELETED_NOW = "engagement.notice.deleted_now";
 
 type Scope = { orgId: string; communityId: string };
 type Schema<T> = { safeParse(data: unknown): { success: true; data: T } | { success: false } };
@@ -101,6 +105,9 @@ export type NoticePorts = {
     | "unpin"
     | "duplicate"
     | "deleteMany"
+    | "listDeleted"
+    | "restore"
+    | "deleteNow"
   >;
 };
 
@@ -309,6 +316,10 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
   }
 
   function mapError(request: Request, error: unknown): Response {
+    const refused = deletedItemsRefusal(error);
+    if (refused !== null) {
+      return finish(request, refused);
+    }
     if (error instanceof AnnouncementRefusal) {
       return finish(request, failure(409, error.code));
     }
@@ -673,6 +684,52 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       },
     );
 
+  const deletedList = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      deletedItemsListBody,
+      "manage",
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const page = await ports.notices.listDeleted(scope, {
+          cursor: body.cursor,
+          limit: body.limit,
+        });
+        return deletedListAnswer(deps, sql, scope, userId, page);
+      },
+    );
+
+  const restore = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      deletedItemBody,
+      "manage",
+      false,
+      async ({ body, scope, ports, audit }) => {
+        await ports.notices.restore(scope, body.id, {
+          onCommitting: (tx, id) => audit(tx, RESTORED, [id], false),
+        });
+        return empty(204);
+      },
+    );
+
+  const deleteNow = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      deletedItemBody,
+      "manage",
+      false,
+      async ({ body, scope, ports, audit }) => {
+        await ports.notices.deleteNow(scope, body.id, {
+          onCommitting: (tx, id) => audit(tx, DELETED_NOW, [id], false),
+        });
+        return empty(204);
+      },
+    );
+
   const approve = (request: Request, context: RouteContext): Promise<Response> =>
     handle(
       request,
@@ -822,6 +879,27 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       surface: "tenant",
       billing: "write",
       handle: remove,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/deleted/list`,
+      surface: "tenant",
+      billing: "read",
+      handle: deletedList,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/restore`,
+      surface: "tenant",
+      billing: "write",
+      handle: restore,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/delete-now`,
+      surface: "tenant",
+      billing: "write",
+      handle: deleteNow,
     },
     {
       method: "POST",

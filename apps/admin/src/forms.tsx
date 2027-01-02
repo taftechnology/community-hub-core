@@ -20,7 +20,10 @@ import {
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { useCommunity } from "./community";
-import { formatInstant } from "./events-api";
+import { useDeletedChoice } from "./deleted-choice";
+import { keptUntil } from "./deleted-items-api";
+import { DeletedList } from "./deleted-list";
+import { browserTimeZone, formatInstant } from "./events-api";
 import {
   deleteForm,
   duplicateForm,
@@ -98,7 +101,9 @@ function submissionsWording(count: number): string {
   if (count === 0) {
     return "It has no submissions.";
   }
-  return `This also deletes its ${count === 1 ? "1 submission " : `${number(count)} submissions `}and any child's details in them.`;
+  const goes =
+    count === 1 ? "Its 1 submission goes with it." : `Its ${number(count)} submissions go with it.`;
+  return `${goes} Attachments of a child are deleted at once and can't be restored.`;
 }
 
 /** The Actions button of a form's row, when the row is on the screen. */
@@ -138,6 +143,8 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
   const fresh: QueryState = { key: communityKey, draft: "", search: "", status: "" };
   const [queryState, setQueryState] = useState<QueryState>(fresh);
   const query = queryState.key === communityKey ? queryState : fresh;
+  const [deletedChosen, setDeletedChosen] = useDeletedChoice(communityKey);
+  const showDeleted = deletedChosen && permitted;
 
   const [reloadKey, setReloadKey] = useState(0);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
@@ -408,6 +415,22 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
     data !== null && data.stats.total === 0 && query.search === "" && query.status === "";
   const filtered = query.search !== "" || query.status !== "";
 
+  // "Deleted" is a choice of the status filter that the form list itself never sees. Leaving it
+  // reads the list again, which a restore may have changed.
+  function chooseStatus(status: string) {
+    if (status === "deleted") {
+      setDeletedChosen(true);
+      setMessage(null);
+      setProblem(null);
+      return;
+    }
+    if (showDeleted) {
+      setDeletedChosen(false);
+      reload();
+    }
+    changeQuery({ status });
+  }
+
   function onSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     changeQuery({ draft: query.draft.trim(), search: query.draft.trim() });
@@ -533,14 +556,14 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
 
   const stats = data?.stats;
   const statsLoading = load.kind === "loading";
-  const showStats = load.kind === "loading" || load.kind === "ready";
+  const showStats = !showDeleted && (load.kind === "loading" || load.kind === "ready");
   const shownAsk = asked ?? lastAsked.current;
 
   return (
     <div className="flex flex-col gap-4">
       <ScreenTitle ref={titleRef}>{TEXT.title}</ScreenTitle>
 
-      {onCreate !== undefined && !noForms && !writesOff ? (
+      {onCreate !== undefined && !noForms && !writesOff && !showDeleted ? (
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={onCreate}>
             Create form
@@ -572,20 +595,22 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
 
       <Panel>
         <div className="flex flex-wrap items-end gap-4">
-          <FilterBar
-            label="Search forms"
-            value={query.draft}
-            onValueChange={(value) => {
-              changeQuery({ draft: value });
-            }}
-            onSubmit={onSearchSubmit}
-            className="min-w-[200px] flex-1"
-          />
+          {showDeleted ? null : (
+            <FilterBar
+              label="Search forms"
+              value={query.draft}
+              onValueChange={(value) => {
+                changeQuery({ draft: value });
+              }}
+              onSubmit={onSearchSubmit}
+              className="min-w-[200px] flex-1"
+            />
+          )}
           <Field label="Status">
             <Select
-              value={query.status}
+              value={showDeleted ? "deleted" : query.status}
               onChange={(event) => {
-                changeQuery({ status: event.target.value });
+                chooseStatus(event.target.value);
               }}
             >
               <option value="">All status</option>
@@ -594,17 +619,21 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
                   {FORM_STATUS_LABELS[status]}
                 </option>
               ))}
+              <option value="deleted">Deleted</option>
             </Select>
           </Field>
         </div>
 
-        {load.kind === "loading" ? (
+        {showDeleted ? (
+          <DeletedList kind="forms" slug={communitySlug} timeZone={browserTimeZone()} />
+        ) : null}
+        {!showDeleted && load.kind === "loading" ? (
           <div role="status" aria-live="polite">
             <span className="sr-only">Loading forms</span>
             <Skeleton />
           </div>
         ) : null}
-        {load.kind === "error" ? (
+        {!showDeleted && load.kind === "error" ? (
           <div className="flex flex-col items-start gap-3">
             <Alert variant="warning">{TEXT.loadFailed}</Alert>
             <Button type="button" variant="outline" onClick={reload}>
@@ -612,7 +641,7 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
             </Button>
           </div>
         ) : null}
-        {load.kind === "offline" ? (
+        {!showDeleted && load.kind === "offline" ? (
           <div className="flex flex-col items-start gap-3">
             <Alert variant="warning">{TEXT.offline}</Alert>
             <Button type="button" variant="outline" onClick={reload}>
@@ -620,7 +649,7 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
             </Button>
           </div>
         ) : null}
-        {noForms ? (
+        {!showDeleted && noForms ? (
           <div className="grid justify-items-center gap-2 py-4">
             <EmptyState message="No forms yet" />
             {writesOff ? null : (
@@ -630,7 +659,7 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
             )}
           </div>
         ) : null}
-        {data !== null && !noForms && rows.length === 0 ? (
+        {!showDeleted && data !== null && !noForms && rows.length === 0 ? (
           <div className="grid justify-items-center gap-2 py-4">
             <EmptyState message="No forms match these filters" />
             {filtered ? (
@@ -640,7 +669,7 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
             ) : null}
           </div>
         ) : null}
-        {rows.length > 0 ? (
+        {!showDeleted && rows.length > 0 ? (
           <DataTable
             aria-label="Forms"
             rows={[...rows]}
@@ -663,7 +692,7 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
         title={shownAsk?.kind === "delete" ? "Delete form?" : "Duplicate form?"}
         description={
           shownAsk?.kind === "delete"
-            ? `Are you sure you want to delete this form? ${submissionsWording(shownAsk.row.submissionCount)}`
+            ? `Are you sure you want to delete this form? ${keptUntil(browserTimeZone())} ${submissionsWording(shownAsk.row.submissionCount)}`
             : "Are you sure you want to duplicate this form? The copy is a draft."
         }
         confirmLabel={shownAsk?.kind === "delete" ? "Delete" : "Duplicate"}

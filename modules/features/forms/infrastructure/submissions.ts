@@ -276,6 +276,19 @@ export function createSubmissionsRepository(deps: {
       const token = requireUuid(input.token);
       const now = deps.clock.now();
 
+      // A delete of the form locks its row. A submit that raced one waits here and finds no form,
+      // where the insert below would be refused by the row rule.
+      const held = await tx`
+        select 1 from app.forms
+        where org_id = current_setting('app.org_id')::uuid
+          and community_id = current_setting('app.community_id')::uuid
+          and id = ${formId}::uuid
+        for share
+      `;
+      if (held.length === 0) {
+        throw new FormsError("not_found");
+      }
+
       if (input.exemptFromCap === true) {
         // Only a system form is exempt: the daily ceiling bounds it instead. Checked in SQL, so a
         // caller cannot lift the cap of an ordinary form by passing the option.
@@ -419,6 +432,20 @@ export function createSubmissionsRepository(deps: {
       requireScope(scope);
       requireUuid(submissionId);
       return withAppTransaction(deps.sql, scope, async (tx) => {
+        // A delete of the whole form locks its row. Holding it here makes the two take turns, where
+        // each would otherwise hold a file row the other one wants.
+        await tx`
+          select 1 from app.forms
+          where org_id = current_setting('app.org_id')::uuid
+            and community_id = current_setting('app.community_id')::uuid
+            and id = (
+              select form_id from app.form_submissions
+              where org_id = current_setting('app.org_id')::uuid
+                and community_id = current_setting('app.community_id')::uuid
+                and id = ${submissionId}::uuid
+            )
+          for share
+        `;
         // Collected before the delete: the delete sets the link rows' submission to null.
         const linked = await tx<{ file_id: string }[]>`
           select file_id::text as file_id from app.form_submission_files

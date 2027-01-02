@@ -1,6 +1,18 @@
 import type { Sql } from "postgres";
 
-import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import {
+  appendAuditEvent,
+  DeletedItemsError,
+  listDeletedItems,
+  newId,
+  pastRestoring,
+  stillRestorable,
+  withAppTransaction,
+  withDeletedItemsTransaction,
+  type AppTransaction,
+  type DeletedItemsPage,
+  type DeletedItemsQuery,
+} from "@community-hub/db";
 import { FileRejected, FilesError, type FilesService } from "@community-hub/files";
 
 import { BulletinsError } from "../domain/bulletins-error.js";
@@ -45,6 +57,11 @@ export interface BulletinWriteHooks {
 
 export interface BulletinDeleteHooks {
   readonly onCommitting?: (tx: AppTransaction, deletedIds: readonly string[]) => Promise<void>;
+}
+
+/** For Restore and Delete now, in the same transaction as the change. */
+export interface DeletedBulletinHooks {
+  readonly onCommitting?: (tx: AppTransaction, id: string) => Promise<void>;
 }
 
 export interface BulletinScope {
@@ -251,6 +268,68 @@ function assertId(id: unknown): asserts id is string {
   if (!isUuid(id)) {
     throw new BulletinsError("invalid_input");
   }
+}
+
+const PURGED = "engagement.bulletin.purged";
+
+/** Removes a deleted bulletin for good, with its PDF. Delete now and the timer both end here. */
+async function removeBulletinIn(
+  tx: AppTransaction,
+  files: Pick<FilesService, "discard"> | undefined,
+  scope: BulletinScope,
+  row: { readonly id: string; readonly file_id: string | null },
+): Promise<void> {
+  await tx`
+    delete from app.bulletins
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and id = ${row.id}::uuid
+  `;
+  if (row.file_id !== null) {
+    if (files === undefined) {
+      throw new Error("no files service");
+    }
+    await files.discard(tx, scope, row.file_id);
+  }
+}
+
+/**
+ * The hourly timer's part (ADR 0056): removes at most `limit` bulletins that have been in the
+ * Deleted list for 720 hours, oldest first, discards their PDFs and audits their ids. Rows another
+ * transaction holds are passed over. Without a files service one with a PDF waits.
+ */
+export async function purgeDeletedBulletins(
+  sql: Sql,
+  files: Pick<FilesService, "discard"> | undefined,
+  scope: BulletinScope,
+  limit: number,
+): Promise<string[]> {
+  return withDeletedItemsTransaction(sql, scope, async (tx) => {
+    const due = await tx<{ id: string; file_id: string | null }[]>`
+      select id::text as id, file_id::text as file_id from app.bulletins
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and ${pastRestoring(tx)}
+        ${files === undefined ? tx`and file_id is null` : tx``}
+      order by deleted_at, id
+      limit ${limit}
+      for update skip locked
+    `;
+    const ids = due.map((row) => row.id);
+    for (const row of due) {
+      await removeBulletinIn(tx, files, scope, row);
+    }
+    if (ids.length > 0) {
+      await appendAuditEvent(tx, {
+        actorKind: "system",
+        actorId: null,
+        action: PURGED,
+        purpose: PURGED,
+        targetIds: ids,
+      });
+    }
+    return ids;
+  });
 }
 
 export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
@@ -663,6 +742,10 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     });
   }
 
+  /**
+   * Hides up to 100 bulletins for 30 days (ADR 0056). The public copy is queued for removal now and
+   * its key cleared. The PDF stays. A bulletin already deleted is not counted or touched.
+   */
   async function deleteMany(
     scope: BulletinScope,
     ids: readonly string[],
@@ -670,7 +753,8 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     writer: ItemWriter = {},
   ): Promise<number> {
     assertScope(scope);
-    const actorUserId = actorOf(writer.actorUserId);
+    const actorUserId = writer.actorUserId;
+    assertId(actorUserId);
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new BulletinsError("invalid_input");
     }
@@ -682,28 +766,32 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     }
     const unique = [...new Set(ids.map((id) => id.toLowerCase()))];
 
-    const deleted = await withAppTransaction(sql, scope, async (tx) => {
+    const deleted = await withDeletedItemsTransaction(sql, scope, async (tx) => {
       const rows = await tx<
         {
           id: string;
-          file_id: string | null;
           public_object_key: string | null;
           status: BulletinStatus;
           publish_at: Date | null;
         }[]
       >`
-        select id, file_id, public_object_key, status, publish_at
+        select id, public_object_key, status, publish_at
         from app.bulletins
         where org_id = ${scope.orgId}::uuid
           and community_id = ${scope.communityId}::uuid
           and id = any(${unique}::uuid[])
+          and deleted_at is null
+        order by id
         for update
       `;
       if (rows.length === 0) {
         return 0;
       }
       await tx`
-        delete from app.bulletins
+        update app.bulletins
+        set deleted_at = now(),
+            deleted_by = ${actorUserId}::uuid,
+            public_object_key = null
         where org_id = ${scope.orgId}::uuid
           and community_id = ${scope.communityId}::uuid
           and id = any(${rows.map((r) => r.id)}::uuid[])
@@ -711,9 +799,6 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
       for (const row of rows) {
         if (row.public_object_key !== null) {
           await files.queueRemoval(tx, scope, row.public_object_key);
-        }
-        if (row.file_id !== null) {
-          await files.discard(tx, scope, row.file_id);
         }
       }
       const at = now();
@@ -743,6 +828,80 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
       await drainAfterCommit(scope);
     }
     return deleted;
+  }
+
+  /** The Deleted list: newest first. It reads titles only. */
+  async function listDeleted(
+    scope: BulletinScope,
+    query: DeletedItemsQuery = {},
+  ): Promise<DeletedItemsPage> {
+    assertScope(scope);
+    return withDeletedItemsTransaction(sql, scope, (tx) =>
+      listDeletedItems(tx, "app.bulletins", scope, query),
+    );
+  }
+
+  /**
+   * Brings a deleted bulletin back as a draft with its PDF, or archived if it was archived. Nothing
+   * is published, scheduled or announced: the announcer is not told.
+   */
+  async function restore(
+    scope: BulletinScope,
+    id: string,
+    hooks?: DeletedBulletinHooks,
+  ): Promise<void> {
+    assertScope(scope);
+    assertId(id);
+    const at = now();
+    await withDeletedItemsTransaction(sql, scope, async (tx) => {
+      const rows = await tx<{ id: string }[]>`
+        update app.bulletins
+        set deleted_at = null,
+            deleted_by = null,
+            status = case when status = 'archived' then 'archived' else 'draft' end,
+            publish_at = null,
+            published_at = null,
+            public_object_key = null,
+            updated_at = ${at}
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and id = ${id}::uuid
+          and ${stillRestorable(tx)}
+        returning id
+      `;
+      const row = rows[0];
+      if (row === undefined) {
+        throw new DeletedItemsError("not_restorable");
+      }
+      await hooks?.onCommitting?.(tx, row.id);
+    });
+  }
+
+  /** The permanent delete, with the file, of a bulletin that is in the Deleted list. */
+  async function deleteNow(
+    scope: BulletinScope,
+    id: string,
+    hooks?: DeletedBulletinHooks,
+  ): Promise<void> {
+    assertScope(scope);
+    assertId(id);
+    await withDeletedItemsTransaction(sql, scope, async (tx) => {
+      const rows = await tx<{ id: string; file_id: string | null }[]>`
+        select id, file_id from app.bulletins
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and id = ${id}::uuid
+          and ${stillRestorable(tx)}
+        for update
+      `;
+      const row = rows[0];
+      if (row === undefined) {
+        throw new DeletedItemsError("not_restorable");
+      }
+      await removeBulletinIn(tx, files, scope, row);
+      await hooks?.onCommitting?.(tx, row.id);
+    });
+    await drainAfterCommit(scope);
   }
 
   /**
@@ -1004,6 +1163,9 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     setStatus,
     duplicate,
     deleteMany,
+    listDeleted,
+    restore,
+    deleteNow,
     recent,
     list,
     get,

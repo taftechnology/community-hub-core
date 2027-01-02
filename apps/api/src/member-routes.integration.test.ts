@@ -11,10 +11,15 @@ import {
   createPlaintextIdentitySql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
+import { createEventsRepository } from "@community-hub/engagement";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFilesService, uploadKey } from "@community-hub/files";
 import { FakeObjectStore, FakePublicFileCdn, jpeg } from "@community-hub/files/test-support";
-import { createFormsRateLimiter } from "@community-hub/forms";
+import {
+  createFormFiles,
+  createFormsRateLimiter,
+  createFormsRepository,
+} from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
 import { acceptInvitation, bootstrapOwner, createInvitation } from "@community-hub/access";
 import { closedAccountAddress, startMemberSignIn } from "@community-hub/identity";
@@ -32,6 +37,7 @@ import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createDeferredTracker, type DeferredJob, type DeferredTracker } from "./deferred.js";
+import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { MemoryInvitationAddresses } from "../../../modules/core/access/infrastructure/testing.js";
 import { createSessionWithoutRecord } from "../../../modules/core/identity/infrastructure/session.js";
 import {
@@ -802,6 +808,84 @@ describe("member start, verify and register routes, real database", { timeout: 1
     }
   });
 
+  it("delete removes the account's enquiry and attachment from a deleted form (ADR 0056)", async () => {
+    const w = await world("del-form");
+    const email = address();
+    const personId = await contact(w, { email });
+    const forms = createFormsRepository({ sql: app as never, clock: { now: () => CLOCK } });
+    const form = await withRequest({ requestId: REQUEST_ID }, async () => {
+      const made = await forms.createForm(w, {
+        actorUserId: newId(),
+        title: "Deleted before the account",
+        definition: {
+          confirmationMessage: "Thank you.",
+          fields: [
+            { key: newId(), type: "name", label: "Your name", required: true, width: "full" },
+          ] as never,
+        },
+        settings: { saveContacts: false, confirmationFieldKey: null },
+      });
+      return forms.publish(w, { formId: made.id, expectedRowVersion: made.rowVersion });
+    });
+    const submissionId = newId();
+    const fileId = newId();
+    await direct`
+      insert into app.form_submissions (
+        org_id, community_id, id, form_id, version_id, reference, token, is_minor, submitted_at,
+        person_id, answers
+      ) values (
+        ${w.orgId}::uuid, ${w.communityId}::uuid, ${submissionId}::uuid, ${form.id}::uuid,
+        ${form.published!.id}::uuid, '20261214-ABCDEF', ${newId()}::uuid, false, ${CLOCK.toISOString()},
+        ${personId}::uuid, ${Buffer.from([1, 2, 3])}
+      )
+    `;
+    await direct`
+      insert into app.files (
+        org_id, community_id, id, purpose, content_type, size_bytes, status, object_key,
+        created_by, created_at, updated_at
+      ) values (
+        ${w.orgId}::uuid, ${w.communityId}::uuid, ${fileId}::uuid, 'form_attachment',
+        'application/pdf', 10, 'ready', ${`files/${fileId}`}, null, ${CLOCK.toISOString()}, ${CLOCK.toISOString()}
+      )
+    `;
+    await direct`
+      insert into app.form_submission_files (
+        org_id, community_id, id, form_id, version_id, field_key, file_id, submission_id,
+        created_at, expires_at, claimed_at
+      ) values (
+        ${w.orgId}::uuid, ${w.communityId}::uuid, ${newId()}::uuid, ${form.id}::uuid,
+        ${form.published!.id}::uuid, ${newId()}::uuid, ${fileId}::uuid, ${submissionId}::uuid,
+        ${CLOCK.toISOString()}, ${CLOCK.toISOString()}, ${CLOCK.toISOString()}
+      )
+    `;
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      forms.deleteForm(w, { formId: form.id, actorUserId: newId() }),
+    );
+
+    const { token } = await signIn(w, email);
+    expect((await remove(w, token)).status).toBe(200);
+    await drain();
+
+    const left = await direct`
+      select 1 from app.form_submissions where id = ${submissionId}::uuid
+    `;
+    expect(left).toHaveLength(0);
+    // The file lost its enquiry, and the release sees it on the deleted form.
+    const released: string[] = [];
+    const port = {
+      discard: async (_tx: unknown, _scope: unknown, id: string) => {
+        released.push(id);
+      },
+      sweepStale: async () => 0,
+    };
+    await createFormFiles({
+      sql: app as never,
+      port: port as never,
+      clock: { now: () => CLOCK },
+    }).releaseFiles(w, { limit: 10 });
+    expect(released).toEqual([fileId]);
+  });
+
   it("delete removes the objects of the photos on the contact's life events", async () => {
     const w = await world("del-photo");
     const email = address();
@@ -1413,6 +1497,49 @@ describe("member start, verify and register routes, real database", { timeout: 1
     address: IP_SENTINEL as string | undefined,
   });
 
+  /** Holds an event's delete open until `run` is waiting for it, then lets it commit. */
+  async function behindDelete<T>(
+    scope: { orgId: string; communityId: string },
+    eventId: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    let holding = () => {};
+    let open = () => {};
+    const held = new Promise<void>((resolve) => (holding = resolve));
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const repo = createEventsRepository({
+      sql: app as never,
+      people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
+      now: () => new Date(),
+    });
+    const deleting = withRequest({ requestId: newId() }, () =>
+      repo.delete(
+        { orgId: scope.orgId, communityId: scope.communityId },
+        { id: eventId, actorUserId: newId() },
+        {
+          onCommitting: async () => {
+            holding();
+            await gate;
+          },
+        },
+      ),
+    );
+    await held;
+    const racing = run();
+    for (let turn = 0; ; turn += 1) {
+      const [waiting] = await direct<{ n: number }[]>`
+        select count(*)::int as n from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'
+      `;
+      if (waiting!.n > 0) break;
+      expect(turn, "the write never waited for the delete").toBeLessThan(500);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    open();
+    await deleting;
+    return racing;
+  }
+
   async function rsvpRows(eventId: string) {
     return direct<{ person_id: string; status: string; source: string }[]>`
       select person_id::text, status, source from app.event_rsvps
@@ -1583,6 +1710,46 @@ describe("member start, verify and register routes, real database", { timeout: 1
       beforeAppCheckout = null;
     }
     expect((await rsvpRows(ev)).map((r) => r.status)).toEqual(["attending"]);
+  });
+
+  it("answers not_found for an RSVP made while the event is being deleted", async () => {
+    const h = rsvpHandlers();
+    const w = await world("rs-race");
+    const m = await member(w);
+    const ev = await seedOpenEvent(w);
+    const answer = await behindDelete(w, ev, () =>
+      h.rsvp({ ...call(w, m.token), eventId: ev, status: "attending" }),
+    );
+    expect(answer).toEqual({ kind: "not_found" });
+    expect(await rsvpRows(ev)).toEqual([]);
+  });
+
+  it("hides a deleted event's RSVP from the app, and account deletion still removes it", async () => {
+    const h = rsvpHandlers();
+    const w = await world("rs-del");
+    const m = await member(w);
+    const ev = await seedOpenEvent(w);
+    expect(await h.rsvp({ ...call(w, m.token), eventId: ev, status: "attending" })).toEqual({
+      kind: "done",
+    });
+    await withRequest({ requestId: randomUUID() }, () =>
+      createEventsRepository({
+        sql: app as never,
+        people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
+        now: () => new Date(),
+      }).delete({ orgId: w.orgId, communityId: w.communityId }, { id: ev, actorUserId: newId() }),
+    );
+    expect(await h.myRsvps(call(w, m.token))).toMatchObject({ kind: "list", items: [] });
+    for (const answer of [
+      await h.rsvpStatus({ ...call(w, m.token), eventId: ev }),
+      await h.rsvp({ ...call(w, m.token), eventId: ev, status: "declined" }),
+    ]) {
+      expect(answer).toEqual({ kind: "not_found" });
+    }
+    expect((await rsvpRows(ev)).map((r) => r.status)).toEqual(["attending"]);
+    expect((await remove(w, m.token)).status).toBe(200);
+    await drain();
+    expect(await rsvpRows(ev)).toEqual([]);
   });
 
   it("writes one audit row when an app RSVP adds a row, and none for a status change or a repeat", async () => {

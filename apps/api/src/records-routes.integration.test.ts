@@ -6,6 +6,7 @@ import {
   createPlaintextIdentitySql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
+import { deletedItemsListResponse } from "@community-hub/contracts/deleted-items";
 import { newId } from "@community-hub/db";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFilesService, type FileActor } from "@community-hub/files";
@@ -47,8 +48,16 @@ const actor: FileActor = {
   permissions: ["records.manage"],
 };
 
-const WRITES = ["/create", "/update", "/delete", "/documents/add", "/documents/remove"];
-const ROUTES = [...WRITES, "/list", "/read", "/documents/list", "/documents/open"];
+const WRITES = [
+  "/create",
+  "/update",
+  "/delete",
+  "/restore",
+  "/delete-now",
+  "/documents/add",
+  "/documents/remove",
+];
+const ROUTES = [...WRITES, "/list", "/read", "/deleted/list", "/documents/list", "/documents/open"];
 
 function bodies(): [string, Record<string, unknown>][] {
   const fields = { title: "Lease", dueDate: "2027-06-01", autoRenewal: false };
@@ -58,6 +67,9 @@ function bodies(): [string, Record<string, unknown>][] {
     ["/create", fields],
     ["/update", { ...fields, id: newId(), version: 1, state: "open" }],
     ["/delete", { id: newId() }],
+    ["/deleted/list", {}],
+    ["/restore", { id: newId() }],
+    ["/delete-now", { id: newId() }],
     ["/documents/list", {}],
     [
       "/documents/add",
@@ -249,18 +261,54 @@ describe("the records routes", { timeout: 300_000 }, () => {
     expect((await call("/documents/remove", manager, { id: documentId })).status).toBe(404);
   });
 
-  it("deletes a record with its documents and their objects", async () => {
+  it("hides a deleted record, restores it, and removes it for good with Delete now", async () => {
     const id = await newRecord("Fire safety");
     const fileId = await readyUpload();
-    await call("/documents/add", manager, {
+    const added = await call("/documents/add", manager, {
       recordId: id,
       files: [{ fileId, name: "a.pdf" }],
       noChildDetails: true,
     });
+    const documentId = (JSON.parse(added.text) as { ids: string[] }).ids[0]!;
     const removed = await call("/delete", manager, { id });
     expect(JSON.parse(removed.text)).toEqual({ deleted: true });
-    expect(await t.direct`select 1 from app.files where id = ${fileId}::uuid`).toHaveLength(0);
     expect((await call("/delete", manager, { id })).status).toBe(404);
+    expect((await call("/read", manager, { id })).status).toBe(404);
+    const links = store.callsOf("presignGet").length;
+    expect((await call("/documents/open", manager, { id: documentId })).status).toBe(404);
+    expect(store.callsOf("presignGet")).toHaveLength(links);
+    expect(await t.direct`select 1 from app.files where id = ${fileId}::uuid`).toHaveLength(1);
+
+    const listed = await call("/deleted/list", manager, {});
+    expect(listed.headers.get("cache-control")).toBe("private, no-store");
+    const page = deletedItemsListResponse.parse(JSON.parse(listed.text));
+    expect(page.items.find((item) => item.id === id)).toMatchObject({ title: "Fire safety" });
+    const badCursor = await call("/deleted/list", manager, { cursor: "bm8" });
+    expect([badCursor.status, badCursor.text]).toEqual([400, ""]);
+
+    const restored = await call("/restore", manager, { id });
+    expect([restored.status, restored.text]).toEqual([204, ""]);
+    expect(restored.headers.get("cache-control")).toBe("private, no-store");
+    const read = JSON.parse((await call("/read", manager, { id })).text);
+    expect(read.documents).toHaveLength(1);
+    await filesFor(t.app).sweepStale(w.scope);
+    const reopened = await call("/documents/open", manager, { id: read.documents[0].id });
+    expect(reopened.status, reopened.text).toBe(200);
+    expect(JSON.parse(reopened.text).url).toEqual(expect.stringMatching(/^https?:/));
+    expect(store.objects.has(`files/${w.scope.orgId}/${w.scope.communityId}/${fileId}`)).toBe(true);
+    for (const route of ["/restore", "/delete-now"]) {
+      const refused = await call(route, manager, { id });
+      expect([refused.status, JSON.parse(refused.text)]).toEqual([
+        409,
+        { error: "not_restorable" },
+      ]);
+    }
+
+    await call("/delete", manager, { id });
+    const gone = await call("/delete-now", manager, { id });
+    expect([gone.status, gone.text]).toEqual([204, ""]);
+    expect(await t.direct`select 1 from app.files where id = ${fileId}::uuid`).toHaveLength(0);
+    expect(await t.direct`select 1 from app.records where id = ${id}::uuid`).toHaveLength(0);
   });
 
   it("answers a file of another record with a 409", async () => {

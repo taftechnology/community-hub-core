@@ -18,6 +18,7 @@ import {
   createPlaintextDirectSql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
+import { createEventsRepository } from "@community-hub/engagement";
 import { SEAL_LABELS } from "@community-hub/forms";
 import { RSVP_LIMIT } from "@community-hub/engagement";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
@@ -417,6 +418,49 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
     );
   }
 
+  /** Holds an event's delete open until `run` is waiting for it, then lets it commit. */
+  async function behindDelete<T>(
+    scope: { orgId: string; communityId: string },
+    eventId: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    let holding = () => {};
+    let open = () => {};
+    const held = new Promise<void>((resolve) => (holding = resolve));
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const repo = createEventsRepository({
+      sql: app as never,
+      people: createEventRsvpPeoplePort({ kms, keyArn: arn() }),
+      now: () => new Date(),
+    });
+    const deleting = withRequest({ requestId: newId() }, () =>
+      repo.delete(
+        { orgId: scope.orgId, communityId: scope.communityId },
+        { id: eventId, actorUserId: newId() },
+        {
+          onCommitting: async () => {
+            holding();
+            await gate;
+          },
+        },
+      ),
+    );
+    await held;
+    const racing = run();
+    for (let turn = 0; ; turn += 1) {
+      const [waiting] = await direct<{ n: number }[]>`
+        select count(*)::int as n from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'
+      `;
+      if (waiting!.n > 0) break;
+      expect(turn, "the write never waited for the delete").toBeLessThan(500);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    open();
+    await deleting;
+    return racing;
+  }
+
   async function rsvpRows(scope: Scope) {
     return rows<{
       id: string;
@@ -765,6 +809,18 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
     expect(after.audit).toBe(0);
     expect(await rsvpActivity(world.scope)).toEqual([]);
     expect(await auditRows(world.scope)).toEqual([]);
+  });
+
+  it("gives an RSVP made while the event is being deleted the answer for an event that is gone", async () => {
+    reset();
+    const world = await newWorld("delrace");
+    const raced = await behindDelete(world.scope, world.event, () => post(bodyFor(world)));
+    const after = await post(bodyFor(world));
+    expect(after.status).toBeLessThan(500);
+    expect(after.status).not.toBe(200);
+    expect(seen(raced)).toEqual(seen(after));
+    expect(await rsvpRows(world.scope)).toEqual([]);
+    expect(await count("persons", world.scope)).toBe(0);
   });
 
   it("pin 16: a child never matches or changes an existing contact that has the same address", async () => {

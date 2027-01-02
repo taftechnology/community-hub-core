@@ -227,6 +227,7 @@ async function seedMany(scope: Scope, count: number): Promise<void> {
 }
 
 interface RawRow {
+  deleted_at: Date | null;
   title: string;
   body_html: string;
   link: string | null;
@@ -247,7 +248,7 @@ interface RawRow {
 async function raw(id: string): Promise<RawRow | undefined> {
   const rows = await direct<RawRow[]>`
     select title, body_html, link, approval_status, approved_by, approved_at, reject_reason,
-           pinned_at, author_user_id, created_at, views, updated_at, is_active,
+           pinned_at, author_user_id, created_at, views, updated_at, is_active, deleted_at,
            publish_date::text as publish_date, expiry_date::text as expiry_date
     from app.notices where id = ${id}::uuid
   `;
@@ -551,8 +552,10 @@ describe("isolation between organisations and communities", () => {
     const sameOrg = await seed(a2, { title: "Other community" });
     const otherOrg = await seed(b1, { title: "Other organisation" });
     const control = await seed(a1, { title: "Control" });
-    expect(await repo.deleteMany(a1, [control])).toBe(1);
-    expect(await repo.deleteMany(a1, [sameOrg, otherOrg])).toBe(0);
+    expect(await repo.deleteMany(a1, [control], undefined, { actorUserId: MANAGER_ID })).toBe(1);
+    expect(
+      await repo.deleteMany(a1, [sameOrg, otherOrg], undefined, { actorUserId: MANAGER_ID }),
+    ).toBe(0);
     expect(await raw(sameOrg)).toBeDefined();
     expect(await raw(otherOrg)).toBeDefined();
     expect(await raw(own)).toBeDefined();
@@ -562,9 +565,11 @@ describe("isolation between organisations and communities", () => {
     const own = await seed(a1, { title: "Own" });
     const sameOrg = await seed(a2, { title: "Other community" });
     const otherOrg = await seed(b1, { title: "Other organisation" });
-    const deleted = await repo.deleteMany(a1, [own, sameOrg, otherOrg]);
+    const deleted = await repo.deleteMany(a1, [own, sameOrg, otherOrg], undefined, {
+      actorUserId: MANAGER_ID,
+    });
     expect(deleted).toBe(1);
-    expect(await raw(own)).toBeUndefined();
+    expect((await raw(own))?.deleted_at).toBeInstanceOf(Date);
     expect(await raw(sameOrg)).toBeDefined();
     expect(await raw(otherOrg)).toBeDefined();
   });
@@ -635,7 +640,7 @@ describe("a mismatched organisation and community pair, on a connection that byp
       await expect(unsafe.get(scope, { id, timeZone: SYDNEY })).rejects.toMatchObject({
         code: "not_found",
       });
-      expect(await unsafe.deleteMany(scope, [id])).toBe(0);
+      expect(await unsafe.deleteMany(scope, [id], undefined, { actorUserId: MANAGER_ID })).toBe(0);
     }
     expect(await snapshot()).toBe(before);
   });
@@ -1514,10 +1519,20 @@ describe("delete", () => {
       now: () => clock,
     });
     const ids = Array.from({ length: NOTICE_BULK_DELETE_MAX + 1 }, () => randomUUID());
-    await expect(untouched.deleteMany(a1, ids)).rejects.toMatchObject({ code: "too_many" });
-    expect(await repo.deleteMany(a1, ids.slice(0, NOTICE_BULK_DELETE_MAX))).toBe(0);
-    await expect(repo.deleteMany(a1, [])).rejects.toMatchObject({ code: "invalid_input" });
-    await expect(repo.deleteMany(a1, ["not-a-uuid"])).rejects.toMatchObject({
+    await expect(
+      untouched.deleteMany(a1, ids, undefined, { actorUserId: MANAGER_ID }),
+    ).rejects.toMatchObject({ code: "too_many" });
+    expect(
+      await repo.deleteMany(a1, ids.slice(0, NOTICE_BULK_DELETE_MAX), undefined, {
+        actorUserId: MANAGER_ID,
+      }),
+    ).toBe(0);
+    await expect(
+      repo.deleteMany(a1, [], undefined, { actorUserId: MANAGER_ID }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      repo.deleteMany(a1, ["not-a-uuid"], undefined, { actorUserId: MANAGER_ID }),
+    ).rejects.toMatchObject({
       code: "invalid_input",
     });
   });
@@ -1526,7 +1541,11 @@ describe("delete", () => {
     const one = await seed(a1);
     const two = await seed(a1);
     const ghost = randomUUID();
-    expect(await repo.deleteMany(a1, [one, one.toUpperCase(), two, ghost])).toBe(2);
+    expect(
+      await repo.deleteMany(a1, [one, one.toUpperCase(), two, ghost], undefined, {
+        actorUserId: MANAGER_ID,
+      }),
+    ).toBe(2);
     expect((await repo.list(a1, { timeZone: SYDNEY })).total).toBe(0);
   });
 });
@@ -1660,9 +1679,9 @@ describe("hooks, usage, audit names and logs", () => {
     expect((await repo.list(a1, { timeZone: SYDNEY })).total).toBe(2);
 
     // delete
-    await expect(repo.deleteMany(a1, [pending.id], failingDeleteHook())).rejects.toThrow(
-      "audit down",
-    );
+    await expect(
+      repo.deleteMany(a1, [pending.id], failingDeleteHook(), { actorUserId: MANAGER_ID }),
+    ).rejects.toThrow("audit down");
     expect(await raw(pending.id)).toBeDefined();
   });
 
@@ -1680,12 +1699,17 @@ describe("hooks, usage, audit names and logs", () => {
     });
     expect(seen).toEqual(["Hooked", "rows:1"]);
     let deletedIds: readonly string[] = [];
-    await repo.deleteMany(a1, [created.id], {
-      onCommitting: (_tx, ids) => {
-        deletedIds = ids;
-        return Promise.resolve();
+    await repo.deleteMany(
+      a1,
+      [created.id],
+      {
+        onCommitting: (_tx, ids) => {
+          deletedIds = ids;
+          return Promise.resolve();
+        },
       },
-    });
+      { actorUserId: MANAGER_ID },
+    );
     expect(deletedIds).toEqual([created.id]);
   });
 
@@ -1724,7 +1748,12 @@ describe("hooks, usage, audit names and logs", () => {
     await repo.pin(a1, { id: created.id, timeZone: SYDNEY }, audit);
     await repo.unpin(a1, { id: created.id, timeZone: SYDNEY }, audit);
     await repo.view(a1, { id: created.id, timeZone: SYDNEY });
-    await repo.deleteMany(a1, [created.id], { onCommitting: () => Promise.resolve() });
+    await repo.deleteMany(
+      a1,
+      [created.id],
+      { onCommitting: () => Promise.resolve() },
+      { actorUserId: MANAGER_ID },
+    );
     expect(await usageCount(a1)).toBe(3);
     expect(await usageCount(b1)).toBe(0);
   });
@@ -1782,7 +1811,7 @@ describe("hooks, usage, audit names and logs", () => {
       approver,
     );
     await repo.list(a1, { timeZone: SYDNEY, search: SENTINEL_BODY });
-    await repo.deleteMany(a1, [created.id]);
+    await repo.deleteMany(a1, [created.id], undefined, { actorUserId: MANAGER_ID });
     await repo
       .duplicate(a1, { id: randomUUID(), timeZone: SYDNEY }, manager)
       .catch(() => undefined);

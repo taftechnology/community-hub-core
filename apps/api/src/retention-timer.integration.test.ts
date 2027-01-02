@@ -235,6 +235,162 @@ describe("the retention pass", { timeout: 300_000 }, () => {
     }
   }
 
+  // The six things of the Deleted lists (ADR 0056), with what goes with each.
+
+  const ITEM_TABLES = ["notices", "bulletins", "events", "records", "volunteers", "forms"] as const;
+  type ItemTable = (typeof ITEM_TABLES)[number];
+  const PURGE_ACTIONS: Record<ItemTable, string> = {
+    notices: "engagement.notice.purged",
+    bulletins: "engagement.bulletin.purged",
+    events: "engagement.event.purged",
+    records: "records.record.purged",
+    volunteers: "volunteers.volunteer.purged",
+    forms: "forms.form.purged",
+  };
+
+  /** A ready file of `purpose`, with its object in the store. */
+  async function storedFile(scope: Scope, purpose: string, contentType: string): Promise<string> {
+    const id = newId();
+    await t.direct`
+      insert into app.files
+        (org_id, community_id, id, purpose, content_type, size_bytes, status, object_key,
+         created_by, created_at, updated_at)
+      values (${scope.orgId}, ${scope.communityId}, ${id}, ${purpose}, ${contentType}, 2048,
+        'ready', ${fileKey(scope, id)}, ${newId()}, now(), now())
+    `;
+    t.h.store.put(fileKey(scope, id), pdfBytes());
+    return id;
+  }
+
+  /** Deleted `ago`: only the migrator can write a time that is not now. */
+  async function deletedAgo(table: ItemTable, id: string, ago: string): Promise<void> {
+    await t.direct.begin(async (tx) => {
+      await tx.unsafe(`alter table app.${table} disable trigger user`);
+      await tx.unsafe(
+        `update app.${table} set deleted_at = now() - interval '${ago}', deleted_by = '${newId()}' where id = '${id}'`,
+      );
+      await tx.unsafe(`alter table app.${table} enable trigger user`);
+    });
+  }
+
+  type Items = { ids: Record<ItemTable, string>; files: string[]; person: string };
+
+  /** One of each of the six, deleted `ago`, or live when `ago` is null. */
+  async function sixItems(made: World, ago: string | null): Promise<Items> {
+    const { scope } = made;
+    const { orgId: o, communityId: c } = scope;
+    const ids = Object.fromEntries(ITEM_TABLES.map((table) => [table, newId()])) as Items["ids"];
+    const files: string[] = [];
+    const file = async (purpose: string, contentType = "application/pdf") => {
+      const id = await storedFile(scope, purpose, contentType);
+      files.push(id);
+      return id;
+    };
+    const person = await adult(scope);
+    await t.direct`
+      insert into app.notices (org_id, community_id, id, title, body_html, category, priority,
+        publish_date, is_active, approval_status, author_user_id, created_at, updated_at)
+      values (${o}, ${c}, ${ids.notices}, 'Synthetic', '<p>x</p>', 'general', 'low', current_date,
+        true, 'pending', ${newId()}, now(), now())
+    `;
+    await t.direct`
+      insert into app.bulletins (org_id, community_id, id, title, kind, file_id, status,
+        publish_date, author_user_id, created_at, updated_at)
+      values (${o}, ${c}, ${ids.bulletins}, 'Synthetic', 'pdf', ${await file("bulletin_pdf")},
+        'draft', current_date, ${newId()}, now(), now())
+    `;
+    await t.direct`
+      insert into app.events (org_id, community_id, id, title, status, author_user_id,
+        created_at, updated_at)
+      values (${o}, ${c}, ${ids.events}, 'Synthetic', 'draft', ${newId()}, now(), now())
+    `;
+    await t.direct`
+      insert into app.event_rsvps (org_id, community_id, id, event_id, person_id, status, source,
+        created_at)
+      values (${o}, ${c}, ${newId()}, ${ids.events}, ${person}, 'attending', 'public', now())
+    `;
+    await t.direct`
+      insert into app.event_pictures (org_id, community_id, id, event_id, role, position, file_id,
+        created_at)
+      values (${o}, ${c}, ${newId()}, ${ids.events}, 'gallery', 1,
+        ${await file("event_picture", "image/jpeg")}, now())
+    `;
+    await t.direct`
+      insert into app.records (org_id, community_id, id, version, title, due_date,
+        notify_before_days, auto_renewal, created_by, created_at, updated_at)
+      values (${o}, ${c}, ${ids.records}, 1, 'Synthetic', current_date + 400, 7, false, ${newId()},
+        now(), now())
+    `;
+    await t.direct`
+      insert into app.record_documents (org_id, community_id, id, record_id, file_id, name,
+        created_by, created_at)
+      values (${o}, ${c}, ${newId()}, ${ids.records}, ${await file("record_document")}, ${BLOB},
+        ${newId()}, now())
+    `;
+    await t.direct`
+      insert into app.volunteers (org_id, community_id, id, version, person_id, role_title,
+        ministry_areas, works_with_children, status, created_by, created_at, updated_at)
+      values (${o}, ${c}, ${ids.volunteers}, 1, ${person}, ${BLOB}, array['other'], false,
+        'pending_review', ${newId()}, now(), now())
+    `;
+    await t.direct`
+      insert into app.volunteer_checks (org_id, community_id, id, volunteer_id, kind,
+        checked_person, result, checked_on, recorded_by, created_at)
+      values (${o}, ${c}, ${newId()}, ${ids.volunteers}, 'police', ${BLOB}, 'cleared',
+        current_date, ${newId()}, now())
+    `;
+    await t.direct`
+      insert into app.volunteer_documents (org_id, community_id, id, volunteer_id, file_id, name,
+        created_by, created_at)
+      values (${o}, ${c}, ${newId()}, ${ids.volunteers}, ${await file("volunteer_document")},
+        ${BLOB}, ${newId()}, now())
+    `;
+    const form = await t.h.addFileForm(scope, `Deleted ${newId().slice(-8)}`);
+    const submissionId = await enquiry({ ...made, formId: form.formId }, null);
+    files.push(await attach(made, form, submissionId));
+    ids.forms = form.formId;
+    if (ago !== null) {
+      for (const table of ITEM_TABLES) {
+        await deletedAgo(table, ids[table], ago);
+      }
+    }
+    return { ids, files, person };
+  }
+
+  const DUE_AGO = "720 hours 1 second";
+  const YOUNG_AGO = "719 hours 59 minutes";
+
+  async function expectPurged(scope: Scope, items: Items, except: readonly ItemTable[] = []) {
+    for (const table of ITEM_TABLES) {
+      expect(await held(table, [items.ids[table]]), table).toBe(except.includes(table) ? 1 : 0);
+    }
+    if (except.length === 0) {
+      expect(await held("files", items.files)).toBe(0);
+      for (const fileId of items.files) {
+        expect(liveKeys(scope, fileId)).toEqual([]);
+      }
+    }
+    expect(await held("persons", [items.person])).toBe(1);
+  }
+
+  async function expectKept(scope: Scope, items: Items) {
+    for (const table of ITEM_TABLES) {
+      expect(await held(table, [items.ids[table]]), table).toBe(1);
+    }
+    expect(await held("files", items.files)).toBe(items.files.length);
+    for (const fileId of items.files) {
+      expect(liveKeys(scope, fileId).length).toBeGreaterThan(0);
+    }
+  }
+
+  /** The ids each purge action named, in this community's organisation. */
+  async function purgeRows(scope: Scope, table: ItemTable) {
+    return t.direct<{ actor_kind: string; actor_id: string | null; target_ids: string[] }[]>`
+      select actor_kind, actor_id, target_ids::text[] as target_ids from app.audit_events
+      where org_id = ${scope.orgId} and action = ${PURGE_ACTIONS[table]}
+    `;
+  }
+
   const liveKeys = (scope: Scope, fileId: string) =>
     [uploadKey(scope, fileId), fileKey(scope, fileId)].filter((key) => t.h.store.objects.has(key));
 
@@ -306,6 +462,12 @@ describe("the retention pass", { timeout: 300_000 }, () => {
         broadcastRecipients: 0,
         newsletterSignUps: 1,
         pushRows: 0,
+        notices: 0,
+        bulletins: 0,
+        events: 0,
+        records: 0,
+        volunteers: 0,
+        forms: 0,
       },
     ]);
 
@@ -332,6 +494,141 @@ describe("the retention pass", { timeout: 300_000 }, () => {
 
     for (const one of made) {
       await expectGoneAndKept(one);
+    }
+    expect(failures()).toEqual([]);
+  });
+
+  it("deletes what has been in a Deleted list for 720 hours, with what goes with it", async () => {
+    const made = await world("ret-lists");
+    const due = await sixItems(made, DUE_AGO);
+    const young = await sixItems(made, YOUNG_AGO);
+    const live = await sixItems(made, null);
+
+    await pass();
+
+    await expectPurged(made.scope, due);
+    await expectKept(made.scope, young);
+    await expectKept(made.scope, live);
+    for (const table of ITEM_TABLES) {
+      expect([...(await purgeRows(made.scope, table))], table).toEqual([
+        { actor_kind: "system", actor_id: null, target_ids: [due.ids[table]] },
+      ]);
+    }
+    expect(logged).toMatchObject([
+      {
+        message: "retention_pass",
+        notices: 1,
+        bulletins: 1,
+        events: 1,
+        records: 1,
+        volunteers: 1,
+        forms: 1,
+        enquiries: 1,
+      },
+    ]);
+    expect(failures()).toEqual([]);
+  });
+
+  it("cleans the Deleted lists of a suspended community, a read-only one and one without the module", async () => {
+    const suspended = await world("ret-lsusp");
+    const readOnly = await world("ret-lro", { billing: "read_only" });
+    const bare = await world("ret-lbare", { directory: false });
+    await t.direct`
+      update platform.communities set suspended_at = now(), suspended_reason = 'other'
+      where id = ${suspended.scope.communityId}
+    `;
+    const made = [];
+    for (const one of [suspended, readOnly, bare]) {
+      made.push([one.scope, await sixItems(one, DUE_AGO)] as const);
+    }
+
+    await pass();
+
+    for (const [scope, items] of made) {
+      await expectPurged(scope, items);
+    }
+    expect(failures()).toEqual([]);
+  });
+
+  it("takes an old enquiry of a deleted form, and keeps a young one and the form", async () => {
+    const made = await world("ret-delform");
+    const old = await enquiryWithFile(made, YEARS_DUE);
+    const [row] = await t.direct<{ form_id: string }[]>`
+      select form_id::text as form_id from app.form_submissions where id = ${old.submissionId}
+    `;
+    const young = await enquiry({ ...made, formId: row!.form_id }, YEARS_NOT_YET);
+    await deletedAgo("forms", row!.form_id, "1 hour");
+
+    await pass();
+
+    expect(await held("form_submissions", [old.submissionId])).toBe(0);
+    expect(await held("files", [old.fileId])).toBe(0);
+    expect(liveKeys(made.scope, old.fileId)).toEqual([]);
+    expect(await held("form_submissions", [young])).toBe(1);
+    expect(await held("forms", [row!.form_id])).toBe(1);
+    expect(failures()).toEqual([]);
+  });
+
+  it("ends well when the contact and their deleted volunteer are due in one pass", async () => {
+    const made = await world("ret-order");
+    const items = await sixItems(made, DUE_AGO);
+    await t.direct`delete from app.event_rsvps where person_id = ${items.person}`;
+    await setTime("persons", items.person, "deleted_at", HIDDEN_DUE);
+
+    await pass();
+
+    expect(await held("persons", [items.person])).toBe(0);
+    expect(await held("volunteers", [items.ids.volunteers])).toBe(0);
+    expect(await held("files", items.files)).toBe(0);
+    expect(failures()).toEqual([]);
+  });
+
+  it("goes on past a Deleted list that fails, and takes it at the next pass", async () => {
+    const made = await world("ret-lfail");
+    const due = await sixItems(made, DUE_AGO);
+    const [document] = await t.direct<{ file_id: string }[]>`
+      select file_id::text as file_id from app.record_documents where record_id = ${due.ids.records}
+    `;
+    // The record's file cannot be discarded this time.
+    await pass({
+      files: (sql) => {
+        const service = t.h.deps.files!(sql as never);
+        return {
+          ...service,
+          discard: async (tx, scope, fileId) => {
+            if (fileId === document!.file_id) {
+              throw new TypeError("synthetic");
+            }
+            await service.discard(tx, scope, fileId);
+          },
+        };
+      },
+    });
+
+    await expectPurged(made.scope, due, ["records"]);
+    expect(failures()).toEqual([
+      { level: "info", message: "retention_records_failed", errorClass: "TypeError" },
+    ]);
+
+    await pass();
+    await expectPurged(made.scope, due);
+  });
+
+  it("takes each item once when two copies of the service run at once", async () => {
+    const made = await world("ret-ltwice");
+    const items = [];
+    for (let i = 0; i < 3; i += 1) {
+      items.push(await sixItems(made, DUE_AGO));
+    }
+
+    await Promise.all([pass(), pass()]);
+
+    for (const one of items) {
+      await expectPurged(made.scope, one);
+    }
+    for (const table of ITEM_TABLES) {
+      const named = (await purgeRows(made.scope, table)).flatMap((row) => row.target_ids);
+      expect(named.sort(), table).toEqual(items.map((one) => one.ids[table]).sort());
     }
     expect(failures()).toEqual([]);
   });

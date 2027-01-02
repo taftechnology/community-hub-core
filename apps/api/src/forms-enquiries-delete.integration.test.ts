@@ -75,6 +75,7 @@ describe(
      * Submits one file through the public route. The browser's upload source is put back afterwards, as a
      * failed best-effort source delete (A20) would leave it, so the delete has both keys to remove.
      */
+    let submits = 0;
     async function submitFile(
       form: FileForm,
       options: { child?: boolean; name?: string } = {},
@@ -88,7 +89,9 @@ describe(
         options.child === true ? { under_18: true } : {},
         { [form.fileKey]: { upload: up.token, name: options.name ?? SENTINEL_FILE } },
       );
-      const answer = await t.h.post(body);
+      // An address of its own, so the per-address limit never answers for a test's own submits.
+      submits += 1;
+      const answer = await t.h.post(body, { "x-community-hub-client-ip": `198.18.0.${submits}` });
       expect(answer.status).toBe(201);
       const reference = (JSON.parse(answer.text) as { reference: string }).reference;
       const saved = (await t.h.submissionRows(w.scope)).find((r) => r.reference === reference);
@@ -128,6 +131,23 @@ describe(
       });
       t.h.store.put(fileKey(w.scope, fileId), pdfBytes());
       return fileId;
+    }
+
+    /** Delete, then Delete now from the Deleted list: how every file of a form goes. */
+    async function removeForGood(formId: string) {
+      const removed = await t.post(
+        `${FORMS}/delete`,
+        { communitySlug: slug, formId },
+        owner.accessToken,
+      );
+      expect(removed.status).toBe(200);
+      const gone = await t.post(
+        `${FORMS}/delete-now`,
+        { communitySlug: slug, id: formId },
+        owner.accessToken,
+      );
+      expect(gone.status).toBe(204);
+      return removed;
     }
 
     const keysOf = (fileId: string) => [uploadKey(w.scope, fileId), fileKey(w.scope, fileId)];
@@ -217,48 +237,55 @@ describe(
       expect(await countRows("app.files", [child.fileId])).toBe(0);
     });
 
-    it("FU-70 a form delete with an adult and a child attachment leaves no live object and no orphan row", async () => {
+    it("FU-70 a form delete takes a child's attachment, and Delete now the rest: no live object and no orphan row", async () => {
       const form = await t.h.addFileForm(w.scope, "Delete form pair");
       const adult = await submitFile(form);
       const child = await submitFile(form, { child: true });
       const fileIds = [adult.fileId, child.fileId];
-      const removed = await t.post(
+      const first = await t.post(
         `${FORMS}/delete`,
         { communitySlug: slug, formId: form.formId },
         owner.accessToken,
       );
-      expect(removed.status).toBe(200);
-      expect(JSON.parse(removed.text)).toEqual({ submissionsDeleted: 2 });
+      expect(JSON.parse(first.text)).toEqual({ submissionsDeleted: 2 });
+      expect(liveKeys([child.fileId])).toEqual([]);
+      expect(liveKeys([adult.fileId])).toHaveLength(2);
+      const removed = await t.post(
+        `${FORMS}/delete-now`,
+        { communitySlug: slug, id: form.formId },
+        owner.accessToken,
+      );
+      expect(removed.status).toBe(204);
       expect(liveKeys(fileIds)).toEqual([]);
       expect(await countRows("app.files", fileIds)).toBe(0);
       expect(await countRows("app.form_submission_files", fileIds)).toBe(0);
     });
 
-    it("FU-70 a form delete of 55 attachments releases every one of them in the one request", async () => {
+    it("FU-70 Delete now of a form with 55 attachments releases every one of them in the one request", async () => {
       const form = await t.h.addFileForm(w.scope, "Delete form fifty five");
       const fileIds: string[] = [];
       for (let index = 0; index < 55; index += 1) {
         fileIds.push(await seedFileSubmission(form, index));
       }
       expect(liveKeys(fileIds)).toHaveLength(55);
-      const removed = await t.post(
-        `${FORMS}/delete`,
-        { communitySlug: slug, formId: form.formId },
-        owner.accessToken,
-      );
-      expect(removed.status).toBe(200);
+      const removed = await removeForGood(form.formId);
       expect(JSON.parse(removed.text)).toEqual({ submissionsDeleted: 55 });
       expect(liveKeys(fileIds)).toEqual([]);
       expect(await countRows("app.files", fileIds)).toBe(0);
     });
 
-    it("FU-71 a staff form delete removes the live objects before the answer, with no store delete inside an open transaction", async () => {
+    it("FU-71 a staff Delete now removes the live objects before the answer, with no store delete inside an open transaction", async () => {
       const form = await t.h.addFileForm(w.scope, "Delete before answer");
       const adult = await submitFile(form);
-      const { result, insideTransaction } = await deletesAndTransactions(() =>
-        t.post(`${FORMS}/delete`, { communitySlug: slug, formId: form.formId }, owner.accessToken),
+      await t.post(
+        `${FORMS}/delete`,
+        { communitySlug: slug, formId: form.formId },
+        owner.accessToken,
       );
-      expect(result.status).toBe(200);
+      const { result, insideTransaction } = await deletesAndTransactions(() =>
+        t.post(`${FORMS}/delete-now`, { communitySlug: slug, id: form.formId }, owner.accessToken),
+      );
+      expect(result.status).toBe(204);
       expect(liveKeys([adult.fileId])).toEqual([]);
       expect(insideTransaction.length).toBeGreaterThanOrEqual(2);
       expect(insideTransaction.every((inside) => !inside)).toBe(true);
@@ -278,6 +305,12 @@ describe(
         { communitySlug: slug, formId: form.formId },
         owner.accessToken,
       );
+      const forGood = await t.post(
+        `${FORMS}/delete-now`,
+        { communitySlug: slug, id: form.formId },
+        owner.accessToken,
+      );
+      expect(forGood.status).toBe(204);
       const fileIds = [adult.fileId, child.fileId];
       const texts = await leftBehind(`${one.text}\n${pair.text}`);
       for (const text of texts) {
@@ -327,19 +360,14 @@ describe(
       expect(await countRows("app.files", [adult.fileId])).toBe(0);
     });
 
-    it("FU-70 a form delete of a released row (claimed, its submission gone) releases its file: both keys and both rows gone", async () => {
+    it("FU-70 a delete of a form with a released row (claimed, its submission gone) releases its file: both keys and both rows gone", async () => {
       const form = await t.h.addFileForm(w.scope, "Delete released row");
       const adult = await submitFile(form);
       // The submission goes without its file: the state a contact purge past its bound leaves behind.
       await t.direct`delete from app.form_submissions where id = ${adult.id}::uuid`;
       expect(await countRows("app.form_submission_files", [adult.fileId])).toBe(1);
       expect(liveKeys([adult.fileId])).toHaveLength(2);
-      const removed = await t.post(
-        `${FORMS}/delete`,
-        { communitySlug: slug, formId: form.formId },
-        owner.accessToken,
-      );
-      expect(removed.status).toBe(200);
+      await removeForGood(form.formId);
       expect(liveKeys([adult.fileId])).toEqual([]);
       expect(await countRows("app.files", [adult.fileId])).toBe(0);
       expect(await countRows("app.form_submission_files", [adult.fileId])).toBe(0);
@@ -348,6 +376,9 @@ describe(
     it("FU-20 a submission delete and a form delete that hold a file, with routes built without files, answer 500 and delete nothing", async () => {
       const form = await t.h.addFileForm(w.scope, "No files service");
       const adult = await submitFile(form);
+      // A delete of the form takes a child's file at once, so it needs the files service too.
+      const childForm = await t.h.addFileForm(w.scope, "No files service, child");
+      const child = await submitFile(childForm, { child: true });
       const adultDeps = t.routes.adult;
       const formDeps = t.routes.forms;
       const savedAdult = adultDeps.files;
@@ -366,7 +397,7 @@ describe(
         answers.push(
           await t.post(
             `${FORMS}/delete`,
-            { communitySlug: slug, formId: form.formId },
+            { communitySlug: slug, formId: childForm.formId },
             owner.accessToken,
           ),
         );
@@ -379,6 +410,7 @@ describe(
       expect(await countRows("app.form_submission_files", [adult.fileId])).toBe(1);
       expect(await countRows("app.files", [adult.fileId])).toBe(1);
       expect(liveKeys([adult.fileId])).toHaveLength(2);
+      expect(liveKeys([child.fileId])).toHaveLength(2);
     });
 
     it("FU-20 a store failure while the purge runs still answers 200 and logs its class and count only", async () => {
@@ -402,6 +434,12 @@ describe(
       const submitted = { id: linked!.id };
       const formWithFile = await t.h.addFileForm(w.scope, "Purge fails, form");
       await seedFileSubmission(formWithFile, 901);
+      // Hidden while the purge still works; Delete now is the call that has its file to purge.
+      await t.post(
+        `${FORMS}/delete`,
+        { communitySlug: slug, formId: formWithFile.formId },
+        owner.accessToken,
+      );
       const realAdult = t.routes.adult.files!;
       const realForm = t.routes.forms.files!;
       const logsBefore = t.log.length;
@@ -418,8 +456,8 @@ describe(
         );
         answers.push(
           await t.post(
-            `${FORMS}/delete`,
-            { communitySlug: slug, formId: formWithFile.formId },
+            `${FORMS}/delete-now`,
+            { communitySlug: slug, id: formWithFile.formId },
             owner.accessToken,
           ),
         );
@@ -427,7 +465,7 @@ describe(
         t.routes.adult.files = realAdult;
         t.routes.forms.files = realForm;
       }
-      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      expect(answers.map((answer) => answer.status)).toEqual([200, 204]);
       expect(JSON.parse(answers[0]!.text)).toEqual({ deleted: true });
       const released = t.log
         .slice(logsBefore)

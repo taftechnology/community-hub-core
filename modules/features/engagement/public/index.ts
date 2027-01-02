@@ -12,6 +12,12 @@ defineAuditAction("engagement.bulletin.duplicated");
 defineAuditPurpose("engagement.bulletin.duplicated");
 defineAuditAction("engagement.bulletin.deleted");
 defineAuditPurpose("engagement.bulletin.deleted");
+defineAuditAction("engagement.bulletin.restored");
+defineAuditPurpose("engagement.bulletin.restored");
+defineAuditAction("engagement.bulletin.deleted_now");
+defineAuditPurpose("engagement.bulletin.deleted_now");
+defineAuditAction("engagement.bulletin.purged");
+defineAuditPurpose("engagement.bulletin.purged");
 defineAuditAction("engagement.notice.saved");
 defineAuditPurpose("engagement.notice.saved");
 defineAuditAction("engagement.notice.approved");
@@ -26,6 +32,12 @@ defineAuditAction("engagement.notice.duplicated");
 defineAuditPurpose("engagement.notice.duplicated");
 defineAuditAction("engagement.notice.deleted");
 defineAuditPurpose("engagement.notice.deleted");
+defineAuditAction("engagement.notice.restored");
+defineAuditPurpose("engagement.notice.restored");
+defineAuditAction("engagement.notice.deleted_now");
+defineAuditPurpose("engagement.notice.deleted_now");
+defineAuditAction("engagement.notice.purged");
+defineAuditPurpose("engagement.notice.purged");
 defineAuditAction("engagement.event.saved");
 defineAuditPurpose("engagement.event.saved");
 defineAuditAction("engagement.event.unpublished");
@@ -34,6 +46,12 @@ defineAuditAction("engagement.event.duplicated");
 defineAuditPurpose("engagement.event.duplicated");
 defineAuditAction("engagement.event.deleted");
 defineAuditPurpose("engagement.event.deleted");
+defineAuditAction("engagement.event.restored");
+defineAuditPurpose("engagement.event.restored");
+defineAuditAction("engagement.event.deleted_now");
+defineAuditPurpose("engagement.event.deleted_now");
+defineAuditAction("engagement.event.purged");
+defineAuditPurpose("engagement.event.purged");
 defineAuditAction("engagement.event.pictures_confirmed");
 defineAuditPurpose("engagement.event.pictures_confirmed");
 defineAuditAction("engagement.event.rsvp_added");
@@ -91,7 +109,9 @@ export {
 export {
   BULK_DELETE_MAX,
   createBulletinsRepository,
+  purgeDeletedBulletins,
   type BulletinDeleteHooks,
+  type DeletedBulletinHooks,
   type BulletinList,
   type BulletinRecentRow,
   type BulletinWriteHooks,
@@ -136,7 +156,9 @@ export {
 } from "../domain/notices-projection.js";
 export {
   createNoticesRepository,
+  purgeDeletedNotices,
   type CreateNoticeInput,
+  type DeletedNoticeHooks,
   type NoticeDeleteHooks,
   type NoticeDetail,
   type NoticeFilters,
@@ -256,6 +278,7 @@ export {
   setMemberRsvpStatusIn,
   publicRsvpHasRoomIn,
   createEventsRepository,
+  purgeDeletedEvents,
   readEventTitlesIn,
   readOpenEventIn,
   type AddPublicRsvpInput,
@@ -268,6 +291,7 @@ export {
   type DeleteRsvpInput,
   type DeletedRsvp,
   type EventActor,
+  type DeletedEventHooks,
   type EventDeleteHooks,
   type EventDetail,
   type EventFilters,

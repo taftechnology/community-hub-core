@@ -24,6 +24,22 @@ function communityPredicate(orgId: PgColumn, communityId: PgColumn): SQL {
   return sql`${orgId} = current_setting('app.org_id')::uuid and ${communityId} = current_setting('app.community_id')::uuid`;
 }
 
+// Deleted items and what belongs to them are hidden from `app` unless the transaction asked
+// (ADR 0056). An unset or empty setting means no.
+function shownDeleted(deletedAt: PgColumn): SQL {
+  return sql`${deletedAt} is null or current_setting('app.show_deleted', true) = 'on'`;
+}
+
+function hideDeleted(shown: SQL) {
+  return pgPolicy("hide_deleted", {
+    as: "restrictive",
+    for: "all",
+    to: "app",
+    using: shown,
+    withCheck: shown,
+  });
+}
+
 export interface RecordsSchemaRefs {
   readonly persons: {
     readonly orgId: PgColumn;
@@ -191,6 +207,9 @@ export function recordsTables(app: PgSchema, refs: RecordsSchemaRefs) {
         remindedAt: tz("reminded_at"),
         reminderNextAt: tz("reminder_next_at"),
         reminderAttempts: integer("reminder_attempts").notNull().default(0),
+        // Both set or neither. The trigger in the migration takes only the present moment.
+        deletedAt: tz("deleted_at"),
+        deletedBy: uuid("deleted_by"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -201,11 +220,13 @@ export function recordsTables(app: PgSchema, refs: RecordsSchemaRefs) {
         check("records_notify_before_days", sql`${t.notifyBeforeDays} between 0 and 365`),
         check("records_closed_as", sql`${t.closedAs} in ('completed', 'renewed')`),
         check("records_reminder_attempts", sql`${t.reminderAttempts} >= 0`),
+        check("records_deleted_pair", sql`(${t.deletedAt} is null) = (${t.deletedBy} is null)`),
         pgPolicy("community_isolation", {
           for: "all",
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(shownDeleted(t.deletedAt)),
       ],
     )
     .enableRLS();
@@ -250,6 +271,7 @@ export function recordsTables(app: PgSchema, refs: RecordsSchemaRefs) {
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(sql`${t.recordId} in (select p.id from app.records p)`),
       ],
     )
     .enableRLS();

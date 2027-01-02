@@ -1157,6 +1157,18 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/engagement/bulletins/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, ids: [ZERO_UUID] } },
   ],
+  [
+    "POST /v1/engagement/bulletins/deleted/list",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  [
+    "POST /v1/engagement/bulletins/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/engagement/bulletins/delete-now",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
   ["POST /v1/engagement/notices/recent", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/engagement/notices/list",
@@ -1224,6 +1236,18 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   [
     "POST /v1/engagement/notices/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, ids: [ZERO_UUID] } },
+  ],
+  [
+    "POST /v1/engagement/notices/deleted/list",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  [
+    "POST /v1/engagement/notices/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/engagement/notices/delete-now",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
   [
     "POST /v1/engagement/notices/approve",
@@ -1367,6 +1391,18 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/engagement/events/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
+  [
+    "POST /v1/engagement/events/deleted/list",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  [
+    "POST /v1/engagement/events/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/engagement/events/delete-now",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
   ["POST /v1/forms/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/forms/get",
@@ -1392,6 +1428,15 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   [
     "POST /v1/forms/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, formId: ZERO_UUID } },
+  ],
+  ["POST /v1/forms/deleted/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/forms/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/forms/delete-now",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
   [
     "POST /v1/forms/recipient-candidates",
@@ -1533,6 +1578,15 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/records/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
+  ["POST /v1/records/deleted/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/records/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/records/delete-now",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
   ["POST /v1/records/documents/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/records/documents/add",
@@ -1595,6 +1649,15 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ],
   [
     "POST /v1/volunteers/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/volunteers/deleted/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/volunteers/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/volunteers/delete-now",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
   [

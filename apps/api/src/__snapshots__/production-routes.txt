@@ -112,6 +112,9 @@ POST /v1/engagement/bulletins/save tenant write
 POST /v1/engagement/bulletins/set-status tenant write
 POST /v1/engagement/bulletins/duplicate tenant write
 POST /v1/engagement/bulletins/delete tenant write
+POST /v1/engagement/bulletins/deleted/list tenant read
+POST /v1/engagement/bulletins/restore tenant write
+POST /v1/engagement/bulletins/delete-now tenant write
 POST /v1/community-info/get tenant read
 POST /v1/community-info/save tenant write
 POST /v1/mobile-home/get tenant read
@@ -129,6 +132,9 @@ POST /v1/engagement/notices/create tenant write
 POST /v1/engagement/notices/update tenant write
 POST /v1/engagement/notices/duplicate tenant write
 POST /v1/engagement/notices/delete tenant write
+POST /v1/engagement/notices/deleted/list tenant read
+POST /v1/engagement/notices/restore tenant write
+POST /v1/engagement/notices/delete-now tenant write
 POST /v1/engagement/notices/approve tenant write
 POST /v1/engagement/notices/reject tenant write
 POST /v1/engagement/notices/pin tenant write
@@ -156,6 +162,9 @@ POST /v1/engagement/events/update tenant write
 POST /v1/engagement/events/unpublish tenant write
 POST /v1/engagement/events/duplicate tenant write
 POST /v1/engagement/events/delete tenant write
+POST /v1/engagement/events/deleted/list tenant read
+POST /v1/engagement/events/restore tenant write
+POST /v1/engagement/events/delete-now tenant write
 POST /v1/engagement/events/rsvps/list tenant read
 POST /v1/engagement/events/rsvps/export tenant read
 POST /v1/engagement/events/rsvps/add tenant write
@@ -291,6 +300,9 @@ POST /v1/forms/publish tenant write
 POST /v1/forms/set-status tenant write
 POST /v1/forms/duplicate tenant write
 POST /v1/forms/delete tenant write
+POST /v1/forms/deleted/list tenant read
+POST /v1/forms/restore tenant write
+POST /v1/forms/delete-now tenant write
 POST /v1/forms/recipient-candidates tenant read
 POST /v1/forms/origins/get tenant read
 POST /v1/forms/origins/save tenant write
@@ -316,6 +328,9 @@ POST /v1/records/read tenant read
 POST /v1/records/create tenant write
 POST /v1/records/update tenant write
 POST /v1/records/delete tenant write
+POST /v1/records/deleted/list tenant read
+POST /v1/records/restore tenant write
+POST /v1/records/delete-now tenant write
 POST /v1/records/documents/list tenant read
 POST /v1/records/documents/add tenant write
 POST /v1/records/documents/open tenant read
@@ -330,6 +345,9 @@ POST /v1/volunteers/create tenant write
 POST /v1/volunteers/update tenant write
 POST /v1/volunteers/status tenant write
 POST /v1/volunteers/delete tenant write
+POST /v1/volunteers/deleted/list tenant read
+POST /v1/volunteers/restore tenant write
+POST /v1/volunteers/delete-now tenant write
 POST /v1/volunteers/identity-checked tenant write
 POST /v1/volunteers/checks/add tenant write
 POST /v1/volunteers/checks/remove tenant write

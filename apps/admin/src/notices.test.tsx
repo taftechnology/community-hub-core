@@ -859,7 +859,7 @@ describe("Notice Board list", () => {
       const dialog = await screen.findByRole("dialog", { name: "Delete notice?" });
       expect(
         within(dialog).getByText(
-          "Are you sure you want to delete this notice? This action cannot be undone.",
+          /^Are you sure you want to delete this notice\? It is hidden now and can be restored until \d{1,2} \w+ \d{4}\. Then it is deleted for good\.$/,
         ),
       ).toBeTruthy();
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -903,7 +903,11 @@ describe("Notice Board list", () => {
       fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
       expect(api.count(DELETE)).toBe(0);
       const dialog = await screen.findByRole("dialog", { name: "Delete 3 notices?" });
-      expect(within(dialog).getByText("This action cannot be undone.")).toBeTruthy();
+      expect(
+        within(dialog).getByText(
+          /^They are hidden now and can be restored until \d{1,2} \w+ \d{4}\. Then they are deleted for good\.$/,
+        ),
+      ).toBeTruthy();
       fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
       await waitFor(() => expect(api.count(DELETE)).toBe(1));
       expect(api.bodies(DELETE)).toEqual([{ communitySlug: SLUG, ids: rows.map((row) => row.id) }]);

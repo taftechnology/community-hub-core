@@ -17,6 +17,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   type PgColumn,
   type PgSchema,
@@ -24,6 +25,22 @@ import {
 
 function communityPredicate(orgId: PgColumn, communityId: PgColumn): SQL {
   return sql`${orgId} = current_setting('app.org_id')::uuid and ${communityId} = current_setting('app.community_id')::uuid`;
+}
+
+// Deleted items and what belongs to them are hidden from `app` unless the transaction asked
+// (ADR 0056). An unset or empty setting means no.
+function shownDeleted(deletedAt: PgColumn): SQL {
+  return sql`${deletedAt} is null or current_setting('app.show_deleted', true) = 'on'`;
+}
+
+function hideDeleted(shown: SQL) {
+  return pgPolicy("hide_deleted", {
+    as: "restrictive",
+    for: "all",
+    to: "app",
+    using: shown,
+    withCheck: shown,
+  });
 }
 
 export interface VolunteersSchemaRefs {
@@ -70,13 +87,19 @@ export function volunteersTables(app: PgSchema, refs: VolunteersSchemaRefs) {
         createdBy: uuid("created_by").notNull(),
         createdAt: tz("created_at").notNull(),
         updatedAt: tz("updated_at").notNull(),
+        // Both set or neither. The trigger in the migration takes only the present moment.
+        deletedAt: tz("deleted_at"),
+        deletedBy: uuid("deleted_by"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
         // The target of the two child tables' composite foreign keys.
         unique("volunteers_org_community_id_unique").on(t.orgId, t.communityId, t.id),
         // One contact is one volunteer in a community; volunteers without a contact do not clash.
-        unique("volunteers_person_unique").on(t.orgId, t.communityId, t.personId),
+        // A deleted volunteer does not keep the contact from being added again.
+        uniqueIndex("volunteers_person_unique")
+          .on(t.orgId, t.communityId, t.personId)
+          .where(sql`${t.deletedAt} is null`),
         // RESTRICT: a delete path that forgets a contact's volunteer fails loudly.
         foreignKey({
           columns: [t.orgId, t.personId],
@@ -93,11 +116,13 @@ export function volunteersTables(app: PgSchema, refs: VolunteersSchemaRefs) {
           "volunteers_ministry_areas",
           sql`cardinality(${t.ministryAreas}) >= 1 and ${t.ministryAreas} <@ array['childrens_ministry', 'youth_young_adults', 'choir_music', 'pastoral_care', 'hospitality', 'finance', 'safety', 'facilities', 'other']::text[]`,
         ),
+        check("volunteers_deleted_pair", sql`(${t.deletedAt} is null) = (${t.deletedBy} is null)`),
         pgPolicy("community_isolation", {
           for: "all",
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(shownDeleted(t.deletedAt)),
       ],
     )
     .enableRLS();
@@ -155,6 +180,7 @@ export function volunteersTables(app: PgSchema, refs: VolunteersSchemaRefs) {
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(sql`${t.volunteerId} in (select p.id from app.volunteers p)`),
       ],
     )
     .enableRLS();
@@ -199,6 +225,7 @@ export function volunteersTables(app: PgSchema, refs: VolunteersSchemaRefs) {
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(sql`${t.volunteerId} in (select p.id from app.volunteers p)`),
       ],
     )
     .enableRLS();

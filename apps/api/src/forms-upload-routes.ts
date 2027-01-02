@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { publicFormUploadRequest } from "@community-hub/contracts/forms";
+import { withAppTransaction } from "@community-hub/db";
 import {
   findActiveFormIn,
   FormsError,
@@ -210,6 +211,7 @@ export function formsUploadRoutes(deps: FormsUploadDeps): GateRoute[] {
       // 8: two short transactions, neither holding a connection across the other or an S3 call.
       // The file row first (the visitor actor, created_by null), then the token that names it.
       const token = randomUUID();
+      let orphan: string | null = null;
       try {
         deps.observe?.("create");
         const created = await deps.checkout("app", (sql) =>
@@ -224,6 +226,7 @@ export function formsUploadRoutes(deps: FormsUploadDeps): GateRoute[] {
             },
           ),
         );
+        orphan = created.uploadId;
         deps.observe?.("link");
         const row = await deps.checkout("app", (sql) =>
           createFormFilesFor(sql as Parameters<typeof createFormFilesFor>[0], files(sql), {
@@ -247,7 +250,18 @@ export function formsUploadRoutes(deps: FormsUploadDeps): GateRoute[] {
             cors,
           ),
         );
-      } catch {
+      } catch (error) {
+        // The form was deleted after step 4 read it: the answer for a form that is not there, and no
+        // file row stays behind for it.
+        if (error instanceof FormsError && error.code === "not_found" && orphan !== null) {
+          const fileId = orphan;
+          await deps.checkout("app", (sql) =>
+            withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, (tx) =>
+              files(sql).discard(tx, scope, fileId),
+            ),
+          );
+          return finish(notFound());
+        }
         // A file row that is never linked is an orphan the 24-hour sweep removes. The visitor retries.
         return finish(unavailable());
       }

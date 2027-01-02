@@ -1,5 +1,4 @@
 import { appendAuditEvent, newId, type AppTransaction } from "@community-hub/db";
-import type { FilesService } from "@community-hub/files";
 import { recordPersonActivity, visiblePersonIds } from "@community-hub/people";
 
 import { VolunteersError } from "../domain/error.js";
@@ -19,7 +18,7 @@ import {
 import { VOLUNTEER_AUDIT } from "./audit.js";
 import { isUuid } from "./ids.js";
 import { SEAL_LABELS } from "./labels.js";
-import type { VolunteersScope, VolunteersSealSession, VolunteersSealer } from "./ports.js";
+import type { VolunteersSealSession, VolunteersSealer } from "./ports.js";
 
 // A community's volunteers and their checks. Every query names the organisation and community as
 // well as relying on RLS. A contact that is hidden or gone takes no write but Delete, and a hidden
@@ -95,7 +94,7 @@ interface DbVolunteer {
   phone: Uint8Array | null;
 }
 
-interface DbCheck {
+export interface DbCheck {
   id: string;
   volunteer_id: string;
   kind: CheckKind;
@@ -129,7 +128,10 @@ async function volunteerRows(tx: AppTransaction, id: string | null): Promise<DbV
 }
 
 /** The checks of the community, or of one volunteer, newest look-up first. */
-async function checkRows(tx: AppTransaction, volunteerId: string | null): Promise<DbCheck[]> {
+export async function checkRows(
+  tx: AppTransaction,
+  volunteerId: string | null,
+): Promise<DbCheck[]> {
   return tx<DbCheck[]>`
     select id::text as id, volunteer_id::text as volunteer_id, kind, state, number,
       checked_person, result, checked_on::text as checked_on, expires_on::text as expires_on,
@@ -153,7 +155,7 @@ function toEntry(check: DbCheck): CheckEntry {
   };
 }
 
-async function openSession(
+export async function openSession(
   tx: AppTransaction,
   sealer: VolunteersSealer,
 ): Promise<VolunteersSealSession> {
@@ -191,7 +193,7 @@ async function checkedPersonOf(
  * The name a volunteer is shown under, or null when the volunteer is not shown: the contact is
  * hidden and there is no check to name them by. `checks` is newest first.
  */
-async function shownName(
+export async function shownName(
   session: VolunteersSealSession,
   row: Pick<DbVolunteer, "contact_visible" | "given_name" | "family_name" | "person_id">,
   checks: readonly DbCheck[],
@@ -496,9 +498,10 @@ interface Locked {
 
 /**
  * Locks a volunteer for a write. The contact is locked first, the order a deletion takes them in,
- * so neither waits on the other for ever. Null when there is no volunteer to show.
+ * so neither waits on the other for ever. Null when there is no volunteer to show. A deleted one is
+ * never found, also in the transaction that deletes.
  */
-async function lockVolunteer(tx: AppTransaction, id: string): Promise<Locked | null> {
+export async function lockVolunteer(tx: AppTransaction, id: string): Promise<Locked | null> {
   if (!isUuid(id)) {
     return null;
   }
@@ -508,6 +511,7 @@ async function lockVolunteer(tx: AppTransaction, id: string): Promise<Locked | n
     where org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
       and id = ${id}::uuid
+      and deleted_at is null
   `;
   if (found === undefined) {
     return null;
@@ -533,6 +537,7 @@ async function lockVolunteer(tx: AppTransaction, id: string): Promise<Locked | n
     where v.org_id = current_setting('app.org_id')::uuid
       and v.community_id = current_setting('app.community_id')::uuid
       and v.id = ${id}::uuid
+      and v.deleted_at is null
     for update of v
   `;
   if (row === undefined || (!visible && !row.has_check)) {
@@ -675,46 +680,6 @@ export async function setIdentityCheckedIn(
     input.checked ? VOLUNTEER_AUDIT.identityChecked : VOLUNTEER_AUDIT.identityUnchecked,
     [row.id],
   );
-}
-
-/**
- * Removes the volunteer, the checks and the documents and discards every file. The contact stays.
- * Null when there is no such volunteer. The caller purges the returned files after commit.
- */
-export async function deleteVolunteerIn(
-  tx: AppTransaction,
-  files: Pick<FilesService, "discard">,
-  scope: VolunteersScope,
-  input: { readonly actorUserId: string; readonly id: string },
-): Promise<{ fileIds: string[] } | null> {
-  if ((await lockVolunteer(tx, input.id)) === null) {
-    return null;
-  }
-  const documents = await tx<{ file_id: string }[]>`
-    delete from app.volunteer_documents
-    where org_id = current_setting('app.org_id')::uuid
-      and community_id = current_setting('app.community_id')::uuid
-      and volunteer_id = ${input.id}::uuid
-    returning file_id::text as file_id
-  `;
-  const fileIds = documents.map((document) => document.file_id);
-  for (const fileId of fileIds) {
-    await files.discard(tx, scope, fileId);
-  }
-  await tx`
-    delete from app.volunteer_checks
-    where org_id = current_setting('app.org_id')::uuid
-      and community_id = current_setting('app.community_id')::uuid
-      and volunteer_id = ${input.id}::uuid
-  `;
-  await tx`
-    delete from app.volunteers
-    where org_id = current_setting('app.org_id')::uuid
-      and community_id = current_setting('app.community_id')::uuid
-      and id = ${input.id}::uuid
-  `;
-  await audit(tx, input.actorUserId, VOLUNTEER_AUDIT.deleted, [input.id]);
-  return { fileIds };
 }
 
 /**

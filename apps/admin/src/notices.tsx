@@ -23,12 +23,16 @@ import { isSupportSession } from "./support-session.js";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { useCommunity } from "./community";
+import { useDeletedChoice } from "./deleted-choice";
+import { keptUntil } from "./deleted-items-api";
+import { DeletedList } from "./deleted-list";
 import { NoticeForm } from "./notice-form";
 import { NoticeView } from "./notice-view";
 import {
   APPROVAL_LABELS,
   APPROVAL_TONES,
   approveNotice,
+  browserTimeZone,
   CATEGORY_LABELS,
   codePoints,
   deleteNotices,
@@ -166,6 +170,9 @@ export function NoticesPage() {
   const [queryState, setQueryState] = useState<QueryState>(fresh);
   const query = queryState.key === communityKey ? queryState : fresh;
 
+  const [deletedChosen, setDeletedChosen] = useDeletedChoice(communityKey);
+  const mayDelete = canManage && !isSupportSession();
+  const showDeleted = deletedChosen && mayDelete;
   const [reloadKey, setReloadKey] = useState(0);
   const [modeState, setModeState] = useState<ModeState>({
     key: communityKey,
@@ -607,6 +614,7 @@ export function NoticesPage() {
           key={mode.notice.id}
           communitySlug={communitySlug}
           notice={mode.notice}
+          timeZone={load.kind === "ready" ? (load.data.timeZone ?? null) : null}
           {...(mode.message !== undefined ? { message: mode.message } : {})}
           canManage={canManage}
           canApprove={canApprove}
@@ -657,6 +665,23 @@ export function NoticesPage() {
   function onSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     changeQuery({ draft: query.draft.trim(), search: query.draft.trim(), page: 1 });
+  }
+
+  // "Deleted" is a choice of the status filter that the notice list itself never sees. Leaving it
+  // reads the list again, which a restore may have changed.
+  function changeStatus(status: string) {
+    if (status === "deleted") {
+      setDeletedChosen(true);
+      setSelected(new Set());
+      setMessage(null);
+      setProblem(null);
+      return;
+    }
+    if (showDeleted) {
+      setDeletedChosen(false);
+      reload();
+    }
+    changeQuery({ status, page: 1 });
   }
 
   function clearFilters() {
@@ -803,6 +828,7 @@ export function NoticesPage() {
     },
   ];
 
+  const zone = data?.timeZone ?? browserTimeZone();
   const stats = data?.stats;
   const statsLoading = load.kind === "loading";
   const showStats = load.kind === "loading" || load.kind === "ready";
@@ -816,7 +842,7 @@ export function NoticesPage() {
       <ZoneNote zone={data?.timeZone ?? null} />
 
       <div className="flex flex-wrap gap-2">
-        {offerManage && !pristineEmpty ? (
+        {offerManage && !pristineEmpty && !showDeleted ? (
           <Button
             type="button"
             onClick={() => {
@@ -826,7 +852,7 @@ export function NoticesPage() {
             Create notice
           </Button>
         ) : null}
-        {isSupportSession() ? null : (
+        {isSupportSession() || showDeleted ? null : (
           <Button
             type="button"
             variant="outline"
@@ -836,7 +862,7 @@ export function NoticesPage() {
             Export CSV
           </Button>
         )}
-        {offerManage && selected.size > 0 ? (
+        {offerManage && selected.size > 0 && !showDeleted ? (
           <Button
             type="button"
             variant="destructive"
@@ -855,7 +881,7 @@ export function NoticesPage() {
       </div>
       {problem ? <Alert variant="destructive">{problem}</Alert> : null}
 
-      {showStats ? (
+      {showStats && !showDeleted ? (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <StatCard label="Total" value={stats?.total ?? 0} loading={statsLoading} />
           <StatCard label="Active" value={stats?.active ?? 0} loading={statsLoading} />
@@ -866,7 +892,7 @@ export function NoticesPage() {
 
       <Panel
         footer={
-          data !== null && data.total > 0 ? (
+          !showDeleted && data !== null && data.total > 0 ? (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
               <p className="m-0 text-sm text-muted-foreground">
                 {`Showing ${String((data.page - 1) * data.pageSize + 1)} to ${String(
@@ -897,43 +923,47 @@ export function NoticesPage() {
         }
       >
         <div className="flex flex-wrap items-end gap-4">
-          <form
-            role="search"
-            onSubmit={onSearchSubmit}
-            className="flex min-w-[200px] flex-1 flex-wrap items-end gap-2"
-          >
-            <Field label="Search notices" className="min-w-0 flex-1">
-              <Input
-                placeholder="Search notices"
-                value={query.draft}
-                onChange={(event) => {
-                  changeQuery({ draft: event.target.value });
-                }}
-              />
-            </Field>
-            <Button type="submit">Search</Button>
-          </form>
+          {showDeleted ? null : (
+            <form
+              role="search"
+              onSubmit={onSearchSubmit}
+              className="flex min-w-[200px] flex-1 flex-wrap items-end gap-2"
+            >
+              <Field label="Search notices" className="min-w-0 flex-1">
+                <Input
+                  placeholder="Search notices"
+                  value={query.draft}
+                  onChange={(event) => {
+                    changeQuery({ draft: event.target.value });
+                  }}
+                />
+              </Field>
+              <Button type="submit">Search</Button>
+            </form>
+          )}
           <div className="flex flex-wrap items-end gap-2">
-            <Field label="Category">
-              <Select
-                value={query.category}
-                onChange={(event) => {
-                  changeQuery({ category: event.target.value, page: 1 });
-                }}
-              >
-                <option value="">All</option>
-                {NOTICE_CATEGORIES.map((category) => (
-                  <option key={category} value={category}>
-                    {CATEGORY_LABELS[category]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            {showDeleted ? null : (
+              <Field label="Category">
+                <Select
+                  value={query.category}
+                  onChange={(event) => {
+                    changeQuery({ category: event.target.value, page: 1 });
+                  }}
+                >
+                  <option value="">All</option>
+                  {NOTICE_CATEGORIES.map((category) => (
+                    <option key={category} value={category}>
+                      {CATEGORY_LABELS[category]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
             <Field label="Status">
               <Select
-                value={query.status}
+                value={showDeleted ? "deleted" : query.status}
                 onChange={(event) => {
-                  changeQuery({ status: event.target.value, page: 1 });
+                  changeStatus(event.target.value);
                 }}
               >
                 <option value="">All</option>
@@ -942,18 +972,20 @@ export function NoticesPage() {
                     {STATUS_LABELS[status]}
                   </option>
                 ))}
+                {mayDelete ? <option value="deleted">Deleted</option> : null}
               </Select>
             </Field>
           </div>
         </div>
 
-        {load.kind === "loading" ? (
+        {showDeleted ? <DeletedList kind="notices" slug={communitySlug} timeZone={zone} /> : null}
+        {!showDeleted && load.kind === "loading" ? (
           <div role="status" aria-live="polite">
             <span className="sr-only">Loading notices</span>
             <Skeleton />
           </div>
         ) : null}
-        {load.kind === "error" ? (
+        {!showDeleted && load.kind === "error" ? (
           <div className="flex flex-col items-start gap-3">
             <Alert variant="warning">{TEXT.loadFailed}</Alert>
             <Button type="button" variant="outline" onClick={reload}>
@@ -961,7 +993,7 @@ export function NoticesPage() {
             </Button>
           </div>
         ) : null}
-        {load.kind === "offline" ? (
+        {!showDeleted && load.kind === "offline" ? (
           <div className="flex flex-col items-start gap-3">
             <Alert variant="warning">{TEXT.offline}</Alert>
             <Button type="button" variant="outline" onClick={reload}>
@@ -969,7 +1001,7 @@ export function NoticesPage() {
             </Button>
           </div>
         ) : null}
-        {pristineEmpty ? (
+        {!showDeleted && pristineEmpty ? (
           <div className="grid justify-items-center gap-2 py-4">
             <EmptyState message="No notices yet" />
             {offerManage ? (
@@ -984,7 +1016,7 @@ export function NoticesPage() {
             ) : null}
           </div>
         ) : null}
-        {data !== null && rows.length === 0 && hasFilters ? (
+        {!showDeleted && data !== null && rows.length === 0 && hasFilters ? (
           <div className="grid justify-items-center gap-2 py-4">
             <EmptyState message="No notices match these filters" />
             <Button type="button" variant="outline" onClick={clearFilters}>
@@ -992,7 +1024,7 @@ export function NoticesPage() {
             </Button>
           </div>
         ) : null}
-        {data !== null && rows.length > 0 ? (
+        {!showDeleted && data !== null && rows.length > 0 ? (
           <>
             {offerManage ? (
               <Checkbox
@@ -1028,8 +1060,8 @@ export function NoticesPage() {
         }
         description={
           pendingDelete?.kind === "selected"
-            ? "This action cannot be undone."
-            : "Are you sure you want to delete this notice? This action cannot be undone."
+            ? keptUntil(zone, selectedCount !== 1)
+            : `Are you sure you want to delete this notice? ${keptUntil(zone)}`
         }
         confirmLabel="Delete"
         cancelLabel="Cancel"

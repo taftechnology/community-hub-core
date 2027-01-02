@@ -31,6 +31,8 @@ export default defineModule({
     "volunteers.status_changed_by": "internal",
     "volunteers.identity_checked_at": "internal",
     "volunteers.identity_checked_by": "internal",
+    "volunteers.deleted_at": "internal",
+    "volunteers.deleted_by": "internal",
     "volunteer_checks.org_id": "internal",
     "volunteer_checks.community_id": "internal",
     "volunteer_checks.id": "internal",

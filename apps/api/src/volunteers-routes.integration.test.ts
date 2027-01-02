@@ -12,6 +12,7 @@ import {
   volunteersListResponse,
   volunteersReadResponse,
 } from "@community-hub/contracts/volunteers";
+import { deletedItemsListResponse } from "@community-hub/contracts/deleted-items";
 import { newId } from "@community-hub/db";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFilesService, type FileActor } from "@community-hub/files";
@@ -30,7 +31,7 @@ import {
 } from "./test-support/enquiries-harness.js";
 import { CLOCK, arn, type World } from "./test-support/forms-public-harness.js";
 
-// Task 5 of the volunteers plan: the fourteen staff routes over a real server, real Postgres and an
+// Task 5 of the volunteers plan: the seventeen staff routes over a real server, real Postgres and an
 // in-memory file store. Everything here is synthetic.
 
 const PORT = 18797;
@@ -59,6 +60,8 @@ const WRITES = [
   "/update",
   "/status",
   "/delete",
+  "/restore",
+  "/delete-now",
   "/identity-checked",
   "/checks/add",
   "/checks/remove",
@@ -69,6 +72,7 @@ const ROUTES = [
   ...WRITES,
   "/list",
   "/read",
+  "/deleted/list",
   "/checks/number",
   "/documents/list",
   "/documents/open",
@@ -98,6 +102,9 @@ function bodies(): [string, Record<string, unknown>][] {
     ["/update", { ...volunteer, id: newId(), version: 1 }],
     ["/status", { id: newId(), status: "rejected" }],
     ["/delete", { id: newId() }],
+    ["/deleted/list", {}],
+    ["/restore", { id: newId() }],
+    ["/delete-now", { id: newId() }],
     ["/identity-checked", { id: newId(), checked: true }],
     ["/checks/add", { ...check, volunteerId: newId() }],
     ["/checks/remove", { id: newId() }],
@@ -260,7 +267,7 @@ describe("the volunteers routes", { timeout: 300_000 }, () => {
   });
 
   it("is on no support session route list", () => {
-    expect(ROUTES).toHaveLength(14);
+    expect(ROUTES).toHaveLength(17);
     for (const route of ROUTES) {
       expect(SUPPORT_SESSION_ROUTES.has(`POST ${BASE}${route}`), route).toBe(false);
     }
@@ -486,7 +493,7 @@ describe("the volunteers routes", { timeout: 300_000 }, () => {
     expect((await call("/documents/remove", manager, { id: documentId })).status).toBe(404);
   });
 
-  it("answers an upload that has gone with an empty 409, and deletes objects with the volunteer", async () => {
+  it("answers an upload that has gone with an empty 409, and keeps objects until Delete now", async () => {
     const id = await newVolunteer();
     const gone = await readyUpload();
     await store.delete(`uploads/${w.scope.orgId}/${w.scope.communityId}/${gone}`);
@@ -504,7 +511,72 @@ describe("the volunteers routes", { timeout: 300_000 }, () => {
       noChildDetails: true,
     });
     expect((await call("/delete", manager, { id })).status).toBe(200);
+    expect(await t.direct`select 1 from app.files where id = ${fileId}::uuid`).toHaveLength(1);
+    const gone2 = await call("/delete-now", manager, { id });
+    expect([gone2.status, gone2.text]).toEqual([204, ""]);
     expect(await t.direct`select 1 from app.files where id = ${fileId}::uuid`).toHaveLength(0);
+  });
+
+  it("opens a document again after a restore, and not while the volunteer is deleted", async () => {
+    const id = await newVolunteer();
+    const fileId = await readyUpload();
+    const added = await call("/documents/add", manager, {
+      volunteerId: id,
+      files: [{ fileId, name: "a.pdf" }],
+      noChildDetails: true,
+    });
+    const documentId = json(added).ids[0] as string;
+    expect((await call("/delete", manager, { id })).status).toBe(200);
+    const links = store.callsOf("presignGet").length;
+    expect((await call("/documents/open", manager, { id: documentId })).status).toBe(404);
+    expect(store.callsOf("presignGet")).toHaveLength(links);
+
+    expect((await call("/restore", manager, { id })).status).toBe(204);
+    await filesFor(t.app).sweepStale(w.scope);
+    const opened = await call("/documents/open", manager, { id: documentId });
+    expect(opened.status, opened.text).toBe(200);
+    expect(json(opened).url).toEqual(expect.stringMatching(/^https?:/));
+    expect(store.objects.has(`files/${w.scope.orgId}/${w.scope.communityId}/${fileId}`)).toBe(true);
+  });
+
+  it("lists deleted volunteers, and restores one unless the contact stands in the way", async () => {
+    const titleFor = async (session: Session, id: string) =>
+      deletedItemsListResponse
+        .parse(json(await call("/deleted/list", session, {})))
+        .items.find((item) => item.id === id)?.title;
+    const who = somebody();
+    const id = await newVolunteer({}, who);
+    const personId = (await personOf(id)).id;
+    expect((await call("/delete", manager, { id })).status).toBe(200);
+
+    const listed = await call("/deleted/list", manager, {});
+    expect(listed.headers.get("cache-control")).toBe("private, no-store");
+    expect(await titleFor(manager, id)).toBe(who.fullName);
+    expect(
+      (await rows("volunteers.volunteer.listed_deleted")).some((r) => r.target_ids.includes(id)),
+    ).toBe(true);
+
+    await hide(personId);
+    // Only somebody who sees the contacts' Deleted list is told the name.
+    expect(await titleFor(manager, id)).toBe("Deleted contact");
+    expect(await titleFor(admin, id)).toBe(who.fullName);
+    const blocked = await call("/restore", manager, { id });
+    expect([blocked.status, json(blocked)]).toEqual([409, { error: "contact_deleted" }]);
+
+    await t.direct.begin(async (tx) => {
+      await tx.unsafe("ALTER TABLE app.persons DISABLE TRIGGER USER");
+      await tx`update app.persons set deleted_at = null, deleted_by = null where id = ${personId}::uuid`;
+      await tx.unsafe("ALTER TABLE app.persons ENABLE TRIGGER USER");
+    });
+    const second = await newVolunteer({}, who);
+    const taken = await call("/restore", manager, { id });
+    expect([taken.status, json(taken)]).toEqual([409, { error: "already_volunteer" }]);
+    await call("/delete", manager, { id: second });
+    const restored = await call("/restore", manager, { id });
+    expect([restored.status, restored.text]).toEqual([204, ""]);
+    expect((await call("/read", manager, { id })).status).toBe(200);
+    const again = await call("/restore", manager, { id });
+    expect([again.status, json(again)]).toEqual([409, { error: "not_restorable" }]);
   });
 
   it("writes no name, number, role or file name into a log line or an audit row", async () => {

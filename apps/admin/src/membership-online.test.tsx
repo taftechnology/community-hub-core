@@ -778,7 +778,10 @@ describe("Membership paid online", () => {
       click("Send receipt again for INV000001");
       expect(await screen.findByText("The receipt will be sent again shortly.")).toBeTruthy();
       expect(bodiesOf(api, RESEND)).toEqual([{ communitySlug: SLUG, id: payment.requestId }]);
-      expect(api.count(READ)).toBe(2);
+      // The message shows before the membership is read again.
+      await waitFor(() => {
+        expect(api.count(READ)).toBe(2);
+      });
       await focused(() => screen.getByRole("heading", { name: "Terms" }));
     });
 
@@ -821,7 +824,10 @@ describe("Membership paid online", () => {
       press(form, "Refund");
       expect(await screen.findByText("Refunded. A$120.00 has gone back.")).toBeTruthy();
       expect(bodiesOf(api, REFUND)).toEqual([{ communitySlug: SLUG, id: payment.requestId }]);
-      expect(api.count(READ)).toBe(2);
+      // The message shows before the membership is read again.
+      await waitFor(() => {
+        expect(api.count(READ)).toBe(2);
+      });
     });
 
     it.each([
