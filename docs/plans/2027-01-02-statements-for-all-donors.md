@@ -1,7 +1,7 @@
 # Plan: Statements for all donors
 
 Spec: docs/specs/2027-01-02-statements-for-all-donors.md
-Status: draft
+Status: approved (2027-01-02, Abdus Salam)
 Slug: statements-for-all-donors
 
 Each task is one commit, test first. Existing code to follow: `modules/features/giving/infrastructure/statements.ts` (the builder stays the only one), the membership email queue (`modules/features/membership/infrastructure/email-queue.ts`, `apps/api/src/membership-email-timer.ts`) for claiming, pace and brake, and the Deleted lists for paging and focus. Migration wave: expand only. It needs 0083, so the branch starts after Deleted lists is merged.

@@ -1,6 +1,6 @@
 # ADR 0057: Statements for all donors
 
-Status: proposed
+Status: accepted (2027-01-02, Abdus Salam)
 Date: 2027-01-02
 Spec: `docs/specs/2027-01-02-statements-for-all-donors.md`
 Extends: ADR 0055 (point 6), ADR 0047 (point 6)

@@ -1,7 +1,7 @@
 # Spec: Statements for all donors
 
 Slug: statements-for-all-donors
-Status: draft
+Status: approved (2027-01-02, Abdus Salam)
 Architecture refs: §12.1, §12.2.1, §15.4, §17, D17; ADR 0031, 0047, 0055
 
 ## Problem
@@ -149,6 +149,8 @@ None. Laravel has no yearly statement. Its tax settings page is a mock-up that s
 The accountant who checks the single statement's words also covers this one, with the two changes in S6. The lawyer who looks at the member emails under the Spam Act is asked about S3 too. Amazon's listed email price is about 10 US cents for 1,000. No fixed cost. Before July, read the production email limit: a run of more than half of it takes more than a day.
 
 ## Decisions for the project owner
+
+All six were approved as recommended on 2027-01-02.
 
 - **S1. Who may do it.** Recommended: staff who may manage gifts and see contacts, which today means owners, admins and custom roles. The Finance role couldn't, because the list names contacts. The other way is to let Finance see donors' names here.
 - **S2. Donors who aren't linked to a contact get theirs at the gift's email address.** Recommended: online givers often aren't contacts, and they need it as much.
