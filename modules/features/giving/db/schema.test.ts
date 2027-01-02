@@ -24,6 +24,12 @@ const APP_TABLES = [
   "giving_settings",
 ] as const;
 
+const STATEMENT_TABLES = [
+  "giving_statement_runs",
+  "giving_statements",
+  "giving_statement_gifts",
+] as const;
+
 function tables() {
   const app = pgSchema("app");
   const persons = app.table("persons", {
@@ -34,7 +40,10 @@ function tables() {
   return givingTables(app, { persons, encryptedColumn, blindIndexColumn });
 }
 
-function columnsByTable(): Record<(typeof APP_TABLES)[number], string[]> {
+function columnsByTable(): Record<
+  (typeof APP_TABLES)[number] | (typeof STATEMENT_TABLES)[number],
+  string[]
+> {
   const t = tables();
   const names = (table: Parameters<typeof getTableColumns>[0]) =>
     Object.values(getTableColumns(table)).map((column) => column.name);
@@ -47,6 +56,9 @@ function columnsByTable(): Record<(typeof APP_TABLES)[number], string[]> {
     giving_recurring: names(t.givingRecurring),
     giving_receipts: names(t.givingReceipts),
     giving_settings: names(t.givingSettings),
+    giving_statement_runs: names(t.givingStatementRuns),
+    giving_statements: names(t.givingStatements),
+    giving_statement_gifts: names(t.givingStatementGifts),
   };
 }
 
@@ -255,6 +267,30 @@ describe("giving migration 0040", () => {
     expect(sql).toContain("REVOKE DELETE ON app.payment_refunds FROM app;");
     expect(sql).toContain("REVOKE DELETE ON app.donations FROM app;");
     expect(sql).toContain("REVOKE DELETE ON app.giving_receipts FROM app;");
+  });
+});
+
+describe("giving migration 0084", () => {
+  it("creates the three statement tables with forced row security, and keeps no text", () => {
+    const sql = readFileSync(path.join(DRIZZLE, "0084_statements_for_all_donors.sql"), "utf8");
+    for (const table of STATEMENT_TABLES) {
+      expect(sql, table).toContain(`CREATE TABLE "app"."${table}"`);
+      expect(sql, table).toContain(`ALTER TABLE "app"."${table}" ENABLE ROW LEVEL SECURITY;`);
+      expect(sql, table).toContain(`ALTER TABLE "app"."${table}" FORCE ROW LEVEL SECURITY;`);
+      expect(sql, table).toContain(`CREATE POLICY "community_isolation" ON "app"."${table}"`);
+      expect(createBody(sql, `"app"."${table}"`), table).not.toMatch(/"bytea"|name|email|body/);
+    }
+  });
+
+  it("classes every column of the three tables internal", () => {
+    const columns = columnsByTable();
+    for (const table of STATEMENT_TABLES) {
+      for (const column of columns[table]) {
+        expect(givingModule.dataClasses?.[`${table}.${column}`], `${table}.${column}`).toBe(
+          "internal",
+        );
+      }
+    }
   });
 });
 

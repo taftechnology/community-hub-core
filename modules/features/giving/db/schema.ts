@@ -371,6 +371,8 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
+        // Lets a row in another table reference its gift together with the community.
+        unique("donations_community_id_unique").on(t.orgId, t.communityId, t.id),
         // One donation per paid payment: a recurring gift's later payments each get their own.
         unique("donations_payment_unique").on(t.orgId, t.paymentId),
         foreignKey({
@@ -539,7 +541,171 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
     )
     .enableRLS();
 
+  // One press of "Email statements" (ADR 0057). The year is named by the year it ends in.
+  const givingStatementRuns = app
+    .table(
+      "giving_statement_runs",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        financialYear: integer("financial_year").notNull(),
+        startedBy: uuid("started_by").notNull(),
+        startedAt: tz("started_at").notNull(),
+        endedAt: tz("ended_at"),
+        endReason: text("end_reason"),
+        stoppedBy: uuid("stopped_by"),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        unique("giving_statement_runs_community_id_unique").on(t.orgId, t.communityId, t.id),
+        // One run at a time for a community.
+        uniqueIndex("giving_statement_runs_one_open")
+          .on(t.orgId, t.communityId)
+          .where(sql`${t.endedAt} is null`),
+        check(
+          "giving_statement_runs_end_reason",
+          sql`${t.endReason} in ('finished', 'stopped', 'too_old')`,
+        ),
+        check(
+          "giving_statement_runs_ended",
+          sql`(${t.endedAt} is null) = (${t.endReason} is null)`,
+        ),
+        check(
+          "giving_statement_runs_stopped_by",
+          sql`(${t.endReason} is not distinct from 'stopped') = (${t.stoppedBy} is not null)`,
+        ),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
+  // One statement to one donor. The donor is a linked contact, or an address known by one of its
+  // gifts, so no address is copied here and no text of a statement is kept.
+  const givingStatements = app
+    .table(
+      "giving_statements",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        // Null for one sent singly.
+        runId: uuid("run_id"),
+        financialYear: integer("financial_year").notNull(),
+        personId: uuid("person_id"),
+        donationId: uuid("donation_id"),
+        status: text("status").notNull(),
+        statusAt: tz("status_at").notNull(),
+        // Staff asked for it although one was sent, or a gift was on another's.
+        again: boolean("again").notNull().default(false),
+        totalCents: integer("total_cents"),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        unique("giving_statements_community_id_unique").on(t.orgId, t.communityId, t.id),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.runId],
+          foreignColumns: [
+            givingStatementRuns.orgId,
+            givingStatementRuns.communityId,
+            givingStatementRuns.id,
+          ],
+          name: "giving_statements_run_fk",
+        }).onDelete("restrict"),
+        // Erasing a contact removes the record that they were sent a statement.
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.personId],
+          foreignColumns: [refs.persons.orgId, refs.persons.communityId, refs.persons.id],
+          name: "giving_statements_person_fk",
+        }).onDelete("cascade"),
+        // Gifts are never hard-deleted. A path that did would have to decide what becomes of the
+        // record of a send, or the donor could be sent to again.
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.donationId],
+          foreignColumns: [donations.orgId, donations.communityId, donations.id],
+          name: "giving_statements_donation_fk",
+        }).onDelete("restrict"),
+        // One queued statement for a contact and year. An address is kept single by the lock that
+        // starting and sending take, because its rows may name different gifts.
+        uniqueIndex("giving_statements_one_queued")
+          .on(t.orgId, t.communityId, t.financialYear, t.personId)
+          .where(sql`${t.status} in ('waiting', 'sending')`),
+        index("giving_statements_queue_idx")
+          .on(t.orgId, t.communityId, t.runId, t.status, t.statusAt, t.id)
+          .where(sql`${t.status} in ('waiting', 'sending')`),
+        index("giving_statements_person_idx")
+          .on(t.orgId, t.communityId, t.personId, t.financialYear)
+          .where(sql`${t.personId} is not null`),
+        index("giving_statements_donation_idx")
+          .on(t.orgId, t.communityId, t.donationId, t.financialYear)
+          .where(sql`${t.donationId} is not null`),
+        check("giving_statements_donor", sql`num_nonnulls(${t.personId}, ${t.donationId}) = 1`),
+        check(
+          "giving_statements_status",
+          sql`${t.status} in ('waiting', 'sending', 'sent', 'failed', 'unsure')`,
+        ),
+        check(
+          "giving_statements_waiting_run",
+          sql`${t.status} <> 'waiting' or ${t.runId} is not null`,
+        ),
+        check("giving_statements_total", sql`${t.totalCents} >= 0`),
+        check(
+          "giving_statements_sent_total",
+          sql`${t.status} <> 'sent' or ${t.totalCents} is not null`,
+        ),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
+  // The gifts on a sent statement, so that one linked later isn't stated to a second donor.
+  const givingStatementGifts = app
+    .table(
+      "giving_statement_gifts",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        statementId: uuid("statement_id").notNull(),
+        donationId: uuid("donation_id").notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.statementId, t.donationId] }),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.statementId],
+          foreignColumns: [
+            givingStatements.orgId,
+            givingStatements.communityId,
+            givingStatements.id,
+          ],
+          name: "giving_statement_gifts_statement_fk",
+        }).onDelete("cascade"),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.donationId],
+          foreignColumns: [donations.orgId, donations.communityId, donations.id],
+          name: "giving_statement_gifts_donation_fk",
+        }).onDelete("restrict"),
+        index("giving_statement_gifts_donation_idx").on(t.orgId, t.communityId, t.donationId),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
   return {
+    givingStatementRuns,
+    givingStatements,
+    givingStatementGifts,
     givingCampaigns,
     payments,
     paymentRefunds,
