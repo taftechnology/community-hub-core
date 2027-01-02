@@ -39,13 +39,28 @@ function watchUsersScreen(page: Page): () => Promise<void> {
 }
 
 /**
+ * True when the signed-in admin asks this person to set up a second step, which a saved
+ * authenticator secret that was never confirmed leads to.
+ */
+async function asksForSetUp(page: Page): Promise<boolean> {
+  const setUp = page.getByRole("heading", { name: "Set up two-step sign-in", exact: true });
+  await page
+    .getByRole("heading", { name: "Confirm it's you", exact: true })
+    .or(setUp)
+    .first()
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
+  return (await setUp.count()) > 0;
+}
+
+/**
  * An invitee's first visit, in the order the admin enforces: open the invitation, sign in with an
  * email code, set up two-step sign-in, and only then accept with the invitation code (the "Accept
  * invitation" button is on the screen the admin shows once sign-in has finished).
  *
- * A resumed identity has an authenticator secret. With a saved link it does the same with the
- * authenticator in place of the set-up, and may find it had already accepted. With none it only
- * signs in.
+ * An identity with an authenticator secret was here before: a resumed run, or an earlier journey
+ * that shares this staff user. With a saved link it does the same with the authenticator in place
+ * of the set-up, unless that journey stopped before the authenticator was confirmed, and may find
+ * it had already accepted. With none it only signs in.
  *
  * `usersLoaded` is for a journey that signs out next: it ends on Users & Roles with that screen's
  * lists answered, so signing out does not refuse or abort one.
@@ -53,7 +68,14 @@ function watchUsersScreen(page: Page): () => Promise<void> {
 export async function startAsInvitee(
   page: Page,
   ctx: JourneyContext,
-  options: { usersLoaded?: boolean } = {},
+  options: {
+    usersLoaded?: boolean;
+    /**
+     * Runs on the accept screen before the code is accepted. Answers true if it found the
+     * invitation already accepted, by the run being resumed.
+     */
+    beforeAccept?: (resumed: boolean) => Promise<boolean>;
+  } = {},
 ): Promise<void> {
   const setUp = ctx.store.getSecret(ctx.email, "totpSecret") !== undefined;
   if (setUp && ctx.store.getSecret(ctx.email, "inviteLink") === undefined) {
@@ -71,13 +93,20 @@ export async function startAsInvitee(
   invitationCode(ctx);
   await openInvitation(page, ctx);
   await signInWithEmailCode(page, ctx);
-  if (setUp) {
+  if (setUp && !(await asksForSetUp(page))) {
     await secondFactorWithAuthenticator(page, ctx);
   } else {
     await setUpAuthenticator(page, ctx);
   }
   const loaded = options.usersLoaded === true ? watchUsersScreen(page) : undefined;
-  if (await acceptInvitation(page, ctx, setUp)) {
+  let acceptedBefore = (await options.beforeAccept?.(setUp)) === true;
+  if (acceptedBefore) {
+    ctx.store.forgetSecret(ctx.email, "inviteLink");
+    ctx.store.forgetSecret(ctx.email, "inviteCode");
+  } else {
+    acceptedBefore = await acceptInvitation(page, ctx, setUp);
+  }
+  if (acceptedBefore) {
     // The admin stays on the accept screen, saying the invitation is no longer valid.
     await openSettingsScreen(page, "Users & Roles");
   }

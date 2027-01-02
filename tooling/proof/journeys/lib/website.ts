@@ -28,6 +28,8 @@ export interface Website {
   readonly origin: string;
   /** A JSON post from the page, to the API or a parish address. */
   post(url: string, body: unknown, headers?: Record<string, string>): Promise<WebsiteAnswer>;
+  /** A read from the page, as the parish website's own scripts make it. */
+  get(url: string): Promise<WebsiteAnswer>;
   /**
    * Sends one file from the page to the upload address the API has just handed this page. That
    * address is outside the run's zone, so it is allowed only exactly as handed out, and once.
@@ -170,6 +172,29 @@ export async function openWebsite(
       );
       handedOut = handedOutBy(ctx, url, answer);
       return answer;
+    },
+    async get(url) {
+      assertOnSite();
+      assertInRun(ctx, url);
+      return page.evaluate(async (address): Promise<WebsiteAnswer> => {
+        let response: Response;
+        try {
+          response = await fetch(address, {
+            method: "GET",
+            redirect: "error",
+            credentials: "omit",
+          });
+        } catch {
+          return { blocked: true };
+        }
+        let answer: unknown;
+        try {
+          answer = await response.json();
+        } catch {
+          answer = undefined;
+        }
+        return { blocked: false, status: response.status, body: answer };
+      }, url);
     },
     async upload(target, file) {
       assertOnSite();

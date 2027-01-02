@@ -9,6 +9,7 @@ import {
   safeTargets,
   type Diagnostics,
 } from "./diagnostics.js";
+import { escapeRegExp, MINOR_GIVEN_NAME, secretValuePatterns } from "./filter.js";
 
 // What the harness checks on a screen. It reports counts, rule ids, the page path and a few
 // cleaned element selectors: never page text, node HTML, a host, a query or a console message.
@@ -76,7 +77,25 @@ export async function settleAnimations(page: Page): Promise<void> {
   }, SETTLE_CAP_MS);
 }
 
+/** The longest the harness waits for a screen still loading to give its title. */
+export const TITLE_CAP_MS = 5_000;
+
+/**
+ * The admin's title is empty until the screen's own code has loaded, which takes longer on staging.
+ * A title that stays empty is still reported: the wait ends and axe reads the page as it is.
+ */
+async function settleTitle(page: Page): Promise<void> {
+  await page
+    .waitForFunction(
+      () => [...document.querySelectorAll("h1")].every((title) => title.textContent?.trim() !== ""),
+      undefined,
+      { timeout: TITLE_CAP_MS },
+    )
+    .catch(() => undefined);
+}
+
 export async function checkAxe(page: Page, allow: readonly string[] = []): Promise<AxeSummary> {
+  await settleTitle(page);
   await settleAnimations(page);
   const results = await new AxeBuilder({ page })
     .withTags([...AXE_TAGS])
@@ -337,15 +356,12 @@ export interface KnownText {
   communitySlug?: string | undefined;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 const UUID_SHAPE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 /**
  * Patterns for visible text that a failure screenshot covers: anything holding the run's zone, an
- * address (an `@`), the community slug, the account id, or a UUID-shaped value such as a user id.
+ * address (an `@`), the community slug, the account id, a UUID-shaped value such as a user id, the
+ * made-up child's name, or a secret value the output filter has been told (a code, say).
  */
 export function textMaskPatterns(known: KnownText): RegExp[] {
   const patterns: RegExp[] = [/@/, UUID_SHAPE];
@@ -354,6 +370,7 @@ export function textMaskPatterns(known: KnownText): RegExp[] {
       patterns.push(new RegExp(escapeRegExp(value), "i"));
     }
   }
+  patterns.push(new RegExp(MINOR_GIVEN_NAME, "i"), ...secretValuePatterns());
   return patterns;
 }
 

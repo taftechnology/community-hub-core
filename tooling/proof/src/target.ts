@@ -93,6 +93,8 @@ export interface ProofTarget {
   rawPostStatus(origin: string, path: string): Promise<number>;
   /** Fetches a published file from the files address, with no session. */
   publicFile(url: string): Promise<SendResponse>;
+  /** The same, as the file's own bytes: a picture is not text. */
+  publicBytes(url: string): Promise<{ status: number; bytes: Uint8Array }>;
   readonly checkout: CheckoutRules;
   inbox(inputs: InboxInputs): InboxSource;
   /** What is passed to `chromium.launch`. */
@@ -224,6 +226,17 @@ export function createStagingTarget(
       }
       return target.send({ url, method: "GET", headers: {} });
     },
+    async publicBytes(url) {
+      if (!url.startsWith("https://")) {
+        throw new Error("a published file's address must be https");
+      }
+      await assertAllowed(url);
+      const response = await fetch(url, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+      return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
+    },
     checkout: {
       isCheckoutUrl: isStripeTestCheckoutUrl,
       assertCheckoutUrl: assertStripeTestCheckoutUrl,
@@ -354,6 +367,16 @@ export function createLocalTarget(options: LocalTargetOptions): ProofTarget {
   const now = options.now ?? ((): number => Date.now());
   const sleep =
     options.sleep ?? ((ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)));
+  function publicObject(url: string): { readonly bytes: Uint8Array } | undefined {
+    const address = new URL(url);
+    if (address.origin !== LOCAL_FILES_ORIGIN) {
+      throw new Error("not the local stack's files address");
+    }
+    if (options.publicObjects === undefined) {
+      throw new Error("the local target was not given the stand-in bucket");
+    }
+    return options.publicObjects.get(address.pathname.slice(1));
+  }
   return {
     name: "local",
     acceptsName: isLocalName,
@@ -372,17 +395,16 @@ export function createLocalTarget(options: LocalTargetOptions): ProofTarget {
       return (await sendToLocalProxy(request, port, path)).status;
     },
     async publicFile(url) {
-      const address = new URL(url);
-      if (address.origin !== LOCAL_FILES_ORIGIN) {
-        throw new Error("not the local stack's files address");
-      }
-      if (options.publicObjects === undefined) {
-        throw new Error("the local target was not given the stand-in bucket");
-      }
-      const object = options.publicObjects.get(address.pathname.slice(1));
+      const object = publicObject(url);
       return object === undefined
         ? { status: 404, text: "" }
         : { status: 200, text: Buffer.from(object.bytes).toString("utf8") };
+    },
+    async publicBytes(url) {
+      const object = publicObject(url);
+      return object === undefined
+        ? { status: 404, bytes: new Uint8Array() }
+        : { status: 200, bytes: object.bytes };
     },
     checkout: {
       isCheckoutUrl: isLocalCheckoutUrl,

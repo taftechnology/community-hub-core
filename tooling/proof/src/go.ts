@@ -46,6 +46,8 @@ export interface OneOff {
 /** Everything `go` asks of AWS beyond preflight. Tests give fakes; `aws.ts` answers it for real. */
 export interface GoAws {
   callerAccount(): Promise<string | undefined>;
+  /** AWS's own count of the emails sent in the last 24 hours. */
+  emailsSentInLastDay(): Promise<number>;
   /** Names of the buckets that start with the proof inbox's prefix. */
   listInboxBuckets(): Promise<string[]>;
   /** True when the staging service's current task definition sets PROOF_INBOX_DOMAIN. */
@@ -84,6 +86,8 @@ export interface GoRun {
   out: Out;
   /** The runner's self-serve step. It throws when the step did not happen. */
   pause(message: string): Promise<void>;
+  /** Printed before `payments`, also on a resume. */
+  emailsSentInLastDay(): Promise<number>;
 }
 
 export interface GoDeps {
@@ -361,6 +365,7 @@ export async function goCommand(
         without: options.without,
         keep: options.keep,
         out,
+        emailsSentInLastDay: () => deps.aws.emailsSentInLastDay(),
         pause: () => setSelfServe(deps, identity.organisationSlug, out),
       });
     } finally {

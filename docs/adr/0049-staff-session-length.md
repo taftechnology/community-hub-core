@@ -24,6 +24,7 @@ A staff sign-in lasted 15 minutes and the admin never renewed it, so people lost
 - A computer left open can be used for up to 2 hours, not 15 minutes. A stolen token works for up to 12 hours if it is kept in use.
 - The admin keeps one token for the whole sign-in, so theft isn't noticed through a token used twice. In practice it never was, because the admin never renewed. The renewal route still works and still changes the token, within the same limits. The admin doesn't call it.
 - Every request with a live token counts as use, including one that is then refused. Permissions are checked on each request, so a removed person sees nothing, and the 12 hours still end it.
+- **Verified on the staging hostname on 2027-01-01,** in the milestone proof `parish-office-proof`: a staff sign-in used every minute for 18 minutes stayed signed in, also after a reload.
 
 ## Alternatives rejected
 

@@ -58,6 +58,32 @@ export function registerSecretValue(value: string): void {
   }
 }
 
+/** The given name every made-up child has. It is here so that `src` need not import a journey. */
+export const MINOR_GIVEN_NAME = "Proofchild";
+
+/** A shorter value is not covered: it would blank ordinary numbers and words. */
+export const MIN_MASKED_LENGTH = 6;
+
+export function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * One pattern per registered value, for covering it in a failure picture. A value matches with or
+ * without hyphens or spaces between its characters, as a grouped code is shown. The patterns hold
+ * the secrets: they are for a screenshot mask only, never to be logged or returned further.
+ */
+export function secretValuePatterns(): RegExp[] {
+  const patterns: RegExp[] = [];
+  for (const value of secretValues) {
+    const characters = Array.from(value.replace(/[- ]/g, ""));
+    if (characters.length >= MIN_MASKED_LENGTH) {
+      patterns.push(new RegExp(characters.map(escapeRegExp).join("[- ]?"), "i"));
+    }
+  }
+  return patterns;
+}
+
 // RFC 4648 base32 upper-case: the alphabet of the product's backup codes and TOTP secrets.
 const B32 = "[A-Z2-7]";
 

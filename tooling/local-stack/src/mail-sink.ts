@@ -1,5 +1,5 @@
 import type { InvitationMail } from "@community-hub/access";
-import type { ServiceOverrides } from "@community-hub/api/local-seams";
+import { volunteerReminderText, type ServiceOverrides } from "@community-hub/api/local-seams";
 import type { OtpMail, SecondFactorNotice, SecondFactorNoticeKind } from "@community-hub/identity";
 
 export type MailRecord =
@@ -22,7 +22,10 @@ type ListRecord =
   | { kind: "newsletter_confirmation"; to: string; link: string | undefined }
   | { kind: "member_account"; to: string }
   | { kind: "giving_receipt"; to: string; subject: string; text: string }
-  | { kind: "support_receipt"; to: string };
+  | { kind: "support_receipt"; to: string }
+  | { kind: "record_reminder"; to: string; title: string }
+  | { kind: "volunteer_reminder"; to: string; subject: string; text: string }
+  | { kind: "membership_email"; to: string; subject: string; text: string };
 
 export type MailKind = MailRecord["kind"] | ListRecord["kind"];
 
@@ -54,6 +57,10 @@ export type MailSink = {
   memberAccount: Port<"memberAccountMail">;
   givingReceipt: Port<"givingReceiptMail">;
   supportReceipt: Port<"supportReceiptMail">;
+  recordReminder: Port<"recordReminderMail">;
+  volunteerReminder: Port<"volunteerReminderMail">;
+  /** The welcome, renewal and expired emails. A receipt arrives as a giving receipt. */
+  membership: Port<"membershipMail">;
   /**
    * A copy of the sign-in, invitation, notice and form mail captured, oldest first. The others are
    * read with the `newest...` methods below.
@@ -67,6 +74,12 @@ export type MailSink = {
   newestGivingReceipt(to: string): { subject: string } | undefined;
   /** Every giving receipt sent to this address, oldest first, with its text. */
   givingReceipts(to: string): { subject: string; text: string }[];
+  /** The newest record reminder sent to this address, or undefined. */
+  newestRecordReminder(to: string): { title: string } | undefined;
+  /** The newest volunteer reminder sent to this address, in SES's words, or undefined. */
+  newestVolunteerReminder(to: string): { subject: string; text: string } | undefined;
+  /** The newest membership email sent to this address, in the words SES gets, or undefined. */
+  newestMembershipEmail(to: string): { subject: string; text: string } | undefined;
   /** How many emails of each kind have been sent. `clear` takes none off. */
   counts(): Partial<Record<MailKind, number>>;
   /** Every email sent since the sink was made. */
@@ -200,7 +213,40 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
     supportReceipt: {
       send: (input) => keepOther({ kind: "support_receipt", to: input.to }),
     },
+    recordReminder: {
+      send: (input) => keepOther({ kind: "record_reminder", to: input.to, title: input.title }),
+    },
+    volunteerReminder: {
+      // No admin address: the sink is not told one, and the words are otherwise SES's.
+      send: (input) =>
+        keepOther({
+          kind: "volunteer_reminder",
+          to: input.to,
+          ...volunteerReminderText(input.count, undefined),
+        }),
+    },
+    membership: {
+      send: (input) =>
+        keepOther({
+          kind: "membership_email",
+          to: input.to,
+          subject: input.subject,
+          text: input.text,
+        }),
+    },
     records: () => items.map((item) => ({ ...item })),
+    newestRecordReminder: (to) => {
+      const found = newestOther("record_reminder", to);
+      return found && { title: found.title };
+    },
+    newestVolunteerReminder: (to) => {
+      const found = newestOther("volunteer_reminder", to);
+      return found && { subject: found.subject, text: found.text };
+    },
+    newestMembershipEmail: (to) => {
+      const found = newestOther("membership_email", to);
+      return found && { subject: found.subject, text: found.text };
+    },
     newestListEmail: (to) => {
       const found = newestOther("list_email", to);
       return found === undefined

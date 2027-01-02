@@ -15,14 +15,31 @@ import type { ProofTarget } from "./target.js";
 // `pnpm proof rehearse`: every journey, against the stack this Mac runs for the purpose. It
 // starts the stack, seeds billing, provisions the owner in-process through provision-owner's
 // own core, runs the journeys on the local target, sets self-serve billing at the runner's pause
-// and then resumes from `people-family` against the state it just wrote. It prints lengths,
+// and then resumes from `engagement-public` against the state it just wrote. It prints lengths,
 // booleans and result words only, as `go` does. It is not a proof: staging is still the proof.
 
-/** The journey the self-check of resume starts from. */
-export const RESUME_SELF_CHECK = "people-family";
+/**
+ * The journey the self-check of resume starts from. Its staff user was made earlier in the full
+ * run, so it has to sign in again. An earlier start puts a fifth email code on a shared address
+ * within the hour, and the run then waits most of an hour for a free one.
+ */
+export const RESUME_SELF_CHECK = "engagement-public";
 
-/** The most email a full rehearsal may send, the resume check included. */
-export const EMAIL_LIMIT = 90;
+/** The most email a full run may send. The resume check is counted apart. */
+export const EMAIL_LIMIT = 140;
+
+/**
+ * The most a run may have sent by the end of `payments`, or of `giving` while there is no such
+ * journey: core's daily hold is 100, and the emails of those journeys must go before it.
+ */
+export const EARLY_EMAIL_LIMIT = 80;
+/**
+ * The most invitations a full run and its resume check may send together: the product allows 20
+ * for one community in an hour. Journeys share staff users to stay within it.
+ */
+export const INVITATION_LIMIT = 20;
+/** The later of these to end is where the early figure is taken. */
+const EARLY_JOURNEYS: readonly string[] = ["giving", "payments"];
 
 /**
  * Things to stop, last added first, once. A step that fails does not stop the others. A step added
@@ -81,7 +98,7 @@ export interface RehearsalStack {
   /** The owner's and Stripe's part of giving, done by the stand-ins. */
   giving: GivingStandIn;
   /** Every email the mail sink has had, by kind. */
-  emailCounts(): Readonly<Record<string, number | undefined>>;
+  emailCounts(): EmailCounts;
 }
 
 export interface ResumeData {
@@ -107,8 +124,12 @@ export interface RehearseRun {
   only: string | undefined;
   keep: boolean;
   out: Out;
+  /** Told as each journey ends or is skipped. Absent on the resume, which has no early limit. */
+  journeyEnded?(name: string): void;
   /** The runner's self-serve step. It throws when the step did not happen. */
   pause(message: string): Promise<void>;
+  /** The mail sink's count, printed before `payments`. */
+  emailsSentInLastDay(): Promise<number>;
   /**
    * The rehearsal owns the process's signals, because the stack must come down first. The
    * evidence cleanup gets only the `exit` event.
@@ -128,20 +149,23 @@ export interface RehearseDeps {
   proc: ExitSource;
 }
 
-/** Prints the total by kind, which names no address. False past the limit. */
-function emailsWithinLimit(
-  counts: Readonly<Record<string, number | undefined>>,
+type EmailCounts = Readonly<Record<string, number | undefined>>;
+
+/** Prints the total by kind, which names no address, leaving out what `before` already had. */
+function printEmails(
+  label: string,
+  counts: EmailCounts,
   out: Out,
-): boolean {
-  const kinds = Object.entries(counts).sort(([a], [b]) => a.localeCompare(b));
-  const total = kinds.reduce((sum, [, count]) => sum + (count ?? 0), 0);
-  const detail = kinds.map(([kind, count]) => `${kind} ${String(count ?? 0)}`).join(", ");
-  out.log(`emails: ${String(total)} (${detail})`);
-  if (total > EMAIL_LIMIT) {
-    out.log(`emails: over the limit of ${String(EMAIL_LIMIT)}`);
-    return false;
-  }
-  return true;
+  before: EmailCounts = {},
+): number {
+  const kinds = Object.entries(counts)
+    .map(([kind, count]) => [kind, (count ?? 0) - (before[kind] ?? 0)] as const)
+    .filter(([, count]) => count > 0)
+    .sort(([a], [b]) => a.localeCompare(b));
+  const total = kinds.reduce((sum, [, count]) => sum + count, 0);
+  const detail = kinds.map(([kind, count]) => `${kind} ${String(count)}`).join(", ");
+  out.log(`${label}: ${String(total)} (${detail})`);
+  return total;
 }
 
 /** The one word a missing tool or a busy port is reported as. */
@@ -226,6 +250,13 @@ export async function rehearseCommand(
       out,
       pause,
       exitSource,
+      // The stack is as old as the run, so everything it sent was sent today.
+      async emailsSentInLastDay() {
+        return Object.values(stack.emailCounts()).reduce<number>(
+          (sum, count) => sum + (count ?? 0),
+          0,
+        );
+      },
     };
     const browser = await deps.launchBrowser(stack.target);
     // Closed once, whichever comes first: the end of the run or a signal.
@@ -233,14 +264,22 @@ export async function rehearseCommand(
     const closeBrowser = (): Promise<void> => (closing ??= browser.close());
     cleanup.add(closeBrowser);
     try {
+      let early: { after: string; counts: EmailCounts } | undefined;
       let code = await deps.runJourneys({
         ...common,
         browser,
         setupCode: identity.setupCode,
         resume: undefined,
+        journeyEnded(name) {
+          if (EARLY_JOURNEYS.includes(name)) {
+            early = { after: name, counts: { ...stack.emailCounts() } };
+          }
+        },
       });
 
-      // The self-check of resume: from people-family, against the state the first pass just wrote.
+      const fullRun = { ...stack.emailCounts() };
+
+      // The self-check of resume: from RESUME_SELF_CHECK, against the state the first pass just wrote.
       const dir = evidenceDirFor(runIdFromOwner(identity.ownerEmail, stack.inputs.zone), deps.env);
       const resume = deps.loadResume(dir, RESUME_SELF_CHECK);
       if (resume === undefined) {
@@ -258,7 +297,27 @@ export async function rehearseCommand(
         });
         code = code === 0 && again === 0 ? 0 : 1;
       }
-      return emailsWithinLimit(stack.emailCounts(), out) ? code : 1;
+      const within = (label: string, counts: EmailCounts, limit: number): boolean => {
+        if (printEmails(label, counts, out) <= limit) {
+          return true;
+        }
+        out.log(`${label}: over the limit of ${String(limit)}`);
+        return false;
+      };
+      const earlyWithin =
+        early === undefined ||
+        within(`emails by the end of ${early.after}`, early.counts, EARLY_EMAIL_LIMIT);
+      const allWithin = within("emails", fullRun, EMAIL_LIMIT);
+      if (resume !== undefined) {
+        printEmails("emails in the resume check", stack.emailCounts(), out, fullRun);
+      }
+      const invitations = stack.emailCounts().invitation ?? 0;
+      out.log(`invitations: ${String(invitations)}`);
+      const invitedWithin = invitations <= INVITATION_LIMIT;
+      if (!invitedWithin) {
+        out.log(`invitations: over the limit of ${String(INVITATION_LIMIT)}`);
+      }
+      return earlyWithin && allWithin && invitedWithin ? code : 1;
     } finally {
       await closeBrowser();
     }

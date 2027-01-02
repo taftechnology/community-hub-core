@@ -26,6 +26,7 @@ const CHECKOUT_FIELDS = new Set([
   "success_url",
   "cancel_url",
   "collect_billing_address",
+  "kind",
 ]);
 
 type Account = { id: string; clientRef: string; setupToken: string; onboarded: boolean };
@@ -291,6 +292,11 @@ export function createFakeGiving(options: FakeGivingOptions): FakeGiving {
     }
     const { account_id, reference, amount_minor, mode, description, success_url, cancel_url } =
       body;
+    // As GivingJar: a gift names no kind, and a shop order is paid once.
+    const { kind } = body;
+    if (kind !== undefined && kind !== "membership" && !(kind === "order" && mode === "one_off")) {
+      return refusal(400, "invalid_request");
+    }
     const account = typeof account_id === "string" ? accounts.get(account_id) : undefined;
     if (account === undefined) {
       return refusal(404, "not_found");

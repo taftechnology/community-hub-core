@@ -39,7 +39,8 @@ async function fromBucket(deps: InboxDeps, recipient: string): Promise<DonorMail
   return found;
 }
 
-async function read(source: InboxSource, recipient: string): Promise<DonorMail[]> {
+/** Every email that has reached the address so far. */
+export async function readMail(source: InboxSource, recipient: string): Promise<DonorMail[]> {
   if (!isSinkInbox(source)) {
     return fromBucket(source, recipient);
   }
@@ -58,7 +59,7 @@ export async function donorMail(
 ): Promise<DonorMail[]> {
   const started = source.now();
   for (;;) {
-    const found = await read(source, recipient);
+    const found = await readMail(source, recipient);
     if (found.length >= count) {
       return found;
     }
