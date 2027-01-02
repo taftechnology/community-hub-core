@@ -402,12 +402,24 @@ export function GeneralSettingsPage() {
                       <p>Contact support</p>
                     ) : (
                       plans && (
-                        <ul>
+                        <ul className="grid divide-y divide-border">
                           {plans.map((plan) => (
-                            <li key={plan.key}>
+                            <li
+                              key={plan.key}
+                              className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                            >
                               <div>
-                                <span>{planLabels[plan.key] ?? plan.key}</span>
-                                {plan.trialAvailable && <span>Includes a free trial</span>}
+                                <span className="font-medium">
+                                  {planLabels[plan.key] ?? plan.key}
+                                </span>
+                                {plan.trialAvailable && (
+                                  <>
+                                    {" "}
+                                    <span className="text-sm text-muted-foreground">
+                                      Includes a free trial
+                                    </span>
+                                  </>
+                                )}
                               </div>
                               <Button type="button" onClick={() => void handleCheckout(plan.key)}>
                                 Start subscription

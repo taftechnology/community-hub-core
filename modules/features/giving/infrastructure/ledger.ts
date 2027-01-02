@@ -1,6 +1,7 @@
 import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { visiblePersonIds } from "@community-hub/people";
 
 import { GIFT_MAX_CENTS, GIFT_MIN_CENTS } from "../domain/campaign.js";
 import { GivingError } from "../domain/error.js";
@@ -668,6 +669,38 @@ async function storeDonor(ctx: Ctx, donation: DonationRow, donor: Donor): Promis
   `;
 }
 
+/**
+ * The contact a repeating gift's next payment is linked to: that of its newest linked payment,
+ * while they are still a visible adult. The lock keeps them from being hidden before the payment
+ * is written. Otherwise the payment is recorded unlinked: the database would refuse the link, and
+ * the refusal would lose the whole event. A contact who is restored is picked up by the payment
+ * after that.
+ */
+async function linkedContactOf(ctx: Ctx, recurringId: string | null): Promise<string | null> {
+  if (recurringId === null) {
+    return null;
+  }
+  const [linked] = await ctx.tx<{ person_id: string }[]>`
+    select d.person_id::text as person_id
+    from app.donations d
+    join app.payments p
+      on p.org_id = d.org_id and p.community_id = d.community_id and p.id = d.payment_id
+    where d.org_id = ${ctx.scope.orgId}::uuid and d.community_id = ${ctx.scope.communityId}::uuid
+      and d.recurring_id = ${recurringId}::uuid and d.person_id is not null
+      and d.deleted_at is null
+    order by p.created_at desc, p.id desc
+    limit 1
+  `;
+  if (linked === undefined) {
+    return null;
+  }
+  const visible = await visiblePersonIds(ctx.tx, [linked.person_id], {
+    childView: "presence",
+    lock: "share",
+  });
+  return visible.length === 0 ? null : linked.person_id;
+}
+
 async function openDonor(ctx: Ctx, donation: DonationRow): Promise<Donor> {
   const name =
     donation.donor_name === null
@@ -1164,16 +1197,25 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
             'givingjar', ${ctx.accountId}, ${e.paymentIntentId}, 'paid', ${ctx.now}, ${ctx.now}
           )
         `;
+        const personId = await linkedContactOf(ctx, recurringId);
+        // An erased donor's mark carries to the next payments of their repeating gift. It is read
+        // here, after the lock above, so an erasure that just finished is seen.
         await ctx.tx`
           insert into app.donations (
             org_id, community_id, id, campaign_id, payment_id, frequency, recurring_id, splits,
-            anonymous
+            anonymous, person_id, donor_erased
           ) values (
             ${ctx.scope.orgId}::uuid, ${ctx.scope.communityId}::uuid, ${donationId}::uuid,
             ${baseDonation.campaign_id}::uuid, ${paymentId}::uuid, ${baseDonation.frequency},
             ${recurringId}::uuid,
             ${baseDonation.splits === null ? null : JSON.stringify(baseDonation.splits)}::text::jsonb,
-            ${baseDonation.anonymous}
+            ${baseDonation.anonymous}, ${personId}::uuid,
+            exists (
+              select 1 from app.donations
+              where org_id = ${ctx.scope.orgId}::uuid
+                and community_id = ${ctx.scope.communityId}::uuid
+                and recurring_id = ${recurringId}::uuid and donor_erased
+            )
           )
         `;
         await storeDonor(

@@ -8,8 +8,15 @@ import { handleLocalCheckoutRoute, type LocalCheckoutRoute } from "./stripe-loca
 
 // Only the steps around the Stripe guard are replaced. The target's own guard and payment are real.
 vi.mock("./invitee.js", () => ({ signInAsOwner: async () => undefined }));
-vi.mock("./community.js", () => ({ setCommunity: async () => undefined }));
-vi.mock("./plan.js", () => ({ waitForActiveSubscription: async () => undefined }));
+vi.mock("./community.js", () => ({
+  setCommunity: async () => undefined,
+  openDashboardOfParish: async () => "St Proof",
+  greeting: (parish: string) => parish,
+}));
+vi.mock("./plan.js", () => ({
+  waitForActiveSubscription: async () => undefined,
+  waitForPlan: async () => undefined,
+}));
 vi.mock("./sign-in.js", () => ({ openSettingsScreen: async () => undefined }));
 
 const LOCAL_URL = "https://checkout.localhost/pay/cs_test_local_0123456789abcdef";
@@ -54,7 +61,11 @@ describe("billing-checkout on the local target", () => {
     });
 
   it("guards the route, then pays by clicking Pay on the local session", async () => {
-    const { page, log, setUrl } = fakePage({ onClick: { [START]: () => setUrl(LOCAL_URL) } });
+    // Back on the admin, the menu has its modules and the panel for no plan is gone.
+    const { page, log, setUrl } = fakePage({
+      counts: { 'text("Choose a plan to start using Community Hub",exact)': 0 },
+      onClick: { [START]: () => setUrl(LOCAL_URL) },
+    });
     const original = page.waitForURL.bind(page);
     let calls = 0;
     page.waitForURL = async (matches, options) => {

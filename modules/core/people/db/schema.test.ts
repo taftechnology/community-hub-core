@@ -358,6 +358,7 @@ describe("people app tables", () => {
       "membership_expired",
       "membership_status_changed",
       "order_placed",
+      "giving_statement_sent",
     ]);
   });
 });

@@ -7,6 +7,7 @@ import type { SecretStore } from "./secrets.js";
 
 export const TOTP_START_PATH = "/v1/auth/second-factor/totp/start";
 export const TOTP_CONFIRM_PATH = "/v1/auth/second-factor/totp/confirm";
+export const BACKUP_CODES_PATH = "/v1/auth/second-factor/backup-codes";
 
 export class CaptureError extends Error {
   constructor(what: string) {
@@ -88,4 +89,14 @@ export async function captureBackupCodes(
   trigger: () => Promise<void>,
 ): Promise<void> {
   store.setBackupCodes(identity, parseBackupCodes(await bodyOf(page, TOTP_CONFIRM_PATH, trigger)));
+}
+
+/** The new set that replaces the old one, from Settings, Security. */
+export async function captureNewBackupCodes(
+  page: Page,
+  store: SecretStore,
+  identity: string,
+  trigger: () => Promise<void>,
+): Promise<void> {
+  store.setBackupCodes(identity, parseBackupCodes(await bodyOf(page, BACKUP_CODES_PATH, trigger)));
 }

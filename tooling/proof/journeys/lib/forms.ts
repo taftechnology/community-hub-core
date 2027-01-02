@@ -93,7 +93,7 @@ export async function saveWebsiteAddress(page: Page, origin: string): Promise<vo
 }
 
 /** A community with no form of its own shows only "Install ready-made forms". */
-async function createForm(page: Page): Promise<void> {
+export async function createForm(page: Page): Promise<void> {
   const create = button(page, "Create form");
   const install = button(page, "Install ready-made forms");
   await create.or(install).first().waitFor({ timeout: STEP_MS });
@@ -104,7 +104,7 @@ async function createForm(page: Page): Promise<void> {
   await heading(page, "New form");
 }
 
-async function addField(page: Page, type: string, name: string): Promise<void> {
+export async function addField(page: Page, type: string, name: string): Promise<void> {
   await button(page, `Add ${type}`).click();
   await label(page, "Label").fill(name);
 }
@@ -380,7 +380,11 @@ export async function deleteEnquiry(page: Page, reference: string): Promise<void
 }
 
 /** Deletes the form, and with it every submission and the files they hold. */
-export async function deleteForm(page: Page, ctx: JourneyContext, form: FormData_): Promise<void> {
+export async function deleteForm(
+  page: Page,
+  ctx: JourneyContext,
+  form: { title: string },
+): Promise<void> {
   // A fresh load, so that no dialog or half-filled builder is in the way.
   await openAdmin(page, ctx.adminUrl);
   await setCommunity(page, ctx);
@@ -600,4 +604,35 @@ export async function openChildAsAdmin(
   // Opening it deleted nothing (ADR 0035): it is still listed.
   await button(page, "Back to enquiries").click();
   await button(page, reference).first().waitFor({ timeout: STEP_MS });
+}
+
+/**
+ * Prints the enquiry that is open. The browser's print window is replaced by a count, and the page
+ * is looked at as it would print: the sheet, and nothing of the screen around it. The print rules
+ * are a stylesheet, so a content policy that refused it would leave the whole screen.
+ */
+export async function printEnquiry(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const seen = globalThis as unknown as { print: () => void; proofPrints?: number };
+    seen.proofPrints = 0;
+    seen.print = () => {
+      seen.proofPrints = (seen.proofPrints ?? 0) + 1;
+    };
+  });
+  await button(page, "Print").click();
+  await page.emulateMedia({ media: "print" });
+  try {
+    await page.getByText(/^Printed /).waitFor({ timeout: STEP_MS });
+    if (await button(page, "Back to enquiries").isVisible()) {
+      throw new Error("printing an enquiry would print the whole screen");
+    }
+  } finally {
+    await page.emulateMedia({ media: null });
+  }
+  const prints = await page.evaluate(
+    () => (globalThis as unknown as { proofPrints?: number }).proofPrints,
+  );
+  if (prints !== 1) {
+    throw new Error("Print did not open the print window once");
+  }
 }

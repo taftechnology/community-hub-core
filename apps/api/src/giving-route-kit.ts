@@ -247,6 +247,20 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
         case "not_refundable":
         case "not_cancellable":
           return finish(request, failure(409, error.code));
+        case "contact_gone":
+        case "campaign_gone":
+        case "date_out_of_range":
+        case "likely_duplicate":
+        case "daily_limit":
+        case "id_conflict":
+        case "legal_name_required":
+        case "no_receipt":
+        case "link_first":
+        case "no_email":
+        case "no_gifts":
+          return finish(request, failure(409, error.code));
+        case "contact_view_required":
+          return finish(request, empty(403));
         case "export_too_large":
           return finish(request, failure(413, "export_too_large"));
         case "provider_unavailable":
@@ -296,6 +310,10 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
       ports: P;
       /** Writes the caller's audit row: actor kind support, plus the support action row, for an operator. */
       audit: (tx: AppTransaction, action: string, targetIds: readonly string[]) => Promise<void>;
+      /** Whether the caller also holds another permission. Nothing is recorded. */
+      may: (permission: string) => Promise<boolean>;
+      /** Refuses, and records it, a caller who does not also hold the permission. */
+      require: (permission: string) => Promise<Response | null>;
     }) => Promise<Response>,
     /** What a support caller needs where it differs from staff: viewing campaigns needs giving.manage. */
     options: { supportPermission?: string } = {},
@@ -307,15 +325,19 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
     const { body, userId, caller, token, scope, build } = prep;
     try {
       const response = await deps.checkout("app", async (sql) => {
-        const held = await withAppTransaction(sql, scope, async (tx) => {
-          const needed =
-            caller.kind === "support" ? (options.supportPermission ?? permission) : permission;
-          if (await holds(tx, caller, needed)) {
-            return true;
-          }
-          await auditDenied(tx, caller, scope, { action: GIVING_DENIED, purpose: GIVING_DENIED });
-          return false;
-        });
+        const may = (wanted: string) =>
+          withAppTransaction(sql, scope, (tx) => holds(tx, caller, wanted));
+        const check = (needed: string) =>
+          withAppTransaction(sql, scope, async (tx) => {
+            if (await holds(tx, caller, needed)) {
+              return true;
+            }
+            await auditDenied(tx, caller, scope, { action: GIVING_DENIED, purpose: GIVING_DENIED });
+            return false;
+          });
+        const held = await check(
+          caller.kind === "support" ? (options.supportPermission ?? permission) : permission,
+        );
         if (!held) {
           return refusal(caller);
         }
@@ -326,6 +348,8 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
           scope,
           sql,
           ports: build(sql),
+          may,
+          require: async (wanted) => ((await check(wanted)) ? null : refusal(caller)),
           audit: (tx, action, targetIds) =>
             auditWrite(tx, caller, context.pattern, scope.communityId, {
               action,

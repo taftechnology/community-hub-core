@@ -24,6 +24,9 @@ describe("signOut", () => {
     });
     await signOut(page);
     expect(log).toEqual([
+      // The screen finishes reading first, so its requests are not refused.
+      "waitForLoadState",
+      "waitForTimeout 2000",
       'click role(button,"Account",exact)',
       'click role(menuitem,"Sign out",exact)',
       "waitForURL",

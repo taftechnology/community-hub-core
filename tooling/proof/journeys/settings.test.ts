@@ -126,7 +126,7 @@ describe("settings", () => {
     await settings.run(user.page, ctx);
     inOrder(owner.log, [
       /click .*role\(button,"Grant",exact\)$/,
-      /click .*role\(button,"Revoke",exact\)$/,
+      /click role\(button,"Revoke Community Admin from [^"]+",exact\)$/,
       /waitFor .*text\(\/\^Last sign-in/,
       click("Deactivate"),
       click("Reactivate").replace("button", "menuitem"),

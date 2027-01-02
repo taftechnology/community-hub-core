@@ -1,13 +1,17 @@
 import type { Page } from "@playwright/test";
 
 import { readMessage } from "../../src/inbox.js";
-import type { JourneyContext } from "../../src/journey.js";
+import type { InviteeRole, JourneyContext } from "../../src/journey.js";
 import { openAdmin } from "../../src/screens.js";
 import { openSettingsScreen } from "./sign-in.js";
 
 const ACCEPT_TIMEOUT_MS = 30_000;
 
-const ROLE_LABELS = { staff: "Staff", community_admin: "Community Admin" } as const;
+const ROLE_LABELS = {
+  staff: "Staff",
+  community_admin: "Community Admin",
+  org_admin: "Organisation Admin",
+} as const;
 
 /** The code as the admin shows it: four groups of four base32 characters. */
 const SHOWN_CODE = /^[A-Z2-7]{4}(-[A-Z2-7]{4}){3}$/;
@@ -43,22 +47,31 @@ export async function inviteUsers(page: Page, ctx: JourneyContext): Promise<void
   }
   await openSettingsScreen(page, "Users & Roles");
   for (const invitee of ctx.invitees) {
-    // The Users & Roles screen has a second "Role" field (the grant panel), so every control is
-    // scoped to the "Invite user" panel.
-    const panel = page.locator("#invite-user");
-    await panel.getByLabel("Email", { exact: true }).fill(invitee.email);
-    await panel
-      .getByLabel("Role", { exact: true })
-      .selectOption({ label: ROLE_LABELS[invitee.role] });
-    await panel.getByRole("button", { name: "Send invitation", exact: true }).click();
-    await keepInvitationCode(page, ctx, invitee.email);
-    await page
-      .getByRole("status")
-      .filter({ hasText: `Invitation sent to ${invitee.email}` })
-      .waitFor({ timeout: 30_000 });
-    const fragment = await readMessage(ctx.inbox, { recipient: invitee.email, kind: "invitation" });
-    ctx.store.setSecret(invitee.email, "inviteLink", fragment);
+    await inviteUser(page, ctx, invitee);
   }
+}
+
+/** One invitation from Users & Roles, which must be open: its code and link go into the store. */
+export async function inviteUser(
+  page: Page,
+  ctx: JourneyContext,
+  invitee: { email: string; role: InviteeRole },
+): Promise<void> {
+  // The Users & Roles screen has a second "Role" field (the grant panel), so every control is
+  // scoped to the "Invite user" panel.
+  const panel = page.locator("#invite-user");
+  await panel.getByLabel("Email", { exact: true }).fill(invitee.email);
+  await panel
+    .getByLabel("Role", { exact: true })
+    .selectOption({ label: ROLE_LABELS[invitee.role] });
+  await panel.getByRole("button", { name: "Send invitation", exact: true }).click();
+  await keepInvitationCode(page, ctx, invitee.email);
+  await page
+    .getByRole("status")
+    .filter({ hasText: `Invitation sent to ${invitee.email}` })
+    .waitFor({ timeout: 30_000 });
+  const fragment = await readMessage(ctx.inbox, { recipient: invitee.email, kind: "invitation" });
+  ctx.store.setSecret(invitee.email, "inviteLink", fragment);
 }
 
 /** Only the product's own `#invite=<token>` shape is ever set in the page. */

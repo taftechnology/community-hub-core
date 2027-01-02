@@ -5,7 +5,7 @@ import { openAdmin } from "../../src/screens.js";
 import { setCommunity } from "./community.js";
 import { openSettingsScreen } from "./sign-in.js";
 
-// A fresh organisation has no plan, so its nav shows no People or Mass Times items. Only the Stripe
+// A fresh organisation has no plan, so its nav lists no module at all. Only the Stripe
 // billing webhook assigns a plan (modules/core/billing/infrastructure/apply.ts), a moment after a
 // test-mode checkout. These helpers wait for that, a bounded time, and fail with a named reason.
 
@@ -59,9 +59,9 @@ async function reloadUntil(
 }
 
 /**
- * Waits until the nav shows `label`, opening `group` first when the item sits under one. The group
- * can show before the plan does (Engagement holds Bulletins, which needs no plan), so the item
- * itself is what is waited for. The admin reads its entitlements when it loads, so each round
+ * Waits until the nav shows `label`, opening `group` first when the item sits under one. A group
+ * can show before its item does (Engagement holds Bulletins, which needs no module of the plan),
+ * so the item itself is what is waited for. The admin reads its entitlements when it loads, so each round
  * starts from a reload of the admin root.
  */
 export async function waitForPlan(

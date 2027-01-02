@@ -967,6 +967,48 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ],
   ["POST /v1/giving/finance/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/giving/finance/week", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/giving/donations/add",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        id: ZERO_UUID,
+        campaignId: ZERO_UUID,
+        amountCents: 100,
+        method: "cash",
+        receivedOn: "2026-01-01",
+        donor: { kind: "none" },
+        anonymous: false,
+        note: null,
+        emailReceipt: false,
+        confirmDuplicate: false,
+      },
+    },
+  ],
+  [
+    "POST /v1/giving/donations/link",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID, personId: null } },
+  ],
+  [
+    "POST /v1/giving/donations/receipt-print",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/giving/contact",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, personId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/giving/statement/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, donationId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/giving/statement/send",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, donationId: ZERO_UUID, financialYear: 2026 },
+    },
+  ],
   ["POST /v1/giving/settings/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/giving/settings/save",

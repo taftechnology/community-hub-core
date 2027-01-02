@@ -53,6 +53,13 @@ describe("PrintSheet", () => {
     expect(css).toMatch(/body:has\(\[data-slot="print-sheet"\]\) \{\s*page: print-sheet;/);
   });
 
+  // Printers leave backgrounds off, so the dark theme's pale words would print on white paper.
+  it("prints dark words on white in either theme", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "print-sheet.css"), "utf8");
+    const sheet = 'body [data-slot="print-sheet"]';
+    expect(css).toContain(`${sheet},\n  ${sheet} * {\n    color: #000;\n    background: #fff;`);
+  });
+
   it("accepts a className", () => {
     render(<PrintSheet className="extra">x</PrintSheet>);
     expect(document.querySelector('[data-slot="print-sheet"]')?.className).toContain("extra");

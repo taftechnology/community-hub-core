@@ -2198,7 +2198,7 @@ Run `billing-admin settings`:
 
     GST_BPS=1000
 
-    INCLUSIVE=true
+    INCLUSIVE=false
 
     TRIAL_DAYS=30
 
@@ -5346,7 +5346,7 @@ A database that was just unparked is empty. Run these once, in this order, each 
 1. `db-bootstrap`, then `db-migrate`, as in **Ops console proof → One-offs**. Check the exit codes there.
 2. The billing one-offs, from **Stripe billing → billing-admin commands**:
    - `settings` (tax rate and trial days, as in **Stripe billing proof**);
-   - `plan starter --lookup-key starter_monthly --trial-eligible true --entitlements module.engagement,module.forms,module.content,module.giving,people.directory,people.households,groups.basic,communications.email,giving.one_off,mobile.listing,communications.push`;
+   - `plan starter --lookup-key starter_monthly --trial-eligible true --entitlements module.engagement,module.forms,module.content,module.giving,module.records,module.volunteers,module.membership,module.commerce,people.directory,people.households,groups.basic,communications.email,giving.one_off,mobile.listing,communications.push`;
    - `seed-test-catalogue`.
 
 The Stripe test-mode webhook must also be configured for staging, as in **Stripe billing proof** (an endpoint on the webhooks hostname at `/v1/stripe/webhook`, with its `whsec_` signing secret on the billing secret). Without it `billing-checkout` fails after the checkout, because the subscription never shows as Active.
@@ -5360,9 +5360,14 @@ Check two things in the Stripe sandbox before the unpark, because `billing-check
 
     pnpm proof rehearse [--only <journey>] [--keep]
 
-It needs Docker, `openssl` and the repository's dependencies, and no AWS or staging. It builds the API and its packages first (turbo, cached) and prints `build` if that fails. `go`, `run` and the other commands need no build. It starts a local stack (TLS Postgres, the real API and admin build, a mail sink and a fake Stripe Checkout, all on `.localhost` names), seeds billing, provisions an owner, adds the second parish, does the owner's part of giving with the stand-ins, runs every journey, then resumes from `people-family` against the state it just wrote, and tears the stack down. Its report is marked `target: local`. Fix every harness failure here before the unpark. A product finding (axe, console, requests) gets its own `fix/` pull request.
+It needs Docker, `openssl` and the repository's dependencies, and no AWS or staging. It builds the API and its packages first (turbo, cached) and prints `build` if that fails. `go`, `run` and the other commands need no build. It starts a local stack (TLS Postgres, the real API and admin build, a mail sink and a fake Stripe Checkout, all on `.localhost` names), seeds billing, provisions an owner, adds the second parish, does the owner's part of giving with the stand-ins, runs every journey, then resumes from `engagement-public` against the state it just wrote, and tears the stack down. Its report is marked `target: local`. Fix every harness failure here before the unpark. A product finding (axe, console, requests) gets its own `fix/` pull request.
 
-It prints `emails: <total>` by kind and fails above 90. Staging's SES sandbox sends 200 emails a day, and list email waits once 100 have gone out in 24 hours. So don't start a second full `go` on the same day: use `--resume`. A full rehearsal with its resume sent 79 on 25 December 2026.
+It prints two counts and fails above either limit:
+
+- `emails: <total>` by kind: at most 80 by the end of `payments`, and 140 for a full run. Staging's SES sandbox sends 200 emails a day. Membership emails, the shop's staff alert, list email and news wait once 100 have gone out in 24 hours. So the journeys that need them run early, and a second full `go` never starts on the same day: use `--resume`.
+- `invitations: <total>`: at most 20 with the resume, because the product allows 20 for one community in an hour. Journeys share staff users to stay within it.
+
+On 30 December 2026 a full rehearsal sent 67 emails by the end of `payments` and 96 in all, the resume 7 more, with 18 invitations.
 
 | Word printed       | Meaning and what to do                                                    |
 | ------------------ | ------------------------------------------------------------------------- |
@@ -5377,15 +5382,19 @@ It prints `emails: <total>` by kind and fails above 90. Staging's SES sandbox se
 
 `go` takes no typed values. It needs only the owner's AWS profile (ap-southeast-2). It derives the account, zone, URLs and inbox bucket, runs the pre-flight checks, makes the owner with a one-off, runs the journeys and sets the self-serve billing mode itself at the billing step. It prints only lengths, booleans and result words, for example `provision: created`, `secret deleted=true` and `mode: none`, then the journey table. The set-up code is made in memory, travels only in a short-lived encrypted secret, and is never printed or saved. The secret is force-deleted afterwards, on failure and on Ctrl-C too.
 
-The 15 journeys, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `billing-readonly`, `billing-checkout`, `list-email`, `settings`, `people-contacts`, `people-family`, `people-children`, `engagement-mass-times`, `engagement-public`, `forms-public`, `app-member`, `giving`. A failed journey is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed. `--only <name>` runs the owner journey, the named journey and the journey it needs.
+The 21 journeys, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `auth-reset`, `billing-readonly`, `billing-checkout`, `office`, `list-email`, `membership`, `shop`, `giving`, `payments`, `settings`, `people-contacts`, `people-family`, `people-children`, `pictures`, `engagement-mass-times`, `engagement-public`, `forms-public`, `app-member`. A failed journey is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed. `--only <name>` runs the owner journey, the named journey and the journey it needs.
 
-**The owner's part.** Before `app-member`, `go` prints `waiting for the owner:` with what is still missing, and how to add it. It checks every 15 seconds for at most 30 minutes.
+Before `payments`, `go` prints `emails sent in the last 24 hours:` with AWS's own count, also on a resume. Above about 80, expect the receipts and the alert to wait. `go` only prints the count: it does not stop at a limit, as a rehearsal does.
+
+**The owner's part.** Before the first of `giving`, `payments` and `app-member` that runs, `go` prints `waiting for the owner:` with what is still missing, and how to add it. It checks every 15 seconds for at most 30 minutes.
 
 - `second parish`: add a community to the run's organisation in the ops console, with exactly the slug `go` prints.
 - `giving set-up`: `go` opens Stripe's test set-up page in a window. The owner fills it in with Stripe's published test values. The window closes by itself, and opens again if the set-up is not finished.
 - `Stripe emails off`: the owner switches off Stripe's emails to donors for that account in Stripe, then an operator confirms it in the ops console.
 
-What is still missing after 30 minutes is reported as `needs set-up`, and the process exits non-zero. Add it, then resume from that journey. `--without giving` reports `giving` as `left out`, which is not a failure.
+What is still missing after 30 minutes is reported as `needs set-up`, and the process exits non-zero. Add it, then resume from that journey. `--without giving` reports `giving` and `payments` as `left out`, which is not a failure.
+
+**GivingJar.** `giving` and `payments` need its test service, a value in `ch-staging-giving`, and `membership_payments_enabled` and `shop_payments_enabled` on in `staging.tfvars`. Its first deployment is the owner's, by `docs/runbooks/deploy-test.md` in its own repository. Without it, use `--without giving`.
 
 If a journey fails, or the run is interrupted, the evidence folder is kept, with its `state.json`. Resume from the failed journey without making a new owner:
 
@@ -5414,11 +5423,11 @@ If a journey fails, or the run is interrupted, the evidence folder is kept, with
 
 ### The ops console sitting
 
-Ten steps, in the owner's Chrome, listed in `docs/specs/2026-12-24-day-one-proof.md` under **The ops console sitting**. The assistant fills in and clicks. The owner approves each passkey prompt. Write each step down as passed or failed in the pull request.
+The steps are listed under **The ops console sitting** in the spec of the proof being run, and are done in the owner's Chrome. The assistant fills in and clicks. The owner approves each passkey prompt. Write each step down as passed or failed in the pull request.
 
-- Step 1 (operators) can start as soon as staging is up.
-- Step 2 (the second parish, and Stripe's emails) comes after `billing-checkout` has passed, so that `go` finds both when it waits.
-- Step 10 (a refund made in Stripe) comes after `giving`.
+- The operator's own steps can start as soon as staging is up.
+- The second parish, and Stripe's emails, come after `billing-checkout` has passed, so that `go` finds both when it waits.
+- A refund made in Stripe comes after `giving`.
 
 ### Run (manual fallback)
 
@@ -5433,6 +5442,8 @@ First run only: open one received sign-in message from the inbox bucket and conf
 Paste the report table into the pull request body, and nothing else from the run. It holds journey names, results, durations, counts and a **Problems** list (axe rule, impact, count, screen path with ids as `:id`, up to three cleaned selectors, failed requests by method, path and status, and console errors by category). It holds no hostname, query, body, node HTML or page text. Failure screenshots mask inputs, code displays, matching text and every iframe whole.
 
 Never put these in the pull request, a log, a screenshot or this runbook: an email code, a TOTP secret or code, a backup code, the set-up code, a token, an invitation link, a hostname, a slug, an account id, an owner address. If a value of that kind appears, stop and tell the project owner.
+
+Before parking, while the service is still up, the owner cancels every open test subscription in the Stripe sandbox, and the assistant checks that their `customer.subscription.deleted` webhooks were answered, as in **Close-out** step 1.
 
 Then park: commit `enable_database = false` and `desired_count = 0`, with no `service_image` in any committed file, and apply as in **Unpark apply** from that commit. Check that the Plan line only destroys. Finish with a plan that shows no changes. Record the park SHA, its completion time and the hours the cost clock ran. Delete the evidence folder and unset the held variables:
 
@@ -5451,6 +5462,10 @@ Then park: commit `enable_database = false` and `desired_count = 0`, with no `se
 - Park at `c56eff7a`, 2026-12-26 from 02:03Z to 02:07Z. The Plan line was 0 to add, 0 to change, 18 to destroy. The follow-up plan showed no changes (detailed exit code 0). A live read-only check found 0 RDS instances, 0 manual snapshots and 0 ECS clusters.
   - Before it, the four open test subscriptions were cancelled in the Stripe sandbox and their four webhooks answered 200 while the service was still up. Three made-up logo files were deleted from the two files buckets.
 - The cost clock ran about 1 hour 43 minutes (target 8, hard stop 24), about USD 0.08.
+- Unpark for `parish-office-proof` at `f1ab0c73`, completed 2027-01-01 at 10:34Z. The Plan line was 18 to add, 1 to change, 0 to destroy; the change was the admin's content policy. The follow-up plan showed no changes, and the one-offs exited 0. The service's log had no error. It had one `send_brake_on` without an error class, when 100 of the 200 emails a day were sent: broadcasts then wait, and sign-in codes go on.
+- Park at `381b24a3`, 2027-01-01 from 11:45Z to 11:49Z. The Plan line was 0 to add, 0 to change, 18 to destroy. The follow-up plan showed no changes (detailed exit code 0). A live read-only check found 0 RDS instances and 0 ECS clusters.
+  - Before it, the one open test subscription was cancelled in the Stripe sandbox and its webhook answered 200 while the service was still up. Seven made-up files were deleted from the two files buckets.
+- The cost clock ran about 1 hour 15 minutes (target 6, hard stop 24), about USD 0.06.
 
 ## Restore drill
 

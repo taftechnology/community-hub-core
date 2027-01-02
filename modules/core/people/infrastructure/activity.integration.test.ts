@@ -577,6 +577,36 @@ describe("recordPersonActivity", () => {
     });
   });
 
+  it("a statement line keeps the financial year, never an amount or an address", async () => {
+    const scope = await newScope();
+    await inScope(scope, async (tx) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: null,
+        actorUserId: null,
+      });
+      const adult = await adultIn(tx, household.householdId, null);
+      const detail = { financialYear: 2027 };
+      const line = { kind: "giving_statement_sent" as const, actorUserId: null, now: NOW, detail };
+      expect(await recordPersonActivity(tx, { ...line, personId: adult })).toBe(true);
+      expect(await rowsOf(tx, adult, "giving_statement_sent")).toContainEqual({
+        kind: "giving_statement_sent",
+        detail,
+      });
+      for (const bad of [
+        { ...detail, amountCents: 1500 },
+        { financialYear: "2027" },
+        { financialYear: 2027.5 },
+        null,
+      ]) {
+        const code = await refusal(() =>
+          recordPersonActivity(tx, { ...line, personId: adult, detail: bad as never }),
+        );
+        expect(code).toBe("invalid_input");
+      }
+    });
+  });
+
   it("an order line keeps the order and its number, never an amount; a minor gets no line", async () => {
     const scope = await newScope();
     await inScope(scope, async (tx) => {

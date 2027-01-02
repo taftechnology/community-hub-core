@@ -3077,6 +3077,18 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
     expect(screen.queryByRole("button", { name: "View" })).toBeNull();
   });
 
+  it("focuses the screen title when the screen is the first one loaded", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    mockApi({ directoryEnabled: true, canView: true });
+
+    installCommunitiesList([SLUG]);
+    await showContacts();
+    await communitiesLoaded();
+
+    const heading = await screen.findByRole("heading", { name: "All Contacts", level: 1 });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
   it("gives the table an accessible name", async () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi(
@@ -7727,6 +7739,29 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       );
       const link = within(row).queryByRole("link", { name: "Order 41" });
       expect(link?.getAttribute("href") ?? null).toBe(commerce ? `/shop/orders/${orderId}` : null);
+    });
+
+    it("names the financial year of a statement that was sent", async () => {
+      await openContact({
+        activity: () =>
+          json(200, {
+            items: [
+              {
+                id: "00000000-0000-4000-8000-0000000000f4",
+                kind: "giving_statement_sent",
+                detail: { financialYear: 2027 },
+                actorName: "Grace Hopper",
+                actorKind: "staff",
+                occurredAt: localIso(2026, 1, 5, 9, 15),
+              },
+            ],
+          }),
+      });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      const row = await within(feed).findByRole("listitem");
+      expect(row.textContent).toBe(
+        "GivingSentSent a yearly statement: 2026-275 Jan 2026, 9:15 am. By: Grace Hopper",
+      );
     });
 
     it("says 1 entry for one entry and No activity yet for none", async () => {

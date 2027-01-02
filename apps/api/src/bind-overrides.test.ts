@@ -15,6 +15,10 @@ const spies = vi.hoisted(() => ({
   sesBillingNotice: vi.fn(),
   sesGiving: vi.fn(),
   sesMembership: vi.fn(),
+  sesRecord: vi.fn(),
+  sesVolunteer: vi.fn(),
+  recordTimer: vi.fn<(options: unknown) => object>(),
+  volunteerTimer: vi.fn<(options: unknown) => object>(),
   memberEmailTimer: vi.fn<(options: unknown) => object>(),
   paymentsTimer: vi.fn<(options: unknown) => object>(),
   shopTimer: vi.fn<(options: unknown) => object>(),
@@ -60,6 +64,14 @@ vi.mock("./mail/ses-giving-receipt.js", () => ({ createSesGivingReceipt: spies.s
 vi.mock("./mail/ses-membership.js", async () => ({
   ...(await vi.importActual<typeof import("./mail/ses-membership.js")>("./mail/ses-membership.js")),
   createSesMembershipMail: spies.sesMembership,
+}));
+vi.mock("./mail/ses-record-reminder.js", () => ({ createSesRecordReminder: spies.sesRecord }));
+vi.mock("./mail/ses-volunteer-reminder.js", () => ({
+  createSesVolunteerReminder: spies.sesVolunteer,
+}));
+vi.mock("./record-reminder-timer.js", () => ({ startRecordReminderTimer: spies.recordTimer }));
+vi.mock("./volunteer-reminder-timer.js", () => ({
+  startVolunteerReminderTimer: spies.volunteerTimer,
 }));
 vi.mock("./membership-email-timer.js", async () => ({
   ...(await vi.importActual<typeof import("./membership-email-timer.js")>(
@@ -296,6 +308,10 @@ describe("bindServices overrides", () => {
       supportReceiptMail: sentinel("support-receipt-override") as SupportReceiptMail,
       billingNoticeMail: sentinel("billing-notice-override") as BillingNoticeMail,
       givingReceiptMail: sentinel("giving-receipt-override") as ReceiptMail,
+      // Each has its own test below, with its switch on.
+      recordReminderMail: sentinel("record-reminder-override"),
+      volunteerReminderMail: sentinel("volunteer-reminder-override"),
+      membershipMail: sentinel("membership-override"),
       bulkMail: sentinel("bulk-override") as BulkMail,
       newsletterMail: sentinel("newsletter-override") as NewsletterMail,
       sendBrake: sentinel("brake-override") as SendBrake,
@@ -380,6 +396,31 @@ describe("bindServices record reminders", () => {
     expect(bindServices(fullEnv(), pem).recordReminderTimer).toBeUndefined();
     expect(bindServices(on(baseEnv()), pem).recordReminderTimer).toBeUndefined();
   });
+
+  it("with no override gives the timer the SES adapter", () => {
+    vi.clearAllMocks();
+    const ses = { send: vi.fn() };
+    spies.sesRecord.mockReturnValue(ses);
+    bindServices({ ...fullEnv(), RECORD_REMINDERS_ENABLED: true }, pem).recordReminderTimer?.();
+    expect(spies.sesRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ from: "noreply@example.test", configurationSet: "config-set" }),
+    );
+    expect(spies.recordTimer).toHaveBeenCalledWith(expect.objectContaining({ mail: ses }));
+  });
+
+  it("sends through the override and not SES, with no SES settings, and keeps the switch", () => {
+    vi.clearAllMocks();
+    const recordReminderMail = { send: vi.fn() };
+    const on = { ...baseEnv(), RECORD_REMINDERS_ENABLED: true };
+    bindServices(on, pem, undefined, { recordReminderMail }).recordReminderTimer?.();
+    expect(spies.recordTimer).toHaveBeenCalledWith(
+      expect.objectContaining({ mail: recordReminderMail }),
+    );
+    expect(spies.sesRecord).not.toHaveBeenCalled();
+    expect(
+      bindServices(baseEnv(), pem, undefined, { recordReminderMail }).recordReminderTimer,
+    ).toBeUndefined();
+  });
 });
 
 describe("bindServices automatic deletion", () => {
@@ -399,6 +440,34 @@ describe("bindServices volunteer reminders", () => {
     expect(bindServices(on(fullEnv()), pem).volunteerReminderTimer).toBeTypeOf("function");
     expect(bindServices(fullEnv(), pem).volunteerReminderTimer).toBeUndefined();
     expect(bindServices(on(baseEnv()), pem).volunteerReminderTimer).toBeUndefined();
+  });
+
+  it("with no override gives the timer the SES adapter", () => {
+    vi.clearAllMocks();
+    const ses = { send: vi.fn() };
+    spies.sesVolunteer.mockReturnValue(ses);
+    bindServices(
+      { ...fullEnv(), VOLUNTEER_REMINDERS_ENABLED: true },
+      pem,
+    ).volunteerReminderTimer?.();
+    expect(spies.sesVolunteer).toHaveBeenCalledWith(
+      expect.objectContaining({ from: "noreply@example.test", configurationSet: "config-set" }),
+    );
+    expect(spies.volunteerTimer).toHaveBeenCalledWith(expect.objectContaining({ mail: ses }));
+  });
+
+  it("sends through the override and not SES, with no SES settings, and keeps the switch", () => {
+    vi.clearAllMocks();
+    const volunteerReminderMail = { send: vi.fn() };
+    const on = { ...baseEnv(), VOLUNTEER_REMINDERS_ENABLED: true };
+    bindServices(on, pem, undefined, { volunteerReminderMail }).volunteerReminderTimer?.();
+    expect(spies.volunteerTimer).toHaveBeenCalledWith(
+      expect.objectContaining({ mail: volunteerReminderMail }),
+    );
+    expect(spies.sesVolunteer).not.toHaveBeenCalled();
+    expect(
+      bindServices(baseEnv(), pem, undefined, { volunteerReminderMail }).volunteerReminderTimer,
+    ).toBeUndefined();
   });
 });
 
@@ -458,6 +527,23 @@ describe("bindServices membership emails", () => {
       subject: "Receipt",
       text: "Text",
     });
+  });
+
+  it("gives the member emails the override, not SES, and leaves receipts as they were", () => {
+    const ses = { send: vi.fn() };
+    spies.sesMembership.mockReturnValue(ses);
+    const membershipMail = { send: vi.fn() };
+    expect(mailsOf(listEmail(), { membershipMail })).toEqual({
+      timer: undefined,
+      test: undefined,
+      receipt: ses,
+    });
+    const mails = mailsOf(on(listEmail()), { membershipMail });
+    expect(mails.timer).toBe(membershipMail);
+    expect(mails.test).toBe(membershipMail);
+    expect(mails.receipt).toBe(ses);
+    // With no SES settings the override still sends.
+    expect(mailsOf(on(baseEnv()), { membershipMail }).test).toBe(membershipMail);
   });
 
   it("has a timer with the switch off only where another timer runs, to note expiries", () => {

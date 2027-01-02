@@ -22,8 +22,10 @@ import { FormOrigins } from "./form-origins";
 import { FormsPage } from "./forms";
 import { GeneralSettingsPage } from "./general-settings";
 import { CampaignsPage } from "./giving/campaigns";
+import { AddGift } from "./giving/add-gift";
 import { DonationsPage } from "./giving/donations";
 import { GivingSettingsPage } from "./giving/giving-settings";
+import { StatementView } from "./giving/statement";
 import { GroupPage, GroupsPage } from "./groups";
 import { MobileHomePage } from "./mobile-home";
 import { ModuleTogglesPage } from "./module-toggles";
@@ -689,6 +691,36 @@ function givingSettingsApi(more: Handlers = {}, over: Record<string, unknown> = 
     ...more,
   });
 }
+
+const giftStaff: PeopleAccess = {
+  ...giving.everything,
+  permissions: { ...giving.everything.permissions, "people.view": true },
+  entitlements: { ...giving.everything.entitlements, "people.directory": true },
+};
+
+const statement = {
+  financialYear: 2027,
+  years: [2027],
+  madeOn: "2027-01-01",
+  donorName: "Ada Example",
+  email: "ada@example.test",
+  legalName: "Example Parish Inc",
+  abn: null,
+  lines: [
+    {
+      receivedOn: "2026-08-01",
+      campaignTitle: "Roof appeal",
+      method: "cash",
+      receiptNumber: "R12",
+      amountCents: 5000,
+      refundedCents: 0,
+      donorName: "Ada Example",
+    },
+  ],
+  totalCents: 5000,
+  subject: "Your giving statement",
+  text: "Giving statement 2026-27",
+};
 
 async function openGivingSettings(mode: Mode): Promise<void> {
   mount(<GivingSettingsPage />, giving.everything, mode);
@@ -1358,6 +1390,7 @@ const ROWS: readonly Row[] = [
     writes: [
       { role: "checkbox", name: "Select donation from Ada Example" },
       button("Delete selected"),
+      button("Add gift"),
     ],
     kept: [button("Export CSV"), button("Apply filters")],
   },
@@ -1369,7 +1402,72 @@ const ROWS: readonly Row[] = [
       await openDonation(mode);
     },
     writes: [button("Refund"), button("Cancel recurring gift"), button("Resend receipt")],
+    kept: [button("Back to donations"), button("Print receipt"), button("Yearly statement")],
+  },
+  {
+    screen: "the add gift form",
+    files: ["giving/add-gift.tsx"],
+    async show(mode) {
+      events.installApi({
+        "/v1/giving/campaigns/list": () =>
+          json(200, { campaigns: [], page: 1, pageSize: 25, total: 0 }),
+      });
+      mount(
+        <AddGift slug={SLUG} mayChooseContact={false} onBack={() => {}} />,
+        giving.everything,
+        mode,
+      );
+      await screen.findByRole("button", { name: "Back to donations" });
+      await settle();
+    },
+    writes: [button("Save gift")],
     kept: [button("Back to donations")],
+  },
+  {
+    screen: "a gift's contact",
+    files: ["giving/gift-contact.tsx"],
+    async show(mode) {
+      donationsApi({
+        "/v1/giving/donations/get": () =>
+          json(
+            200,
+            giving.donationDetail({
+              id: GIFT,
+              contact: { personId: GIFT, name: "Ada Example" },
+              sameEmail: { count: 0, names: [] },
+            }),
+          ),
+      });
+      mount(<DonationsPage />, giftStaff, mode);
+      await screen.findByRole("button", { name: "Ada Example" });
+      press("Ada Example");
+      await screen.findByText("gv_synth_1");
+      await settle();
+    },
+    writes: [button("Change contact"), button("Remove contact")],
+    kept: [button("Back to donations")],
+  },
+  {
+    screen: "a yearly statement",
+    files: ["giving/statement.tsx"],
+    async show(mode) {
+      events.installApi({ "/v1/giving/statement/read": () => json(200, statement) });
+      mount(
+        <StatementView
+          slug={SLUG}
+          of={{ donationId: GIFT }}
+          canSend
+          backLabel="Back to the gift"
+          onBack={() => {}}
+        />,
+        giving.everything,
+        mode,
+      );
+      await screen.findByRole("button", { name: "Print" });
+      await settle();
+    },
+    writes: [button("Email statement")],
+    kept: [button("Print"), button("Back to the gift")],
   },
   {
     screen: "Giving settings during set-up",
@@ -1458,7 +1556,7 @@ const EXCEPTIONS: Readonly<Record<string, string>> = {
 const WRITE_NAME =
   /^(accept|add|allocate|apply|approve|archive|assign|attach|block|cancel|change|checkout|claim|close|complete|create|deactivate|delete|disable|duplicate|enable|end|finish|generate|grant|import|install|invite|issue|link|merge|move|pin|post|publish|refund|register|reject|remove|rename|renew|reorder|reply|request|resend|reset|resolve|restore|revoke|save|send|set|sign|submit|suspend|toggle|unarchive|unblock|unlink|unpin|unpublish|update|upload)[A-Z]/;
 const READ_PATH =
-  /\/(list|get|read|view|open|export|summary|activity|status|options|plans|family|app-status|contact-status|audience-count|communities\/list|capabilities)$/;
+  /\/(list|get|read|view|open|export|summary|activity|status|options|plans|family|app-status|contact-status|audience-count|communities\/list|capabilities|giving\/contact)$/;
 // The files that only make requests for the screens, and are not checked for writes of their own.
 const API_FILE = /(^|\/)(api|[a-z-]+-api)(\.tsx?)?$/;
 // Where a screen's requests are imported from: the files above, and the helpers that also call the

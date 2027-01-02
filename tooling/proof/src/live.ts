@@ -26,7 +26,7 @@ import {
 import { ownerGiving, secondParishAnswers, type OpenOwnerWindow } from "./owner-steps.js";
 import type { GivingRun, GivingStandIn } from "../journeys/lib/giving.js";
 import { createTotpSource } from "./totp.js";
-import { runJourneys, selectJourneys } from "./runner.js";
+import { GIVING_JOURNEYS, runJourneys, selectJourneys } from "./runner.js";
 import {
   buildState,
   restoreState,
@@ -103,7 +103,7 @@ export function parseGoArgs(args: readonly string[]): GoArgs {
     throw new Error("--out needs --resume <journey>");
   }
   const run = parseRunArgs(rest);
-  if (without !== undefined && run.only === without) {
+  if (without !== undefined && run.only !== undefined && GIVING_JOURNEYS.includes(run.only)) {
     throw new Error("--only and --without name the same journey");
   }
   return { ...run, resume, out, ...(without === undefined ? {} : { without }) };
@@ -143,18 +143,22 @@ export function planInvitees(
   runId: string,
   inboxDomain: string,
 ): Invitee[] {
-  return selected.flatMap((journey) =>
-    journey.role === "owner"
-      ? []
-      : [
-          {
-            journey: journey.name,
-            identity: journey.identity,
-            email: addressFor(journey, runId, inboxDomain),
-            role: journey.role,
-          },
-        ],
-  );
+  const invited = new Set<string>();
+  return selected.flatMap((journey) => {
+    // Journeys that share an identity are one staff user, invited once, for the first of them.
+    if (journey.role === "owner" || invited.has(journey.identity)) {
+      return [];
+    }
+    invited.add(journey.identity);
+    return [
+      {
+        journey: journey.name,
+        identity: journey.identity,
+        email: addressFor(journey, runId, inboxDomain),
+        role: journey.role,
+      },
+    ];
+  });
 }
 
 export interface LiveRun {
@@ -197,8 +201,12 @@ export interface LiveRun {
    * `billing-checkout` has passed, or else just before `app-member`. `add` may be asked twice.
    */
   secondParish?: { slug: string; add(): Promise<void> } | undefined;
+  /** A rehearsal's count of its emails: told as each journey ends or is skipped. */
+  journeyEnded?: ((name: string) => void) | undefined;
   /** A rehearsal's stand-in for the owner's and Stripe's part of giving. */
   giving?: GivingStandIn | undefined;
+  /** How many emails went out in the last 24 hours, printed just before `payments`. */
+  emailsSentInLastDay?: (() => Promise<number>) | undefined;
 }
 
 /** The email codes the journeys of a resume will send, added up by address. */
@@ -324,7 +332,10 @@ export async function runLive(run: LiveRun): Promise<number> {
   ): Promise<MissingPart[]> => {
     const slug = secondParishSlug(run.communitySlug);
     let giving: OwnerGiving | undefined;
-    const journey = selected.find((item) => item.name === "giving");
+    // `payments` needs the same set-up, so it starts it when it is run without `giving`.
+    const journey =
+      selected.find((item) => item.name === "giving") ??
+      selected.find((item) => item.name === "payments");
     if (wanted.giving && journey !== undefined) {
       let context: BrowserContext | undefined;
       try {
@@ -393,14 +404,20 @@ export async function runLive(run: LiveRun): Promise<number> {
         return Object.assign(ctx, extras);
       },
       pause: run.pause,
+      async beforeJourney(name: string) {
+        // Only a rehearsal adds it: `go`'s own came from the owner's pause.
+        if (name === "app-member" && rehearsed !== undefined) {
+          await addSecondParish();
+        }
+        // Core holds some emails after 100 in 24 hours, and AWS stops at 200.
+        if (name === "payments" && run.emailsSentInLastDay !== undefined) {
+          const sent = await run.emailsSentInLastDay();
+          run.out.log(`emails sent in the last 24 hours: ${String(sent)}`);
+        }
+      },
       ...(rehearsed === undefined
         ? {}
         : {
-            async beforeJourney(name: string) {
-              if (name === "app-member") {
-                await addSecondParish();
-              }
-            },
             async afterJourney(name: string, status: string) {
               if (name === "billing-checkout" && status === "passed") {
                 await addSecondParish();
@@ -414,6 +431,7 @@ export async function runLive(run: LiveRun): Promise<number> {
       skipSelfServe: run.resume?.plan.skipSelfServe ?? false,
       without: run.without,
       onJourney(result, finished) {
+        run.journeyEnded?.(result.name);
         // The saved state knows three words; neither of the other two is a pass.
         const status =
           result.status === "needs set-up"

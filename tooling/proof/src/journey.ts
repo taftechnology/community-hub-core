@@ -11,7 +11,7 @@ import { checkAxe, checkNoSidewaysScroll, screenOf, type Allow } from "./screens
 import type { SecretStore } from "./secrets.js";
 import type { TotpSource } from "./totp.js";
 
-export type JourneyRole = "owner" | "staff" | "community_admin";
+export type JourneyRole = "owner" | "staff" | "community_admin" | "org_admin";
 export type InviteeRole = Exclude<JourneyRole, "owner">;
 
 /** A journey is data plus a function. The data is checked in tests without a browser. */
@@ -19,7 +19,10 @@ export interface Journey {
   name: string;
   /** The spec's order. The owner journey is 1 and invites everyone else. */
   order: number;
-  /** A short key for the address and the secret store. Unique per journey. */
+  /**
+   * A short key for the address and the secret store. Journeys that give the same one share a
+   * staff user: the first of them to run accepts the invitation, and the others sign in.
+   */
   identity: string;
   role: JourneyRole;
   /** Email-code starts this journey makes. Enforced at run time and by the hourly limiter. */

@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/public/index.d.ts",
       "import": "./dist/public/index.js"
+    },
+    "./testing": {
+      "types": "./dist/public/testing.d.ts",
+      "import": "./dist/public/testing.js"
     }
   },
   "scripts": {
@@ -21,6 +25,7 @@
   "dependencies": {
     "@community-hub/db": "workspace:*",
     "@community-hub/kernel": "workspace:*",
+    "@community-hub/people": "workspace:*",
     "drizzle-orm": "0.45.2",
     "postgres": "3.4.9"
   },

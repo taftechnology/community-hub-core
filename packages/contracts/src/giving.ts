@@ -410,16 +410,30 @@ export const GIVING_DONATION_ERROR_CODES = [
   "not_refundable",
   "not_cancellable",
   "export_too_large",
+  "contact_gone",
+  "campaign_gone",
+  "date_out_of_range",
+  "likely_duplicate",
+  "daily_limit",
+  "id_conflict",
+  "legal_name_required",
+  "no_receipt",
+  "link_first",
+  "no_email",
+  "no_gifts",
   "fresh_required",
   "recovery_session",
   "provider_unavailable",
 ] as const;
 
+/** How a gift was paid. Every online gift is `card`; the others are added by hand. */
+export const GIVING_DONATION_METHODS = ["card", "cash", "cheque", "bank"] as const;
+
 const donationFilterFields = {
   status: z.enum(GIVING_DONATION_STATUSES).optional(),
   campaignId: uuid.optional(),
   frequency: z.enum(["once", "recurring"]).optional(),
-  method: z.enum(["card"]).optional(),
+  method: z.enum(GIVING_DONATION_METHODS).optional(),
   from: isoDate.optional(),
   to: isoDate.optional(),
   /** An exact donor email. Matched through the blind index, never by a partial or a name. */
@@ -466,7 +480,8 @@ export const givingRecurringCancelBody = z
 
 export const givingFinanceBody = z.object({ communitySlug: slug }).strict();
 
-export const GIVING_RECEIPT_STATUSES = ["sent", "not_sent", "failed"] as const;
+/** `none` is a gift added by hand that was given no receipt. */
+export const GIVING_RECEIPT_STATUSES = ["sent", "not_sent", "failed", "none"] as const;
 
 export const givingDonationRow = z
   .object({
@@ -484,6 +499,7 @@ export const givingDonationRow = z
     createdAt: z.string(),
     receiptStatus: z.enum(GIVING_RECEIPT_STATUSES),
     receiptNumber: z.string().nullable(),
+    method: z.enum(GIVING_DONATION_METHODS),
   })
   .strict();
 export type GivingDonationRow = z.infer<typeof givingDonationRow>;
@@ -541,6 +557,22 @@ export const givingDonationDetail = givingDonationRow
     /** A refund that was started and has not finished. A retry must use the same amount. */
     pendingRefund: givingRefundRow.nullable(),
     recurring: givingRecurringDetail.nullable(),
+    /** What staff wrote when they added the gift. */
+    note: z.string().nullable(),
+    /**
+     * The linked contact, for those who may see contacts only: left out for others, null when the
+     * gift is not linked. `name` is null for a contact who has been deleted since.
+     */
+    contact: z
+      .object({ personId: uuid, name: z.string().nullable() })
+      .strict()
+      .nullable()
+      .optional(),
+    /** The other gifts from this address that are linked to nobody. As `contact`. */
+    sameEmail: z
+      .object({ count: z.number().int().min(0), names: z.array(z.string()) })
+      .strict()
+      .optional(),
   })
   .strict();
 export type GivingDonationDetail = z.infer<typeof givingDonationDetail>;
@@ -635,3 +667,175 @@ export const givingFinanceWeekResponse = z
   })
   .strict();
 export type GivingFinanceWeekResponse = z.infer<typeof givingFinanceWeekResponse>;
+
+// ---- gifts added by hand, donors as contacts, and the yearly statement -----------------------
+//
+// Spec 2026-12-31-gifts-by-hand. No body carries an address to send to, and a gift for a contact
+// carries their id only: the server reads their name and address itself.
+
+export const GIVING_MANUAL_GIFT_METHODS = ["cash", "cheque", "bank"] as const;
+export const GIVING_MANUAL_GIFT_NAME_MAX = 200;
+export const GIVING_MANUAL_GIFT_NOTE_MAX = 200;
+
+const financialYear = z.number().int().min(2000).max(9999);
+
+export const givingDonationsAddBody = z
+  .object({
+    communitySlug: slug,
+    /** A new id for each filled form. A retry sends the same one and records one gift. */
+    id: uuid,
+    campaignId: uuid,
+    amountCents: z.number().int().min(GIVING_GIFT_MIN_CENTS).max(GIVING_GIFT_MAX_CENTS),
+    method: z.enum(GIVING_MANUAL_GIFT_METHODS),
+    receivedOn: isoDate,
+    donor: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("contact"), personId: uuid }).strict(),
+      z
+        .object({
+          kind: z.literal("other"),
+          name: z.string().min(1).max(GIVING_MANUAL_GIFT_NAME_MAX),
+          email: z.string().max(254).nullable(),
+        })
+        .strict(),
+      z.object({ kind: z.literal("none") }).strict(),
+    ]),
+    anonymous: z.boolean(),
+    note: z.string().max(GIVING_MANUAL_GIFT_NOTE_MAX).nullable(),
+    emailReceipt: z.boolean(),
+    /** Add it although it looks like a gift that is there already. */
+    confirmDuplicate: z.boolean(),
+  })
+  .strict();
+export type GivingDonationsAddBody = z.infer<typeof givingDonationsAddBody>;
+
+export const givingDonationsAddResponse = z
+  .object({
+    donationId: uuid,
+    /** Null for a gift with no name. */
+    receipt: z
+      .object({ number: z.string(), status: z.enum(["sent", "not_sent", "failed"]) })
+      .strict()
+      .nullable(),
+    /** Receipts can't be sent or printed until Giving settings has the legal name. */
+    legalNameMissing: z.boolean(),
+    /** This form's gift had been saved already. */
+    repeated: z.boolean(),
+  })
+  .strict();
+export type GivingDonationsAddResponse = z.infer<typeof givingDonationsAddResponse>;
+
+export const givingDonationsLinkBody = z
+  .object({
+    communitySlug: slug,
+    id: uuid,
+    /** Null removes the link. */
+    personId: uuid.nullable(),
+    includeSameEmail: z.boolean().optional(),
+  })
+  .strict();
+export type GivingDonationsLinkBody = z.infer<typeof givingDonationsLinkBody>;
+
+export const givingDonationsLinkResponse = z
+  .object({
+    linked: z.number().int().min(1),
+    /** There are more gifts from the address than one call links: send it again. */
+    more: z.boolean(),
+  })
+  .strict();
+export type GivingDonationsLinkResponse = z.infer<typeof givingDonationsLinkResponse>;
+
+export const givingDonationsReceiptPrintBody = z.object({ communitySlug: slug, id: uuid }).strict();
+
+export const givingDonationsReceiptPrintResponse = z
+  .object({ number: z.string(), subject: z.string(), text: z.string() })
+  .strict();
+export type GivingDonationsReceiptPrintResponse = z.infer<
+  typeof givingDonationsReceiptPrintResponse
+>;
+
+export const givingContactBody = z.object({ communitySlug: slug, personId: uuid }).strict();
+
+export const givingContactResponse = z
+  .object({
+    /** The financial year it is now, named by the year it ends in: 2027 is 2026-27. */
+    financialYear,
+    thisYearCents: z.number().int(),
+    lastYearCents: z.number().int(),
+    /** Newest first, at most 100. */
+    gifts: z.array(
+      z
+        .object({
+          id: uuid,
+          receivedOn: isoDate,
+          campaignTitle: z.string(),
+          method: z.enum(GIVING_DONATION_METHODS),
+          amountCents: z.number().int(),
+          refundedCents: z.number().int(),
+          status: z.enum(GIVING_DONATION_STATUSES),
+          receiptNumber: z.string().nullable(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type GivingContactResponse = z.infer<typeof givingContactResponse>;
+
+/** Exactly one of a contact or a gift. A gift stands for its contact, or else its address. */
+export const givingStatementReadBody = z
+  .object({
+    communitySlug: slug,
+    personId: uuid.optional(),
+    donationId: uuid.optional(),
+    /** Left out: the newest year that has gifts. */
+    financialYear: financialYear.optional(),
+  })
+  .strict()
+  .refine((body) => (body.personId === undefined) !== (body.donationId === undefined));
+export type GivingStatementReadBody = z.infer<typeof givingStatementReadBody>;
+
+export const givingStatementSendBody = z
+  .object({
+    communitySlug: slug,
+    personId: uuid.optional(),
+    donationId: uuid.optional(),
+    financialYear,
+  })
+  .strict()
+  .refine((body) => (body.personId === undefined) !== (body.donationId === undefined));
+export type GivingStatementSendBody = z.infer<typeof givingStatementSendBody>;
+
+export const givingStatementResponse = z
+  .object({
+    financialYear,
+    /** The years with gifts, newest first. */
+    years: z.array(financialYear),
+    madeOn: isoDate,
+    donorName: z.string().nullable(),
+    /** Where Send would email it, to show first. Null: it can only be printed. */
+    email: z.string().nullable(),
+    legalName: z.string(),
+    abn: z.string().nullable(),
+    lines: z.array(
+      z
+        .object({
+          receivedOn: isoDate,
+          campaignTitle: z.string(),
+          method: z.enum(GIVING_DONATION_METHODS),
+          receiptNumber: z.string().nullable(),
+          amountCents: z.number().int(),
+          refundedCents: z.number().int(),
+          donorName: z.string().nullable(),
+        })
+        .strict(),
+    ),
+    totalCents: z.number().int(),
+    /** The statement as the email has it: the page prints this. */
+    subject: z.string(),
+    text: z.string(),
+  })
+  .strict();
+export type GivingStatementResponse = z.infer<typeof givingStatementResponse>;
+
+export const givingStatementSendResponse = z
+  .object({ outcome: z.enum(["sent", "failed"]) })
+  .strict();

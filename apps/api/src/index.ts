@@ -82,12 +82,15 @@ import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { startBulletinTimer, type BulletinTimer } from "./bulletin-timer.js";
 import { startRecordReminderTimer, type RecordReminderTimer } from "./record-reminder-timer.js";
-import { createSesRecordReminder } from "./mail/ses-record-reminder.js";
+import { createSesRecordReminder, type RecordReminderMail } from "./mail/ses-record-reminder.js";
 import {
   startVolunteerReminderTimer,
   type VolunteerReminderTimer,
 } from "./volunteer-reminder-timer.js";
-import { createSesVolunteerReminder } from "./mail/ses-volunteer-reminder.js";
+import {
+  createSesVolunteerReminder,
+  type VolunteerReminderMail,
+} from "./mail/ses-volunteer-reminder.js";
 import { createAnnouncementItems, createItemAnnouncer, savedZoneIn } from "./item-announcer.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
@@ -95,6 +98,9 @@ import {
   createCampaignRepository,
   createDonationsRepository,
   createFinanceRepository,
+  createGiftLinksRepository,
+  createManualGiftsRepository,
+  createStatementsRepository,
   createLedgerRepository,
   createPaymentsRepository,
   createRateLimiter,
@@ -117,6 +123,8 @@ import { createDeferredTracker, type DeferredTracker } from "./deferred.js";
 import type { PublicConfig } from "./public-submit-kit.js";
 import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
+import { createGiftContacts } from "./giving-gift-contacts.js";
+import { givingGiftRoutes, type GivingGiftPorts } from "./giving-gift-routes.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { createRecordsSealer } from "./records-sealer.js";
 import { createVolunteersSealer } from "./volunteers-sealer.js";
@@ -397,6 +405,11 @@ export type ServiceOverrides = {
   readonly supportReceiptMail?: SupportReceiptMail;
   readonly billingNoticeMail?: BillingNoticeMail;
   readonly givingReceiptMail?: ReceiptMail;
+  /** The staff emails about records and volunteer checks. Their switches still apply. */
+  readonly recordReminderMail?: RecordReminderMail;
+  readonly volunteerReminderMail?: VolunteerReminderMail;
+  /** The welcome, renewal and expired emails, and "Send me a test". Not the receipts. */
+  readonly membershipMail?: MembershipMail;
   /** Broadcasts and announcements. Given, the sender needs no SES address or configuration set. */
   readonly bulkMail?: BulkMail;
   /** The newsletter's confirmation. Given, sign-ups need no SES address or configuration set. */
@@ -910,6 +923,9 @@ export function bindServices(
   });
   const shopSealer = createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn });
 
+  // A contact's name and address, for gifts added by hand, links and statements.
+  const giftContacts = createGiftContacts({ kms: () => shared.kms, keyArn: shared.keyArn });
+
   const billing: BillingDeps = {
     checkout,
     get kms() {
@@ -1155,14 +1171,27 @@ export function bindServices(
           })
       : undefined;
 
-  const reminderMail =
-    env.RECORD_REMINDERS_ENABLED &&
-    MAIL_FROM_ADDRESS !== undefined &&
-    SES_CONFIGURATION_SET !== undefined
-      ? { from: MAIL_FROM_ADDRESS, configurationSet: SES_CONFIGURATION_SET }
-      : undefined;
+  const recordOverride = overrides?.recordReminderMail;
+  const recordMail: (() => RecordReminderMail) | undefined =
+    recordOverride !== undefined
+      ? () => recordOverride
+      : MAIL_FROM_ADDRESS !== undefined && SES_CONFIGURATION_SET !== undefined
+        ? () =>
+            createSesRecordReminder({
+              from: MAIL_FROM_ADDRESS,
+              configurationSet: SES_CONFIGURATION_SET,
+              client: () => {
+                sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+                return sesClient;
+              },
+              adminOrigin: env.ADMIN_ORIGIN,
+              info: (fields) => {
+                logger.info("mail", fields);
+              },
+            })
+        : undefined;
   const recordReminderTimer =
-    reminderMail === undefined
+    !env.RECORD_REMINDERS_ENABLED || recordMail === undefined
       ? undefined
       : () =>
           startRecordReminderTimer({
@@ -1177,8 +1206,21 @@ export function bindServices(
                   userIds,
                 ),
               ),
-            mail: createSesRecordReminder({
-              ...reminderMail,
+            mail: recordMail(),
+            log: (message, fields) => {
+              logger.info(message, fields);
+            },
+          });
+
+  const volunteerOverride = overrides?.volunteerReminderMail;
+  const volunteerMail: (() => VolunteerReminderMail) | undefined =
+    volunteerOverride !== undefined
+      ? () => volunteerOverride
+      : MAIL_FROM_ADDRESS !== undefined && SES_CONFIGURATION_SET !== undefined
+        ? () =>
+            createSesVolunteerReminder({
+              from: MAIL_FROM_ADDRESS,
+              configurationSet: SES_CONFIGURATION_SET,
               client: () => {
                 sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
                 return sesClient;
@@ -1187,20 +1229,10 @@ export function bindServices(
               info: (fields) => {
                 logger.info("mail", fields);
               },
-            }),
-            log: (message, fields) => {
-              logger.info(message, fields);
-            },
-          });
-
-  const volunteerMail =
-    env.VOLUNTEER_REMINDERS_ENABLED &&
-    MAIL_FROM_ADDRESS !== undefined &&
-    SES_CONFIGURATION_SET !== undefined
-      ? { from: MAIL_FROM_ADDRESS, configurationSet: SES_CONFIGURATION_SET }
-      : undefined;
+            })
+        : undefined;
   const volunteerReminderTimer =
-    volunteerMail === undefined
+    !env.VOLUNTEER_REMINDERS_ENABLED || volunteerMail === undefined
       ? undefined
       : () =>
           startVolunteerReminderTimer({
@@ -1215,17 +1247,7 @@ export function bindServices(
                   userIds,
                 ),
               ),
-            mail: createSesVolunteerReminder({
-              ...volunteerMail,
-              client: () => {
-                sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
-                return sesClient;
-              },
-              adminOrigin: env.ADMIN_ORIGIN,
-              info: (fields) => {
-                logger.info("mail", fields);
-              },
-            }),
+            mail: volunteerMail(),
             log: (message, fields) => {
               logger.info(message, fields);
             },
@@ -1242,7 +1264,9 @@ export function bindServices(
         })
       : undefined;
   // The welcome, renewal and expired emails, and "Send me a test", wait for their switch.
-  const membershipMail = env.MEMBERSHIP_EMAILS_ENABLED ? sesMembershipMail : undefined;
+  const membershipMail = env.MEMBERSHIP_EMAILS_ENABLED
+    ? (overrides?.membershipMail ?? sesMembershipMail)
+    : undefined;
   // A receipt waits for no switch, and can go wherever a gift's can: a rehearsal's mail stand-in
   // for gift receipts takes these too.
   const giftStandIn = overrides?.givingReceiptMail;
@@ -2163,49 +2187,65 @@ export function bindServices(
         logger.info(message, fields);
       },
       adminOrigin: env.ADMIN_ORIGIN,
-      ports: (sql) => ({
-        // The provider reads its secret on first use, so nothing here touches the network.
-        payments: givingProvider,
-        settings: createSettingsRepository({
-          sql: sql as unknown as Parameters<typeof createSettingsRepository>[0]["sql"],
-          now: shared.now,
-        }),
-        donations: createDonationsRepository({
-          sql: sql as unknown as Parameters<typeof createDonationsRepository>[0]["sql"],
+      ports: (sql) => {
+        const receipts = createReceiptsRepository({
+          sql: sql as unknown as Parameters<typeof createReceiptsRepository>[0]["sql"],
           now: shared.now,
           sealer: donorSealer,
-          provider: givingProvider,
-          receipts: createReceiptsRepository({
-            sql: sql as unknown as Parameters<typeof createReceiptsRepository>[0]["sql"],
+          mail: givingReceiptMail,
+          defaultWording: async () =>
+            (
+              await shared.checkout("platform", (platform) =>
+                getGivingReceiptDefault(platform as never),
+              )
+            )?.wording ?? null,
+        });
+        const giftDeps = {
+          sql: sql as unknown as Parameters<typeof createManualGiftsRepository>[0]["sql"],
+          sealer: donorSealer,
+          contacts: giftContacts,
+        };
+        return {
+          // The provider reads its secret on first use, so nothing here touches the network.
+          payments: givingProvider,
+          settings: createSettingsRepository({
+            sql: sql as unknown as Parameters<typeof createSettingsRepository>[0]["sql"],
+            now: shared.now,
+          }),
+          donations: createDonationsRepository({
+            sql: sql as unknown as Parameters<typeof createDonationsRepository>[0]["sql"],
             now: shared.now,
             sealer: donorSealer,
-            mail: givingReceiptMail,
-            defaultWording: async () =>
-              (
-                await shared.checkout("platform", (platform) =>
-                  getGivingReceiptDefault(platform as never),
-                )
-              )?.wording ?? null,
+            provider: givingProvider,
+            receipts,
           }),
-        }),
-        finance: createFinanceRepository({
-          sql: sql as unknown as Parameters<typeof createFinanceRepository>[0]["sql"],
-          sealer: donorSealer,
-        }),
-        campaigns: createCampaignRepository({
-          sql: sql as unknown as Parameters<typeof createCampaignRepository>[0]["sql"],
-          now: shared.now,
-          logger: {
-            log: (event) => {
-              // The campaign id, an outcome and an error class only: never a title or description.
-              logger.info(event.event, {
-                ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
-                ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
-              });
+          receipts,
+          gifts: createManualGiftsRepository({ ...giftDeps, now: shared.now }),
+          links: createGiftLinksRepository(giftDeps),
+          statements: createStatementsRepository({
+            ...giftDeps,
+            now: shared.now,
+            mail: givingReceiptMail,
+          }),
+          finance: createFinanceRepository({
+            sql: sql as unknown as Parameters<typeof createFinanceRepository>[0]["sql"],
+            sealer: donorSealer,
+          }),
+          campaigns: createCampaignRepository({
+            sql: sql as unknown as Parameters<typeof createCampaignRepository>[0]["sql"],
+            now: shared.now,
+            logger: {
+              log: (event) => {
+                // The campaign id, an outcome and an error class only: never a title or description.
+                logger.info(event.event, {
+                  ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
+                  ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
+                });
+              },
             },
-          },
-        }),
-      }),
+          }),
+        };
+      },
     },
     support: {
       checkout: shared.checkout,
@@ -2300,7 +2340,10 @@ export function bindServices(
   };
 }
 
-export type GivingPorts = GivingCampaignPorts & GivingSettingsPorts & GivingDonationPorts;
+export type GivingPorts = GivingCampaignPorts &
+  GivingSettingsPorts &
+  GivingDonationPorts &
+  GivingGiftPorts;
 
 export function buildRoutes(
   bound: BoundServices,
@@ -2331,6 +2374,7 @@ export function buildRoutes(
     ...eventRoutes(bound.events),
     ...givingCampaignRoutes(bound.giving),
     ...givingDonationRoutes(bound.giving),
+    ...givingGiftRoutes(bound.giving),
     ...givingSettingsRoutes(bound.giving),
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingReturnRoutes(bound.givingCheckout),

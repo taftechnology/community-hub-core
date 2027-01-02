@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ import { recordStripeEmailsOff, resolveOrCreateCommunity } from "@community-hub/
 import {
   isProofInboxDomain,
   SEED_CATALOGUE_ITEMS,
+  bindServices,
   TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS,
 } from "@community-hub/api/local-seams";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -22,7 +23,14 @@ import { dockerAvailable, startPostgres, type LocalPostgres } from "./compose.js
 import { LocalStackError } from "./errors.js";
 import { signWebhook } from "./stripe-fake.js";
 import { seedBilling, STARTER_PLAN } from "./seed.js";
-import { buildLocalEnv, startLocalStack, type LocalStack } from "./server.js";
+import { createMailSink } from "./mail-sink.js";
+import {
+  buildLocalEnv,
+  sinkMail,
+  startLocalStack,
+  startLocalTimers,
+  type LocalStack,
+} from "./server.js";
 
 // Not 54329 (the rehearsal's own) and not 54339 (compose.test.ts), so a test never meets a rehearsal.
 const POSTGRES_PORT = 54349;
@@ -30,6 +38,10 @@ const POSTGRES_PORT = 54349;
 const OPS_POSTGRES_PORT = 54359;
 
 const passwords = { app: "a", identity: "b", platform: "c" };
+const TEST_CA = readFileSync(
+  new URL("../../../apps/api/certs/rds-ap-southeast-2-bundle.pem", import.meta.url),
+  "utf8",
+);
 
 describe("the stack refuses names that are not .localhost", () => {
   it.each([
@@ -98,6 +110,53 @@ describe("the stack refuses names that are not .localhost", () => {
     expect(env.MAIL_FROM_ADDRESS).toBeUndefined();
     expect(env.SES_CONFIGURATION_SET).toBeUndefined();
     expect(env.GIVING_SECRET_ARN).toMatch(/:000000000000:secret:.+-giving-[A-Za-z0-9]{6}$/);
+  });
+
+  it("turns on the parish office's reminders, emails and payments", () => {
+    const { env } = buildLocalEnv({ postgresPort: 1, database: "d", passwords });
+    expect(env).toMatchObject({
+      RECORD_REMINDERS_ENABLED: true,
+      VOLUNTEER_REMINDERS_ENABLED: true,
+      MEMBERSHIP_EMAILS_ENABLED: true,
+      MEMBERSHIP_PAYMENTS_ENABLED: true,
+      SHOP_PAYMENTS_ENABLED: true,
+      SHOP_EMAILS_ENABLED: true,
+    });
+  });
+
+  it("sends the parish office's email to the sink, with no SES settings", () => {
+    const { env } = buildLocalEnv({ postgresPort: 1, database: "d", passwords });
+    const sink = createMailSink();
+    const overrides = sinkMail(sink);
+    expect(overrides.recordReminderMail).toBe(sink.recordReminder);
+    expect(overrides.volunteerReminderMail).toBe(sink.volunteerReminder);
+    // Nothing connects: the pools are made only when a query runs.
+    const bound = bindServices(env, TEST_CA, undefined, overrides);
+    expect(bound.recordReminderTimer).toBeDefined();
+    expect(bound.volunteerReminderTimer).toBeDefined();
+    expect(bound.memberships.testEmail.mail).toBe(sink.membership);
+  });
+
+  it("starts the list sender and the parish office's timers, and stops them", async () => {
+    const calls: string[] = [];
+    const timer = (name: string) => () => {
+      calls.push(`start ${name}`);
+      return { stop: async () => void calls.push(`stop ${name}`) };
+    };
+    const stop = startLocalTimers({
+      broadcasts: { enabled: () => true, startTimer: timer("list") },
+      recordReminderTimer: timer("records"),
+      volunteerReminderTimer: timer("volunteers"),
+      membershipEmailTimer: timer("member emails"),
+      membershipPaymentsTimer: timer("payments"),
+      shopTimer: timer("shop"),
+    });
+    await stop();
+    const names = ["list", "records", "volunteers", "member emails", "payments", "shop"];
+    expect(calls).toEqual([
+      ...names.map((name) => `start ${name}`),
+      ...names.map((name) => `stop ${name}`),
+    ]);
   });
 
   it("gives the public routes a limiter key of 32 bytes and a secret", () => {

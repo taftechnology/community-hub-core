@@ -15,10 +15,12 @@ import { describeError, type Out } from "./out.js";
 
 export const OWNER_JOURNEY = "auth-owner";
 
-/** The two journeys that need the owner: the pause comes before the first of them that runs. */
+/** The journeys that need the owner: the pause comes before the first of them that runs. */
 const APP_MEMBER_JOURNEY = "app-member";
 const GIVING_JOURNEY = "giving";
 const GIVING_PARTS: readonly MissingPart[] = ["giving set-up", "Stripe emails off"];
+/** These need the owner's part of giving, and `--without giving` leaves them all out. */
+export const GIVING_JOURNEYS: readonly string[] = [GIVING_JOURNEY, "payments"];
 
 /** Shown once, before the first journey that needs the organisation to be self-serve. */
 export const SELF_SERVE_STEP =
@@ -85,7 +87,7 @@ export interface RunnerOptions {
   priorFinished?: readonly string[];
   /** True when the saved run shows the self-serve step is already done. */
   skipSelfServe?: boolean;
-  /** `--without giving`: that journey is reported as `left out` and nothing waits for it. */
+  /** `--without giving`: giving's journeys are reported as `left out` and nothing waits for them. */
   without?: "giving" | undefined;
   /** Called as each journey ends (or is skipped), with whether its flow ran to its end. */
   onJourney?(result: JourneyResult, finished: boolean): void;
@@ -245,10 +247,11 @@ export async function runJourneys(
     options.skipSelfServe === true ? "confirmed" : "unconfirmed";
   // Undefined until the owner's pause has happened.
   let missing: readonly MissingPart[] | undefined;
+  const leftOutNames = options.without === undefined ? [] : GIVING_JOURNEYS;
   const wanted = (name: string): boolean =>
-    name !== options.without && journeys.some((journey) => journey.name === name);
+    !leftOutNames.includes(name) && journeys.some((journey) => journey.name === name);
   for (const journey of journeys) {
-    if (journey.name === options.without) {
+    if (leftOutNames.includes(journey.name)) {
       const leftOut = notRun(deps, journey.name, "left out", "left out");
       results.push(leftOut);
       options.onJourney?.(leftOut, false);
@@ -275,12 +278,13 @@ export async function runJourneys(
       options.onJourney?.(skipped, false);
       continue;
     }
-    const ownerNeeded = journey.name === APP_MEMBER_JOURNEY || journey.name === GIVING_JOURNEY;
+    const needsGiving = GIVING_JOURNEYS.includes(journey.name);
+    const ownerNeeded = journey.name === APP_MEMBER_JOURNEY || needsGiving;
     if (ownerNeeded && missing === undefined && deps.ownerPause !== undefined) {
       try {
         missing = await deps.ownerPause({
           secondParish: wanted(APP_MEMBER_JOURNEY),
-          giving: wanted(GIVING_JOURNEY),
+          giving: GIVING_JOURNEYS.some(wanted),
         });
       } catch (error) {
         // The journeys then find out for themselves, and report what they could not do.
@@ -288,7 +292,7 @@ export async function runJourneys(
         missing = [];
       }
     }
-    if (journey.name === GIVING_JOURNEY) {
+    if (needsGiving) {
       const parts = (missing ?? []).filter((part) => GIVING_PARTS.includes(part));
       if (parts.length > 0) {
         const note = `needs set-up: ${parts.join(", ")}`;

@@ -1096,6 +1096,9 @@ export const SPECIAL_LABEL = "Special pricing";
 export const SPECIAL_SETUP_FEE_LABEL = "Setup fee";
 export const SPECIAL_PRICE_MOVE_LABEL = "Price move";
 export const SPECIAL_SET_LABEL = "Set special pricing";
+// Why "Set special pricing" is missing: the link to Plans and prices sits between the two.
+export const SPECIAL_NEEDS_PRICE_BEFORE = "Tag the current prices under ";
+export const SPECIAL_NEEDS_PRICE_AFTER = " before you set a special price.";
 export const SPECIAL_CANCEL_LABEL = "Cancel special pricing";
 export const SPECIAL_END_LABEL = "End special pricing";
 export const SETUP_FEE_OVERRIDE_LABEL = "Change setup fee";

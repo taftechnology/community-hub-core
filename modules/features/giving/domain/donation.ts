@@ -24,10 +24,12 @@ export type DonationStatus = (typeof DONATION_STATUSES)[number];
 export const DONATION_FREQUENCY_FILTERS = ["once", "recurring"] as const;
 export type DonationFrequencyFilter = (typeof DONATION_FREQUENCY_FILTERS)[number];
 
-/** Method is always "card" until offline gifts ship. */
-export const DONATION_METHODS = ["card"] as const;
+/** How a gift was paid. Every online gift is `card`; the others are added by hand. */
+export const DONATION_METHODS = ["card", "cash", "cheque", "bank"] as const;
+export type DonationMethod = (typeof DONATION_METHODS)[number];
 
-export type ReceiptDisplayStatus = "sent" | "not_sent" | "failed";
+/** `none` is a gift added by hand that was given no receipt. */
+export type ReceiptDisplayStatus = "sent" | "not_sent" | "failed" | "none";
 
 /**
  * The status staff see, from the ledger row. A fully refunded gift, and a lost dispute (which
@@ -58,7 +60,7 @@ export function donationStatus(payment: {
 }
 
 /** Receipt status as the admin reads it: pending counts as "not sent" until it goes out. */
-export function receiptDisplayStatus(stored: string | null): ReceiptDisplayStatus {
+export function receiptDisplayStatus(stored: string | null): "sent" | "not_sent" | "failed" {
   if (stored === "sent") {
     return "sent";
   }

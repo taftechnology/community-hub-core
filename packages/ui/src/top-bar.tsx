@@ -71,13 +71,15 @@ export function TopBar({
           </button>
         )}
         {backElement}
-        <h1
-          ref={titleRef}
-          tabIndex={-1}
-          className="text-[18px] leading-[24px] sm:text-[22px] sm:leading-[28px] font-bold text-foreground truncate outline-none"
-        >
-          {title}
-        </h1>
+        {title.trim() !== "" && (
+          <h1
+            ref={titleRef}
+            tabIndex={-1}
+            className="text-[18px] leading-[24px] sm:text-[22px] sm:leading-[28px] font-bold text-foreground truncate outline-none"
+          >
+            {title}
+          </h1>
+        )}
       </div>
 
       {actions && (
