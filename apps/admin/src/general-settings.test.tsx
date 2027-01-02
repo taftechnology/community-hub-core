@@ -350,6 +350,10 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
       // trialAvailable copy
       expect(screen.getByText("Includes a free trial")).toBeTruthy();
 
+      // The name and the trial line are two words apart, not run together
+      const rows = screen.getAllByRole("listitem").map((row) => row.textContent);
+      expect(rows).toContain("Starter Includes a free trialStart subscription");
+
       // "Start subscription" buttons
       const buttons = screen.getAllByRole("button", { name: "Start subscription" });
       expect(buttons).toHaveLength(3);

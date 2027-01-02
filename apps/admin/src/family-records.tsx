@@ -53,6 +53,7 @@ import {
 import { LifeEventsPanel } from "./life-events";
 import { PastoralNotesLeave, usePastoralNotes } from "./pastoral-notes";
 import { type PeopleAccess, usePeopleAccess } from "./people-access";
+import { useHeadingFocus } from "./fresh-check";
 import { ScreenTitle } from "./screen-title";
 import { isUnder18OnSydneyDate } from "./sydney-age";
 import { useWritesOff } from "./writes-off";
@@ -835,7 +836,7 @@ function FamilyRecords() {
   const [childFocus, setChildFocus] = useState<ChildFocusTarget | null>(null);
 
   // Ref headings for accessibility focus management
-  const listHeadingRef = useRef<HTMLHeadingElement>(null);
+  const listHeadingRef = useHeadingFocus();
   const detailHeadingRef = useRef<HTMLHeadingElement>(null);
   const createHeadingRef = useRef<HTMLHeadingElement>(null);
   const renameHeadingRef = useRef<HTMLHeadingElement>(null);

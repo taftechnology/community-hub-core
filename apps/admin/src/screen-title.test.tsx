@@ -3,6 +3,7 @@ import { TopBar } from "@community-hub/ui";
 import { useRef } from "react";
 import { describe, expect, it } from "vitest";
 
+import { useHeadingFocus } from "./fresh-check";
 import { ScreenTitle, ScreenTitleProvider, useScreenTitleContext } from "./screen-title";
 
 function InsideProviderHarness({
@@ -82,5 +83,27 @@ describe("ScreenTitle", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Focus" }));
     expect(document.activeElement).toBe(heading);
+  });
+
+  // On a first load the top bar has no heading yet when the screen mounts.
+  it("useHeadingFocus focuses the heading once the title puts it in the top bar", () => {
+    function ArrivingScreen() {
+      const context = useScreenTitleContext()!;
+      const headingRef = useHeadingFocus();
+      return (
+        <>
+          <TopBar title={context.title} titleRef={context.titleRef} />
+          <ScreenTitle ref={headingRef}>Arrived</ScreenTitle>
+        </>
+      );
+    }
+
+    render(
+      <ScreenTitleProvider>
+        <ArrivingScreen />
+      </ScreenTitleProvider>,
+    );
+
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   });
 });

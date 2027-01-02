@@ -1,5 +1,5 @@
 import { Button, Field, Input, Panel } from "@community-hub/ui";
-import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useState } from "react";
 
 import { authCall } from "./api";
 import {
@@ -31,11 +31,25 @@ export const FRESH_TEXT = {
 const SECURITY_REASON = "Do this before you change how you confirm it's you.";
 
 // The heading of a screen takes the focus when it opens, as the sign-in screens do.
-export function useHeadingFocus() {
-  const ref = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    ref.current?.focus();
-  }, []);
+// Focuses a screen's title once, when it arrives. On a first load the top bar has no heading until
+// the title is set, so the focus waits for the element instead of running on mount.
+export function useHeadingFocus(): RefObject<HTMLHeadingElement | null> {
+  const [ref] = useState(() => {
+    let heading: HTMLHeadingElement | null = null;
+    let focused = false;
+    return {
+      get current() {
+        return heading;
+      },
+      set current(next: HTMLHeadingElement | null) {
+        heading = next;
+        if (next && !focused) {
+          focused = true;
+          next.focus();
+        }
+      },
+    };
+  });
   return ref;
 }
 

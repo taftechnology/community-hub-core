@@ -42,6 +42,7 @@ import { TONE_CHIP, TONE_DOT } from "./groups";
 import { NewsletterStatus } from "./newsletter-status";
 import { isSupportSession } from "./support-session";
 import { ParishHubAppLine } from "./parish-hub-app-line";
+import { useHeadingFocus } from "./fresh-check";
 import { ScreenTitle } from "./screen-title";
 import { useWritesOff } from "./writes-off";
 
@@ -1079,7 +1080,7 @@ function AllContacts() {
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
 
-  const listHeadingRef = useRef<HTMLHeadingElement>(null);
+  const listHeadingRef = useHeadingFocus();
   const detailHeadingRef = useRef<HTMLHeadingElement>(null);
   const addHeadingRef = useRef<HTMLHeadingElement>(null);
   const editHeadingRef = useRef<HTMLHeadingElement>(null);
