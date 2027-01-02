@@ -19,7 +19,7 @@ import type {
   GivingStatementsListResponse,
   GivingStatementsPrintResponse,
 } from "@community-hub/contracts/giving";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { usePageHidden } from "../broadcasts";
 import { usePeopleAccess } from "../people-access";
@@ -83,6 +83,9 @@ const STATE_HELP: Partial<Record<DonorState, string>> = {
   unsure: "Ask the donor. Then mark it as sent, or send it again.",
 };
 const STATES = Object.keys(STATE_LABELS) as DonorState[];
+// Both things "Changed since" holds, said before staff send a new one.
+const CHANGED_WHY =
+  "Their total has changed since the last one, or one of these gifts was on somebody else's statement.";
 
 const CODE_TEXT: Readonly<Record<string, string>> = {
   run_going: "Statements are already being sent. Wait for that run to finish, or stop it.",
@@ -154,6 +157,7 @@ export function Statements({
   const { access } = usePeopleAccess();
   const { writesOff, refused } = useWritesOff();
   const hidden = usePageHidden();
+  const changedWhy = useId();
 
   const [chosen, setChosen] = useState<number | undefined>(initialYear);
   const [years, setYears] = useState<readonly number[]>([]);
@@ -825,6 +829,10 @@ export function Statements({
                 ) : (
                   <p className="m-0">You can close this page. Sending carries on.</p>
                 )}
+                {/* The rows aren't read while it goes: that opens names and is audited. */}
+                {year === run.financialYear ? (
+                  <p className="m-0">The list below is read again when sending ends.</p>
+                ) : null}
                 {run.held && !writesOff ? (
                   <p className="m-0">
                     Waiting for the daily email limit, so that sign-in codes and receipts still go.
@@ -954,7 +962,7 @@ export function Statements({
           asking?.kind === "send"
             ? asking.toEmail > 0
               ? `Each donor gets their own statement for ${financialYearName(asking.year)} by email. You can't take an email back.`
-              : `Each of these donors gets a new statement for ${financialYearName(asking.year)} by email. Their total has changed since the last one, or one of these gifts was on somebody else's. You can't take an email back.`
+              : `Each of these donors gets a new statement for ${financialYearName(asking.year)} by email. ${CHANGED_WHY} You can't take an email back.`
             : ""
         }
         footer={
@@ -988,17 +996,23 @@ export function Statements({
         }
       >
         {asking?.kind === "send" && asking.toEmail > 0 && asking.changed > 0 ? (
-          <Checkbox
-            label={
-              asking.changed === 1
-                ? "Also send a new one to the donor whose total has changed."
-                : `Also send a new one to the ${number(asking.changed)} donors whose total has changed.`
-            }
-            checked={includeChanged}
-            onChange={(event) => {
-              setIncludeChanged(event.target.checked);
-            }}
-          />
+          <div className="flex flex-col items-start gap-1">
+            <Checkbox
+              label={
+                asking.changed === 1
+                  ? "Also send a new one to the donor marked Changed since."
+                  : `Also send a new one to the ${number(asking.changed)} donors marked Changed since.`
+              }
+              aria-describedby={changedWhy}
+              checked={includeChanged}
+              onChange={(event) => {
+                setIncludeChanged(event.target.checked);
+              }}
+            />
+            <p id={changedWhy} className="m-0 text-sm text-muted-foreground">
+              {CHANGED_WHY}
+            </p>
+          </div>
         ) : null}
       </Dialog>
       <ConfirmDialog

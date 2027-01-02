@@ -224,6 +224,13 @@ async function axeFindsNothing(): Promise<void> {
   expect(results.violations.map((v) => v.id)).toEqual([]);
 }
 
+const CHANGED_WHY =
+  "Their total has changed since the last one, or one of these gifts was on somebody else's statement.";
+
+/** The text a screen reader reads after the control's name. */
+const describedBy = (control: HTMLElement) =>
+  document.getElementById(control.getAttribute("aria-describedby") ?? "")?.textContent;
+
 const stat = (name: string) => within(screen.getByRole("group", { name }));
 const row = (name: string) => within(screen.getByRole("button", { name }).closest("tr")!);
 const dialog = () => within(screen.getByRole("dialog"));
@@ -613,9 +620,10 @@ describe("emailing", () => {
       ),
     ).toBeTruthy();
     const box = dialog().getByRole("checkbox", {
-      name: "Also send a new one to the 8 donors whose total has changed.",
+      name: "Also send a new one to the 8 donors marked Changed since.",
     }) as HTMLInputElement;
     expect(box.checked).toBe(false);
+    expect(describedBy(box)).toBe(CHANGED_WHY);
     await axeFindsNothing();
     fireEvent.click(dialog().getByRole("button", { name: "Send 212 statements" }));
     expect(await screen.findByText("Sending has started: 212 statements.")).toBeTruthy();
@@ -646,6 +654,15 @@ describe("emailing", () => {
     expect(dialog().queryByRole("checkbox")).toBeNull();
   });
 
+  it("says it of one donor marked Changed since", async () => {
+    await open({ [LIST]: answers(ready({ changedToEmail: 1 })) });
+    press("Email 212 statements");
+    const box = dialog().getByRole("checkbox", {
+      name: "Also send a new one to the donor marked Changed since.",
+    });
+    expect(describedBy(box)).toBe(CHANGED_WHY);
+  });
+
   it("still lets staff send the changed ones when nobody else is to be emailed", async () => {
     const api = await open({
       [LIST]: answers(ready({ states: { changed: 9 }, changedToEmail: 8 })),
@@ -654,7 +671,7 @@ describe("emailing", () => {
     press("Email 8 changed statements");
     expect(
       dialog().getByText(
-        "Each of these donors gets a new statement for 2026-27 by email. Their total has changed since the last one, or one of these gifts was on somebody else's. You can't take an email back.",
+        `Each of these donors gets a new statement for 2026-27 by email. ${CHANGED_WHY} You can't take an email back.`,
       ),
     ).toBeTruthy();
     expect(dialog().queryByRole("checkbox")).toBeNull();
@@ -839,6 +856,23 @@ describe("a run", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Email/ })).toBeNull();
     await axeFindsNothing();
+  });
+
+  it("says that the list is read again when sending ends, only for the year shown", async () => {
+    const LATER = "The list below is read again when sending ends.";
+    await open({ [LIST]: answers(ready({ run: run() })) });
+    expect(screen.getByText(LATER)).toBeTruthy();
+    cleanup();
+    await open({ [LIST]: answers(ready({ run: run({ financialYear: 2025 }) })) });
+    expect(screen.getByRole("heading", { name: "Sending" })).toBeTruthy();
+    expect(screen.queryByText(LATER)).toBeNull();
+    cleanup();
+    await open({
+      [LIST]: answers(
+        ready({ run: run({ endedAt: "2027-08-02T03:00:00.000Z", endReason: "finished" }) }),
+      ),
+    });
+    expect(screen.queryByText(LATER)).toBeNull();
   });
 
   it("does not announce the run again when staff change the year", async () => {
