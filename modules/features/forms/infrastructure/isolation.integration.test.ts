@@ -130,7 +130,9 @@ describe("isolation across two organisations and two communities of one", () => 
     for (const s of all) {
       for (const other of all.filter((o) => o !== s)) {
         expect(await code(forms().getForm(s.scope, other.formId))).toBe("not_found");
-        expect(await code(forms().deleteForm(s.scope, other.formId))).toBe("not_found");
+        expect(
+          await code(forms().deleteForm(s.scope, { formId: other.formId, actorUserId: ACTOR })),
+        ).toBe("not_found");
         expect(
           await code(forms().setStatus(s.scope, { formId: other.formId, action: "archive" })),
         ).toBe("not_found");

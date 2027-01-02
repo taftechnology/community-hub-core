@@ -19,6 +19,9 @@ import { RECORD_STATUSES } from "@community-hub/contracts/records";
 import { useEffect, useRef, useState } from "react";
 
 import { useCommunity } from "./community";
+import { useDeletedChoice } from "./deleted-choice";
+import { keptUntil } from "./deleted-items-api";
+import { DeletedList } from "./deleted-list";
 import { usePeopleAccess } from "./people-access";
 import { DocumentsTab, focusSoon, wrap } from "./record-documents";
 import { RecordFormDialog } from "./record-form";
@@ -106,6 +109,7 @@ function Records({ slug }: { slug: string }) {
   const [revision, setRevision] = useState(0);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<RecordStatusValue | "">("");
+  const [showDeleted, setShowDeleted] = useDeletedChoice(slug);
   const [date, setDate] = useState<DateFilter>("");
   const [form, setForm] = useState<{ record: ParishRecord | null } | null>(null);
   const [doomed, setDoomed] = useState<ParishRecord | null>(null);
@@ -191,6 +195,23 @@ function Records({ slug }: { slug: string }) {
   }
 
   const data = load.kind === "ready" ? load.data : null;
+  const zone = data?.timeZone ?? "Australia/Sydney";
+
+  // "Deleted" is a choice of the status filter. Leaving it reads the records again, which a
+  // restore may have changed.
+  function changeStatus(next: string) {
+    if (next === "deleted") {
+      setShowDeleted(true);
+      setMessage("");
+      setProblem(null);
+      return;
+    }
+    if (showDeleted) {
+      setShowDeleted(false);
+      reload();
+    }
+    setStatus(next as RecordStatusValue | "");
+  }
   const all = data?.records ?? [];
   const today = data === null ? "" : dayIn(new Date(), data.timeZone);
   const needle = search.trim().toLowerCase();
@@ -322,44 +343,50 @@ function Records({ slug }: { slug: string }) {
           ) : (
             <>
               <ZoneNote zone={data?.timeZone ?? null} />
-              <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-                {(["upcoming", "due", "completed", "overdue"] as const).map((value) => (
-                  <StatCard
-                    key={value}
-                    label={STATUS_LABELS[value]}
-                    value={count(value)}
-                    loading={data === null}
-                  />
-                ))}
-              </div>
-              <div>
-                <Button
-                  type="button"
-                  disabled={writes.writesOff}
-                  onClick={() => {
-                    setMessage("");
-                    setForm({ record: null });
-                  }}
-                >
-                  Add record
-                </Button>
-              </div>
+              {showDeleted ? null : (
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                  {(["upcoming", "due", "completed", "overdue"] as const).map((value) => (
+                    <StatCard
+                      key={value}
+                      label={STATUS_LABELS[value]}
+                      value={count(value)}
+                      loading={data === null}
+                    />
+                  ))}
+                </div>
+              )}
+              {showDeleted ? null : (
+                <div>
+                  <Button
+                    type="button"
+                    disabled={writes.writesOff}
+                    onClick={() => {
+                      setMessage("");
+                      setForm({ record: null });
+                    }}
+                  >
+                    Add record
+                  </Button>
+                </div>
+              )}
               <Panel>
                 <div className="flex flex-wrap items-end gap-4">
-                  <FilterBar
-                    label="Search by title"
-                    className="min-w-[200px] flex-1"
-                    value={search}
-                    onValueChange={setSearch}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                    }}
-                  />
+                  {showDeleted ? null : (
+                    <FilterBar
+                      label="Search by title"
+                      className="min-w-[200px] flex-1"
+                      value={search}
+                      onValueChange={setSearch}
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                      }}
+                    />
+                  )}
                   <Field label="Status">
                     <Select
-                      value={status}
+                      value={showDeleted ? "deleted" : status}
                       onChange={(event) => {
-                        setStatus(event.target.value as RecordStatusValue | "");
+                        changeStatus(event.target.value);
                       }}
                     >
                       <option value="">All statuses</option>
@@ -368,31 +395,35 @@ function Records({ slug }: { slug: string }) {
                           {STATUS_LABELS[value]}
                         </option>
                       ))}
+                      <option value="deleted">Deleted</option>
                     </Select>
                   </Field>
-                  <Field label="Due date range">
-                    <Select
-                      value={date}
-                      onChange={(event) => {
-                        setDate(event.target.value as DateFilter);
-                      }}
-                    >
-                      <option value="">All dates</option>
-                      {DATE_FILTERS.map((entry) => (
-                        <option key={entry.value} value={entry.value}>
-                          {entry.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
+                  {showDeleted ? null : (
+                    <Field label="Due date range">
+                      <Select
+                        value={date}
+                        onChange={(event) => {
+                          setDate(event.target.value as DateFilter);
+                        }}
+                      >
+                        <option value="">All dates</option>
+                        {DATE_FILTERS.map((entry) => (
+                          <option key={entry.value} value={entry.value}>
+                            {entry.label}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  )}
                 </div>
-                {load.kind === "loading" ? (
+                {showDeleted ? <DeletedList kind="records" slug={slug} timeZone={zone} /> : null}
+                {!showDeleted && load.kind === "loading" ? (
                   <div role="status" aria-live="polite">
                     <span className="sr-only">Loading records</span>
                     <Skeleton />
                   </div>
                 ) : null}
-                {load.kind === "error" ? (
+                {!showDeleted && load.kind === "error" ? (
                   <div className="flex flex-col items-start gap-3">
                     <Alert variant="warning">{load.message}</Alert>
                     <Button
@@ -407,10 +438,10 @@ function Records({ slug }: { slug: string }) {
                     </Button>
                   </div>
                 ) : null}
-                {data !== null && rows.length === 0 ? (
+                {!showDeleted && data !== null && rows.length === 0 ? (
                   <EmptyState message={all.length === 0 ? TEXT.empty : TEXT.noMatch} />
                 ) : null}
-                {rows.length > 0 ? (
+                {!showDeleted && rows.length > 0 ? (
                   <DataTable
                     aria-label="Records"
                     rows={rows}
@@ -456,7 +487,7 @@ function Records({ slug }: { slug: string }) {
         description={
           doomed === null
             ? ""
-            : `Delete "${doomed.title}" and its documents? This action cannot be undone.`
+            : `Delete "${doomed.title}"? ${keptUntil(zone)} Its documents go with it.`
         }
         confirmLabel="Delete"
         cancelLabel="Cancel"

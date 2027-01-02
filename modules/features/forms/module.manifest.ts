@@ -22,6 +22,8 @@ export default defineModule({
     "forms.updated_at": "internal",
     "forms.row_version": "internal",
     "forms.system_key": "internal",
+    "forms.deleted_at": "internal",
+    "forms.deleted_by": "internal",
     "form_versions.org_id": "internal",
     "form_versions.community_id": "internal",
     "form_versions.id": "internal",

@@ -66,7 +66,7 @@ describe("notice routes in the production table", () => {
       r.pattern.startsWith("/v1/engagement/notices/"),
     );
 
-  it("pin 71: the thirteen notice routes are POST tenant routes, five reads and eight writes, as listed", () => {
+  it("pin 71: the sixteen notice routes are POST tenant routes, six reads and ten writes, as listed", () => {
     expect(noticeRoutes().map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`)).toEqual(
       [
         "POST /v1/engagement/notices/list tenant read",
@@ -78,6 +78,9 @@ describe("notice routes in the production table", () => {
         "POST /v1/engagement/notices/update tenant write",
         "POST /v1/engagement/notices/duplicate tenant write",
         "POST /v1/engagement/notices/delete tenant write",
+        "POST /v1/engagement/notices/deleted/list tenant read",
+        "POST /v1/engagement/notices/restore tenant write",
+        "POST /v1/engagement/notices/delete-now tenant write",
         "POST /v1/engagement/notices/approve tenant write",
         "POST /v1/engagement/notices/reject tenant write",
         "POST /v1/engagement/notices/pin tenant write",
@@ -88,10 +91,12 @@ describe("notice routes in the production table", () => {
 
   it("pin 72: no notice path carries an id, a name or a path parameter", () => {
     const routes = noticeRoutes();
-    expect(routes).toHaveLength(13);
+    expect(routes).toHaveLength(16);
     for (const route of routes) {
       expect(route.method, route.pattern).toBe("POST");
-      expect(route.pattern, route.pattern).toMatch(/^\/v1\/engagement\/notices\/[a-z]+$/);
+      expect(route.pattern, route.pattern).toMatch(
+        /^\/v1\/engagement\/notices\/(?:deleted\/)?[a-z]+(?:-now)?$/,
+      );
       expect(route.pattern, route.pattern).not.toMatch(/[:{}]|[0-9a-f]{8}-/);
     }
   });
@@ -103,7 +108,7 @@ describe("event routes in the production table", () => {
       r.pattern.startsWith("/v1/engagement/events/"),
     );
 
-  it("pin 106: the fourteen event routes are POST tenant routes, seven reads and seven writes, with no id or path parameter", () => {
+  it("pin 106: the seventeen event routes are POST tenant routes, eight reads and nine writes, with no id or path parameter", () => {
     const routes = eventRoutes();
     expect(routes.map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`)).toEqual([
       "POST /v1/engagement/events/list tenant read",
@@ -116,16 +121,19 @@ describe("event routes in the production table", () => {
       "POST /v1/engagement/events/unpublish tenant write",
       "POST /v1/engagement/events/duplicate tenant write",
       "POST /v1/engagement/events/delete tenant write",
+      "POST /v1/engagement/events/deleted/list tenant read",
+      "POST /v1/engagement/events/restore tenant write",
+      "POST /v1/engagement/events/delete-now tenant write",
       "POST /v1/engagement/events/rsvps/list tenant read",
       "POST /v1/engagement/events/rsvps/export tenant read",
       "POST /v1/engagement/events/rsvps/add tenant write",
       "POST /v1/engagement/events/rsvps/delete tenant write",
     ]);
-    expect(routes).toHaveLength(14);
+    expect(routes).toHaveLength(17);
     for (const route of routes) {
       expect(route.method, route.pattern).toBe("POST");
       expect(route.pattern, route.pattern).toMatch(
-        /^\/v1\/engagement\/events\/(?:rsvps\/)?[a-z]+$/,
+        /^\/v1\/engagement\/events\/(?:rsvps\/|deleted\/)?[a-z-]+$/,
       );
       expect(route.pattern, route.pattern).not.toMatch(/[:{}]|[0-9a-f]{8}-/);
     }
@@ -133,7 +141,7 @@ describe("event routes in the production table", () => {
 });
 
 describe("forms staff routes in the production table", () => {
-  it("pin 90: the twelve staff forms routes are POST tenant routes, four reads and eight writes, with no id or path parameter", () => {
+  it("pin 90: the fifteen staff forms routes are POST tenant routes, five reads and ten writes, with no id or path parameter", () => {
     const routes = productionRoutes(serviceEnv(), pem).filter((r) =>
       r.pattern.startsWith("/v1/forms/"),
     );
@@ -146,6 +154,9 @@ describe("forms staff routes in the production table", () => {
       "POST /v1/forms/set-status tenant write",
       "POST /v1/forms/duplicate tenant write",
       "POST /v1/forms/delete tenant write",
+      "POST /v1/forms/deleted/list tenant read",
+      "POST /v1/forms/restore tenant write",
+      "POST /v1/forms/delete-now tenant write",
       "POST /v1/forms/recipient-candidates tenant read",
       "POST /v1/forms/origins/get tenant read",
       "POST /v1/forms/origins/save tenant write",

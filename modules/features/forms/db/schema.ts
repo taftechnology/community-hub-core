@@ -25,6 +25,22 @@ function communityPredicate(orgId: PgColumn, communityId: PgColumn): SQL {
   return sql`${orgId} = current_setting('app.org_id')::uuid and ${communityId} = current_setting('app.community_id')::uuid`;
 }
 
+// Deleted items and what belongs to them are hidden from `app` unless the transaction asked
+// (ADR 0056). An unset or empty setting means no.
+function shownDeleted(deletedAt: PgColumn): SQL {
+  return sql`${deletedAt} is null or current_setting('app.show_deleted', true) = 'on'`;
+}
+
+function hideDeleted(shown: SQL) {
+  return pgPolicy("hide_deleted", {
+    as: "restrictive",
+    for: "all",
+    to: "app",
+    using: shown,
+    withCheck: shown,
+  });
+}
+
 export interface FormsSchemaRefs {
   readonly persons: {
     readonly orgId: PgColumn;
@@ -66,12 +82,18 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
         rowVersion: integer("row_version").notNull().default(1),
         // Marks a system form the service creates itself. Null for every staff form.
         systemKey: text("system_key"),
+        // Both set or neither. The trigger in the migration takes only the present moment.
+        deletedAt: tz("deleted_at"),
+        deletedBy: uuid("deleted_by"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
         // Lets a row in another table reference its form together with the community.
         unique("forms_org_community_id_unique").on(t.orgId, t.communityId, t.id),
-        unique("forms_slug_unique").on(t.orgId, t.communityId, t.slug),
+        // A deleted form does not keep its address.
+        uniqueIndex("forms_slug_unique")
+          .on(t.orgId, t.communityId, t.slug)
+          .where(sql`${t.deletedAt} is null`),
         // A plain index: NULLs are distinct, so staff forms never clash on it.
         uniqueIndex("forms_system_key_unique").on(t.orgId, t.communityId, t.systemKey),
         check("forms_system_key", sql`${t.systemKey} in ('event_rsvp')`),
@@ -87,11 +109,13 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
           sql`${t.description} is null or char_length(${t.description}) <= 1000`,
         ),
         check("forms_status", sql`${t.status} in ('draft', 'active', 'inactive', 'archived')`),
+        check("forms_deleted_pair", sql`(${t.deletedAt} is null) = (${t.deletedBy} is null)`),
         pgPolicy("community_isolation", {
           for: "all",
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(shownDeleted(t.deletedAt)),
       ],
     )
     .enableRLS();
@@ -130,6 +154,7 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(sql`${t.formId} in (select p.id from app.forms p)`),
       ],
     )
     .enableRLS();
@@ -205,6 +230,7 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(sql`${t.formId} in (select p.id from app.forms p)`),
       ],
     )
     .enableRLS();
@@ -237,6 +263,9 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(
+          sql`exists (select 1 from app.form_submissions p where p.org_id = ${t.orgId} and p.id = ${t.submissionId})`,
+        ),
       ],
     )
     .enableRLS();
@@ -303,6 +332,7 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(sql`${t.formId} in (select p.id from app.forms p)`),
       ],
     )
     .enableRLS();
@@ -332,6 +362,7 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
           using: communityPredicate(t.orgId, t.communityId),
           withCheck: communityPredicate(t.orgId, t.communityId),
         }),
+        hideDeleted(sql`${t.formId} in (select p.id from app.forms p)`),
       ],
     )
     .enableRLS();

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { applyProductMigrations, newId, type AppTransaction } from "@community-hub/db";
+import { withRequest } from "@community-hub/kernel";
 
 import { VolunteersError } from "../domain/error.js";
 import type { CheckKind, VolunteerStatus } from "../domain/values.js";
@@ -11,10 +12,7 @@ import {
   allAuditText,
   auditRows,
   connect,
-  createFakeFiles,
   createFakeSealer,
-  documentFile,
-  fileStatus,
   inScope,
   leaks,
   makeScope,
@@ -25,10 +23,10 @@ import {
   type Scope,
 } from "../test/fixtures/support.js";
 import { VOLUNTEER_AUDIT } from "./audit.js";
+import { deleteVolunteer } from "./deleted-volunteers.js";
 import {
   addCheckIn,
   createVolunteerIn,
-  deleteVolunteerIn,
   listVolunteersIn,
   openCheckNumberIn,
   readVolunteerIn,
@@ -46,7 +44,6 @@ const BLOB = Buffer.from("0123456789abcdef0123456789abcdef");
 let direct: Direct;
 let app: AppSql;
 const sealer = createFakeSealer();
-const files = createFakeFiles();
 const deps = { sealer };
 
 beforeAll(async () => {
@@ -139,7 +136,9 @@ const removeCheck = (scope: Scope, id: string) =>
 const openNumber = (scope: Scope, id: string) =>
   run(scope, (tx) => openCheckNumberIn(tx, deps, { actorUserId: ACTOR, id }));
 const remove = (scope: Scope, id: string) =>
-  run(scope, (tx) => deleteVolunteerIn(tx, files, scope, { actorUserId: ACTOR, id }));
+  withRequest({ requestId: newId() }, () =>
+    deleteVolunteer(app, scope, { actorUserId: ACTOR, id }),
+  );
 
 async function activityOf(personId: string) {
   const rows = await direct<{ kind: string; detail: unknown }[]>`
@@ -454,7 +453,7 @@ describe("a contact that goes", () => {
       expect(await codeOf(refused())).toBe("contact_gone");
     }
     expect(await codeOf(update(scope, unchecked.id, 1))).toBe("not_found");
-    expect(await remove(scope, unchecked.id)).toBeNull();
+    expect(await remove(scope, unchecked.id)).toBe(false);
     expect(await openNumber(scope, checkId)).toEqual({ number: "123456/1" });
 
     await setHidden(direct, checked.personId, false);
@@ -463,7 +462,7 @@ describe("a contact that goes", () => {
     expect([await list(scope), await read(scope, checked.id)]).toEqual(before);
 
     await setHidden(direct, checked.personId, true);
-    expect(await remove(scope, checked.id)).toEqual({ fileIds: [] });
+    expect(await remove(scope, checked.id)).toBe(true);
   });
 
   it("erased: the check record stays, archived, and only Delete works", async () => {
@@ -488,31 +487,8 @@ describe("a contact that goes", () => {
     expect(await openNumber(scope, checkId)).toEqual({ number: "123456/1" });
     expect(await codeOf(setStatus(scope, checked.id, "pending_review"))).toBe("contact_gone");
     expect(await codeOf(addCheck(scope, checked.id))).toBe("contact_gone");
-    expect(await remove(scope, checked.id)).toEqual({ fileIds: [] });
+    expect(await remove(scope, checked.id)).toBe(true);
     expect(await list(scope)).toEqual([]);
-  });
-});
-
-describe("deleting a volunteer", () => {
-  it("removes the checks and documents, discards the files and keeps the contact", async () => {
-    const scope = await makeScope(direct);
-    const { id, personId } = await volunteerOf(scope);
-    await addCheck(scope, id);
-    const fileId = await documentFile(direct, scope);
-    await direct`
-      insert into app.volunteer_documents (org_id, community_id, id, volunteer_id, file_id, name, created_by, created_at)
-      values (${scope.orgId}, ${scope.communityId}, ${newId()}, ${id}, ${fileId}, ${BLOB}, ${ACTOR}, now())
-    `;
-    expect(await remove(scope, id)).toEqual({ fileIds: [fileId] });
-    expect(await fileStatus(direct, fileId)).toBe("discarded");
-    for (const table of ["volunteers", "volunteer_checks", "volunteer_documents"]) {
-      expect(
-        await direct`select 1 from app.${direct(table)} where community_id = ${scope.communityId}`,
-      ).toHaveLength(0);
-    }
-    expect(await direct`select 1 from app.persons where id = ${personId}`).toHaveLength(1);
-    expect(await remove(scope, id)).toBeNull();
-    expect(await auditRows(direct, scope, VOLUNTEER_AUDIT.deleted)).toHaveLength(1);
   });
 });
 
@@ -536,9 +512,7 @@ describe("another community", () => {
       expect(
         await there((tx) => openCheckNumberIn(tx, deps, { actorUserId: ACTOR, id: checkId })),
       ).toBeNull();
-      expect(
-        await there((tx) => deleteVolunteerIn(tx, files, other, { actorUserId: ACTOR, id })),
-      ).toBeNull();
+      expect(await remove(other, id)).toBe(false);
       const writes: ((tx: AppTransaction) => Promise<unknown>)[] = [
         (tx: AppTransaction) =>
           setVolunteerStatusIn(tx, {

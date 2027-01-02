@@ -57,6 +57,12 @@ export type LogFields = {
   broadcastRecipients?: number;
   newsletterSignUps?: number;
   pushRows?: number;
+  notices?: number;
+  bulletins?: number;
+  events?: number;
+  records?: number;
+  volunteers?: number;
+  forms?: number;
 };
 
 type LogFieldKey = keyof LogFields;
@@ -105,6 +111,12 @@ const ALLOWED_LOG_KEYS: ReadonlySet<LogFieldKey> = new Set([
   "broadcastRecipients",
   "newsletterSignUps",
   "pushRows",
+  "notices",
+  "bulletins",
+  "events",
+  "records",
+  "volunteers",
+  "forms",
 ]);
 
 const GATEWAY_REQUEST_ID = /^[A-Za-z0-9+/=_-]{1,128}$/;
@@ -306,7 +318,13 @@ function sanitizeFields(raw: unknown): { fields: LogFields; dropped: number } {
       case "emailChanges":
       case "broadcastRecipients":
       case "newsletterSignUps":
-      case "pushRows": {
+      case "pushRows":
+      case "notices":
+      case "bulletins":
+      case "events":
+      case "records":
+      case "volunteers":
+      case "forms": {
         if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
           fields[key] = value;
         } else if (value !== undefined) {

@@ -8,7 +8,11 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { fileKey, uploadKey } from "@community-hub/files";
-import { CLAIM_SQL, createSubmissionsRepository } from "@community-hub/forms";
+import {
+  CLAIM_SQL,
+  createFormsRepository,
+  createSubmissionsRepository,
+} from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
 import { createPerson, hidePerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -262,6 +266,32 @@ describe(
           live.files.map((f) => f.fileId),
         ),
       ).toHaveLength(2);
+    });
+
+    it("removes a purged contact's enquiry and attachment from a deleted form, and nothing else of it (ADR 0056)", async () => {
+      const deleted = await t.h.addFileForm(w.scope, "Deleted before the purge");
+      const live = await adultWithFiles(w.scope, deleted, 1, "Stays", owner);
+      const gone = await adultWithFiles(w.scope, deleted, 1, "Erased", owner);
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        createFormsRepository({ sql: t.app as never, clock: t.h.clock }).deleteForm(w.scope, {
+          formId: deleted.formId,
+          actorUserId: owner.userId,
+        }),
+      );
+      await hideAndAge(w.scope, gone.personId, owner);
+      logs.length = 0;
+      await runSweep(sweepDeps());
+      expect(logs.filter((line) => line.message.includes("failed"))).toEqual([]);
+      const erased = gone.files.map((f) => f.fileId);
+      const kept = live.files.map((f) => f.fileId);
+      expect(liveKeys(w.scope, erased)).toEqual([]);
+      expect(await countWhere("files", erased)).toBe(0);
+      expect(liveKeys(w.scope, kept)).toHaveLength(2);
+      expect(await countWhere("links", kept)).toBe(1);
+      const left = await t.direct<{ id: string }[]>`
+        select id::text as id from app.form_submissions where form_id = ${deleted.formId}::uuid
+      `;
+      expect(left.map((row) => row.id)).toEqual(live.submissionIds);
     });
 
     it("FU-72 the release is not gated on module.forms: a community without the entitlement releases its purged files", async () => {

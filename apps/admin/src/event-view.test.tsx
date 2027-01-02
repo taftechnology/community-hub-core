@@ -458,7 +458,7 @@ describe("Event page", () => {
       const dialog = await openDialog("Delete");
       expect(
         within(dialog).getByText(
-          "Delete this event? This also deletes its 14 RSVPs and cannot be undone.",
+          /^Delete this event\? It is hidden now and can be restored until \d{1,2} \w+ \d{4}\. Then it is deleted for good\. Its 14 RSVPs go with it\.$/,
         ),
       ).toBeTruthy();
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));

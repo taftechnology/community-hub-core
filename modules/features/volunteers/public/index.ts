@@ -57,7 +57,6 @@ export {
 export {
   addCheckIn,
   createVolunteerIn,
-  deleteVolunteerIn,
   listVolunteersIn,
   openCheckNumberIn,
   readVolunteerIn,
@@ -94,3 +93,11 @@ export {
   type ReminderClaim,
   type ReminderStage,
 } from "../infrastructure/reminders.js";
+export {
+  DELETED_CONTACT_TITLE,
+  deleteVolunteer,
+  deleteVolunteerNow,
+  listDeletedVolunteers,
+  purgeDeletedVolunteers,
+  restoreVolunteer,
+} from "../infrastructure/deleted-volunteers.js";

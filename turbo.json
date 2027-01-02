@@ -18,7 +18,12 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/modules/core/*/db/schema.ts",
-        "$TURBO_ROOT$/modules/features/*/db/schema.ts"
+        "$TURBO_ROOT$/modules/features/*/db/schema.ts",
+        "$TURBO_ROOT$/apps/**/*.{ts,tsx}",
+        "$TURBO_ROOT$/modules/**/*.{ts,tsx}",
+        "$TURBO_ROOT$/packages/**/*.{ts,tsx}",
+        "!$TURBO_ROOT$/**/node_modules/**",
+        "!$TURBO_ROOT$/**/dist/**"
       ]
     },
     "@community-hub/ui#test": {

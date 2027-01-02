@@ -1,7 +1,17 @@
 import { purgeSenderRows, SENDER_PURGE_SIZE } from "@community-hub/communications";
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import {
+  purgeDeletedBulletins,
+  purgeDeletedEvents,
+  purgeDeletedNotices,
+} from "@community-hub/engagement";
 import type { FilesService } from "@community-hub/files";
-import { purgeOldSubmissions, type FormFiles } from "@community-hub/forms";
+import {
+  purgeDeletedForms,
+  purgeOldSubmissions,
+  type FormFiles,
+  type FormFilesPort,
+} from "@community-hub/forms";
 import { purgeOldChallenges, sweepInvitationEmails } from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import type { LogFields } from "@community-hub/observability";
@@ -10,8 +20,9 @@ import {
   purgeDeletedLifeEvents,
   purgeDeletedPersons,
 } from "@community-hub/people";
-import { purgeOldRequests } from "@community-hub/records";
+import { purgeDeletedRecords, purgeOldRequests } from "@community-hub/records";
 import { purgeClosedRequests } from "@community-hub/support";
+import { purgeDeletedVolunteers } from "@community-hub/volunteers";
 
 import type { CommunityScope } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
@@ -19,14 +30,17 @@ import { errorClassFor } from "./error-class.js";
 import { discardAttachments } from "./forms-files-port.js";
 
 // Automatic deletion (ADR 0054). Once an hour, in each community that holds something past its time,
-// the kinds in turn, then what belongs to no community. It asks nothing about billing, suspension or
-// entitlements: a period ends for every community. Nothing but counts and error classes is logged.
+// the kinds in turn (the Deleted lists of ADR 0056 among them), then what belongs to no community.
+// It asks nothing about billing, suspension or entitlements: a period ends for every community.
+// Nothing but counts and error classes is logged.
 
 const FIRST_PASS_AFTER_MS = 5 * 60_000;
 const PASS_EVERY_MS = 60 * 60_000;
 // For each kind in a community: at most BATCH in one transaction, BATCHES of them in a pass.
 const BATCH = 50;
 const BATCHES = 10;
+// A form takes its enquiries and their files with it: at most this many of them in one transaction.
+const FORM_ENQUIRIES = 500;
 const PAGE_SIZE = 500;
 // What the identity purges take in one call.
 const IDENTITY_BATCH = 500;
@@ -59,7 +73,13 @@ type Count =
   | "emailChanges"
   | "broadcastRecipients"
   | "newsletterSignUps"
-  | "pushRows";
+  | "pushRows"
+  | "notices"
+  | "bulletins"
+  | "events"
+  | "records"
+  | "volunteers"
+  | "forms";
 
 interface Pass {
   readonly deps: RetentionDeps;
@@ -96,41 +116,97 @@ async function community(pass: Pass, scope: CommunityScope): Promise<void> {
     throw new Error("files are not configured");
   };
 
-  const kind = (
-    count: Count,
-    failure: string,
-    purge: (tx: AppTransaction, sql: never) => Promise<readonly string[]>,
-  ) =>
+  /** One kind: batches of it, each in a transaction that the purge opens on the connection. */
+  const kind = (count: Count, failure: string, purge: (sql: never) => Promise<readonly string[]>) =>
     step(pass, failure, () =>
       inBatches(pass, BATCH, async () => {
-        const gone = await pass.deps.checkout("app", (sql) =>
-          withAppTransaction(sql as AppSql, scope, (tx) => purge(tx, sql as never)),
-        );
+        const gone = await pass.deps.checkout("app", (sql) => purge(sql as never));
         pass.counts[count] += gone.length;
         return gone.length;
       }),
     );
+  const inTransaction =
+    (purge: (tx: AppTransaction, sql: never) => Promise<readonly string[]>) => (sql: never) =>
+      withAppTransaction(sql as AppSql, scope, (tx) => purge(tx, sql));
+  /** Discards through the forms port; with no files service it throws, so the batch rolls back. */
+  const formPort = (service: FilesService | undefined): Pick<FormFilesPort, "discard"> => ({
+    discard: (at, of, fileId) => discardAttachments(service, at, of, [fileId]),
+  });
+  /** A public copy that an earlier delete could not take down goes with the item. */
+  const drained = async (sql: never, ids: readonly string[]): Promise<readonly string[]> => {
+    if (ids.length > 0) {
+      await files?.(sql).drainRemovals(scope);
+    }
+    return ids;
+  };
 
-  await kind("contacts", "retention_contacts_failed", (tx) => purgeDeletedPersons(tx, BATCH));
-  await kind("families", "retention_families_failed", (tx) => purgeDeletedHouseholds(tx, BATCH));
-  await kind("lifeEvents", "retention_life_events_failed", (tx) =>
-    purgeDeletedLifeEvents(tx, BATCH),
+  await kind(
+    "contacts",
+    "retention_contacts_failed",
+    inTransaction((tx) => purgeDeletedPersons(tx, BATCH)),
   );
-  await kind("enquiries", "retention_enquiries_failed", async (tx, sql) => {
-    const service = files?.(sql);
-    const port = {
-      discard: (at: AppTransaction, of: CommunityScope, fileId: string) =>
-        discardAttachments(service, at, of, [fileId]),
-    };
-    return (await purgeOldSubmissions(tx, port, scope, BATCH)).submissionIds;
-  });
-  await kind("supportRequests", "retention_support_requests_failed", (tx) =>
-    purgeClosedRequests(tx, BATCH),
+  await kind(
+    "families",
+    "retention_families_failed",
+    inTransaction((tx) => purgeDeletedHouseholds(tx, BATCH)),
   );
-  await kind("certificateRequests", "retention_certificate_requests_failed", async (tx, sql) => {
-    const service = files === undefined ? { discard } : files(sql);
-    return (await purgeOldRequests(tx, service, scope, BATCH)).requestIds;
+  await kind(
+    "lifeEvents",
+    "retention_life_events_failed",
+    inTransaction((tx) => purgeDeletedLifeEvents(tx, BATCH)),
+  );
+  await kind("enquiries", "retention_enquiries_failed", async (sql) => {
+    const port = formPort(files?.(sql));
+    return (await purgeOldSubmissions(sql, port, scope, BATCH)).submissionIds;
   });
+  await kind(
+    "supportRequests",
+    "retention_support_requests_failed",
+    inTransaction((tx) => purgeClosedRequests(tx, BATCH)),
+  );
+  await kind(
+    "certificateRequests",
+    "retention_certificate_requests_failed",
+    inTransaction(async (tx, sql) => {
+      const service = files === undefined ? { discard } : files(sql);
+      return (await purgeOldRequests(tx, service, scope, BATCH)).requestIds;
+    }),
+  );
+
+  // The Deleted lists: what has been in one for 720 hours (ADR 0056). They come after the contacts,
+  // whose erase changes a volunteer, and before the files, which their removal leaves to be swept.
+  await kind("notices", "retention_notices_failed", (sql) =>
+    purgeDeletedNotices(sql, scope, BATCH),
+  );
+  await kind("bulletins", "retention_bulletins_failed", async (sql) =>
+    drained(sql, await purgeDeletedBulletins(sql, files?.(sql), scope, BATCH)),
+  );
+  await kind("events", "retention_events_failed", async (sql) =>
+    drained(sql, (await purgeDeletedEvents(sql, files?.(sql), scope, BATCH)).ids),
+  );
+  await kind(
+    "records",
+    "retention_records_failed",
+    async (sql) => (await purgeDeletedRecords(sql, files?.(sql), scope, BATCH)).ids,
+  );
+  await kind(
+    "volunteers",
+    "retention_volunteers_failed",
+    async (sql) => (await purgeDeletedVolunteers(sql, files?.(sql), scope, BATCH)).ids,
+  );
+  await step(pass, "retention_forms_failed", () =>
+    // One call says whether it stopped at a limit, so up to BATCHES calls are made.
+    inBatches(pass, 1, async () => {
+      const gone = await pass.deps.checkout("app", (sql) => {
+        const service = files?.(sql as never);
+        const port = service === undefined ? undefined : formPort(service);
+        return purgeDeletedForms(sql as AppSql, port, scope, FORM_ENQUIRIES);
+      });
+      pass.counts.forms += gone.formIds.length;
+      pass.counts.enquiries += gone.submissionIds.length;
+      return gone.more ? 1 : 0;
+    }),
+  );
 
   if (releaseFiles !== undefined) {
     await step(pass, "retention_released_files_failed", () =>
@@ -239,6 +315,12 @@ export async function runRetention(
       broadcastRecipients: 0,
       newsletterSignUps: 0,
       pushRows: 0,
+      notices: 0,
+      bulletins: 0,
+      events: 0,
+      records: 0,
+      volunteers: 0,
+      forms: 0,
     },
   };
   // The audit events need a request id, and no request is behind this work.

@@ -336,6 +336,20 @@ describe("compat app routes, real database", { timeout: 180_000 }, () => {
       expect(bySlug.text).not.toContain("mapping");
     });
 
+    it("answers 'Form not found' for a deleted form, read or sent (ADR 0056)", async () => {
+      const w = await formWorld("schema-deleted");
+      await h.direct`
+        update app.forms set deleted_at = now(), deleted_by = ${newId()}::uuid
+        where id = ${w.formId}::uuid
+      `;
+      const read = await get(w, `/api/mobile-app/form/${w.slug}`);
+      const sent = await submit(w, w.slug, { [`field_${w.keys.name}_first`]: "Sentinel" });
+      for (const answer of [read, sent]) {
+        expect(answer.status).toBe(404);
+        expect(answer.json).toEqual({ success: false, message: "Form not found" });
+      }
+    });
+
     it("answers 404 'Form not found' for an unknown form and for one that is not published", async () => {
       const w = await formWorld("schema-404");
       const draft = await fh.addForm(w.scope, w.keys, "Draft one", "draft");

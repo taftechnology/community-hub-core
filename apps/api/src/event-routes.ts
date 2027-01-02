@@ -24,7 +24,9 @@ import {
   type RsvpRow,
   type RsvpsListResponse,
 } from "@community-hub/contracts/events";
+import { deletedItemBody, deletedItemsListBody } from "@community-hub/contracts/deleted-items";
 import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { stopEventMessages } from "@community-hub/communications";
 import {
   EventsError,
   eventsCsv,
@@ -44,6 +46,7 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
+import { deletedItemsRefusal, deletedListAnswer } from "./deleted-items.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
@@ -82,6 +85,8 @@ const SAVED = "engagement.event.saved";
 const UNPUBLISHED = "engagement.event.unpublished";
 const DUPLICATED = "engagement.event.duplicated";
 const DELETED = "engagement.event.deleted";
+const RESTORED = "engagement.event.restored";
+const DELETED_NOW = "engagement.event.deleted_now";
 const PICTURES_CONFIRMED = "engagement.event.pictures_confirmed";
 const RSVP_ADDED = "engagement.event.rsvp_added";
 const RSVP_DELETED = "engagement.event.rsvp_deleted";
@@ -105,6 +110,9 @@ export type EventPorts = {
     | "unpublish"
     | "duplicate"
     | "delete"
+    | "listDeleted"
+    | "restore"
+    | "deleteNow"
     | "listRsvps"
     | "listRsvpsForExport"
     | "addRsvp"
@@ -422,6 +430,10 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
   }
 
   function mapError(request: Request, error: unknown): Response {
+    const refused = deletedItemsRefusal(error);
+    if (refused !== null) {
+      return finish(request, refused);
+    }
     if (error instanceof AnnouncementRefusal) {
       return finish(request, failure(409, error.code));
     }
@@ -811,14 +823,47 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
           scope,
           { id: body.id, actorUserId: userId, announcement: writtenBy(caller) },
           {
-            onCommitting: (tx, deletedId, pictureIds) =>
-              audit(tx, DELETED, [deletedId, ...pictureIds], false),
+            onCommitting: async (tx, deletedId, pictureIds) => {
+              await stopEventMessages(tx, scope, { eventId: deletedId, now: deps.now() });
+              await audit(tx, DELETED, [deletedId, ...pictureIds], false);
+            },
           },
         );
         const answer: EventsDeleteResponse = deleted;
         return Response.json(answer);
       },
     );
+
+  const deletedList = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      deletedItemsListBody,
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const page = await ports.events.listDeleted(scope, {
+          cursor: body.cursor,
+          limit: body.limit,
+        });
+        return deletedListAnswer(deps, sql, scope, userId, page);
+      },
+    );
+
+  const restore = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, deletedItemBody, false, async ({ body, scope, ports, audit }) => {
+      await ports.events.restore(scope, body.id, {
+        onCommitting: (tx, id) => audit(tx, RESTORED, [id], false),
+      });
+      return empty(204);
+    });
+
+  const deleteNow = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, deletedItemBody, false, async ({ body, scope, ports, audit }) => {
+      await ports.events.deleteNow(scope, body.id, {
+        onCommitting: (tx, id) => audit(tx, DELETED_NOW, [id], false),
+      });
+      return empty(204);
+    });
 
   const rsvpsList = (request: Request, context: RouteContext): Promise<Response> =>
     handle(
@@ -991,6 +1036,27 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       surface: "tenant",
       billing: "write",
       handle: remove,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/deleted/list`,
+      surface: "tenant",
+      billing: "read",
+      handle: deletedList,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/restore`,
+      surface: "tenant",
+      billing: "write",
+      handle: restore,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/delete-now`,
+      surface: "tenant",
+      billing: "write",
+      handle: deleteNow,
     },
     {
       method: "POST",

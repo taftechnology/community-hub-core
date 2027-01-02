@@ -1042,6 +1042,18 @@ describe("the routes an admin session may call", () => {
       return { banner, id: saved.id, updatedAt: saved.updatedAt.toISOString() };
     }
 
+    it("deletes an event as before, and is refused the Deleted list, Restore and Delete now", async () => {
+      const { id } = await confirmed();
+      expect((await send("delete", { id })).status).toBe(200);
+      for (const [name, body] of [
+        ["deleted/list", {}],
+        ["restore", { id }],
+        ["delete-now", { id }],
+      ] as const) {
+        expect((await send(name, body)).status, name).toBe(401);
+      }
+    });
+
     it("makes no link to an unconfirmed picture in any answer, and keeps a confirmed one", async () => {
       const banner = await upload();
       const second = await upload();

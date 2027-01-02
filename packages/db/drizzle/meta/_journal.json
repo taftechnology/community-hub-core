@@ -575,6 +575,13 @@
       "when": 1798737808395,
       "tag": "0082_gifts_by_hand",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1798858467616,
+      "tag": "0083_deleted_lists",
+      "breakpoints": true
     }
   ]
 }

@@ -33,6 +33,15 @@ async function asApp<T>(sql: Sql, scope: Scope | null, work: (tx: Tx) => Promise
   })) as T;
 }
 
+/** The connection that applied the migrations, which the rule for deleted items does not apply to. */
+async function asOwner<T>(sql: Sql, scope: Scope, work: (tx: Tx) => Promise<T>): Promise<T> {
+  return sql.begin(async (tx) => {
+    await tx`select set_config('app.org_id', ${scope.orgId}, true),
+      set_config('app.community_id', ${scope.communityId}, true)`;
+    return work(tx as unknown as Tx);
+  }) as Promise<T>;
+}
+
 async function failureOf(work: () => Promise<unknown>) {
   let caught: unknown = null;
   try {
@@ -160,11 +169,12 @@ describe("volunteers migration 0072", () => {
     volunteerId: string,
     over: Chk = {},
     as: Scope = scope,
+    run: typeof asApp = asApp,
   ): Promise<string> {
     const id = newId();
     const kind = over.kind ?? "working_with_children";
     const expires = over.expires === undefined ? 100 : over.expires;
-    await asApp(sql, as, async (tx) => {
+    await run(sql, as, async (tx) => {
       await tx`
         insert into app.volunteer_checks
           (org_id, community_id, id, volunteer_id, kind, state, number, checked_person, result,
@@ -185,9 +195,10 @@ describe("volunteers migration 0072", () => {
     volunteerId: string,
     fileId: string,
     as: Scope = scope,
+    run: typeof asApp = asApp,
   ): Promise<string> {
     const id = newId();
-    await asApp(sql, as, async (tx) => {
+    await run(sql, as, async (tx) => {
       await tx`
         insert into app.volunteer_documents
           (org_id, community_id, id, volunteer_id, file_id, name, created_by, created_at)
@@ -227,13 +238,16 @@ describe("volunteers migration 0072", () => {
       `;
       expect([...policies]).toEqual([
         { tablename: "volunteer_checks", policyname: "community_isolation", roles: "{public}" },
+        { tablename: "volunteer_checks", policyname: "hide_deleted", roles: "{app}" },
         {
           tablename: "volunteer_checks",
           policyname: "volunteer_checks_definer_read",
           roles: "{migrator}",
         },
         { tablename: "volunteer_documents", policyname: "community_isolation", roles: "{public}" },
+        { tablename: "volunteer_documents", policyname: "hide_deleted", roles: "{app}" },
         { tablename: "volunteers", policyname: "community_isolation", roles: "{public}" },
+        { tablename: "volunteers", policyname: "hide_deleted", roles: "{app}" },
         { tablename: "volunteers", policyname: "volunteers_definer_read", roles: "{migrator}" },
       ]);
     });
@@ -272,13 +286,18 @@ describe("volunteers migration 0072", () => {
       const mine = await volunteer(first);
       const theirs = await volunteer(sibling);
 
-      expect((await failureOf(() => check(first, theirs))).constraint_name).toBe(
-        "volunteer_checks_volunteer_fk",
+      // The rule for deleted items cannot see that volunteer either, and answers first (0083).
+      expect((await failureOf(() => check(first, theirs))).code).toBe("42501");
+      expect((await failureOf(async () => document(first, theirs, await file(first)))).code).toBe(
+        "42501",
       );
-      const wrongVolunteer = await failureOf(async () =>
-        document(first, theirs, await file(first)),
+      expect(
+        (await failureOf(() => check(first, theirs, {}, first, asOwner))).constraint_name,
+      ).toBe("volunteer_checks_volunteer_fk");
+      const byKey = await failureOf(async () =>
+        document(first, theirs, await file(first), first, asOwner),
       );
-      expect(wrongVolunteer.constraint_name).toBe("volunteer_documents_volunteer_fk");
+      expect(byKey.constraint_name).toBe("volunteer_documents_volunteer_fk");
       const wrongFile = await failureOf(async () => document(first, mine, await file(sibling)));
       expect(wrongFile.constraint_name).toBe("volunteer_documents_file_fk");
     });
@@ -379,6 +398,8 @@ describe("volunteers migration 0072", () => {
         ),
         ...[
           "birth_date",
+          "deleted_at",
+          "deleted_by",
           "details",
           "identity_checked_at",
           "identity_checked_by",

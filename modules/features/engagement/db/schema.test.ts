@@ -437,6 +437,8 @@ describe("engagement bulletins schema", () => {
       "author_user_id",
       "created_at",
       "updated_at",
+      "deleted_at",
+      "deleted_by",
     ]);
   });
 
@@ -630,6 +632,8 @@ describe("engagement notices schema", () => {
       "created_at",
       "views",
       "updated_at",
+      "deleted_at",
+      "deleted_by",
     ]);
     const body = createBody(noticesMigrationSql(), "notices");
     const sqlColumns = body
@@ -637,7 +641,8 @@ describe("engagement notices schema", () => {
       .map((line) => line.trim())
       .filter((line) => line.startsWith('"') && !line.startsWith("CONSTRAINT"))
       .map((line) => line.match(/^"([^"]+)"/)?.[1]);
-    expect(sqlColumns).toEqual(columns);
+    // The two added by 0083 are checked by the deleted lists migration test.
+    expect(sqlColumns).toEqual(columns.filter((name) => !name.startsWith("deleted_")));
   });
 
   it("pins the primary key, the checks and the index in the migration", () => {
@@ -743,6 +748,8 @@ describe("engagement events and event_rsvps schema", () => {
       "author_user_id",
       "created_at",
       "updated_at",
+      "deleted_at",
+      "deleted_by",
     ]);
 
     const rsvpColumns = Object.values(getTableColumns(tables.eventRsvps)).map((c) => c.name);
@@ -758,8 +765,11 @@ describe("engagement events and event_rsvps schema", () => {
       "source",
     ]);
 
-    // Columns added after 0039 are checked by the 0048 migration test, not against 0039's CREATE.
-    const addedLater: Record<string, string[]> = { event_rsvps: ["source"] };
+    // Columns added after 0039 are checked by the tests of 0048 and 0083, not against 0039's CREATE.
+    const addedLater: Record<string, string[]> = {
+      events: ["deleted_at", "deleted_by"],
+      event_rsvps: ["source"],
+    };
     const sql = eventsMigrationSql();
     for (const [tableName, expected] of [
       ["events", eventColumns],

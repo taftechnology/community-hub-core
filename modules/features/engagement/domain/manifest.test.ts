@@ -25,6 +25,8 @@ const BULLETIN_CLASSES = {
   "bulletins.author_user_id": "internal",
   "bulletins.created_at": "internal",
   "bulletins.updated_at": "internal",
+  "bulletins.deleted_at": "internal",
+  "bulletins.deleted_by": "internal",
 };
 
 // The spec's Data table: the title, description, link, category, priority and publish date are
@@ -50,6 +52,8 @@ const NOTICE_CLASSES = {
   "notices.created_at": "internal",
   "notices.views": "internal",
   "notices.updated_at": "internal",
+  "notices.deleted_at": "internal",
+  "notices.deleted_by": "internal",
 };
 
 const EVENT_CLASSES = {
@@ -81,6 +85,8 @@ const EVENT_CLASSES = {
   "events.author_user_id": "internal",
   "events.created_at": "internal",
   "events.updated_at": "internal",
+  "events.deleted_at": "internal",
+  "events.deleted_by": "internal",
 };
 
 const EVENT_RSVP_CLASSES = {
@@ -218,7 +224,7 @@ describe("engagement manifest", () => {
     const eventCols = Object.values(getTableColumns(tables.events)).map(
       (column) => `events.${column.name}`,
     );
-    expect(eventCols.length).toBe(28);
+    expect(eventCols.length).toBe(30);
     for (const column of eventCols) {
       expect(classes[column], column).toBe(
         (EVENT_CLASSES as Record<string, string>)[column] ?? "missing",

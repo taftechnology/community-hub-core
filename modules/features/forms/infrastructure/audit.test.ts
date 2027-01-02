@@ -11,6 +11,8 @@ const ACTIONS = [
   "forms.form.status_changed",
   "forms.form.duplicated",
   "forms.form.deleted",
+  "forms.form.restored",
+  "forms.form.deleted_now",
   "forms.form.origins_changed",
   "forms.permission.denied",
   "forms.submission.read",

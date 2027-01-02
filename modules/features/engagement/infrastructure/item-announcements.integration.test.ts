@@ -666,17 +666,43 @@ describe("every repository method is decided", () => {
   const METHODS = {
     bulletins: {
       tells: ["save", "setStatus", "duplicate", "deleteMany", "promoteDue"],
-      // readPublic publishes through promoteDue; view and download count only.
-      never: ["recent", "list", "get", "view", "open", "download", "readPublic"],
+      // readPublic publishes through promoteDue; view and download count only. A restored
+      // bulletin is a draft or archived, and Delete now takes one that is hidden already.
+      never: [
+        "recent",
+        "list",
+        "get",
+        "view",
+        "open",
+        "download",
+        "readPublic",
+        "listDeleted",
+        "restore",
+        "deleteNow",
+      ],
     },
     notices: {
       tells: ["create", "update", "approve", "reject", "duplicate", "deleteMany"],
-      // Pinning orders the list only.
-      never: ["recent", "list", "listForExport", "get", "view", "pin", "unpin", "readPublic"],
+      // Pinning orders the list only. A restored notice is switched off, and Delete now takes one
+      // that is hidden already.
+      never: [
+        "recent",
+        "list",
+        "listForExport",
+        "get",
+        "view",
+        "pin",
+        "unpin",
+        "readPublic",
+        "listDeleted",
+        "restore",
+        "deleteNow",
+      ],
     },
     events: {
       tells: ["create", "update", "unpublish", "duplicate", "delete"],
-      // An RSVP does not change the event.
+      // An RSVP does not change the event. A restored event is a draft, and Delete now takes one
+      // that is hidden already.
       never: [
         "list",
         "recent",
@@ -690,6 +716,9 @@ describe("every repository method is decided", () => {
         "readPublic",
         // Makes the public copies of an event that is already live.
         "promotePictures",
+        "listDeleted",
+        "restore",
+        "deleteNow",
       ],
     },
   };

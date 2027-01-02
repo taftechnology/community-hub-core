@@ -11,6 +11,10 @@ import {
   type AnnouncementState,
 } from "@community-hub/contracts/announcements";
 import {
+  deletedItemsListResponse,
+  type DeletedItemRow,
+} from "@community-hub/contracts/deleted-items";
+import {
   broadcastDetail,
   broadcastsAudienceCountResponse,
   broadcastsListResponse,
@@ -163,7 +167,7 @@ function envFor(port: number): ServiceEnv {
 type Scope = { orgId: string; communityId: string };
 type Session = { userId: string; accessToken: string };
 
-type Answer = { status: number; text: string };
+type Answer = { status: number; text: string; cacheControl: string | null };
 
 let clock = new Date(T0);
 // Whether the service can send a notification, as the push keys and the app registry would say.
@@ -217,7 +221,11 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
       },
       body: JSON.stringify(body),
     });
-    return { status: response.status, text: await response.text() };
+    return {
+      status: response.status,
+      text: await response.text(),
+      cacheControl: response.headers.get("cache-control"),
+    };
   }
 
   function ok<T>(answer: Answer, schema: { parse(value: unknown): T }): T {
@@ -1974,5 +1982,366 @@ describe("announcement routes real-database integration", { timeout: 120_000 }, 
       on: false,
       settled: false,
     });
+  });
+
+  // ---- deleted lists (ADR 0056) ----------------------------------------------------------------
+
+  const KINDS = [
+    {
+      base: BULLETINS,
+      kind: "bulletin",
+      make: async (token: string, slug: string, title: string) =>
+        (await saveBulletin(token, slug, { title })).id,
+    },
+    {
+      base: NOTICES,
+      kind: "notice",
+      make: async (token: string, slug: string, title: string) =>
+        (await createNotice(token, slug, { title })).id,
+    },
+    {
+      base: EVENTS,
+      kind: "event",
+      make: async (token: string, slug: string, title: string) =>
+        (await createEvent(token, slug, { title })).id,
+    },
+  ] as const;
+
+  /** Events are deleted one at a time; the others take a list. */
+  const remove = (base: string, slug: string, ids: string[], token: string) =>
+    post(
+      `${base}/delete`,
+      { communitySlug: slug, ...(base === EVENTS ? { id: ids[0] } : { ids }) },
+      token,
+    );
+
+  async function deletedList(
+    base: string,
+    slug: string,
+    token: string,
+    over: Record<string, unknown> = {},
+  ) {
+    const answer = await post(`${base}/deleted/list`, { communitySlug: slug, ...over }, token);
+    // The list holds staff names.
+    expect(answer.cacheControl, base).toBe("private, no-store");
+    return ok(answer, deletedItemsListResponse);
+  }
+
+  /** The three routes of a Deleted list, for one item. */
+  const threeRoutes = (base: string, slug: string, id: string) =>
+    [
+      [`${base}/deleted/list`, { communitySlug: slug }],
+      [`${base}/restore`, { communitySlug: slug, id }],
+      [`${base}/delete-now`, { communitySlug: slug, id }],
+    ] as const;
+
+  async function auditTargets(orgId: string, action: string): Promise<string[][]> {
+    const rows = await direct<{ target_ids: string[] }[]>`
+      select target_ids::text[] as target_ids from app.audit_events
+      where org_id = ${orgId}::uuid and action = ${action} order by seq
+    `;
+    return rows.map((row) => row.target_ids);
+  }
+
+  /** Links a new contact to a user, which is where the Users & Roles list finds a name. */
+  async function link(org: Org, userId: string, given: string): Promise<void> {
+    await direct`
+      insert into app.user_links (id, org_id, community_id, user_id, person_id)
+      values (${newId()}::uuid, ${org.orgId}::uuid, ${org.scope.communityId}::uuid,
+              ${userId}::uuid, ${await person(org, given)}::uuid)
+    `;
+  }
+
+  it("lists, restores and deletes now over the routes, with ids only in the audit", async () => {
+    const org = await newOrg("dl");
+    const token = org.owner.accessToken;
+    await link(org, org.owner.userId, "Dora");
+    for (const { base, kind, make } of KINDS) {
+      const id = await make(token, org.slug, "Synthetic title");
+      expect((await remove(base, org.slug, [id], token)).text).toBe('{"deleted":1}');
+
+      const page = await deletedList(base, org.slug, token);
+      const row: DeletedItemRow | undefined = page.items[0];
+      expect(page).toMatchObject({
+        items: [{ id, title: "Synthetic title", deletedBy: "Dora Testperson" }],
+        nextCursor: null,
+      });
+      expect(Date.parse(row!.purgeAfter) - Date.parse(row!.deletedAt)).toBe(720 * HOUR);
+
+      const restored = await post(`${base}/restore`, { communitySlug: org.slug, id }, token);
+      expect([restored.status, restored.text]).toEqual([204, ""]);
+      expect((await deletedList(base, org.slug, token)).items).toEqual([]);
+      refused(
+        await post(`${base}/restore`, { communitySlug: org.slug, id }, token),
+        409,
+        "not_restorable",
+      );
+      refused(
+        await post(`${base}/delete-now`, { communitySlug: org.slug, id }, token),
+        409,
+        "not_restorable",
+      );
+
+      await remove(base, org.slug, [id], token);
+      const purged = await post(`${base}/delete-now`, { communitySlug: org.slug, id }, token);
+      expect([purged.status, purged.text]).toEqual([204, ""]);
+      expect((await deletedList(base, org.slug, token)).items).toEqual([]);
+
+      refused(
+        await post(`${base}/deleted/list`, { communitySlug: org.slug, cursor: "bm8" }, token),
+        400,
+      );
+      refused(await post(`${base}/restore`, { communitySlug: org.slug, id: "x" }, token), 400);
+
+      const action = `engagement.${kind}`;
+      expect(await auditTargets(org.orgId, `${action}.deleted`)).toEqual([[id], [id]]);
+      expect(await auditTargets(org.orgId, `${action}.restored`)).toEqual([[id]]);
+      expect(await auditTargets(org.orgId, `${action}.deleted_now`)).toEqual([[id]]);
+    }
+  });
+
+  it("asks for the delete permission on all three routes, and keeps another community's apart", async () => {
+    const { a, b, editor, nobody } = world;
+    for (const { base, make } of KINDS) {
+      const id = await make(editor.accessToken, a.slug, "Synthetic title");
+      await remove(base, a.slug, [id], editor.accessToken);
+
+      for (const [route, body] of threeRoutes(base, a.slug, id)) {
+        refused(await post(route, body, nobody.accessToken), 403);
+        refused(await post(route, body, b.owner.accessToken), 403);
+        expect((await post(route, body, "not-a-token")).status, route).toBe(401);
+      }
+      // The id of one community under another's address.
+      refused(
+        await post(`${base}/restore`, { communitySlug: b.slug, id }, b.owner.accessToken),
+        409,
+        "not_restorable",
+      );
+      expect((await deletedList(base, b.slug, b.owner.accessToken)).items).toEqual([]);
+      expect(
+        (await deletedList(base, a.slug, editor.accessToken)).items.map((i) => i.id),
+      ).toContain(id);
+    }
+  });
+
+  it("lets a support session delete, and refuses it the list, Restore and Delete now", async () => {
+    const { a, editor, support } = world;
+    for (const { base, make } of KINDS) {
+      const id = await make(editor.accessToken, a.slug, "Synthetic title");
+      expect((await remove(base, a.slug, [id], support)).status).toBe(200);
+      for (const [route, body] of threeRoutes(base, a.slug, id)) {
+        refused(await post(route, body, support), 401);
+      }
+      expect(
+        (await deletedList(base, a.slug, editor.accessToken)).items.map((i) => i.id),
+      ).toContain(id);
+    }
+  });
+
+  it("lets a read-only or suspended community see the list and change nothing in it", async () => {
+    const readOnly = await newOrg("dlr");
+    const suspended = await newOrg("dls");
+    for (const org of [readOnly, suspended]) {
+      const token = org.owner.accessToken;
+      const made: { base: string; id: string }[] = [];
+      for (const { base, make } of KINDS) {
+        const id = await make(token, org.slug, "Synthetic title");
+        await remove(base, org.slug, [id], token);
+        made.push({ base, id });
+      }
+      if (org === suspended) {
+        await platform`
+          update platform.communities set suspended_at = now(), suspended_reason = 'other'
+          where id = ${org.scope.communityId}::uuid
+        `;
+      } else {
+        await platform`
+          update platform.billing_accounts set stripe_status = 'canceled'
+          where organisation_id = ${org.orgId}::uuid
+        `;
+      }
+      for (const { base, id } of made) {
+        for (const name of ["restore", "delete-now"]) {
+          const answer = await post(`${base}/${name}`, { communitySlug: org.slug, id }, token);
+          expect([402, 423], `${base}/${name} ${answer.status}`).toContain(answer.status);
+        }
+        expect((await deletedList(base, org.slug, token)).items.map((i) => i.id)).toEqual([id]);
+      }
+    }
+  });
+
+  it("refuses all three routes where the plan has no Engagement, before the permission", async () => {
+    const org = await newOrg("dln");
+    const planKey = `synth_an_none_${org.tag}`;
+    await upsertPlan(platform, { key: planKey, entitlements: [] });
+    await assignPlan(platform, { organisationId: org.orgId, planKey, now: T0 });
+    for (const { base } of KINDS) {
+      for (const [route, body] of threeRoutes(base, org.slug, newId())) {
+        // The owner holds the permission, so this is the plan's refusal. The other person holds
+        // nothing there, and is not written down as denied.
+        refused(await post(route, body, org.owner.accessToken), 403);
+        refused(await post(route, body, world.nobody.accessToken), 403);
+      }
+    }
+    expect(await audits(org.orgId, "engagement.permission.denied")).toBe(0);
+  });
+
+  it("does not announce a restored item again", async () => {
+    await quiet();
+    const own = await newOrg("dla");
+    await person(own, "Uma");
+    const token = own.owner.accessToken;
+    const due = await saveBulletin(token, own.slug, {
+      status: "publish",
+      publishAt: new Date(T0.getTime() + HOUR).toISOString(),
+      announcement: EVERYONE,
+      emailConfirmed: true,
+    });
+    const live = await saveBulletin(token, own.slug, {
+      status: "publish",
+      announcement: EVERYONE,
+      emailConfirmed: true,
+    });
+    const sent: unknown[] = [];
+    const sender = createApiBroadcastSender({
+      checkout,
+      kms,
+      keyArn: KEY_ARN,
+      mail: {
+        async send(message) {
+          sent.push(message);
+          return "sent";
+        },
+      },
+      brake: { holds: async () => false, sent: () => undefined },
+      items: createAnnouncementItems({ publicBaseUrl: "https://files.example.test" }),
+      events: { rsvpPersonIds: eventRsvpPersonIds, eventExists },
+      now: () => clock,
+      unsubscribeBaseUrl: "https://api.example.test",
+      mailPerSecond: 50,
+    });
+    const drain = async () => {
+      while (await sender.pass()) {
+        // Until nothing is due.
+      }
+    };
+    await drain();
+    expect(sent).toHaveLength(1);
+
+    await remove(BULLETINS, own.slug, [due.id, live.id], token);
+    const withdrawn = await emails(due.id);
+    for (const id of [due.id, live.id]) {
+      expect(
+        (await post(`${BULLETINS}/restore`, { communitySlug: own.slug, id }, token)).status,
+      ).toBe(204);
+    }
+    // Restoring queues and restarts nothing.
+    expect(await emails(due.id)).toEqual(withdrawn);
+    expect(withdrawn.filter((row) => row.status !== "stopped")).toEqual([]);
+
+    ok(
+      await post(
+        `${BULLETINS}/set-status`,
+        { communitySlug: own.slug, id: live.id, status: "published", timeZone: ZONE },
+        token,
+      ),
+      bulletinDetail,
+    );
+    clock = new Date(T0.getTime() + 2 * HOUR);
+    await drain();
+    expect(sent).toHaveLength(1);
+    expect(await emails(live.id)).toHaveLength(1);
+  });
+
+  it("withdraws a deleted event's announcement and its RSVPs' message, and restores neither", async () => {
+    await quiet();
+    const own = await newOrg("dle");
+    const token = own.owner.accessToken;
+    const rsvp = await person(own, "Ray");
+    const later = new Date(T0.getTime() + HOUR).toISOString();
+    const announced = { announcement: EVERYONE, emailConfirmed: true };
+    const live = await createEvent(token, own.slug, announced);
+    const added = await post(
+      `${EVENTS}/rsvps/add`,
+      { communitySlug: own.slug, eventId: live.id, personId: rsvp, status: "attending" },
+      token,
+    );
+    expect(added.status, added.text).toBe(200);
+    const sent: unknown[] = [];
+    const sender = createApiBroadcastSender({
+      checkout,
+      kms,
+      keyArn: KEY_ARN,
+      mail: {
+        async send(mail) {
+          sent.push(mail);
+          return "sent";
+        },
+      },
+      brake: { holds: async () => false, sent: () => undefined },
+      items: createAnnouncementItems({ publicBaseUrl: "https://files.example.test" }),
+      events: { rsvpPersonIds: eventRsvpPersonIds, eventExists },
+      now: () => clock,
+      unsubscribeBaseUrl: "https://api.example.test",
+      mailPerSecond: 50,
+    });
+    const drain = async () => {
+      while (await sender.pass()) {
+        // Until nothing is due.
+      }
+    };
+    await drain();
+    expect(sent).toHaveLength(1);
+
+    // Made after the first send: the database's own clock would call them due already.
+    const due = await createEvent(token, own.slug, { publishAt: later, ...announced });
+    const created = await post(
+      `${BROADCASTS}/create`,
+      {
+        communitySlug: own.slug,
+        clientKey: newId(),
+        subject: "Synthetic subject",
+        body: "Synthetic body",
+        schedule: { date: "2026-12-14", time: "10:00" },
+        eventId: live.id,
+      },
+      token,
+    );
+    expect(created.status, created.text).toBe(200);
+    const message = (JSON.parse(created.text) as { id: string }).id;
+    for (const id of [due.id, live.id]) {
+      expect((await remove(EVENTS, own.slug, [id], token)).status).toBe(200);
+    }
+    const withdrawn = await emails(due.id);
+    const stopped = () => direct<{ status: string; stop_reason: string | null }[]>`
+      select status, stop_reason from app.broadcasts where id = ${message}::uuid
+    `;
+    // Stopped at once, not when the sender next reaches it.
+    expect(await stopped()).toEqual([{ status: "stopped", stop_reason: "event_deleted" }]);
+    expect(await audits(own.orgId, "communications.broadcast.stopped", "system")).toBe(1);
+    for (const id of [due.id, live.id]) {
+      const restored = await post(`${EVENTS}/restore`, { communitySlug: own.slug, id }, token);
+      expect(restored.status, restored.text).toBe(204);
+    }
+    // Restoring queues and restarts nothing.
+    expect(await emails(due.id)).toEqual(withdrawn);
+    expect(withdrawn.filter((row) => row.status !== "stopped")).toEqual([]);
+    const draft = ok(
+      await post(`${EVENTS}/get`, { communitySlug: own.slug, id: live.id, timeZone: ZONE }, token),
+      eventDetail,
+    );
+    ok(
+      await post(
+        `${EVENTS}/update`,
+        { ...eventBody(own.slug), id: live.id, expectedUpdatedAt: draft.updatedAt },
+        token,
+      ),
+      eventDetail,
+    );
+    clock = new Date("2026-12-15T02:00:00Z");
+    await drain();
+    expect(sent).toHaveLength(1);
+    expect(await emails(live.id)).toHaveLength(1);
+    expect(await stopped()).toEqual([{ status: "stopped", stop_reason: "event_deleted" }]);
   });
 });

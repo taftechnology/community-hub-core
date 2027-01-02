@@ -1,11 +1,27 @@
 import type { Sql } from "postgres";
 
-import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import {
+  newId,
+  withAppTransaction,
+  type AppTransaction,
+  type DeletedItemsPage,
+  type DeletedItemsQuery,
+} from "@community-hub/db";
 
 import { FormsError } from "../domain/error.js";
 import { validateDefinition, validateSettings } from "../domain/definition.js";
 import type { FormDefinition, FormField, FormSettings } from "../domain/field-types.js";
 import { DESCRIPTION_MAX, MAX_FORMS_PER_COMMUNITY, TITLE_MAX } from "../domain/limits.js";
+import {
+  deleteFormNow,
+  listDeletedForms,
+  lockFormSlots,
+  restoreForm,
+  softDeleteForm,
+  type DeletedFormsAccess,
+  type FormRemoval,
+  type FormRestoreHooks,
+} from "./deleted-forms.js";
 import type { FormClock } from "./ports.js";
 import { readyMadeForms, type ReadyMadeForm } from "./ready-made.js";
 import { requireScope, requireUuid, type FormScope } from "./scope.js";
@@ -258,14 +274,31 @@ export interface FormsRepository {
     hooks?: FormWriteHooks,
   ): Promise<FormDetail>;
   /**
-   * Deletes the form, its versions, recipients and submissions (and so every child's key), in one
-   * transaction that first locks the form row. `refused` is true when `onLocked` said no.
+   * Hides the form and everything in it for 30 days, in one transaction that first locks the form
+   * row. A child's attachments and the unused uploads go at once. `refused` is true when `onLocked`
+   * said no.
    */
   deleteForm(
     scope: FormScope,
-    formId: string,
+    input: { formId: string; actorUserId: string },
     hooks?: FormDeleteHooks,
-  ): Promise<{ submissionsDeleted: number; refused: boolean; fileIds: readonly string[] }>;
+  ): Promise<FormRemoval>;
+  listDeletedForms(
+    scope: FormScope,
+    query: DeletedItemsQuery,
+    access: DeletedFormsAccess,
+  ): Promise<DeletedItemsPage>;
+  restoreForm(
+    scope: FormScope,
+    input: { formId: string; actorUserId: string },
+    hooks?: FormRestoreHooks,
+  ): Promise<{ refused: boolean }>;
+  /** Removes a form of the Deleted list for good, with its files and a child's keys. */
+  deleteFormNow(
+    scope: FormScope,
+    input: { formId: string },
+    hooks?: FormDeleteHooks,
+  ): Promise<FormRemoval>;
   /**
    * `includeSystem` adds the hidden system forms to the rows, the status counts and the submission
    * count. Only the Enquiries filter passes it; the Forms builder never does.
@@ -719,6 +752,7 @@ export function createFormsRepository(deps: {
   }
 
   async function assertRoom(tx: AppTransaction, adding: number): Promise<void> {
+    await lockFormSlots(tx);
     const rows = await tx<{ n: string }[]>`
       select count(*)::text as n from app.forms
       where org_id = current_setting('app.org_id')::uuid
@@ -1034,70 +1068,34 @@ export function createFormsRepository(deps: {
       });
     },
 
-    async deleteForm(scope, formId, hooks) {
+    async deleteForm(scope, input, hooks) {
       requireScope(scope);
-      requireUuid(formId);
-      return withAppTransaction(sql, scope, async (tx) => {
-        await lockForm(tx, formId);
-        if (hooks?.onLocked !== undefined) {
-          const counted = await tx<{ n: string }[]>`
-            select count(*)::text as n from app.form_submissions
-            where org_id = current_setting('app.org_id')::uuid
-              and community_id = current_setting('app.community_id')::uuid
-              and form_id = ${formId}::uuid
-          `;
-          const allowed = await hooks.onLocked(tx, {
-            submissionCount: Number(counted[0]?.n ?? "0"),
-          });
-          if (!allowed) {
-            await hooks.onRefused?.(tx);
-            return { submissionsDeleted: 0, refused: true, fileIds: [] };
-          }
-        }
-        // Every claimed file of the form, collected before any row goes (the link rows are cascaded or
-        // nulled by the deletes below). A claimed row whose submission is already gone (a released row
-        // not yet swept) counts too: its file is still live until its release runs. The rows are locked
-        // FOR UPDATE, so a concurrent release (skip locked) cannot remove a files row between this
-        // select and the discard.
-        const linked = await tx<{ file_id: string }[]>`
-          select file_id::text as file_id from app.form_submission_files
-          where org_id = current_setting('app.org_id')::uuid
-            and community_id = current_setting('app.community_id')::uuid
-            and form_id = ${formId}::uuid
-            and claimed_at is not null
-          order by file_id
-          for update
-        `;
-        const fileIds = linked.map((row) => row.file_id);
-        await hooks?.onDeleting?.(tx, fileIds);
-        const removed = await tx<{ id: string }[]>`
-          delete from app.form_submissions
-          where org_id = current_setting('app.org_id')::uuid
-            and community_id = current_setting('app.community_id')::uuid
-            and form_id = ${formId}::uuid
-          returning id::text as id
-        `;
-        await tx`
-          delete from app.form_recipients
-          where org_id = current_setting('app.org_id')::uuid
-            and community_id = current_setting('app.community_id')::uuid
-            and form_id = ${formId}::uuid
-        `;
-        await tx`
-          delete from app.form_versions
-          where org_id = current_setting('app.org_id')::uuid
-            and community_id = current_setting('app.community_id')::uuid
-            and form_id = ${formId}::uuid
-        `;
-        await tx`
-          delete from app.forms
-          where org_id = current_setting('app.org_id')::uuid
-            and community_id = current_setting('app.community_id')::uuid
-            and id = ${formId}::uuid
-        `;
-        await hooks?.onCommitting?.(tx, { formId, submissionsDeleted: removed.length });
-        return { submissionsDeleted: removed.length, refused: false, fileIds };
-      });
+      return softDeleteForm(
+        sql,
+        scope,
+        { formId: requireUuid(input.formId), actorUserId: requireUuid(input.actorUserId) },
+        hooks,
+      );
+    },
+
+    async listDeletedForms(scope, query, access) {
+      requireScope(scope);
+      return listDeletedForms(sql, scope, query, access);
+    },
+
+    async restoreForm(scope, input, hooks) {
+      requireScope(scope);
+      return restoreForm(
+        sql,
+        scope,
+        { formId: requireUuid(input.formId), maxForms, now: deps.clock.now() },
+        hooks,
+      );
+    },
+
+    async deleteFormNow(scope, input, hooks) {
+      requireScope(scope);
+      return deleteFormNow(sql, scope, requireUuid(input.formId), hooks);
     },
 
     async listForms(scope, query = {}) {

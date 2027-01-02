@@ -334,6 +334,19 @@ describe("the record reminder pass", { timeout: 300_000 }, () => {
     expect(sent).toEqual([]);
   });
 
+  it("sends nothing for a deleted record, beside one that is due or alone", async () => {
+    const gone = await record(scope, { title: "Deleted lease" });
+    await record(scope, { title: "Kept lease" });
+    await t.direct`update app.records set deleted_at = now(), deleted_by = ${newId()} where id = ${gone}`;
+    await pass(noon());
+    await pass(noon());
+    expect(sent).toHaveLength(3);
+    expect(sent.map((mail) => (mail as unknown as { title: string }).title)).not.toContain(
+      "Deleted lease",
+    );
+    expect(await state(gone)).toEqual({ sent: false, attempts: 0 });
+  });
+
   it("reminds again after the date changes", async () => {
     const id = await record(scope);
     await pass(noon());

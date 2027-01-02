@@ -85,6 +85,12 @@ describe("createLogger", () => {
       broadcastRecipients: 12,
       newsletterSignUps: 13,
       pushRows: 0,
+      notices: 15,
+      bulletins: 16,
+      events: 17,
+      records: 18,
+      volunteers: 19,
+      forms: 20,
     };
     logger.info("retention_pass", counts);
     logger.info("retention_pass", {

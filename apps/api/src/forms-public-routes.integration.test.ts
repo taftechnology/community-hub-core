@@ -2162,4 +2162,50 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
       expect(text).not.toContain(SENTINEL_NAME);
     }
   });
+
+  it("a submit that races a delete of the form answers as for a form that is not there (ADR 0056)", async () => {
+    reset();
+    const w = await aWorld("delrace");
+    const unknown = await h.post(h.body(w, { form: "no-such-form" }));
+    const { answer } = await whileDeleting(w.scope, w.formId, () => h.post(h.body(w)));
+    expect(answer.status).toBe(404);
+    expect(answer.text).toBe(unknown.text);
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  /** Starts `work` while another connection is deleting the form, and commits once it waits. */
+  async function whileDeleting<T>(
+    scope: { orgId: string },
+    formId: string,
+    work: () => Promise<T>,
+  ): Promise<{ answer: T }> {
+    let commit!: () => void;
+    const committing = new Promise<void>((resolve) => (commit = resolve));
+    let reached!: () => void;
+    const deleted = new Promise<void>((resolve) => (reached = resolve));
+    const deleting = direct.begin(async (tx) => {
+      await tx`
+        update app.forms set deleted_at = now(), deleted_by = ${newId()}::uuid
+        where org_id = ${scope.orgId}::uuid and id = ${formId}::uuid
+      `;
+      reached();
+      await committing;
+    });
+    await deleted;
+    const answer = work();
+    for (let tries = 0; ; tries += 1) {
+      const waiting = await app`
+        select 1 from pg_stat_activity
+        where datname = current_database() and usename = 'app' and wait_event_type = 'Lock'
+      `;
+      if (waiting.length > 0) {
+        break;
+      }
+      expect(tries, "the request waits on the form row").toBeLessThan(150);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    commit();
+    await deleting;
+    return { answer: await answer };
+  }
 });

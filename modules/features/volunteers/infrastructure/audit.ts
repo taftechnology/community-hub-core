@@ -9,6 +9,10 @@ export const VOLUNTEER_AUDIT = {
   identityChecked: "volunteers.volunteer.identity_checked",
   identityUnchecked: "volunteers.volunteer.identity_unchecked",
   deleted: "volunteers.volunteer.deleted",
+  restored: "volunteers.volunteer.restored",
+  deletedNow: "volunteers.volunteer.deleted_now",
+  purged: "volunteers.volunteer.purged",
+  listedDeleted: "volunteers.volunteer.listed_deleted",
   checkAdded: "volunteers.check.added",
   checkRemoved: "volunteers.check.removed",
   numberViewed: "volunteers.check.number_viewed",
@@ -32,6 +36,14 @@ defineAuditAction("volunteers.volunteer.identity_unchecked");
 defineAuditPurpose("volunteers.volunteer.identity_unchecked");
 defineAuditAction("volunteers.volunteer.deleted");
 defineAuditPurpose("volunteers.volunteer.deleted");
+defineAuditAction("volunteers.volunteer.restored");
+defineAuditPurpose("volunteers.volunteer.restored");
+defineAuditAction("volunteers.volunteer.deleted_now");
+defineAuditPurpose("volunteers.volunteer.deleted_now");
+defineAuditAction("volunteers.volunteer.purged");
+defineAuditPurpose("volunteers.volunteer.purged");
+defineAuditAction("volunteers.volunteer.listed_deleted");
+defineAuditPurpose("volunteers.volunteer.listed_deleted");
 defineAuditAction("volunteers.check.added");
 defineAuditPurpose("volunteers.check.added");
 defineAuditAction("volunteers.check.removed");
