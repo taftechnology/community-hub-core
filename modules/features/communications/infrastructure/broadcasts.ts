@@ -391,9 +391,6 @@ export async function countBroadcastsStarted(
   return rows[0]?.n ?? 0;
 }
 
-// Removes the text and the history entry. A scheduled message is thereby cancelled and a sending
-// one stopped: both end as 'stopped', and the sender no longer claims them. The recipient rows
-// stay, so the unsubscribe links already sent keep working. Deleting twice changes nothing.
 /**
  * Stops the waiting messages to an event's RSVPs when the event is deleted (ADR 0056), in the
  * delete's transaction. A restored event starts none of them again.
@@ -426,6 +423,9 @@ export async function stopEventMessages(
   }
 }
 
+// Removes the text and the history entry. A scheduled message is thereby cancelled and a sending
+// one stopped: both end as 'stopped', and the sender no longer claims them. The recipient rows
+// stay, so the unsubscribe links already sent keep working. Deleting twice changes nothing.
 export async function deleteBroadcast(
   tx: AppTransaction,
   ctx: BroadcastContext,
