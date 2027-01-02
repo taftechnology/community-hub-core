@@ -39,7 +39,7 @@ The rules are those of the single statement.
 - Each email address with paid gifts in the year that aren't linked to a contact is one donor.
 - A gift with only a name or nothing, or from an erased donor, belongs to nobody. The screen says how many there are and opens the Donations list on them, so that staff can link them.
 - A donor whose gifts come to nothing, because all were refunded, is left out. A refunded gift among others is listed with its refund, as now.
-- A contact in the process of being deleted gets none. The screen says how many there are. After a restore they are on the list again.
+- A deleted contact who can still be restored gets none. The screen says how many there are. After a restore they are on the list again.
 
 Some addresses have both gifts that are linked to a contact and gifts that aren't. That person would get two statements. The screen counts those addresses and says "Link the other gifts first, or these donors get two statements". It doesn't stop the sending.
 
@@ -81,7 +81,7 @@ A filter by state, 50 rows to a page, the donor with the latest gift first. Name
 
 ### Empty, error and other states
 
-"No gifts in this year." No legal name in Giving settings: the notice the single statement shows, and nothing can be sent. Read-only community: the list and printing work, sending doesn't, and a run already started waits. Suspended, or without Giving: the run waits as well. A failed load keeps the year and offers Retry. The service doesn't keep anything typed, because nothing is.
+"No gifts in this year." No legal name in Giving settings: the notice the single statement shows, and nothing can be sent. Read-only community: the list and printing work, sending doesn't, and a run already started waits. Suspended, or without Giving: the run waits as well. A failed load keeps the year and offers Retry.
 
 ## Data
 
