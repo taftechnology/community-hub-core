@@ -85,7 +85,10 @@ const repo = <T>(
 const mayWrite = async (options: StatementTimerOptions, scope: CommunityScope) =>
   (await blockedReason(options.checkout, options.now, scope, NEEDS)) === null;
 
-/** Answers true when the community was left with more that could go at once. */
+/**
+ * Answers true only when the community had its share of this pass and its run goes on. A run that
+ * can't go on now is also open, and asking again at once would ask the database without a pause.
+ */
 async function workCommunity(
   options: StatementTimerOptions,
   scope: CommunityScope,
@@ -96,7 +99,9 @@ async function workCommunity(
   if ((await repo(options, (statements) => statements.endRun(scope))) !== "open") {
     return false;
   }
-  for (let taken = 0; taken < (options.perCommunity ?? STATEMENTS_PER_COMMUNITY); taken += 1) {
+  const share = options.perCommunity ?? STATEMENTS_PER_COMMUNITY;
+  let taken = 0;
+  for (; taken < share; taken += 1) {
     if (stopping() || sending.paused() || !(await mayWrite(options, scope))) {
       return false;
     }
@@ -146,7 +151,8 @@ async function workCommunity(
     }
   }
   // Ends the run that has just sent its last.
-  return (await repo(options, (statements) => statements.endRun(scope))) === "open";
+  const state = await repo(options, (statements) => statements.endRun(scope));
+  return state === "open" && taken === share;
 }
 
 type DueSql = (

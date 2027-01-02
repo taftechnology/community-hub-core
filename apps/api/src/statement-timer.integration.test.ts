@@ -16,7 +16,7 @@ import {
 } from "@community-hub/giving";
 import { plantManualGift } from "@community-hub/giving/testing";
 import { createPerson, readMailableAddress } from "@community-hub/people";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createGiftContacts } from "./giving-gift-contacts.js";
@@ -438,6 +438,91 @@ describe("the yearly statement pass", { timeout: 300_000 }, () => {
     await pass({ perCommunity: 2 });
     expect(await pass({ perCommunity: 2 })).toBe(false);
     expect(mailed).toHaveLength(10);
+  });
+
+  // Each leaves the run open with nothing that could go now, so the next pass must not follow at once.
+  const stuck = {
+    "there is no legal name": async (where: Parish) => {
+      await start(where);
+      await t.direct`update app.giving_settings set legal_name = null
+        where community_id = ${where.scope.communityId}`;
+    },
+    "the only row is being sent": async (where: Parish) => {
+      await start(where);
+      await t.direct`update app.giving_statements set status = 'sending', status_at = ${NOW}
+        where community_id = ${where.scope.communityId}`;
+    },
+    "a gift is on a send that is going": async (where: Parish) => {
+      await start(where);
+      const other = await contactGift(where, "other@example.test");
+      const sending = newId();
+      await t.direct`
+        insert into app.giving_statements
+          (org_id, community_id, id, financial_year, person_id, status, status_at, again,
+           total_cents)
+        values (${where.scope.orgId}, ${where.scope.communityId}, ${sending}, ${YEAR}, ${other},
+          'sending', ${NOW}, false, 100)`;
+      await t.direct`
+        insert into app.giving_statement_gifts (org_id, community_id, statement_id, donation_id)
+        select org_id, community_id, ${sending}, donation_id from app.giving_statements
+        where community_id = ${where.scope.communityId} and donation_id is not null`;
+    },
+  };
+
+  it.each(Object.keys(stuck) as (keyof typeof stuck)[])(
+    "waits its minute before the next pass when %s",
+    async (why) => {
+      const where = await parishOf(`stmtstuck${Object.keys(stuck).indexOf(why)}`, 1);
+      await stuck[why](where);
+      expect(await pass()).toBe(false);
+
+      let claims = 0;
+      const delays = vi.spyOn(globalThis, "setTimeout");
+      const timer = startStatementTimer(
+        options({
+          statements: (sql) => {
+            const repo = repository(sql);
+            return {
+              ...repo,
+              claimQueued: (scope) => {
+                claims += 1;
+                return repo.claimQueued(scope);
+              },
+            };
+          },
+        }),
+      );
+      try {
+        await vi.waitFor(() => expect(claims).toBeGreaterThan(0), { timeout: 10_000 });
+        // Long enough for many passes that don't pause.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(claims).toBe(1);
+        expect(delays.mock.calls.map((call) => call[1])).toContain(60_000);
+      } finally {
+        await timer.stop();
+        delays.mockRestore();
+      }
+      expect(mailed).toEqual([]);
+    },
+  );
+
+  it("goes straight on past donors who leave the run, within a community's share", async () => {
+    const where = await parishOf("stmtleft", 5);
+    await start(where);
+    // Every gift but one is deleted after the start, so their donors have nothing to state.
+    await t.direct`
+      update app.donations set deleted_at = now(), deleted_by = ${STAFF}
+      where community_id = ${where.scope.communityId}
+        and id in (
+          select donation_id from app.giving_statements
+          where community_id = ${where.scope.communityId}
+          order by id limit 4
+        )`;
+    expect(await pass({ perCommunity: 2 })).toBe(true);
+    for (let i = 0; i < 5 && (await pass({ perCommunity: 2 })); i += 1);
+    expect(await statuses(where)).toEqual(["sent"]);
+    expect(await ended(where)).toEqual(["finished"]);
+    expect(mailed).toHaveLength(1);
   });
 
   it("does not stop for one community's failure", async () => {
