@@ -581,6 +581,8 @@ export function createStatementsRepository(deps: StatementsDeps) {
         financialYear?: number | undefined;
         state?: DonorState | undefined;
         after?: string | undefined;
+        /** No page of donors, so no name is opened and `onRead` isn't told. */
+        progressOnly?: boolean | undefined;
         onRead?: (tx: AppTransaction, page: YearDonorPage) => Promise<void>;
       } = {},
     ): Promise<StatementScreen> {
@@ -606,18 +608,23 @@ export function createStatementsRepository(deps: StatementsDeps) {
           nobodyGifts: 0,
           deletedContacts: 0,
           mixedAddresses: 0,
+          changedToEmail: 0,
         };
         if (financialYear !== null) {
           counts = await countYearDonors(tx, scope, financialYear, now);
-          page = await listYearDonors(tx, scope, financialYear, {
-            now,
-            sealer: deps.sealer,
-            state: options.state,
-            after: options.after,
-          });
+          if (!options.progressOnly) {
+            page = await listYearDonors(tx, scope, financialYear, {
+              now,
+              sealer: deps.sealer,
+              state: options.state,
+              after: options.after,
+            });
+          }
         }
         const run = await readStatementRun(tx, scope, now);
-        await options.onRead?.(tx, page);
+        if (!options.progressOnly) {
+          await options.onRead?.(tx, page);
+        }
         return {
           ...page,
           financialYear,

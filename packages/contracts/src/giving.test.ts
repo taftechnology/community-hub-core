@@ -288,6 +288,14 @@ describe("statements for all donors", () => {
     }
   });
 
+  it("reads a run's progress without the donors, with no state and no cursor", () => {
+    const body = { communitySlug, financialYear: 2027, progressOnly: true };
+    expect(givingStatementsListBody.safeParse(body).success).toBe(true);
+    for (const bad of [{ progressOnly: false }, { state: "sent" }, { cursor: `1_${id}` }]) {
+      expect(givingStatementsListBody.safeParse({ ...body, ...bad }).success).toBe(false);
+    }
+  });
+
   it("starts, stops and prints with a community and nothing unknown", () => {
     const startBody = { communitySlug, financialYear: 2027, includeChanged: false };
     expect(givingStatementsStartBody.safeParse(startBody).success).toBe(true);
@@ -331,6 +339,7 @@ describe("statements for all donors", () => {
         nobodyGifts: 0,
         deletedContacts: 0,
         mixedAddresses: 0,
+        changedToEmail: 0,
       },
       donors: [],
       nextCursor: null,
@@ -349,6 +358,8 @@ describe("statements for all donors", () => {
     expect(givingStatementsListResponse.safeParse(answer).success).toBe(true);
     const without = (key: string) => ({ ...answer, [key]: undefined });
     expect(givingStatementsListResponse.safeParse(without("legalNameMissing")).success).toBe(false);
+    const counts = { ...answer.counts, changedToEmail: undefined };
+    expect(givingStatementsListResponse.safeParse({ ...answer, counts }).success).toBe(false);
     const run = { ...answer.run, held: undefined };
     expect(givingStatementsListResponse.safeParse({ ...answer, run }).success).toBe(false);
   });

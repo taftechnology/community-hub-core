@@ -381,6 +381,7 @@ describe("the donors of a year", () => {
       nobodyGifts: 3,
       deletedContacts: 1,
       mixedAddresses: 1,
+      changedToEmail: 0,
     });
 
     await restore(gone);
@@ -1524,6 +1525,53 @@ describe("the screen's readers", () => {
     expect((await screen(w)).run).toMatchObject({ endedAt: clock, endReason: "stopped" });
     const other = await world();
     expect((await screen(other)).run).toBeNull();
+  });
+});
+
+describe("the screen's readers, for a run's progress", () => {
+  it("gives the counts and the run without the donors, and opens no name", async () => {
+    const w = await world();
+    await gift(w, { email: "one@example.test" });
+    await start(w);
+    const opened: string[] = [];
+    const told: number[] = [];
+    const repo = createStatementsRepository({
+      sql: appSql,
+      now: () => clock,
+      sealer: {
+        ...sealer,
+        open: async (tx, input) => {
+          opened.push(input.rowId);
+          return sealer.open(tx, input);
+        },
+      },
+      contacts,
+      mailable: async () => null,
+      mail: { send: async () => "sent" },
+    });
+    const full = await repo.readStatementScreen(w.scope);
+    expect(opened).toHaveLength(1);
+    const read = await repo.readStatementScreen(w.scope, {
+      progressOnly: true,
+      onRead: async (_tx, page) => void told.push(page.donors.length),
+    });
+    expect(opened).toHaveLength(1);
+    expect(told).toEqual([]);
+    expect(read).toEqual({ ...full, donors: [], next: null });
+    expect(read.run).toMatchObject({ waiting: 1 });
+  });
+
+  it("counts apart the changed ones that have an address", async () => {
+    const w = await world();
+    const withAddress = await contact(w, { email: "has@example.test" });
+    const without = await contact(w, { email: null });
+    for (const personId of [withAddress, without]) {
+      await gift(w, { personId, cents: 500 });
+      await planted(w, { personId, status: "sent", total: 100 });
+    }
+    const { counts } = await repository().readStatementScreen(w.scope);
+    expect(counts.states.changed).toBe(2);
+    expect(counts.changedToEmail).toBe(1);
   });
 });
 

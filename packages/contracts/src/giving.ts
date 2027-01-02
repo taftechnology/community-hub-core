@@ -862,13 +862,20 @@ const donorState = z.enum(GIVING_STATEMENT_DONOR_STATES);
 const count = z.number().int().min(0);
 const cursor = z.string().min(1).max(100);
 
-export const givingStatementsListBody = z.strictObject({
-  communitySlug: slug,
-  /** Left out: the newest year that can be chosen. */
-  financialYear: financialYear.optional(),
-  state: donorState.optional(),
-  cursor: cursor.optional(),
-});
+export const givingStatementsListBody = z
+  .strictObject({
+    communitySlug: slug,
+    /** Left out: the newest year that can be chosen. */
+    financialYear: financialYear.optional(),
+    state: donorState.optional(),
+    cursor: cursor.optional(),
+    /** For the refresh while a run goes: no donors, no name opened, no audit row. */
+    progressOnly: z.literal(true).optional(),
+  })
+  .refine(
+    (body) =>
+      body.progressOnly === undefined || (body.state === undefined && body.cursor === undefined),
+  );
 export type GivingStatementsListBody = z.infer<typeof givingStatementsListBody>;
 
 export const givingStatementsListResponse = z.strictObject({
@@ -883,6 +890,8 @@ export const givingStatementsListResponse = z.strictObject({
     nobodyGifts: count,
     deletedContacts: count,
     mixedAddresses: count,
+    /** Of those changed since, the ones with an address: what a run can email. */
+    changedToEmail: count,
   }),
   donors: z.array(
     z.strictObject({

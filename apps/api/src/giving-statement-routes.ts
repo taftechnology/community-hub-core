@@ -107,6 +107,7 @@ export function givingStatementRoutes(deps: GivingStatementRouteDeps): GateRoute
         financialYear: body.financialYear,
         state: body.state,
         after: body.cursor,
+        progressOnly: body.progressOnly,
         onRead: (tx, page) =>
           audit(
             tx,

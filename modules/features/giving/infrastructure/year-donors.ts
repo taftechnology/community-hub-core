@@ -54,6 +54,8 @@ export interface YearDonorCounts {
   readonly deletedContacts: number;
   /** Addresses with gifts linked to a contact and gifts that aren't. */
   readonly mixedAddresses: number;
+  /** Of those changed since, the ones with an address: what a run can email. */
+  readonly changedToEmail: number;
 }
 
 // The rule of a statement's gifts, over app.donations `d` and app.payments `p`.
@@ -183,6 +185,8 @@ export async function countYearDonors(
     with ${yearCtes(tx, scope, financialYear, now)}
     select state as what, count(*)::int as n from listed group by state
     union all
+    select 'changed_email', count(*)::int from listed where state = 'changed' and has_address
+    union all
     select 'nobody', count(*)::int from gifts
     where person_id is null and (donor_erased or idx is null or not has_email)
     union all
@@ -205,6 +209,7 @@ export async function countYearDonors(
     nobodyGifts: of("nobody"),
     deletedContacts: of("deleted"),
     mixedAddresses: of("mixed"),
+    changedToEmail: of("changed_email"),
   };
 }
 

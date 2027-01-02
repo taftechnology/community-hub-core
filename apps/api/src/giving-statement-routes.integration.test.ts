@@ -900,6 +900,18 @@ describe("yearly statement routes real-database integration", { timeout: 240_000
     expect(mine.donors).toEqual([]);
   });
 
+  it("reads a run's progress without the donors, and records nothing", async () => {
+    const org = await newOrg("progress");
+    await addressDonor(org);
+    await call(org, START, org.owner.accessToken);
+    const read = await list(org, { progressOnly: true });
+    expect(read).toMatchObject({ financialYear: YEAR, donors: [], nextCursor: null });
+    expect(read.run).toMatchObject({ waiting: 1 });
+    expect(read.counts.states.waiting).toBe(1);
+    expect(await audit(org, "giving.statements.listed")).toEqual([]);
+    await call(org, STOP, org.owner.accessToken);
+  });
+
   it("prints what the single statement of each donor says, 50 at a time", async () => {
     const org = await newOrg("print");
     const token = org.owner.accessToken;
