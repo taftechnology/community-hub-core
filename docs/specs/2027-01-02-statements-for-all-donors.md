@@ -63,13 +63,13 @@ A filter by state, 50 rows to a page, the donor with the latest gift first. Name
 
 ### Sending
 
-"Email 212 statements" asks first: "Each donor gets their own statement for 2026-27 by email. You can't take an email back." With a box, not ticked, when there are any: "Also send a new one to the 8 donors whose total has changed."
+"Email 212 statements" asks first: "Each donor gets their own statement for 2026-27 by email. You can't take an email back." With a box, not ticked, when there are any: "Also send a new one to the 8 donors marked Changed since.", and what that means.
 
 - The sending runs in the background. The screen shows how many have gone and can be closed.
 - **Stop** holds back everything that hasn't gone.
 - Each statement is made when it is sent, from the donor's gifts as they are then. So a gift that was added, linked to somebody else, refunded or deleted in the meantime is treated as it is now. A donor with nothing left to state gets none, and leaves the run.
 - A contact's address is read just before sending, by the rule of every other email to contacts: an active adult who isn't deleted.
-- **No gift is stated to two donors unless staff ask.** When any of a donor's gifts is already on somebody else's sent statement for the year, a run leaves that donor out, when it starts and again just before sending. The donor shows "Changed since".
+- **No gift is stated to two donors unless staff ask.** When any of a donor's gifts is already on somebody else's statement for the year that was sent or may have been sent, a run leaves that donor out, when it starts and again just before sending. The donor shows "Changed since".
 - One run at a time for a community. Pressing twice starts one.
 - A donor already sent this year's statement is skipped, also when it was sent one at a time. While a donor waits in a run, the single statement can be printed but not emailed.
 - Statements wait for the daily email limit as broadcasts do (ADR 0047), so sign-in codes and receipts still go. A large parish's run can take more than a day, and the screen says it is waiting.
