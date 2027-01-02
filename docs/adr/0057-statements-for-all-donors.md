@@ -22,6 +22,7 @@ Parishes send every donor a statement after 30 June. ADR 0055 made one for a sin
 - Three more tables and one more timer in the service.
 - The total in an old email can differ from the total today. The screen shows that.
 - Erasing a contact removes the record that they were sent a statement. The record of one sent to an address, before a gift was linked, belongs to the gift and stays with it. It holds no name and no address.
+- So a gift that was on a contact's statement, was then linked to somebody else, and whose first contact is erased, no longer counts as stated. Its new donor can get it on theirs without being asked about. Keeping a marker would keep a trace of the erased contact's statement.
 
 ## Alternatives rejected
 
