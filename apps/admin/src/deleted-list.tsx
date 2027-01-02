@@ -18,7 +18,6 @@ import {
   type DeletedItem,
   type DeletedKind,
 } from "./deleted-items-api";
-import { wrap } from "./record-documents";
 import { refusalText, useWritesOff } from "./writes-off";
 
 // The Deleted list of a screen, chosen in its status filter (ADR 0056). Nothing here can be opened
@@ -337,7 +336,9 @@ export function DeletedList({
             {
               key: "by",
               header: "Deleted by",
-              render: (item) => <span className={wrap}>{item.deletedBy}</span>,
+              render: (item) => (
+                <span className="block min-w-24 [overflow-wrap:anywhere]">{item.deletedBy}</span>
+              ),
             },
             {
               key: "at",
