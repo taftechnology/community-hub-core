@@ -158,6 +158,11 @@ describe("mail sink, list and account mail", () => {
       { subject: "Second", text: "Again" },
     ]);
     expect(sink.givingReceipts("b@example.test")).toEqual([]);
+    const statement = { to: "b@example.test", subject: "Statement", text: "Total" };
+    expect(await sink.givingStatement.send(statement)).toBe("sent");
+    expect(sink.givingReceipts("b@example.test")).toEqual([
+      { subject: "Statement", text: "Total" },
+    ]);
   });
 });
 

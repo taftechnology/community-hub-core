@@ -1,7 +1,8 @@
-// A contact's giving and the yearly statement (spec 2026-12-31-gifts-by-hand).
+// A contact's giving and the yearly statement (specs 2026-12-31-gifts-by-hand and
+// 2027-01-02-statements-for-all-donors).
 import type { Sql } from "postgres";
 
-import { withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import { recordPersonActivity, visiblePersonIds } from "@community-hub/people";
 
 import { GIVING_TIME_ZONE, todayInZone } from "../domain/campaign.js";
@@ -21,7 +22,17 @@ import {
   type DonorSealer,
   type LedgerScope,
 } from "./ledger.js";
-import type { ReceiptMail } from "./receipts.js";
+import {
+  countedCents,
+  countedGift,
+  countYearDonors,
+  listYearDonors,
+  receivedDay,
+  STATEMENT_SENDING_TIMEOUT_MS,
+  type DonorState,
+  type YearDonorCounts,
+  type YearDonorPage,
+} from "./year-donors.js";
 
 /** The most gifts a contact's panel lists. Its totals count every one. */
 const PANEL_MAX = 100;
@@ -76,12 +87,42 @@ export interface StatementIds {
   readonly financialYear: number;
 }
 
+/**
+ * `refused` and `throttled` were not taken by the mail service. `unsure` may have been: a timeout
+ * or any answer that isn't clear.
+ */
+export type StatementMailResult = "sent" | "refused" | "throttled" | "unsure";
+
+export interface StatementMail {
+  send(message: { to: string; subject: string; text: string }): Promise<StatementMailResult>;
+}
+
+export type StatementOutcome = "sent" | "failed" | "unsure";
+
+/** A statement claimed and about to be sent. It holds an address: never log it. */
+export interface StatementClaim {
+  readonly id: string;
+  readonly ids: StatementIds;
+  readonly message: { readonly to: string; readonly subject: string; readonly text: string };
+}
+
+/**
+ * The lock a claim is made under, so that one donor can't be claimed twice. Held to the end of the
+ * transaction. The single send and a run both take it.
+ */
+export async function lockStatementsIn(tx: AppTransaction): Promise<void> {
+  await tx`select pg_advisory_xact_lock(
+    hashtextextended('giving.statements:' || current_setting('app.community_id'), 0))`;
+}
+
 export interface StatementsDeps {
   readonly sql: Sql;
   readonly now: () => Date;
   readonly sealer: DonorSealer;
   readonly contacts: GiftContacts;
-  readonly mail: ReceiptMail;
+  readonly mail: StatementMail;
+  /** A contact's address, by the rule of every email to contacts, or null. */
+  readonly mailable: (tx: AppTransaction, personId: string) => Promise<string | null>;
 }
 
 interface GiftRow {
@@ -94,6 +135,17 @@ interface GiftRow {
   payment_status: string;
   receipt_number: string | null;
   donor_name: Uint8Array | null;
+  /** Whether a statement counts it. */
+  counted: boolean;
+  /** What it adds to a statement's total. */
+  cents: number;
+}
+
+interface Built {
+  readonly statement: Statement;
+  readonly giftIds: readonly string[];
+  /** The index of an address without a contact; null for a contact. */
+  readonly emailIndex: Buffer | null;
 }
 
 function checkIds(...ids: string[]): void {
@@ -117,9 +169,8 @@ export function createStatementsRepository(deps: StatementsDeps) {
     const personId = "personId" in donor ? donor.personId : null;
     const emailIndex = "emailIndex" in donor ? donor.emailIndex : null;
     return tx<GiftRow[]>`
-      select d.id::text as id,
-             to_char(coalesce(p.settled_at, p.created_at) at time zone ${zone}, 'YYYY-MM-DD')
-               as received_on,
+      select d.id::text as id, to_char(${receivedDay(tx)}, 'YYYY-MM-DD') as received_on,
+             ${countedGift(tx)} as counted, ${countedCents(tx)} as cents,
              c.title as campaign_title, d.method, p.amount_cents, p.refunded_cents,
              p.status as payment_status, r.number as receipt_number, d.donor_name
       from app.donations d
@@ -137,8 +188,11 @@ export function createStatementsRepository(deps: StatementsDeps) {
     `;
   }
 
-  async function contactOf(tx: AppTransaction, personId: string) {
-    const visible = await visiblePersonIds(tx, [personId], { childView: "presence" });
+  async function contactOf(tx: AppTransaction, personId: string, lock?: "share") {
+    const visible = await visiblePersonIds(tx, [personId], {
+      childView: "presence",
+      ...(lock === undefined ? {} : { lock }),
+    });
     const read = visible.length === 0 ? null : await deps.contacts.read(tx, personId);
     if (read === null) {
       throw new GivingError("contact_gone");
@@ -152,7 +206,8 @@ export function createStatementsRepository(deps: StatementsDeps) {
     selector: StatementSelector,
     year: number | null,
     options: StatementOptions,
-  ): Promise<Statement> {
+    lock?: "share",
+  ): Promise<Built> {
     let personId = "personId" in selector ? selector.personId : null;
     let gift: {
       donor_name: Uint8Array | null;
@@ -191,9 +246,9 @@ export function createStatementsRepository(deps: StatementsDeps) {
     let email: string | null = null;
     let rows: readonly GiftRow[];
     if (personId !== null) {
-      const contact = await contactOf(tx, personId);
+      const contact = await contactOf(tx, personId, lock);
       donorName = oneLine(contact.name);
-      email = contact.email;
+      email = await deps.mailable(tx, personId);
       rows = await giftsOf(tx, scope, { personId });
     } else {
       // A name alone is not one donor, and neither is the address of an erased donor's gift: the
@@ -229,8 +284,7 @@ export function createStatementsRepository(deps: StatementsDeps) {
     }
 
     const madeOn = todayInZone(deps.now(), zone);
-    // Deleted, disputed, in-review and unpaid gifts are left out without a word.
-    const counted = rows.filter((row) => row.payment_status === "paid");
+    const counted = rows.filter((row) => row.counted);
     const years = [...new Set(counted.map((row) => financialYearOf(row.received_on)))].sort(
       (a, b) => b - a,
     );
@@ -264,7 +318,7 @@ export function createStatementsRepository(deps: StatementsDeps) {
       refundedCents: row.refunded_cents,
       donorName: differ ? (names[index] ?? null) : null,
     }));
-    const totalCents = lines.reduce((sum, l) => sum + l.amountCents - l.refundedCents, 0);
+    const totalCents = within.reduce((sum, row) => sum + row.cents, 0);
     const rendered = renderStatement({
       legalName: settings.legal_name,
       abn: settings.abn,
@@ -276,18 +330,29 @@ export function createStatementsRepository(deps: StatementsDeps) {
       totalCents,
     });
     return {
-      financialYear,
-      years,
-      madeOn,
-      donorName,
-      email,
-      personId,
-      legalName: settings.legal_name,
-      abn: settings.abn,
-      lines,
-      totalCents,
-      ...rendered,
+      statement: {
+        financialYear,
+        years,
+        madeOn,
+        donorName,
+        email,
+        personId,
+        legalName: settings.legal_name,
+        abn: settings.abn,
+        lines,
+        totalCents,
+        ...rendered,
+      },
+      giftIds: within.map((row) => row.id),
+      emailIndex: personId === null ? emailIndex : null,
     };
+  }
+
+  function checkYear(scope: LedgerScope, year: number): void {
+    checkIds(scope.orgId, scope.communityId);
+    if (!Number.isInteger(year) || year < 2000 || year > 9999) {
+      throw new GivingError("invalid_input");
+    }
   }
 
   function check(scope: LedgerScope, selector: StatementSelector, year: number | null): void {
@@ -320,10 +385,8 @@ export function createStatementsRepository(deps: StatementsDeps) {
         const financialYear = financialYearOf(todayInZone(deps.now(), zone));
         const total = (year: number) =>
           rows
-            .filter(
-              (row) => row.payment_status === "paid" && financialYearOf(row.received_on) === year,
-            )
-            .reduce((sum, row) => sum + row.amount_cents - row.refunded_cents, 0);
+            .filter((row) => row.counted && financialYearOf(row.received_on) === year)
+            .reduce((sum, row) => sum + row.cents, 0);
         await hooks.onRead?.(tx);
         return {
           financialYear,
@@ -353,15 +416,45 @@ export function createStatementsRepository(deps: StatementsDeps) {
     ): Promise<Statement> {
       check(scope, selector, financialYear);
       return withAppTransaction(deps.sql, scope, async (tx) => {
-        const statement = await build(tx, scope, selector, financialYear, options);
+        const { statement } = await build(tx, scope, selector, financialYear, options);
         await options.onRead?.(tx, idsOf(selector, statement));
         return statement;
       });
     },
 
+    async countYearDonors(scope: LedgerScope, financialYear: number): Promise<YearDonorCounts> {
+      checkYear(scope, financialYear);
+      return withAppTransaction(deps.sql, scope, (tx) =>
+        countYearDonors(tx, scope, financialYear, deps.now()),
+      );
+    },
+
+    async listYearDonors(
+      scope: LedgerScope,
+      financialYear: number,
+      options: {
+        state?: DonorState;
+        after?: string;
+        onRead?: (tx: AppTransaction) => Promise<void>;
+      } = {},
+    ): Promise<YearDonorPage> {
+      checkYear(scope, financialYear);
+      return withAppTransaction(deps.sql, scope, async (tx) => {
+        const page = await listYearDonors(tx, scope, financialYear, {
+          now: deps.now(),
+          sealer: deps.sealer,
+          state: options.state,
+          after: options.after,
+        });
+        await options.onRead?.(tx);
+        return page;
+      });
+    },
+
     /**
-     * Emails the statement to the contact's address, or to the gift's. A refusal by the mail
-     * service is answered `failed`, and nothing is recorded.
+     * Emails one donor's statement to the contact's address, or to the gift's: claimed, sent with
+     * no transaction open, then settled. A donor who waits or is being sent is refused. One that
+     * was sent can be sent again, as staff asked.
      */
     async sendStatement(
       scope: LedgerScope,
@@ -371,39 +464,168 @@ export function createStatementsRepository(deps: StatementsDeps) {
         actorUserId: string;
         onSent?: (tx: AppTransaction, ids: StatementIds) => Promise<void>;
       },
-    ): Promise<"sent" | "failed"> {
+    ): Promise<StatementOutcome> {
       check(scope, selector, financialYear);
-      return withAppTransaction(deps.sql, scope, async (tx) => {
-        const statement = await build(tx, scope, selector, financialYear, options);
-        if (statement.lines.length === 0) {
-          throw new GivingError("no_gifts");
-        }
-        if (statement.email === null) {
-          throw new GivingError("no_email");
-        }
-        try {
-          await deps.mail.send({
-            to: statement.email,
-            subject: statement.subject,
-            text: statement.text,
-          });
-        } catch {
-          return "failed";
-        }
-        await options.onSent?.(tx, idsOf(selector, statement));
-        if (statement.personId !== null) {
+      const claim = await withAppTransaction(deps.sql, scope, (tx) =>
+        claimStatement(tx, scope, selector, financialYear, options),
+      );
+      const result = await deliverStatement(claim);
+      return settleStatement(scope, claim, result, options);
+    },
+
+    deliverStatement,
+    settleStatement,
+  };
+
+  /**
+   * Builds one donor's statement, reads the address and writes the row as `sending`, in the
+   * caller's transaction and under the community's lock, so that what is emailed is one donor's at
+   * one moment. The caller commits before delivering. This claims a donor who has no waiting row;
+   * a run, which has one, takes the same lock and builder.
+   */
+  async function claimStatement(
+    tx: AppTransaction,
+    scope: LedgerScope,
+    selector: StatementSelector,
+    financialYear: number,
+    options: StatementOptions,
+  ): Promise<StatementClaim> {
+    await lockStatementsIn(tx);
+    const built = await build(tx, scope, selector, financialYear, options, "share");
+    const { statement, giftIds, emailIndex } = built;
+    const ids = idsOf(selector, statement);
+    const personId = ids.personId;
+    const donationId = personId === null ? ids.donationId : null;
+    const stale = new Date(deps.now().getTime() - STATEMENT_SENDING_TIMEOUT_MS);
+
+    // This donor's rows of the year: by contact, or by the address of the gift a row names.
+    const theirs = () => tx`
+      s.org_id = ${scope.orgId}::uuid and s.community_id = ${scope.communityId}::uuid
+      and s.financial_year = ${financialYear}
+      and (s.person_id = ${personId}::uuid or exists (
+        select 1 from app.donations own
+        where own.org_id = s.org_id and own.community_id = s.community_id
+          and own.id = s.donation_id and own.donor_email_bidx = ${emailIndex}::bytea
+      ))
+    `;
+    // A claim nobody settled no longer holds the donor: it may have been sent.
+    await tx`
+      update app.giving_statements s set status = 'unsure'
+      where ${theirs()} and s.status = 'sending' and s.status_at <= ${stale}
+    `;
+    const [queued] = await tx`
+      select 1 from app.giving_statements s
+      where ${theirs()} and s.status in ('waiting', 'sending')
+      limit 1
+    `;
+    if (queued !== undefined) {
+      throw new GivingError("statement_queued");
+    }
+    if (statement.lines.length === 0) {
+      throw new GivingError("no_gifts");
+    }
+    if (statement.email === null) {
+      throw new GivingError("no_email");
+    }
+
+    const [before] = await tx<{ again: boolean }[]>`
+      select exists (
+        select 1 from app.giving_statements s
+        where ${theirs()} and s.status in ('sent', 'unsure')
+      ) or exists (
+        select 1
+        from app.giving_statement_gifts g
+        join app.giving_statements s
+          on s.org_id = g.org_id and s.community_id = g.community_id and s.id = g.statement_id
+        where g.org_id = ${scope.orgId}::uuid and g.community_id = ${scope.communityId}::uuid
+          and s.financial_year = ${financialYear} and s.status = 'sent'
+          and g.donation_id = any(${giftIds as string[]}::uuid[])
+      ) as again
+    `;
+    const id = newId();
+    // The total and the gifts are kept from the claim, so that one nothing settled can still be
+    // marked as sent. Only a sent statement's count for anything.
+    await tx`
+      insert into app.giving_statements
+        (org_id, community_id, id, financial_year, person_id, donation_id, status, status_at,
+         again, total_cents)
+      values (${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid, ${financialYear},
+        ${personId}::uuid, ${donationId}::uuid, 'sending', ${deps.now()}, ${before?.again === true},
+        ${statement.totalCents})
+    `;
+    await tx`
+      insert into app.giving_statement_gifts (org_id, community_id, statement_id, donation_id)
+      select ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid, gift
+      from unnest(${giftIds as string[]}::uuid[]) as gift
+    `;
+    return {
+      id,
+      ids,
+      message: { to: statement.email, subject: statement.subject, text: statement.text },
+    };
+  }
+
+  /** The send alone, outside any transaction. An adapter that throws gave no clear answer. */
+  async function deliverStatement(claim: StatementClaim): Promise<StatementMailResult> {
+    try {
+      return await deps.mail.send(claim.message);
+    } catch {
+      return "unsure";
+    }
+  }
+
+  /**
+   * Writes what became of a claim, with the audit row and the activity line of one that was sent.
+   * The row may be gone, because erasing a contact removes it. `throttled` was not taken, which for
+   * a single send is `failed`; a run puts its row back to wait instead of coming here.
+   */
+  async function settleStatement(
+    scope: LedgerScope,
+    claim: StatementClaim,
+    result: StatementMailResult,
+    options: {
+      actorUserId: string;
+      onSent?: (tx: AppTransaction, ids: StatementIds) => Promise<void>;
+    },
+  ): Promise<StatementOutcome> {
+    const outcome: StatementOutcome =
+      result === "sent" ? "sent" : result === "unsure" ? "unsure" : "failed";
+    const { personId, financialYear } = claim.ids;
+    return withAppTransaction(deps.sql, scope, async (tx) => {
+      // The contact first, in the order an erasure takes the two rows.
+      const visible =
+        personId !== null &&
+        (await visiblePersonIds(tx, [personId], { childView: "presence", lock: "share" })).length >
+          0;
+      await tx`
+        update app.giving_statements
+        set status = ${outcome}, status_at = ${deps.now()},
+            total_cents = case when ${outcome === "failed"} then null else total_cents end
+        where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+          and id = ${claim.id}::uuid and status in ('sending', 'unsure')
+      `;
+      if (outcome === "failed") {
+        await tx`
+          delete from app.giving_statement_gifts
+          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+            and statement_id = ${claim.id}::uuid
+        `;
+      }
+      if (outcome === "sent") {
+        await options.onSent?.(tx, claim.ids);
+        if (personId !== null && visible) {
           await recordPersonActivity(tx, {
-            personId: statement.personId,
+            personId,
             kind: "giving_statement_sent",
             actorUserId: options.actorUserId,
             now: deps.now(),
             detail: { financialYear },
           });
         }
-        return "sent";
-      });
-    },
-  };
+      }
+      return outcome;
+    });
+  }
 }
 
 export type StatementsRepository = ReturnType<typeof createStatementsRepository>;

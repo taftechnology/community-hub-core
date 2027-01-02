@@ -200,6 +200,7 @@ export function sinkMail(sink: MailSink): ServiceOverrides {
     formConfirmationMail: sink.formConfirmation,
     memberAccountMail: sink.memberAccount,
     givingReceiptMail: sink.givingReceipt,
+    givingStatementMail: sink.givingStatement,
     supportReceiptMail: sink.supportReceipt,
     bulkMail: sink.bulk,
     newsletterMail: sink.newsletter,

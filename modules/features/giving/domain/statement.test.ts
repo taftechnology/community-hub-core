@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { renderReceipt, taxSentence } from "./receipt.js";
+import { renderReceipt } from "./receipt.js";
 import { financialYearDays, financialYearOf, renderStatement } from "./statement.js";
 
 const input = {
@@ -33,7 +33,7 @@ describe("a financial year", () => {
 });
 
 describe("a statement's words", () => {
-  it("lists each gift, the total, the tax sentence of a receipt and the warning", () => {
+  it("lists each gift, the total, the tax sentence for a list and the warning", () => {
     const { subject, text } = renderStatement(input);
     expect(subject).toBe("Your giving statement 2025-26 from Synthetic Parish");
     expect(text).toContain("ABN: 51 824 753 556");
@@ -42,6 +42,21 @@ describe("a statement's words", () => {
       "30 June 2026, Roof fund, Bank transfer, Receipt R-1, $50.00, Refunded $10.00",
     );
     expect(text).toContain("Total: $40.00");
+    expect(text).toContain(
+      "\nSynthetic Parish is a deductible gift recipient (DGR). These gifts are tax deductible in Australia." +
+        "\nIf you already have a receipt for a gift on this list, don't claim it twice.",
+    );
+  });
+
+  it("makes no tax claim without a DGR tick and an ABN", () => {
+    for (const over of [{ isDgr: false }, { abn: null }]) {
+      const { text } = renderStatement({ ...input, ...over });
+      expect(text).not.toContain("tax deductible");
+      expect(text).toContain("Thank you for your gifts.");
+    }
+  });
+
+  it("leaves a receipt's own words as they were", () => {
     const receipt = renderReceipt({
       number: "R-1",
       paidAt: new Date("2026-06-30T02:00:00Z"),
@@ -55,17 +70,8 @@ describe("a statement's words", () => {
       wording: "Thank you.",
       reference: "ref_synthetic",
     }).text;
-    expect(receipt.split("\n").at(-1)).toBe(taxSentence(input));
-    expect(text).toContain(
-      `${taxSentence(input)}\nThis lists gifts you already have receipts for. Don't claim them twice.`,
+    expect(receipt.split("\n").at(-1)).toBe(
+      "Synthetic Parish is a deductible gift recipient (DGR). This gift is tax deductible in Australia.",
     );
-  });
-
-  it("makes no tax claim without a DGR tick and an ABN", () => {
-    for (const over of [{ isDgr: false }, { abn: null }]) {
-      const { text } = renderStatement({ ...input, ...over });
-      expect(text).not.toContain("tax deductible");
-      expect(text).toContain("Thank you for your gift.");
-    }
   });
 });

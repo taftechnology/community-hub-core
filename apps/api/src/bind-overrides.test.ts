@@ -132,7 +132,7 @@ import type {
   SecondFactorNotice,
 } from "@community-hub/identity";
 import type { PaymentProvider } from "@community-hub/payments";
-import type { ReceiptMail } from "@community-hub/giving";
+import type { ReceiptMail, StatementMail } from "@community-hub/giving";
 import type { SupportReceiptMail } from "@community-hub/support";
 import { rejectingOtpMail } from "@community-hub/identity";
 import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
@@ -308,6 +308,7 @@ describe("bindServices overrides", () => {
       supportReceiptMail: sentinel("support-receipt-override") as SupportReceiptMail,
       billingNoticeMail: sentinel("billing-notice-override") as BillingNoticeMail,
       givingReceiptMail: sentinel("giving-receipt-override") as ReceiptMail,
+      givingStatementMail: sentinel("giving-statement-override") as StatementMail,
       // Each has its own test below, with its switch on.
       recordReminderMail: sentinel("record-reminder-override"),
       volunteerReminderMail: sentinel("volunteer-reminder-override"),

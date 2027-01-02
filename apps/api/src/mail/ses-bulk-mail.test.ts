@@ -6,6 +6,7 @@ import {
   BULK_DEADLINE_MS,
   createBulkSesClient,
   createSesBulkMail,
+  createSesStatementMail,
   type SesInfoFields,
 } from "./ses-bulk-mail.js";
 
@@ -260,5 +261,62 @@ describe("what SES answers", () => {
     expect(result).toBe("unsure");
     expect(signal?.aborted).toBe(true);
     expect(info).toStrictEqual([{ operation: "send_email", outcome: "timeout" }]);
+  });
+});
+
+// A statement is not a list email: no name in the From, no unsubscribe headers. The same client,
+// deadline and reading of SES's answers.
+describe("a yearly statement", () => {
+  const statement = { to: message.to, subject: "Synthetic\r\nsubject", text: "Synthetic body" };
+
+  it("is one recipient and plain text, with no unsubscribe header", async () => {
+    const commands: SendEmailCommand[] = [];
+    const mail = createSesStatementMail({
+      ...base,
+      client: () => ({
+        send: async (command) => {
+          commands.push(command);
+          return { MessageId: "synthetic" };
+        },
+      }),
+      info: () => undefined,
+    });
+    expect(await mail.send(statement)).toBe("sent");
+    expect(commands.map((command) => command.input)).toStrictEqual([
+      {
+        FromEmailAddress: base.from,
+        Destination: { ToAddresses: [message.to] },
+        ConfigurationSetName: base.configurationSet,
+        Content: {
+          Simple: {
+            Subject: { Data: "Synthetic subject", Charset: "UTF-8" },
+            Body: { Text: { Data: "Synthetic body", Charset: "UTF-8" } },
+          },
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    ["MessageRejected", 400, "refused"],
+    ["TooManyRequestsException", 429, "throttled"],
+    ["InternalServiceErrorException", 500, "unsure"],
+  ] as const)("%s is %s, and is tried once", async (error, status, result) => {
+    const { client, requests } = sdk({ status, error });
+    const mail = createSesStatementMail({ ...base, client: () => client, info: () => undefined });
+    expect(await mail.send(statement)).toBe(result);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("a timeout is unsure, not refused", async () => {
+    vi.useFakeTimers();
+    const mail = createSesStatementMail({
+      ...base,
+      client: () => ({ send: () => new Promise(() => undefined) }),
+      info: () => undefined,
+    });
+    const result = mail.send(statement);
+    await vi.advanceTimersByTimeAsync(BULK_DEADLINE_MS);
+    expect(await result).toBe("unsure");
   });
 });

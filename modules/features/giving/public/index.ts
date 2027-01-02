@@ -297,9 +297,23 @@ export {
 } from "../infrastructure/link-gift.js";
 export {
   createStatementsRepository,
+  lockStatementsIn,
+  type StatementClaim,
+  type StatementMail,
+  type StatementMailResult,
+  type StatementOutcome,
   type ContactGiving,
   type Statement,
   type StatementSelector,
   type StatementsRepository,
 } from "../infrastructure/statements.js";
+export {
+  DONOR_STATES,
+  STATEMENT_DONOR_PAGE,
+  STATEMENT_SENDING_TIMEOUT_MS,
+  type DonorState,
+  type YearDonor,
+  type YearDonorCounts,
+  type YearDonorPage,
+} from "../infrastructure/year-donors.js";
 export { financialYearDays, financialYearOf } from "../domain/statement.js";

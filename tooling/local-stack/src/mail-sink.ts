@@ -56,6 +56,8 @@ export type MailSink = {
   newsletter: Port<"newsletterMail">;
   memberAccount: Port<"memberAccountMail">;
   givingReceipt: Port<"givingReceiptMail">;
+  /** A yearly statement, kept with the giving receipts. */
+  givingStatement: Port<"givingStatementMail">;
   supportReceipt: Port<"supportReceiptMail">;
   recordReminder: Port<"recordReminderMail">;
   volunteerReminder: Port<"volunteerReminderMail">;
@@ -209,6 +211,17 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
           subject: input.subject,
           text: input.text,
         }),
+    },
+    givingStatement: {
+      send: async (input) => {
+        await keepOther({
+          kind: "giving_receipt",
+          to: input.to,
+          subject: input.subject,
+          text: input.text,
+        });
+        return "sent";
+      },
     },
     supportReceipt: {
       send: (input) => keepOther({ kind: "support_receipt", to: input.to }),

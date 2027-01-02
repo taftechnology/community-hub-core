@@ -1,13 +1,14 @@
 import { SendEmailCommand, SESv2Client, type SESv2ClientConfig } from "@aws-sdk/client-sesv2";
 import type { BulkMail, BulkMailMessage, BulkMailResult } from "@community-hub/communications";
+import type { StatementMail } from "@community-hub/giving";
 
 import { errorClassOf, plainLine } from "./ses-form-notice.js";
 import type { SesClientLike, SesInfoFields } from "./ses-otp-mail.js";
 
 export type { SesClientLike, SesInfoFields };
 
-// One broadcast email to one person through SES (ADR 0046). The address, name, subject, text and
-// link are never logged.
+// One email to one person through SES where an unclear answer matters: a broadcast (ADR 0046) or a
+// yearly statement. The address, name, subject, text and link are never logged.
 
 // The whole call. The email in hand must fit the shutdown drain and the sender's 2-minute lease.
 export const BULK_DEADLINE_MS = 10_000;
@@ -93,51 +94,78 @@ function command(
   });
 }
 
-export function createSesBulkMail(options: {
+interface SesMailOptions {
   // Left out by the service, which gets the client that never retries.
   client?: () => SesClientLike;
   from: string;
   configurationSet: string;
   info: (fields: SesInfoFields) => void;
-}): BulkMail {
+}
+
+/** One try, cut off at the deadline, and what SES's answer says of whether it took the email. */
+function singleTry(options: SesMailOptions): (email: SendEmailCommand) => Promise<BulkMailResult> {
   let own: SESv2Client | undefined;
   const client = options.client ?? (() => (own ??= createBulkSesClient()));
 
-  return {
-    async send(message): Promise<BulkMailResult> {
-      const controller = new AbortController();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let timedOut = false;
-      try {
-        const limit = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            timedOut = true;
-            controller.abort();
-            reject(new Error("timeout"));
-          }, BULK_DEADLINE_MS);
-        });
-        const sending = client().send(command(options.from, options.configurationSet, message), {
-          abortSignal: controller.signal,
-        });
-        sending.catch(() => {});
-        await Promise.race([sending, limit]);
-        options.info({ operation: "send_email", outcome: "ok" });
-        return "sent";
-      } catch (error) {
-        // Cut off by our own limit: SES may have taken it.
-        if (timedOut) {
-          options.info({ operation: "send_email", outcome: "timeout" });
-          return "unsure";
-        }
-        const errorClass = errorClassOf(error) ?? "Error";
-        options.info({ operation: "send_email", outcome: "failed", errorClass });
-        if (REFUSED.has(errorClass)) {
-          return "refused";
-        }
-        return NOT_TAKEN.has(errorClass) ? "throttled" : "unsure";
-      } finally {
-        clearTimeout(timer);
+  return async (email) => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    try {
+      const limit = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+          reject(new Error("timeout"));
+        }, BULK_DEADLINE_MS);
+      });
+      const sending = client().send(email, { abortSignal: controller.signal });
+      sending.catch(() => {});
+      await Promise.race([sending, limit]);
+      options.info({ operation: "send_email", outcome: "ok" });
+      return "sent";
+    } catch (error) {
+      // Cut off by our own limit: SES may have taken it.
+      if (timedOut) {
+        options.info({ operation: "send_email", outcome: "timeout" });
+        return "unsure";
       }
-    },
+      const errorClass = errorClassOf(error) ?? "Error";
+      options.info({ operation: "send_email", outcome: "failed", errorClass });
+      if (REFUSED.has(errorClass)) {
+        return "refused";
+      }
+      return NOT_TAKEN.has(errorClass) ? "throttled" : "unsure";
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+export function createSesBulkMail(options: SesMailOptions): BulkMail {
+  const attempt = singleTry(options);
+  return {
+    send: async (message) => attempt(command(options.from, options.configurationSet, message)),
+  };
+}
+
+/** A yearly statement: plain, from the service's address, and not a list email. */
+export function createSesStatementMail(options: SesMailOptions): StatementMail {
+  const attempt = singleTry(options);
+  return {
+    send: async ({ to, subject, text }) =>
+      attempt(
+        new SendEmailCommand({
+          FromEmailAddress: options.from,
+          Destination: { ToAddresses: [to] },
+          ConfigurationSetName: options.configurationSet,
+          Content: {
+            Simple: {
+              Subject: { Data: plainLine(subject), Charset: "UTF-8" },
+              Body: { Text: { Data: text, Charset: "UTF-8" } },
+            },
+          },
+        }),
+      ),
   };
 }

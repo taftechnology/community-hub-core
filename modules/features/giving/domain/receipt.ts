@@ -83,7 +83,7 @@ export interface RenderedReceipt {
   readonly text: string;
 }
 
-/** The closing sentence about tax, the same on a receipt and on a statement. */
+/** A receipt's closing sentence about tax. A statement, which lists gifts, has its own. */
 export function taxSentence(input: {
   legalName: string | null;
   abn: string | null;

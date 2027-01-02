@@ -1,7 +1,7 @@
 // The yearly statement (spec 2026-12-31-gifts-by-hand). Pure: no database, no clock.
 
 import type { DonationMethod } from "./donation.js";
-import { formatAbn, formatAud, PAID_BY, taxSentence, type RenderedReceipt } from "./receipt.js";
+import { formatAbn, formatAud, mayClaimTax, PAID_BY, type RenderedReceipt } from "./receipt.js";
 
 /** An Australian financial year is named by the year it ends in: 1 July to 30 June. */
 export function financialYearOf(day: string): number {
@@ -81,8 +81,10 @@ export function renderStatement(input: StatementInput): RenderedReceipt {
     "",
     `Total: ${formatAud(input.totalCents)}`,
     "",
-    taxSentence(input),
-    "This lists gifts you already have receipts for. Don't claim them twice.",
+    mayClaimTax(input)
+      ? `${input.legalName} is a deductible gift recipient (DGR). These gifts are tax deductible in Australia.`
+      : "Thank you for your gifts.",
+    "If you already have a receipt for a gift on this list, don't claim it twice.",
   );
   return {
     subject: `Your giving statement ${year} from ${input.legalName}`,

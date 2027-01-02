@@ -86,12 +86,14 @@ const statements = (sql: AppSql | Direct = appSql) =>
     now: () => NOW,
     sealer,
     contacts,
+    mailable: async (_tx, personId) => emails.get(personId) ?? null,
     mail: {
       send: async (message) => {
         if (mailRefuses) {
-          throw new Error("refused");
+          return "refused";
         }
         mailed.push(message);
+        return "sent";
       },
     },
   });

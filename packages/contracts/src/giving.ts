@@ -421,6 +421,7 @@ export const GIVING_DONATION_ERROR_CODES = [
   "link_first",
   "no_email",
   "no_gifts",
+  "statement_queued",
   "fresh_required",
   "recovery_session",
   "provider_unavailable",
@@ -837,5 +838,6 @@ export const givingStatementResponse = z
 export type GivingStatementResponse = z.infer<typeof givingStatementResponse>;
 
 export const givingStatementSendResponse = z
-  .object({ outcome: z.enum(["sent", "failed"]) })
+  // `unsure`: no clear answer from the mail service, so it may have been sent.
+  .object({ outcome: z.enum(["sent", "failed", "unsure"]) })
   .strict();

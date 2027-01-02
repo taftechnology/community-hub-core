@@ -101,6 +101,7 @@ import {
   createGiftLinksRepository,
   createManualGiftsRepository,
   createStatementsRepository,
+  type StatementMail,
   createLedgerRepository,
   createPaymentsRepository,
   createRateLimiter,
@@ -112,6 +113,7 @@ import {
 } from "@community-hub/giving";
 import { getGivingReceiptDefault, readCommunityName } from "@community-hub/tenancy";
 import type { PaymentProvider } from "@community-hub/payments";
+import { readMailableAddress } from "@community-hub/people";
 import type { BulkMail, NewsletterMail, SendBrake } from "@community-hub/communications";
 import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-settings-routes.js";
 import type { GivingRouteDeps } from "./giving-route-kit.js";
@@ -202,7 +204,7 @@ import {
   type RetentionTimer,
 } from "./retention-timer.js";
 import type { SenderTimer } from "./sender-timer.js";
-import { createSesBulkMail } from "./mail/ses-bulk-mail.js";
+import { createSesBulkMail, createSesStatementMail } from "./mail/ses-bulk-mail.js";
 import { createSesSendBrake } from "./mail/ses-send-quota.js";
 import { createFormRecipients } from "./forms-recipients.js";
 import { createSesFormConfirmation } from "./mail/ses-form-confirmation.js";
@@ -405,6 +407,7 @@ export type ServiceOverrides = {
   readonly supportReceiptMail?: SupportReceiptMail;
   readonly billingNoticeMail?: BillingNoticeMail;
   readonly givingReceiptMail?: ReceiptMail;
+  readonly givingStatementMail?: StatementMail;
   /** The staff emails about records and volunteer checks. Their switches still apply. */
   readonly recordReminderMail?: RecordReminderMail;
   readonly volunteerReminderMail?: VolunteerReminderMail;
@@ -710,6 +713,25 @@ export function bindServices(
       : {
           send: () => Promise.reject(new ReceiptMailUnavailable()),
         });
+
+  // A yearly statement tells a refusal from no answer. With no mail configured none is taken.
+  // The adapter is made at the first send.
+  let sesStatementMail: StatementMail | undefined;
+  const { MAIL_FROM_ADDRESS: statementFrom, SES_CONFIGURATION_SET: statementSet } = env;
+  const givingStatementMail: StatementMail =
+    overrides?.givingStatementMail ??
+    (statementFrom !== undefined && statementSet !== undefined
+      ? {
+          send: (message) =>
+            (sesStatementMail ??= createSesStatementMail({
+              from: statementFrom,
+              configurationSet: statementSet,
+              info: (fields) => {
+                logger.info("mail", fields);
+              },
+            })).send(message),
+        }
+      : { send: () => Promise.resolve("throttled") });
 
   // The two form mails go out from this region through the same client. Without mail configured
   // each send is refused (and class-logged), and the submission is unaffected.
@@ -2225,7 +2247,9 @@ export function bindServices(
           statements: createStatementsRepository({
             ...giftDeps,
             now: shared.now,
-            mail: givingReceiptMail,
+            mail: givingStatementMail,
+            mailable: (tx, personId) =>
+              readMailableAddress(tx, shared.kms, shared.keyArn, { personId }),
           }),
           finance: createFinanceRepository({
             sql: sql as unknown as Parameters<typeof createFinanceRepository>[0]["sql"],

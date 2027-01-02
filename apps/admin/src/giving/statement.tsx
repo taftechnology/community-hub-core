@@ -29,6 +29,7 @@ const CODE_TEXT: Readonly<Record<string, string>> = {
   link_first: "Link this gift to a contact first.",
   contact_gone: "This contact has been deleted, so there is no statement.",
   no_gifts: "No gifts in this year.",
+  statement_queued: "This donor is in the run that is going now. Print the statement, or wait.",
   no_email: "There is no email address for this donor. Print the statement instead.",
 };
 const LINKED_TEXT =
@@ -119,7 +120,9 @@ export function StatementView({
       const unsent = "The statement could not be sent. Try again, or print it.";
       setProblem(
         outcome.kind === "ok"
-          ? unsent
+          ? outcome.data.outcome === "unsure"
+            ? "We can't tell whether it was sent. Check before you send it again."
+            : unsent
           : (refused(outcome) ?? CODE_TEXT[codeOf(outcome) ?? ""] ?? failureText(outcome, unsent)),
       );
     },
