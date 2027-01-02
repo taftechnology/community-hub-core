@@ -1437,3 +1437,172 @@ describe("what staff decide about one donor", () => {
     });
   });
 });
+
+describe("the screen's readers", () => {
+  const screen = (
+    w: World,
+    over: Parameters<ReturnType<typeof repository>["readStatementScreen"]>[1] = {},
+  ) => repository().readStatementScreen(w.scope, over);
+
+  it("offers only ended years with a counted gift, newest first", async () => {
+    const w = await world();
+    expect(await screen(w)).toMatchObject({
+      financialYear: null,
+      years: [],
+      donors: [],
+      next: null,
+      run: null,
+      legalNameMissing: false,
+      counts: { nobodyGifts: 0, deletedContacts: 0, mixedAddresses: 0 },
+    });
+    await gift(w, { on: "2024-08-01" });
+    await gift(w, { on: "2026-12-01" });
+    await gift(w, { on: "2027-07-01" });
+    // A year with only a deleted or an unpaid gift has none that counts.
+    await gift(w, { on: "2022-08-01", deleted: true });
+    await card(await gift(w, { on: "2021-08-01" }), { status: "failed" });
+    // 30 June in Sydney: the year isn't over.
+    clock = new Date("2027-06-30T13:59:59.999Z");
+    expect(await screen(w)).toMatchObject({ financialYear: 2025, years: [2025] });
+    clock = new Date("2027-06-30T14:00:00.000Z");
+    expect(await screen(w)).toMatchObject({ financialYear: 2027, years: [2027, 2025] });
+    const earlier = await screen(w, { financialYear: 2025 });
+    expect(earlier).toMatchObject({ financialYear: 2025, years: [2027, 2025] });
+    expect(earlier.donors).toHaveLength(1);
+    await expect(screen(w, { financialYear: 2028 })).rejects.toMatchObject({
+      code: "year_not_ended",
+    });
+    const other = await world();
+    expect((await screen(other)).years).toEqual([]);
+  });
+
+  it("gives the year's counts and page together, and tells the audit hook who was shown", async () => {
+    const w = await world();
+    const me = await contact(w, { email: "me@example.test" });
+    await gift(w, { personId: me });
+    await direct`update app.giving_settings set legal_name = null
+      where community_id = ${w.scope.communityId}`;
+    const shown: string[][] = [];
+    const read = await screen(w, {
+      state: "to_email",
+      onRead: async (_tx, page) => void shown.push(page.donors.map((d) => d.key)),
+    });
+    expect(read).toMatchObject({ financialYear: YEAR, legalNameMissing: true });
+    expect(read.counts.states.to_email).toBe(1);
+    expect(shown).toEqual([[me]]);
+  });
+
+  it("gives the run that is going, else the last one, counted from its rows", async () => {
+    const w = await world();
+    const ids = [];
+    for (let i = 0; i < 5; i += 1) {
+      ids.push(await gift(w, { email: `run${i}@example.test` }));
+    }
+    await start(w);
+    const rows = await waiting(w);
+    const set = (index: number, status: string, at = clock) =>
+      direct`update app.giving_statements set status = ${status}, status_at = ${at.toISOString()},
+          total_cents = 100 where id = ${rows[index]!.id}`;
+    await set(0, "sent");
+    await set(1, "failed");
+    await set(2, "unsure");
+    // One nothing settled counts as uncertain; one just claimed as still waiting.
+    await set(3, "sending", new Date(clock.getTime() - STATEMENT_SENDING_TIMEOUT_MS));
+    await set(4, "sending");
+    expect((await screen(w)).run).toEqual({
+      financialYear: YEAR,
+      startedAt: NOW,
+      endedAt: null,
+      endReason: null,
+      waiting: 1,
+      sent: 1,
+      failed: 1,
+      unsure: 2,
+    });
+    clock = new Date(NOW.getTime() + 1000);
+    await stop(w);
+    expect((await screen(w)).run).toMatchObject({ endedAt: clock, endReason: "stopped" });
+    const other = await world();
+    expect((await screen(other)).run).toBeNull();
+  });
+});
+
+describe("printing a year's statements", () => {
+  const print = (w: World, over: { after?: string; year?: number } = {}) => {
+    const told: string[][] = [];
+    return repository()
+      .printStatements(w.scope, over.year ?? YEAR, {
+        ...(over.after === undefined ? {} : { after: over.after }),
+        onPrinted: async (_tx, keys) => void told.push([...keys]),
+      })
+      .then((page) => ({ ...page, told }));
+  };
+
+  it("makes the donors without an address as the single statement does, and changes nothing", async () => {
+    const w = await world();
+    const ids: string[] = [];
+    for (let i = 0; i < STATEMENT_DONOR_PAGE + 2; i += 1) {
+      const id = await contact(w, { family: `Nomail${i}` });
+      await gift(w, { personId: id, cents: 100 + i });
+      ids.push(id);
+    }
+    await gift(w, { personId: await contact(w, { email: "has@example.test" }) });
+    const first = await print(w);
+    const second = await print(w, { after: first.next! });
+    expect(first.statements).toHaveLength(STATEMENT_DONOR_PAGE);
+    expect(second.next).toBeNull();
+    const all = [...first.statements, ...second.statements];
+    expect(all.map((s) => s.key).sort()).toEqual([...ids].sort());
+    expect(first.told).toEqual([first.statements.map((s) => s.key)]);
+    for (const made of all) {
+      const single = await repository().readStatement(w.scope, { personId: made.key }, YEAR, may);
+      expect({ subject: made.subject, text: made.text }).toEqual({
+        subject: single.subject,
+        text: single.text,
+      });
+    }
+    expect(await statementRows(w)).toEqual([]);
+    expect(mailed).toEqual([]);
+  });
+
+  it("leaves out one that can't be built any more", async () => {
+    const w = await world();
+    const gone = await contact(w);
+    const kept = await contact(w);
+    await gift(w, { personId: gone });
+    await gift(w, { personId: kept });
+    const page = await createStatementsRepository({
+      sql: appSql,
+      now: () => clock,
+      sealer,
+      mail: { send: async () => "sent" },
+      mailable: async () => null,
+      // Deleted between the list and the build.
+      contacts: {
+        read: (tx, id) => (id === gone ? Promise.resolve(null) : contacts.read(tx, id)),
+      },
+    }).printStatements(w.scope, YEAR);
+    expect(page.statements.map((s) => s.key)).toEqual([kept]);
+  });
+
+  it("is refused for a year that hasn't ended and without a legal name", async () => {
+    const w = await world();
+    await gift(w, { personId: await contact(w) });
+    await expect(print(w, { year: 2028 })).rejects.toMatchObject({ code: "year_not_ended" });
+    await direct`update app.giving_settings set legal_name = null
+      where community_id = ${w.scope.communityId}`;
+    await expect(print(w)).rejects.toMatchObject({ code: "legal_name_required" });
+  });
+
+  it("settles nothing for a year that hasn't ended", async () => {
+    const w = await world();
+    const me = await contact(w, { email: "me@example.test" });
+    await gift(w, { personId: me });
+    await expect(
+      repository().resolveStatement(w.scope, { personId: me }, 2028, "mark_sent", {
+        ...may,
+        actorUserId: STAFF,
+      }),
+    ).rejects.toMatchObject({ code: "year_not_ended" });
+  });
+});

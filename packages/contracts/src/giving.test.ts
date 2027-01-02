@@ -16,6 +16,7 @@ import {
   givingSettingsResponse,
   givingSettingsSaveBody,
   givingStatementsListBody,
+  givingStatementsListResponse,
   givingStatementsPrintBody,
   givingStatementsSettleBody,
   givingStatementsStartBody,
@@ -310,6 +311,46 @@ describe("statements for all donors", () => {
     ]) {
       expect(givingStatementsSettleBody.safeParse(bad).success).toBe(false);
     }
+  });
+
+  it("says in the list whether a run is held and whether the legal name is missing", () => {
+    const answer = {
+      financialYear: 2027,
+      years: [2027],
+      legalNameMissing: false,
+      counts: {
+        states: {
+          to_email: 0,
+          to_print: 0,
+          waiting: 1,
+          sent: 0,
+          changed: 0,
+          not_sent: 0,
+          unsure: 0,
+        },
+        nobodyGifts: 0,
+        deletedContacts: 0,
+        mixedAddresses: 0,
+      },
+      donors: [],
+      nextCursor: null,
+      run: {
+        financialYear: 2027,
+        startedAt: "2027-08-02T02:00:00.000Z",
+        endedAt: null,
+        endReason: null,
+        waiting: 1,
+        sent: 0,
+        failed: 0,
+        unsure: 0,
+        held: true,
+      },
+    };
+    expect(givingStatementsListResponse.safeParse(answer).success).toBe(true);
+    const without = (key: string) => ({ ...answer, [key]: undefined });
+    expect(givingStatementsListResponse.safeParse(without("legalNameMissing")).success).toBe(false);
+    const run = { ...answer.run, held: undefined };
+    expect(givingStatementsListResponse.safeParse({ ...answer, run }).success).toBe(false);
   });
 
   it("names the refusals of a run", () => {

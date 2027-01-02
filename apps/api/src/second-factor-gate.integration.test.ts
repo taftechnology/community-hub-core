@@ -1009,6 +1009,31 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       body: { communitySlug: slug, donationId: ZERO_UUID, financialYear: 2026 },
     },
   ],
+  ["POST /v1/giving/statements/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/giving/statements/start",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, financialYear: 2026, includeChanged: false },
+    },
+  ],
+  ["POST /v1/giving/statements/stop", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/giving/statements/settle",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        financialYear: 2026,
+        donationId: ZERO_UUID,
+        action: "mark_sent",
+      },
+    },
+  ],
+  [
+    "POST /v1/giving/statements/print",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, financialYear: 2026 } },
+  ],
   ["POST /v1/giving/settings/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/giving/settings/save",

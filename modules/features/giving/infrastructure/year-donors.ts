@@ -3,10 +3,10 @@
 // that the list and the single statement can't come to differ.
 import type { AppTransaction } from "@community-hub/db";
 
-import { GIVING_TIME_ZONE } from "../domain/campaign.js";
+import { GIVING_TIME_ZONE, todayInZone } from "../domain/campaign.js";
 import { GivingError } from "../domain/error.js";
 import { oneLine } from "../domain/manual-gift.js";
-import { financialYearDays } from "../domain/statement.js";
+import { financialYearDays, financialYearOf } from "../domain/statement.js";
 import { DONOR_NAME_LABEL, type DonorSealer, type LedgerScope } from "./ledger.js";
 import type { StatementSelector } from "./statements.js";
 
@@ -206,6 +206,106 @@ export async function countYearDonors(
     deletedContacts: of("deleted"),
     mixedAddresses: of("mixed"),
   };
+}
+
+/** Refuses a year that hasn't ended in Sydney: its statements would be incomplete. */
+export function requireEndedYear(financialYear: number, now: Date): void {
+  if (financialYearDays(financialYear).to >= todayInZone(now, GIVING_TIME_ZONE)) {
+    throw new GivingError("year_not_ended");
+  }
+}
+
+/** The years that have ended and have a counted gift, newest first. */
+export async function listStatementYears(
+  tx: AppTransaction,
+  scope: LedgerScope,
+  now: Date,
+): Promise<number[]> {
+  const running = financialYearOf(todayInZone(now, GIVING_TIME_ZONE));
+  const rows = await tx<{ year: number }[]>`
+    select distinct (extract(year from day) + (extract(month from day) >= 7)::int)::int as year
+    from (
+      select ${receivedDay(tx)} as day
+      from app.donations d
+      join app.payments p
+        on p.org_id = d.org_id and p.community_id = d.community_id and p.id = d.payment_id
+      where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
+        and ${countedGift(tx)}
+    ) g
+    where day <= ${financialYearDays(running - 1).to}::text::date
+    order by year desc
+  `;
+  return rows.map((row) => row.year);
+}
+
+export interface YearStatementRun {
+  readonly financialYear: number;
+  readonly startedAt: Date;
+  readonly endedAt: Date | null;
+  readonly endReason: "finished" | "stopped" | "too_old" | null;
+  /** From the run's rows. A donor who left the run has none. */
+  readonly waiting: number;
+  readonly sent: number;
+  readonly failed: number;
+  readonly unsure: number;
+}
+
+/** The run that is going, or the one that went last, of any year. */
+export async function readStatementRun(
+  tx: AppTransaction,
+  scope: LedgerScope,
+  now: Date,
+): Promise<YearStatementRun | null> {
+  const stale = new Date(now.getTime() - STATEMENT_SENDING_TIMEOUT_MS).toISOString();
+  const [row] = await tx<
+    {
+      financial_year: number;
+      started_ms: number;
+      ended_ms: number | null;
+      end_reason: YearStatementRun["endReason"];
+      waiting: number;
+      sent: number;
+      failed: number;
+      unsure: number;
+    }[]
+  >`
+    with run as (
+      select id, financial_year, started_at, ended_at, end_reason
+      from app.giving_statement_runs
+      where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+      order by (ended_at is null) desc, started_at desc, id desc
+      limit 1
+    )
+    select r.financial_year, r.end_reason,
+           (extract(epoch from r.started_at) * 1000)::float8 as started_ms,
+           (extract(epoch from r.ended_at) * 1000)::float8 as ended_ms,
+           c.waiting, c.sent, c.failed, c.unsure
+    from run r
+    cross join lateral (
+      select
+        count(*) filter (where s.status = 'waiting'
+          or (s.status = 'sending' and s.status_at > ${stale}::text::timestamptz))::int as waiting,
+        count(*) filter (where s.status = 'sent')::int as sent,
+        count(*) filter (where s.status = 'failed')::int as failed,
+        count(*) filter (where s.status = 'unsure'
+          or (s.status = 'sending' and s.status_at <= ${stale}::text::timestamptz))::int as unsure
+      from app.giving_statements s
+      where s.org_id = ${scope.orgId}::uuid and s.community_id = ${scope.communityId}::uuid
+        and s.run_id = r.id
+    ) c
+  `;
+  return row === undefined
+    ? null
+    : {
+        financialYear: row.financial_year,
+        startedAt: new Date(row.started_ms),
+        endedAt: row.ended_ms === null ? null : new Date(row.ended_ms),
+        endReason: row.end_reason,
+        waiting: row.waiting,
+        sent: row.sent,
+        failed: row.failed,
+        unsure: row.unsure,
+      };
 }
 
 // The latest gift's moment in microseconds, which a JavaScript date would cut, and the key.

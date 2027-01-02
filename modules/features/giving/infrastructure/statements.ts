@@ -35,12 +35,17 @@ import {
   countedCents,
   countedGift,
   countYearDonors,
+  DONOR_STATES,
+  listStatementYears,
   listYearDonors,
+  readStatementRun,
   receivedDay,
+  requireEndedYear,
   STATEMENT_SENDING_TIMEOUT_MS,
   type DonorState,
   type YearDonorCounts,
   type YearDonorPage,
+  type YearStatementRun,
 } from "./year-donors.js";
 
 /** The most gifts a contact's panel lists. Its totals count every one. */
@@ -116,6 +121,23 @@ export interface StatementClaim {
 }
 
 export { lockStatementsIn };
+
+/** What the screen of a year's statements reads, all at one moment. */
+export interface StatementScreen extends YearDonorPage {
+  /** The year listed, or null when no year can be chosen. */
+  readonly financialYear: number | null;
+  readonly years: readonly number[];
+  /** Without a legal name in Giving settings nothing can be made or sent. */
+  readonly legalNameMissing: boolean;
+  readonly counts: YearDonorCounts;
+  readonly run: YearStatementRun | null;
+}
+
+export interface PrintedStatement {
+  readonly key: string;
+  readonly subject: string;
+  readonly text: string;
+}
 
 /** What staff decide for one donor whose statement didn't clearly go. */
 export type StatementAction = "try_again" | "send_again" | "mark_sent";
@@ -550,6 +572,113 @@ export function createStatementsRepository(deps: StatementsDeps) {
     },
 
     /**
+     * The years, one year's counts and a page of its donors, and the run, in one transaction.
+     * Without a year it is the newest that can be chosen.
+     */
+    async readStatementScreen(
+      scope: LedgerScope,
+      options: {
+        financialYear?: number | undefined;
+        state?: DonorState | undefined;
+        after?: string | undefined;
+        onRead?: (tx: AppTransaction, page: YearDonorPage) => Promise<void>;
+      } = {},
+    ): Promise<StatementScreen> {
+      checkIds(scope.orgId, scope.communityId);
+      if (options.financialYear !== undefined) {
+        checkYear(scope, options.financialYear);
+        requireEndedYear(options.financialYear, deps.now());
+      }
+      return withAppTransaction(deps.sql, scope, async (tx) => {
+        const now = deps.now();
+        const years = await listStatementYears(tx, scope, now);
+        const financialYear = options.financialYear ?? years[0] ?? null;
+        const [settings] = await tx<{ legal_name: string | null }[]>`
+          select legal_name from app.giving_settings
+          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+        `;
+        let page: YearDonorPage = { donors: [], next: null };
+        let counts: YearDonorCounts = {
+          states: Object.fromEntries(DONOR_STATES.map((state) => [state, 0])) as Record<
+            DonorState,
+            number
+          >,
+          nobodyGifts: 0,
+          deletedContacts: 0,
+          mixedAddresses: 0,
+        };
+        if (financialYear !== null) {
+          counts = await countYearDonors(tx, scope, financialYear, now);
+          page = await listYearDonors(tx, scope, financialYear, {
+            now,
+            sealer: deps.sealer,
+            state: options.state,
+            after: options.after,
+          });
+        }
+        const run = await readStatementRun(tx, scope, now);
+        await options.onRead?.(tx, page);
+        return {
+          ...page,
+          financialYear,
+          years,
+          legalNameMissing: !settings?.legal_name,
+          counts,
+          run,
+        };
+      });
+    },
+
+    /**
+     * The statements of one page of the donors to print, in the list's order, each made by the
+     * builder of the email. One that can't be made any more is left out. Nothing changes.
+     */
+    async printStatements(
+      scope: LedgerScope,
+      financialYear: number,
+      options: {
+        after?: string | undefined;
+        onPrinted?: (tx: AppTransaction, keys: readonly string[]) => Promise<void>;
+      } = {},
+    ): Promise<{ statements: PrintedStatement[]; next: string | null }> {
+      checkYear(scope, financialYear);
+      requireEndedYear(financialYear, deps.now());
+      return withAppTransaction(deps.sql, scope, async (tx) => {
+        const page = await listYearDonors(tx, scope, financialYear, {
+          now: deps.now(),
+          sealer: deps.sealer,
+          state: "to_print",
+          after: options.after,
+        });
+        const statements: PrintedStatement[] = [];
+        for (const donor of page.donors) {
+          let built: Built;
+          try {
+            built = await build(tx, scope, donor.donor, financialYear, { mayReadContacts: true });
+          } catch (error) {
+            // Deleted or gone since the page was read.
+            if (
+              error instanceof GivingError &&
+              ["contact_gone", "not_found", "link_first"].includes(error.code)
+            ) {
+              continue;
+            }
+            throw error;
+          }
+          const { lines, subject, text } = built.statement;
+          if (lines.length > 0) {
+            statements.push({ key: donor.key, subject, text });
+          }
+        }
+        await options.onPrinted?.(
+          tx,
+          statements.map((made) => made.key),
+        );
+        return { statements, next: page.next };
+      });
+    },
+
+    /**
      * Emails one donor's statement to the contact's address, or to the gift's: claimed, sent with
      * no transaction open, then settled. A donor who waits or is being sent is refused. One that
      * was sent can be sent again, as staff asked.
@@ -641,6 +770,7 @@ export function createStatementsRepository(deps: StatementsDeps) {
       },
     ): Promise<StatementOutcome> {
       check(scope, selector, financialYear);
+      requireEndedYear(financialYear, deps.now());
       if (action !== "mark_sent") {
         const claim = await withAppTransaction(deps.sql, scope, async (tx) => {
           await lockStatementsIn(tx);

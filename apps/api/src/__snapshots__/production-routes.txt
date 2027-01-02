@@ -189,6 +189,11 @@ POST /v1/giving/donations/receipt-print tenant read
 POST /v1/giving/contact tenant read
 POST /v1/giving/statement/read tenant read
 POST /v1/giving/statement/send tenant write
+POST /v1/giving/statements/list tenant read
+POST /v1/giving/statements/start tenant write
+POST /v1/giving/statements/stop tenant write
+POST /v1/giving/statements/settle tenant write
+POST /v1/giving/statements/print tenant read
 POST /v1/giving/settings/get tenant read
 POST /v1/giving/settings/save tenant write
 POST /v1/giving/settings/onboarding-link tenant write

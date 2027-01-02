@@ -35,6 +35,16 @@ defineAuditAction("giving.statement.read");
 defineAuditPurpose("giving.statement.read");
 defineAuditAction("giving.statement.sent");
 defineAuditPurpose("giving.statement.sent");
+defineAuditAction("giving.statements.listed");
+defineAuditPurpose("giving.statements.listed");
+defineAuditAction("giving.statements.started");
+defineAuditPurpose("giving.statements.started");
+defineAuditAction("giving.statements.stopped");
+defineAuditPurpose("giving.statements.stopped");
+defineAuditAction("giving.statements.marked_sent");
+defineAuditPurpose("giving.statements.marked_sent");
+defineAuditAction("giving.statements.printed");
+defineAuditPurpose("giving.statements.printed");
 
 export { GivingError, PAYMENT_NOT_SUCCEEDED, type GivingErrorCode } from "../domain/error.js";
 export {
@@ -305,7 +315,9 @@ export {
   type StatementMailResult,
   type StatementOutcome,
   type ContactGiving,
+  type PrintedStatement,
   type Statement,
+  type StatementScreen,
   type StatementSelector,
   type StatementsRepository,
 } from "../infrastructure/statements.js";
@@ -317,6 +329,7 @@ export {
   type YearDonor,
   type YearDonorCounts,
   type YearDonorPage,
+  type YearStatementRun,
 } from "../infrastructure/year-donors.js";
 export { STATEMENT_RUN_MAX_MS, type StatementRunState } from "../infrastructure/statement-runs.js";
 export { financialYearDays, financialYearOf } from "../domain/statement.js";

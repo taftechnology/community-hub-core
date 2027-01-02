@@ -127,6 +127,11 @@ import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createGiftContacts } from "./giving-gift-contacts.js";
 import { givingGiftRoutes, type GivingGiftPorts } from "./giving-gift-routes.js";
+import {
+  givingStatementRoutes,
+  type GivingStatementPorts,
+  type GivingStatementRouteDeps,
+} from "./giving-statement-routes.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { createRecordsSealer } from "./records-sealer.js";
 import { createVolunteersSealer } from "./volunteers-sealer.js";
@@ -481,7 +486,10 @@ export type BoundServices = {
   unsubscribe: UnsubscribeRouteDeps;
   newsletter: NewsletterRouteDeps;
   events: EventRouteDeps;
-  giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
+  giving: GivingRouteDeps<GivingPorts> &
+    Pick<GivingStatementRouteDeps, "statementMail" | "sendHeld"> & {
+      adminOrigin: string | undefined;
+    };
   givingCheckout: GivingCheckoutDeps;
   givingWebhook: GivingWebhookDeps;
   support: SupportDeps;
@@ -721,6 +729,10 @@ export function bindServices(
   // The adapter is made at the first send.
   let sesStatementMail: StatementMail | undefined;
   const { MAIL_FROM_ADDRESS: statementFrom, SES_CONFIGURATION_SET: statementSet } = env;
+  // Without it no run of yearly statements is taken or sent.
+  const statementMailReady =
+    overrides?.givingStatementMail !== undefined ||
+    (statementFrom !== undefined && statementSet !== undefined);
   const givingStatementMail: StatementMail =
     overrides?.givingStatementMail ??
     (statementFrom !== undefined && statementSet !== undefined
@@ -1394,30 +1406,28 @@ export function bindServices(
 
   // The runs of yearly statements, only where statement mail is configured: elsewhere none is
   // taken, and a run waits.
-  const statementTimer =
-    overrides?.givingStatementMail === undefined &&
-    (statementFrom === undefined || statementSet === undefined)
-      ? undefined
-      : () =>
-          startStatementTimer({
-            checkout: shared.checkout,
-            now: shared.now,
-            statements: (sql) =>
-              createStatementsRepository({
-                sql: sql as Parameters<typeof createStatementsRepository>[0]["sql"],
-                now: shared.now,
-                sealer: donorSealer,
-                contacts: giftContacts,
-                mail: givingStatementMail,
-                mailable: (tx, personId) =>
-                  readMailableAddress(tx, shared.kms, shared.keyArn, { personId }),
-              }),
-            brake: sendBrake,
-            mailPerSecond: env.BULK_MAIL_PER_SECOND,
-            log: (message, fields) => {
-              logger.info(message, fields);
-            },
-          });
+  const statementTimer = !statementMailReady
+    ? undefined
+    : () =>
+        startStatementTimer({
+          checkout: shared.checkout,
+          now: shared.now,
+          statements: (sql) =>
+            createStatementsRepository({
+              sql: sql as Parameters<typeof createStatementsRepository>[0]["sql"],
+              now: shared.now,
+              sealer: donorSealer,
+              contacts: giftContacts,
+              mail: givingStatementMail,
+              mailable: (tx, personId) =>
+                readMailableAddress(tx, shared.kms, shared.keyArn, { personId }),
+            }),
+          brake: sendBrake,
+          mailPerSecond: env.BULK_MAIL_PER_SECOND,
+          log: (message, fields) => {
+            logger.info(message, fields);
+          },
+        });
 
   return {
     broadcasts,
@@ -2240,6 +2250,8 @@ export function bindServices(
         logger.info(message, fields);
       },
       adminOrigin: env.ADMIN_ORIGIN,
+      statementMail: statementMailReady,
+      sendHeld: () => sendBrake.holds(),
       ports: (sql) => {
         const receipts = createReceiptsRepository({
           sql: sql as unknown as Parameters<typeof createReceiptsRepository>[0]["sql"],
@@ -2398,7 +2410,8 @@ export function bindServices(
 export type GivingPorts = GivingCampaignPorts &
   GivingSettingsPorts &
   GivingDonationPorts &
-  GivingGiftPorts;
+  GivingGiftPorts &
+  GivingStatementPorts;
 
 export function buildRoutes(
   bound: BoundServices,
@@ -2430,6 +2443,7 @@ export function buildRoutes(
     ...givingCampaignRoutes(bound.giving),
     ...givingDonationRoutes(bound.giving),
     ...givingGiftRoutes(bound.giving),
+    ...givingStatementRoutes(bound.giving),
     ...givingSettingsRoutes(bound.giving),
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingReturnRoutes(bound.givingCheckout),

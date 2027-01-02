@@ -3,11 +3,9 @@
 // Every function here takes the community's statement lock.
 import { newId, type AppTransaction } from "@community-hub/db";
 
-import { todayInZone, GIVING_TIME_ZONE } from "../domain/campaign.js";
 import { GivingError } from "../domain/error.js";
-import { financialYearDays } from "../domain/statement.js";
 import type { LedgerScope } from "./ledger.js";
-import { STATEMENT_SENDING_TIMEOUT_MS, yearCtes } from "./year-donors.js";
+import { requireEndedYear, STATEMENT_SENDING_TIMEOUT_MS, yearCtes } from "./year-donors.js";
 
 /** A run that hasn't finished by then ends, and who is left is to email again. */
 export const STATEMENT_RUN_MAX_MS = 14 * 24 * 60 * 60_000;
@@ -67,9 +65,7 @@ export async function startRunIn(
 ): Promise<{ runId: string; queued: number }> {
   await lockStatementsIn(tx);
   const { now } = input;
-  if (financialYearDays(financialYear).to >= todayInZone(now, GIVING_TIME_ZONE)) {
-    throw new GivingError("year_not_ended");
-  }
+  requireEndedYear(financialYear, now);
   const [settings] = await tx<{ legal_name: string | null }[]>`
     select legal_name from app.giving_settings
     where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid

@@ -876,6 +876,8 @@ export const givingStatementsListResponse = z.strictObject({
   financialYear: financialYear.nullable(),
   /** The years that have ended and have gifts, newest first. */
   years: z.array(financialYear),
+  /** No legal name in Giving settings: no statement can be made or sent. */
+  legalNameMissing: z.boolean(),
   counts: z.strictObject({
     states: z.record(donorState, count),
     nobodyGifts: count,
@@ -907,6 +909,8 @@ export const givingStatementsListResponse = z.strictObject({
       sent: count,
       failed: count,
       unsure: count,
+      /** Going, and waiting for the daily email limit. */
+      held: z.boolean(),
     })
     .nullable(),
 });

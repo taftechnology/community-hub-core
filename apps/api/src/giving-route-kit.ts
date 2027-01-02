@@ -153,6 +153,7 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
     slug: string,
     context: RouteContext,
     caller: Caller,
+    alsoEntitled?: EntitlementKey,
   ): Promise<Scope | Response | null> {
     const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
     if (found === null) {
@@ -163,9 +164,11 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
       return empty(404);
     }
     const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
-    const blockedEntitlement = await guardEntitlement(guardDeps, scope, GIVING_ENTITLEMENT);
-    if (blockedEntitlement !== null) {
-      return blockedEntitlement;
+    for (const key of [GIVING_ENTITLEMENT, ...(alsoEntitled ? [alsoEntitled] : [])]) {
+      const blockedEntitlement = await guardEntitlement(guardDeps, scope, key);
+      if (blockedEntitlement !== null) {
+        return blockedEntitlement;
+      }
     }
     // guardWrite acts only on routes marked "write": a read is never blocked by a read-only or
     // suspended community.
@@ -186,6 +189,7 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
     request: Request,
     context: RouteContext,
     schema: Schema<T>,
+    alsoEntitled?: EntitlementKey,
   ): Promise<Prepared<T, P>> {
     if (presentedHostname(request) !== deps.apiHostname.toLowerCase()) {
       return { ok: false, response: finish(request, empty(404)) };
@@ -207,7 +211,12 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
     if (actor instanceof Response) {
       return { ok: false, response: finish(request, actor) };
     }
-    const scope = await communityScope(parsed.data.communitySlug, context, actor.caller);
+    const scope = await communityScope(
+      parsed.data.communitySlug,
+      context,
+      actor.caller,
+      alsoEntitled,
+    );
     if (scope === null) {
       return { ok: false, response: finish(request, empty(403)) };
     }
@@ -321,9 +330,9 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
       require: (permission: string) => Promise<Response | null>;
     }) => Promise<Response>,
     /** What a support caller needs where it differs from staff: viewing campaigns needs giving.manage. */
-    options: { supportPermission?: string } = {},
+    options: { supportPermission?: string; alsoEntitled?: EntitlementKey } = {},
   ): Promise<Response> {
-    const prep = await prepare(request, context, schema);
+    const prep = await prepare(request, context, schema, options.alsoEntitled);
     if (!prep.ok) {
       return prep.response;
     }
