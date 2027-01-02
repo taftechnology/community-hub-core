@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   givingCheckoutBody,
+  givingDonationsExportBody,
+  givingDonationsListBody,
   givingCheckoutReadQuery,
   givingCheckoutReadResponse,
   givingCheckoutSessionId,
@@ -15,6 +17,13 @@ import {
   givingFinanceWeekResponse,
   givingSettingsResponse,
   givingSettingsSaveBody,
+  givingStatementsListBody,
+  givingStatementsListResponse,
+  givingStatementsPrintBody,
+  givingStatementsSettleBody,
+  givingStatementsStartBody,
+  givingStatementsStopBody,
+  GIVING_DONATION_ERROR_CODES,
 } from "./giving.js";
 
 const ID = "00000000-0000-4000-8000-000000000001";
@@ -265,5 +274,116 @@ describe("giving dashboard week totals contract", () => {
       "lastWeekCents",
       "thisWeekCents",
     ]);
+  });
+});
+
+describe("statements for all donors", () => {
+  const id = "0195f7a0-0000-7000-8000-000000000001";
+  const communitySlug = "synthetic";
+
+  it("reads the list with or without a year, a state and a cursor", () => {
+    expect(givingStatementsListBody.safeParse({ communitySlug }).success).toBe(true);
+    const full = { communitySlug, financialYear: 2027, state: "to_email", cursor: `1_${id}` };
+    expect(givingStatementsListBody.safeParse(full).success).toBe(true);
+    for (const bad of [{ state: "gone" }, { personId: id }, { financialYear: "2027" }]) {
+      expect(givingStatementsListBody.safeParse({ ...full, ...bad }).success).toBe(false);
+    }
+  });
+
+  it("reads a run's progress without the donors, with no state and no cursor", () => {
+    const body = { communitySlug, financialYear: 2027, progressOnly: true };
+    expect(givingStatementsListBody.safeParse(body).success).toBe(true);
+    for (const bad of [{ progressOnly: false }, { state: "sent" }, { cursor: `1_${id}` }]) {
+      expect(givingStatementsListBody.safeParse({ ...body, ...bad }).success).toBe(false);
+    }
+  });
+
+  it("starts, stops and prints with a community and nothing unknown", () => {
+    const startBody = { communitySlug, financialYear: 2027, includeChanged: false };
+    expect(givingStatementsStartBody.safeParse(startBody).success).toBe(true);
+    expect(givingStatementsStartBody.safeParse({ communitySlug }).success).toBe(false);
+    expect(givingStatementsStartBody.safeParse({ ...startBody, extra: 1 }).success).toBe(false);
+    expect(givingStatementsStopBody.safeParse({ communitySlug }).success).toBe(true);
+    expect(givingStatementsStopBody.safeParse({ communitySlug, extra: 1 }).success).toBe(false);
+    const print = { communitySlug, financialYear: 2027 };
+    expect(givingStatementsPrintBody.safeParse(print).success).toBe(true);
+    expect(givingStatementsPrintBody.safeParse({ ...print, extra: 1 }).success).toBe(false);
+  });
+
+  it("settles exactly one of a contact or a gift", () => {
+    const body = { communitySlug, financialYear: 2027, action: "mark_sent" };
+    expect(givingStatementsSettleBody.safeParse({ ...body, personId: id }).success).toBe(true);
+    expect(givingStatementsSettleBody.safeParse({ ...body, donationId: id }).success).toBe(true);
+    for (const bad of [
+      body,
+      { ...body, personId: id, donationId: id },
+      { ...body, personId: id, action: "send" },
+    ]) {
+      expect(givingStatementsSettleBody.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it("says in the list whether a run is held and whether the legal name is missing", () => {
+    const answer = {
+      financialYear: 2027,
+      years: [2027],
+      legalNameMissing: false,
+      counts: {
+        states: {
+          to_email: 0,
+          to_print: 0,
+          waiting: 1,
+          sent: 0,
+          changed: 0,
+          not_sent: 0,
+          unsure: 0,
+        },
+        nobodyGifts: 0,
+        deletedContacts: 0,
+        mixedAddresses: 0,
+        changedToEmail: 0,
+      },
+      donors: [],
+      nextCursor: null,
+      run: {
+        financialYear: 2027,
+        startedAt: "2027-08-02T02:00:00.000Z",
+        endedAt: null,
+        endReason: null,
+        waiting: 1,
+        sent: 0,
+        failed: 0,
+        unsure: 0,
+        held: true,
+      },
+    };
+    expect(givingStatementsListResponse.safeParse(answer).success).toBe(true);
+    const without = (key: string) => ({ ...answer, [key]: undefined });
+    expect(givingStatementsListResponse.safeParse(without("legalNameMissing")).success).toBe(false);
+    const counts = { ...answer.counts, changedToEmail: undefined };
+    expect(givingStatementsListResponse.safeParse({ ...answer, counts }).success).toBe(false);
+    const run = { ...answer.run, held: undefined };
+    expect(givingStatementsListResponse.safeParse({ ...answer, run }).success).toBe(false);
+  });
+
+  it("names the refusals of a run", () => {
+    for (const code of ["year_not_ended", "run_going", "nobody_to_email", "statement_changed"]) {
+      expect(GIVING_DONATION_ERROR_CODES).toContain(code);
+    }
+  });
+});
+
+describe("the donations list on the gifts that belong to nobody", () => {
+  const body = { communitySlug: "parish", nobodyInYear: 2027 };
+
+  it("takes one financial year, as a whole number", () => {
+    expect(givingDonationsListBody.parse(body)).toEqual(body);
+    for (const nobodyInYear of [1999, 10_000, 2027.5, "2027", true, null]) {
+      expect(givingDonationsListBody.safeParse({ ...body, nobodyInYear }).success).toBe(false);
+    }
+  });
+
+  it("is not something an export takes", () => {
+    expect(givingDonationsExportBody.safeParse(body).success).toBe(false);
   });
 });

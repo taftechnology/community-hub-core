@@ -155,6 +155,9 @@ export const donations = givingRows.donations;
 export const givingReceipts = givingRows.givingReceipts;
 export const givingSettings = givingRows.givingSettings;
 export const givingRateLimits = givingRows.givingRateLimits;
+export const givingStatementRuns = givingRows.givingStatementRuns;
+export const givingStatements = givingRows.givingStatements;
+export const givingStatementGifts = givingRows.givingStatementGifts;
 
 const formsRows = formsTables(appNamespace, { persons, files });
 

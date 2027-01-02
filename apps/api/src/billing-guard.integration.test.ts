@@ -78,6 +78,7 @@ import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes } from "./giving-donation-routes.js";
 import { givingGiftRoutes } from "./giving-gift-routes.js";
+import { givingStatementRoutes } from "./giving-statement-routes.js";
 import { givingSettingsRoutes } from "./giving-settings-routes.js";
 import { broadcastRoutes } from "./broadcast-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
@@ -258,6 +259,9 @@ const GIVING_DONATION_WRITE_ROUTE_KEYS = [
   "POST /v1/giving/donations/add",
   "POST /v1/giving/donations/link",
   "POST /v1/giving/statement/send",
+  "POST /v1/giving/statements/start",
+  "POST /v1/giving/statements/stop",
+  "POST /v1/giving/statements/settle",
 ];
 
 function envFor(port: number): ServiceEnv {
@@ -3747,6 +3751,24 @@ describe("billing guard against a real database", () => {
           }),
         }),
       }),
+      ...givingStatementRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        statementMail: false,
+        sendHeld: async () => false,
+        ports: () => ({
+          statements: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no statements repository in this test");
+            },
+          }),
+        }),
+      }),
       ...givingSettingsRoutes({
         checkout,
         kms,
@@ -3981,6 +4003,18 @@ describe("billing guard against a real database", () => {
         communitySlug: setup.slug,
         donationId: id,
         financialYear: 2026,
+      },
+      "/v1/giving/statements/start": {
+        communitySlug: setup.slug,
+        financialYear: 2026,
+        includeChanged: false,
+      },
+      "/v1/giving/statements/stop": { communitySlug: setup.slug },
+      "/v1/giving/statements/settle": {
+        communitySlug: setup.slug,
+        financialYear: 2026,
+        donationId: id,
+        action: "mark_sent",
       },
     };
     for (const key of GIVING_DONATION_WRITE_ROUTE_KEYS) {

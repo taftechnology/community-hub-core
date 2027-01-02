@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { PrintSheet } from "./print-sheet.js";
+import { PrintPages, PrintSheet } from "./print-sheet.js";
 
 describe("PrintSheet", () => {
   afterEach(() => cleanup());
@@ -63,5 +63,52 @@ describe("PrintSheet", () => {
   it("accepts a className", () => {
     render(<PrintSheet className="extra">x</PrintSheet>);
     expect(document.querySelector('[data-slot="print-sheet"]')?.className).toContain("extra");
+  });
+});
+
+describe("PrintPages", () => {
+  afterEach(() => cleanup());
+
+  const css = () =>
+    readFileSync(resolve(import.meta.dirname, "print-sheet.css"), "utf8").replace(
+      /\/\*[\s\S]*?\*\//g,
+      "",
+    );
+  const pages = '[data-slot="print-pages"]';
+
+  it("puts its pages straight under the body, and takes them away when it goes", () => {
+    const made = render(
+      <PrintPages>
+        <p>One</p>
+        <p>Two</p>
+      </PrintPages>,
+    );
+    const root = document.querySelector(pages) as HTMLElement;
+    expect(root.parentElement).toBe(document.body);
+    expect([...root.children].map((each) => each.textContent)).toEqual(["One", "Two"]);
+    expect(made.container.textContent).toBe("");
+    made.unmount();
+    expect(document.querySelector(pages)).toBeNull();
+  });
+
+  it("is not shown on screen, and is the only thing on paper", () => {
+    expect(css()).toContain(`${pages} {\n  display: none;`);
+    expect(css()).toContain(
+      `body:has(> ${pages}) > :not(${pages}) {\n    display: none !important;`,
+    );
+    expect(css()).toContain(`body > ${pages} {\n    display: block;`);
+  });
+
+  it("starts each page after the first on new paper, and lets a long one run on", () => {
+    expect(css()).toContain(`${pages} > * + * {\n    break-before: page;`);
+    expect(css()).toMatch(
+      /html:has\(\[data-slot="print-pages"\]\)[\s\S]*?overflow: visible !important;/,
+    );
+  });
+
+  it("prints dark words on white in either theme, on the sheet's paper", () => {
+    expect(css()).toContain(`${pages} > * {`);
+    expect(css()).toMatch(/body:has\(> \[data-slot="print-pages"\]\) \{[^}]*page: print-sheet;/);
+    expect(css()).toMatch(/\[data-slot="print-pages"\] > \* \{[^}]*color: #000;/);
   });
 });

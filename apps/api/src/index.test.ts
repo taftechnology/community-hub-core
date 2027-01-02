@@ -1007,7 +1007,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(514);
+    expect(routes).toHaveLength(519);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1208,6 +1208,12 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/giving/contact", "read"],
         ["POST /v1/giving/statement/read", "read"],
         ["POST /v1/giving/statement/send", "write"],
+        // A year's statements: the list and printing read; starting, stopping and settling change.
+        ["POST /v1/giving/statements/list", "read"],
+        ["POST /v1/giving/statements/start", "write"],
+        ["POST /v1/giving/statements/stop", "write"],
+        ["POST /v1/giving/statements/settle", "write"],
+        ["POST /v1/giving/statements/print", "read"],
         ["POST /v1/giving/settings/get", "read"],
         ["POST /v1/giving/settings/save", "write"],
         ["POST /v1/giving/settings/onboarding-link", "write"],

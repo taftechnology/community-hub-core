@@ -39,6 +39,7 @@ import {
   createReceiptsRepository,
   createStatementsRepository,
   type ReceiptMail,
+  type StatementMailResult,
 } from "@community-hub/giving";
 import {
   claimSupportHandoff,
@@ -47,7 +48,7 @@ import {
 } from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import { givingJarProvider } from "@community-hub/payments";
-import { createPerson } from "@community-hub/people";
+import { createPerson, readMailableAddress } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createSession } from "../../../modules/core/identity/infrastructure/session.js";
@@ -225,6 +226,7 @@ describe("giving gift routes real-database integration", { timeout: 240_000 }, (
   const now = () => new Date(CLOCK.getTime() + tick++);
 
   const sent: { to: string; text: string }[] = [];
+  let statementAnswer: StatementMailResult = "sent";
   const mail: ReceiptMail = {
     async send(message) {
       sent.push(message);
@@ -266,7 +268,17 @@ describe("giving gift routes real-database integration", { timeout: 240_000 }, (
       receipts,
       gifts: createManualGiftsRepository({ ...deps, now }),
       links: createGiftLinksRepository(deps),
-      statements: createStatementsRepository({ ...deps, now, mail }),
+      statements: createStatementsRepository({
+        ...deps,
+        now,
+        mail: {
+          send: async (message) => {
+            await mail.send(message);
+            return statementAnswer;
+          },
+        },
+        mailable: (tx, personId) => readMailableAddress(tx, kms, KEY_ARN, { personId }),
+      }),
     };
   }
 
@@ -819,6 +831,61 @@ describe("giving gift routes real-database integration", { timeout: 240_000 }, (
         expect(answer.status, `${route} ${answer.text}`).toBe(200);
       }
     }
+  });
+
+  it("answers no clear word from the mail service, and refuses a donor who waits", async () => {
+    const { org, ids } = await ready("unclear");
+    const token = org.owner.accessToken;
+    const body = { communitySlug: org.slug, personId: ids.personId, financialYear: 2027 };
+    statementAnswer = "unsure";
+    try {
+      const unsure = await post(SEND, body, token);
+      expect(givingStatementSendResponse.parse(json(unsure))).toEqual({ outcome: "unsure" });
+    } finally {
+      statementAnswer = "sent";
+    }
+    expect(await auditRows(org.orgId, "giving.statement.sent")).toEqual([]);
+    await direct`update app.giving_statements set status = 'sending', status_at = ${CLOCK.toISOString()}
+      where community_id = ${org.scope.communityId}::uuid`;
+    const queued = await post(SEND, body, token);
+    expect([queued.status, json(queued)]).toEqual([409, { error: "statement_queued" }]);
+  });
+
+  it("lists as to email exactly the contacts whose address may be read", async () => {
+    const org = await newOrg("mailable", { entitled: true });
+    const give = async (email: string | null) => {
+      const personId = await adult(org, email);
+      await add(org, { donor: { kind: "contact", personId } });
+      return personId;
+    };
+    const active = await give("active@example.test");
+    const inactive = await give("inactive@example.test");
+    const none = await give(null);
+    const deleted = await give("deleted@example.test");
+    await direct`update app.persons set status = 'inactive' where id = ${inactive}::uuid`;
+    await direct`update app.persons set deleted_at = now(), deleted_by = ${org.owner.userId}::uuid
+      where id = ${deleted}::uuid`;
+    const statements = createStatementsRepository({
+      sql: app,
+      now,
+      sealer: createDonorSealer({ kms: () => kms, keyArn: KEY_ARN }),
+      contacts: createGiftContacts({ kms: () => kms, keyArn: KEY_ARN }),
+      mail: { send: async () => "sent" },
+      mailable: (tx, personId) => readMailableAddress(tx, kms, KEY_ARN, { personId }),
+    });
+    const { donors } = await statements.listYearDonors(org.scope, 2027);
+    const listed = new Map(donors.map((donor) => [donor.key, donor.state]));
+    for (const personId of [active, inactive, none, deleted]) {
+      const address = await inScope(org.scope, (tx) =>
+        readMailableAddress(tx, kms, KEY_ARN, { personId }),
+      );
+      expect(listed.get(personId) === "to_email", personId).toBe(address !== null);
+    }
+    expect([listed.get(inactive), listed.get(none), listed.get(deleted)]).toEqual([
+      "to_print",
+      "to_print",
+      undefined,
+    ]);
   });
 
   it("refuses a body with anything more, above all an address to send to", async () => {

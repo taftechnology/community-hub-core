@@ -24,6 +24,11 @@ export type GivingErrorCode =
   | "contact_view_required"
   | "no_email"
   | "no_gifts"
+  | "statement_queued"
+  | "statement_changed"
+  | "run_going"
+  | "nobody_to_email"
+  | "year_not_ended"
   | "membership_unplaced"
   | "order_unplaced";
 

@@ -26,6 +26,7 @@ import { AddGift } from "./giving/add-gift";
 import { DonationsPage } from "./giving/donations";
 import { GivingSettingsPage } from "./giving/giving-settings";
 import { StatementView } from "./giving/statement";
+import { Statements } from "./giving/statements";
 import { GroupPage, GroupsPage } from "./groups";
 import { MobileHomePage } from "./mobile-home";
 import { ModuleTogglesPage } from "./module-toggles";
@@ -697,6 +698,53 @@ const giftStaff: PeopleAccess = {
   permissions: { ...giving.everything.permissions, "people.view": true },
   entitlements: { ...giving.everything.entitlements, "people.directory": true },
 };
+
+/** A year with someone to email, one to print and two to settle; `run` while a run goes. */
+async function openStatements(mode: Mode, run: unknown = null): Promise<void> {
+  const donor = (n: number, name: string, state: string) => ({
+    key: `00000000-0000-4000-9000-00000000000${String(n)}`,
+    personId: `00000000-0000-4000-9000-00000000000${String(n)}`,
+    donationId: null,
+    name,
+    gifts: 1,
+    totalCents: 5000,
+    state,
+    sentOn: null,
+  });
+  events.installApi({
+    "/v1/giving/statements/list": () =>
+      json(200, {
+        financialYear: 2027,
+        years: [2027],
+        legalNameMissing: false,
+        counts: {
+          states: {
+            to_email: 1,
+            to_print: 1,
+            waiting: 0,
+            sent: 0,
+            changed: 0,
+            not_sent: 1,
+            unsure: 1,
+          },
+          nobodyGifts: 0,
+          deletedContacts: 0,
+          mixedAddresses: 0,
+          changedToEmail: 0,
+        },
+        donors: [donor(1, "Ada Example", "not_sent"), donor(2, "Bede Example", "unsure")],
+        nextCursor: null,
+        run,
+      }),
+  });
+  mount(
+    <Statements slug={SLUG} initialYear={undefined} onOpenNobody={() => {}} onBack={() => {}} />,
+    giving.everything,
+    mode,
+  );
+  await screen.findByRole("button", { name: "Ada Example" });
+  await settle();
+}
 
 const statement = {
   financialYear: 2027,
@@ -1445,6 +1493,36 @@ const ROWS: readonly Row[] = [
       await settle();
     },
     writes: [button("Change contact"), button("Remove contact")],
+    kept: [button("Back to donations")],
+  },
+  {
+    screen: "yearly statements",
+    files: ["giving/statements.tsx"],
+    show: (mode) => openStatements(mode),
+    writes: [
+      button("Email 1 statement"),
+      button("Try again, Ada Example"),
+      button("Send again, Bede Example"),
+      button("Mark as sent, Bede Example"),
+    ],
+    kept: [button("Back to donations"), button("Print 1 statement"), button("Ada Example")],
+  },
+  {
+    screen: "yearly statements with a run going",
+    files: ["giving/statements.tsx"],
+    show: (mode) =>
+      openStatements(mode, {
+        financialYear: 2027,
+        startedAt: "2027-08-02T02:00:00.000Z",
+        endedAt: null,
+        endReason: null,
+        waiting: 1,
+        sent: 0,
+        failed: 0,
+        unsure: 0,
+        held: false,
+      }),
+    writes: [button("Stop sending")],
     kept: [button("Back to donations")],
   },
   {

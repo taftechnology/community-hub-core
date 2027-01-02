@@ -22,6 +22,7 @@ const spies = vi.hoisted(() => ({
   memberEmailTimer: vi.fn<(options: unknown) => object>(),
   paymentsTimer: vi.fn<(options: unknown) => object>(),
   shopTimer: vi.fn<(options: unknown) => object>(),
+  statementTimer: vi.fn<(options: unknown) => object>(),
   stripe: vi.fn(),
   s3Store: vi.fn(),
   cdn: vi.fn(),
@@ -79,6 +80,7 @@ vi.mock("./membership-email-timer.js", async () => ({
   )),
   startMembershipEmailTimer: spies.memberEmailTimer,
 }));
+vi.mock("./statement-timer.js", () => ({ startStatementTimer: spies.statementTimer }));
 vi.mock("./shop-timer.js", () => ({ startShopTimer: spies.shopTimer }));
 vi.mock("./membership-payments-timer.js", () => ({
   startMembershipPaymentsTimer: spies.paymentsTimer,
@@ -132,7 +134,7 @@ import type {
   SecondFactorNotice,
 } from "@community-hub/identity";
 import type { PaymentProvider } from "@community-hub/payments";
-import type { ReceiptMail } from "@community-hub/giving";
+import type { ReceiptMail, StatementMail } from "@community-hub/giving";
 import type { SupportReceiptMail } from "@community-hub/support";
 import { rejectingOtpMail } from "@community-hub/identity";
 import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
@@ -308,6 +310,7 @@ describe("bindServices overrides", () => {
       supportReceiptMail: sentinel("support-receipt-override") as SupportReceiptMail,
       billingNoticeMail: sentinel("billing-notice-override") as BillingNoticeMail,
       givingReceiptMail: sentinel("giving-receipt-override") as ReceiptMail,
+      givingStatementMail: sentinel("giving-statement-override") as StatementMail,
       // Each has its own test below, with its switch on.
       recordReminderMail: sentinel("record-reminder-override"),
       volunteerReminderMail: sentinel("volunteer-reminder-override"),
@@ -551,6 +554,21 @@ describe("bindServices membership emails", () => {
     expect(bindServices(on(baseEnv()), pem).membershipEmailTimer).toBeUndefined();
     const listEmail = { ...fullEnv(), BROADCAST_MAIL_ENABLED: true };
     expect(bindServices(listEmail, pem).membershipEmailTimer).toBeTypeOf("function");
+  });
+});
+
+describe("bindServices yearly statements", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("has a timer only where statement mail is configured", () => {
+    expect(bindServices(baseEnv(), pem).statementTimer).toBeUndefined();
+    bindServices(fullEnv(), pem).statementTimer?.();
+    expect(spies.statementTimer).toHaveBeenCalledTimes(1);
+    const override = { send: vi.fn() };
+    const bound = bindServices(baseEnv(), pem, undefined, { givingStatementMail: override });
+    expect(bound.statementTimer).toBeTypeOf("function");
   });
 });
 

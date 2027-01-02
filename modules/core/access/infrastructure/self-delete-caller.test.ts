@@ -32,6 +32,7 @@ const MIGRATION_TESTS = new Set([
   "packages/db/test/shop-erasure-migration.integration.test.ts",
   "packages/db/test/pastoral-notes-migration.integration.test.ts",
   "packages/db/test/gifts-by-hand-migration.integration.test.ts",
+  "packages/db/test/statements-migration.integration.test.ts",
   "apps/api/src/memberships-payments-routes.integration.test.ts",
   "modules/core/people/db/life-event-photos.integration.test.ts",
 ]);

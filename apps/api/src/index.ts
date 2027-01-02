@@ -101,6 +101,7 @@ import {
   createGiftLinksRepository,
   createManualGiftsRepository,
   createStatementsRepository,
+  type StatementMail,
   createLedgerRepository,
   createPaymentsRepository,
   createRateLimiter,
@@ -112,6 +113,7 @@ import {
 } from "@community-hub/giving";
 import { getGivingReceiptDefault, readCommunityName } from "@community-hub/tenancy";
 import type { PaymentProvider } from "@community-hub/payments";
+import { readMailableAddress } from "@community-hub/people";
 import type { BulkMail, NewsletterMail, SendBrake } from "@community-hub/communications";
 import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-settings-routes.js";
 import type { GivingRouteDeps } from "./giving-route-kit.js";
@@ -125,6 +127,11 @@ import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createGiftContacts } from "./giving-gift-contacts.js";
 import { givingGiftRoutes, type GivingGiftPorts } from "./giving-gift-routes.js";
+import {
+  givingStatementRoutes,
+  type GivingStatementPorts,
+  type GivingStatementRouteDeps,
+} from "./giving-statement-routes.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { createRecordsSealer } from "./records-sealer.js";
 import { createVolunteersSealer } from "./volunteers-sealer.js";
@@ -165,6 +172,7 @@ import { createOrderPayments } from "@community-hub/commerce";
 import { createBuyerContactResolver } from "./shop-checkout.js";
 import { shopPublicRoutes, type ShopPublicDeps } from "./shop-public-routes.js";
 import { startMembershipEmailTimer, type MembershipEmailTimer } from "./membership-email-timer.js";
+import { startStatementTimer, type StatementTimer } from "./statement-timer.js";
 import { createSesMembershipMail, type MembershipMail } from "./mail/ses-membership.js";
 import {
   certificationsChildViewRoutes,
@@ -202,7 +210,7 @@ import {
   type RetentionTimer,
 } from "./retention-timer.js";
 import type { SenderTimer } from "./sender-timer.js";
-import { createSesBulkMail } from "./mail/ses-bulk-mail.js";
+import { createSesBulkMail, createSesStatementMail } from "./mail/ses-bulk-mail.js";
 import { createSesSendBrake } from "./mail/ses-send-quota.js";
 import { createFormRecipients } from "./forms-recipients.js";
 import { createSesFormConfirmation } from "./mail/ses-form-confirmation.js";
@@ -325,6 +333,7 @@ function backgroundOf(bound: BoundServices): (() => { stop(): Promise<void> }) |
     bound.volunteerReminderTimer,
     bound.membershipEmailTimer,
     bound.membershipPaymentsTimer,
+    bound.statementTimer,
     bound.shopTimer,
     bound.retentionTimer,
   ].filter((start): start is () => BroadcastTimer => start !== undefined);
@@ -405,6 +414,7 @@ export type ServiceOverrides = {
   readonly supportReceiptMail?: SupportReceiptMail;
   readonly billingNoticeMail?: BillingNoticeMail;
   readonly givingReceiptMail?: ReceiptMail;
+  readonly givingStatementMail?: StatementMail;
   /** The staff emails about records and volunteer checks. Their switches still apply. */
   readonly recordReminderMail?: RecordReminderMail;
   readonly volunteerReminderMail?: VolunteerReminderMail;
@@ -449,6 +459,7 @@ export type BoundServices = {
   volunteerReminderTimer: (() => VolunteerReminderTimer) | undefined;
   /** The emails to members, and the note of each expiry, which goes with them or without. */
   membershipEmailTimer: (() => MembershipEmailTimer) | undefined;
+  statementTimer: (() => StatementTimer) | undefined;
   membershipPaymentsTimer: () => MembershipPaymentsTimer;
   /** The parish shop's emails and cleaning up. */
   shopTimer: () => ShopTimer;
@@ -475,7 +486,10 @@ export type BoundServices = {
   unsubscribe: UnsubscribeRouteDeps;
   newsletter: NewsletterRouteDeps;
   events: EventRouteDeps;
-  giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
+  giving: GivingRouteDeps<GivingPorts> &
+    Pick<GivingStatementRouteDeps, "statementMail" | "sendHeld"> & {
+      adminOrigin: string | undefined;
+    };
   givingCheckout: GivingCheckoutDeps;
   givingWebhook: GivingWebhookDeps;
   support: SupportDeps;
@@ -710,6 +724,29 @@ export function bindServices(
       : {
           send: () => Promise.reject(new ReceiptMailUnavailable()),
         });
+
+  // A yearly statement tells a refusal from no answer. With no mail configured none is taken.
+  // The adapter is made at the first send.
+  let sesStatementMail: StatementMail | undefined;
+  const { MAIL_FROM_ADDRESS: statementFrom, SES_CONFIGURATION_SET: statementSet } = env;
+  // Without it no run of yearly statements is taken or sent.
+  const statementMailReady =
+    overrides?.givingStatementMail !== undefined ||
+    (statementFrom !== undefined && statementSet !== undefined);
+  const givingStatementMail: StatementMail =
+    overrides?.givingStatementMail ??
+    (statementFrom !== undefined && statementSet !== undefined
+      ? {
+          send: (message) =>
+            (sesStatementMail ??= createSesStatementMail({
+              from: statementFrom,
+              configurationSet: statementSet,
+              info: (fields) => {
+                logger.info("mail", fields);
+              },
+            })).send(message),
+        }
+      : { send: () => Promise.resolve("throttled") });
 
   // The two form mails go out from this region through the same client. Without mail configured
   // each send is refused (and class-logged), and the submission is unaffected.
@@ -1367,8 +1404,34 @@ export function bindServices(
       },
     });
 
+  // The runs of yearly statements, only where statement mail is configured: elsewhere none is
+  // taken, and a run waits.
+  const statementTimer = !statementMailReady
+    ? undefined
+    : () =>
+        startStatementTimer({
+          checkout: shared.checkout,
+          now: shared.now,
+          statements: (sql) =>
+            createStatementsRepository({
+              sql: sql as Parameters<typeof createStatementsRepository>[0]["sql"],
+              now: shared.now,
+              sealer: donorSealer,
+              contacts: giftContacts,
+              mail: givingStatementMail,
+              mailable: (tx, personId) =>
+                readMailableAddress(tx, shared.kms, shared.keyArn, { personId }),
+            }),
+          brake: sendBrake,
+          mailPerSecond: env.BULK_MAIL_PER_SECOND,
+          log: (message, fields) => {
+            logger.info(message, fields);
+          },
+        });
+
   return {
     broadcasts,
+    statementTimer,
     bulletinTimer,
     pushTimer,
     recordReminderTimer,
@@ -2187,6 +2250,8 @@ export function bindServices(
         logger.info(message, fields);
       },
       adminOrigin: env.ADMIN_ORIGIN,
+      statementMail: statementMailReady,
+      sendHeld: () => sendBrake.holds(),
       ports: (sql) => {
         const receipts = createReceiptsRepository({
           sql: sql as unknown as Parameters<typeof createReceiptsRepository>[0]["sql"],
@@ -2225,7 +2290,9 @@ export function bindServices(
           statements: createStatementsRepository({
             ...giftDeps,
             now: shared.now,
-            mail: givingReceiptMail,
+            mail: givingStatementMail,
+            mailable: (tx, personId) =>
+              readMailableAddress(tx, shared.kms, shared.keyArn, { personId }),
           }),
           finance: createFinanceRepository({
             sql: sql as unknown as Parameters<typeof createFinanceRepository>[0]["sql"],
@@ -2343,7 +2410,8 @@ export function bindServices(
 export type GivingPorts = GivingCampaignPorts &
   GivingSettingsPorts &
   GivingDonationPorts &
-  GivingGiftPorts;
+  GivingGiftPorts &
+  GivingStatementPorts;
 
 export function buildRoutes(
   bound: BoundServices,
@@ -2375,6 +2443,7 @@ export function buildRoutes(
     ...givingCampaignRoutes(bound.giving),
     ...givingDonationRoutes(bound.giving),
     ...givingGiftRoutes(bound.giving),
+    ...givingStatementRoutes(bound.giving),
     ...givingSettingsRoutes(bound.giving),
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingReturnRoutes(bound.givingCheckout),

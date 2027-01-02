@@ -200,6 +200,7 @@ export function sinkMail(sink: MailSink): ServiceOverrides {
     formConfirmationMail: sink.formConfirmation,
     memberAccountMail: sink.memberAccount,
     givingReceiptMail: sink.givingReceipt,
+    givingStatementMail: sink.givingStatement,
     supportReceiptMail: sink.supportReceipt,
     bulkMail: sink.bulk,
     newsletterMail: sink.newsletter,
@@ -216,6 +217,7 @@ type LocalTimers = Pick<
   | "volunteerReminderTimer"
   | "membershipEmailTimer"
   | "membershipPaymentsTimer"
+  | "statementTimer"
   | "shopTimer"
 >;
 
@@ -230,6 +232,7 @@ export function startLocalTimers(bound: LocalTimers): () => Promise<void> {
     bound.volunteerReminderTimer,
     bound.membershipEmailTimer,
     bound.membershipPaymentsTimer,
+    bound.statementTimer,
     bound.shopTimer,
   ].flatMap((start) => (start === undefined ? [] : [start()]));
   return async () => {

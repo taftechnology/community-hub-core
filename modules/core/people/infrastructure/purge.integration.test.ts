@@ -189,6 +189,15 @@ describe("purgeDeletedPersons", () => {
     if (/app\.user_links\b/i.test(cleanDef)) {
       handled.add("user_links");
     }
+    // A record that a statement was sent goes with its contact by the key itself (ADR 0057). It
+    // counts only while that key cascades.
+    const cascades = await sqlClient`
+      select 1 from pg_constraint
+      where conname = 'giving_statements_person_fk' and confdeltype = 'c'
+    `;
+    if (cascades.length === 1) {
+      handled.add("giving_statements");
+    }
     return handled;
   }
 

@@ -815,4 +815,29 @@ describe("yearly statement", () => {
       await screen.findByText("The statement could not be sent. Try again, or print it."),
     ).toBeTruthy();
   });
+
+  it.each([
+    [
+      200,
+      { outcome: "unsure" },
+      "We can't tell whether it was sent. Check before you send it again.",
+    ],
+    [
+      409,
+      { error: "statement_queued" },
+      "This donor is in the run that is going now. Print the statement, or wait.",
+    ],
+  ])("says what happened to the email (%s %o)", async (status, answer, words) => {
+    await openStatement({
+      [READ]: () => statement(),
+      [SEND]: () => json(status, answer),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Email statement" }));
+    await act(async () => {
+      fireEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: "Send statement" }),
+      );
+    });
+    expect(await screen.findByText(words)).toBeTruthy();
+  });
 });

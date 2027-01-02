@@ -27,6 +27,7 @@ import {
   type DonationRow,
   type DonationStatus,
   failureText,
+  financialYearName,
   formatDay,
   formatMoney,
   isCancelled,
@@ -49,6 +50,7 @@ import { GiftContact } from "./gift-contact";
 import { LegalNameNotice } from "./legal-name";
 import { GiftSheet } from "./printing";
 import { StatementView } from "./statement";
+import { Statements } from "./statements";
 import { FreshPrompt, LoadingBlock, LoadProblem } from "./states";
 import { useCall } from "./use-call";
 import { useFreshAction } from "./use-fresh-action";
@@ -149,7 +151,36 @@ function Donations({ slug }: { slug: string }) {
   const [adding, setAdding] = useState(false);
   // Back from the form, focus returns to its button.
   const [added, setAdded] = useState(false);
+  // Yearly statements, when open, and the year to start them on.
+  const [yearly, setYearly] = useState<{ year?: number } | null>(null);
+  // The list then shows only this year's gifts that belong to nobody.
+  const [nobodyInYear, setNobodyInYear] = useState<number | null>(null);
+  // Just arrived from Yearly statements: the focus goes to the way back.
+  const [fromYearly, setFromYearly] = useState(false);
+  const [wasYearly, setWasYearly] = useState(false);
+  const { access } = usePeopleAccess();
   const mayChooseContact = useMaySeeContacts();
+  // Yearly statements name contacts, and can be listed and printed in a read-only community.
+  const mayYearly = holds(access, "giving.manage") && mayChooseContact;
+  if (yearly !== null && mayYearly) {
+    return (
+      <Statements
+        slug={slug}
+        initialYear={yearly.year}
+        onBack={() => {
+          setYearly(null);
+          setNobodyInYear(null);
+          setWasYearly(true);
+        }}
+        onOpenNobody={(year) => {
+          setYearly(null);
+          setNobodyInYear(year);
+          setWasYearly(false);
+          setFromYearly(true);
+        }}
+      />
+    );
+  }
   if (adding) {
     return (
       <>
@@ -180,11 +211,31 @@ function Donations({ slug }: { slug: string }) {
     <DonationList
       slug={slug}
       focusAdd={added}
+      focusYearly={wasYearly}
+      focusBack={fromYearly}
+      nobodyInYear={nobodyInYear}
+      onShowAll={() => {
+        setNobodyInYear(null);
+        setFromYearly(false);
+      }}
+      onYearly={
+        mayYearly
+          ? () => {
+              setAdded(false);
+              setFromYearly(false);
+              setYearly(nobodyInYear === null ? {} : { year: nobodyInYear });
+            }
+          : undefined
+      }
       onOpen={(id) => {
         setAdded(false);
+        setWasYearly(false);
+        setFromYearly(false);
         setOpenId(id);
       }}
       onAdd={() => {
+        setWasYearly(false);
+        setFromYearly(false);
         setAdding(true);
       }}
     />
@@ -209,11 +260,21 @@ function cancelledReceipts(gifts: readonly DonationRow[]): string {
 function DonationList({
   slug,
   focusAdd,
+  focusYearly,
+  focusBack,
+  nobodyInYear,
+  onShowAll,
+  onYearly,
   onOpen,
   onAdd,
 }: {
   slug: string;
   focusAdd: boolean;
+  focusYearly: boolean;
+  focusBack: boolean;
+  nobodyInYear: number | null;
+  onShowAll: () => void;
+  onYearly: (() => void) | undefined;
   onOpen: (id: string) => void;
   onAdd: () => void;
 }) {
@@ -224,9 +285,13 @@ function DonationList({
   // No support route adds a gift.
   const canAdd = canManage && access.supportSession === undefined;
   const addButton = useRef<HTMLButtonElement>(null);
+  const yearlyButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focusAdd) {
       addButton.current?.focus();
+    }
+    if (focusYearly || focusBack) {
+      yearlyButton.current?.focus();
     }
   }, []);
   const [draft, setDraft] = useState<Filters>(NO_FILTERS);
@@ -240,11 +305,27 @@ function DonationList({
   const fresh = useFreshAction();
   const { state, reload } = useCall(
     `${BASE}/list`,
-    { communitySlug: slug, ...filterBody(filters), page },
+    {
+      communitySlug: slug,
+      ...filterBody(filters),
+      ...(nobodyInYear === null ? {} : { nobodyInYear }),
+      page,
+    },
     isDonationList,
   );
   const data = state.kind === "ok" ? state.data : null;
   const hasFilters = Object.values(filters).some((value) => value !== "");
+  const nobodyYear = nobodyInYear === null ? null : financialYearName(nobodyInYear);
+
+  function showAll(): void {
+    setDraft(NO_FILTERS);
+    setFilters(NO_FILTERS);
+    setPage(1);
+    setSelected(new Map());
+    // Its button goes with the words it is under.
+    yearlyButton.current?.focus();
+    onShowAll();
+  }
 
   function startExport(): void {
     setMessage(null);
@@ -383,7 +464,13 @@ function DonationList({
             Add gift
           </Button>
         ) : null}
-        {canExport ? (
+        {onYearly !== undefined ? (
+          <Button ref={yearlyButton} type="button" variant="outline" onClick={onYearly}>
+            {nobodyYear === null ? "Yearly statements" : "Back to yearly statements"}
+          </Button>
+        ) : null}
+        {/* An export doesn't take this list, so it isn't offered on it. */}
+        {canExport && nobodyYear === null ? (
           <Button
             type="button"
             variant="outline"
@@ -409,6 +496,16 @@ function DonationList({
         {message}
       </div>
       {problem !== null ? <Alert variant="destructive">{problem}</Alert> : null}
+      {nobodyYear !== null ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="m-0 text-sm font-medium text-foreground">
+            {`Gifts of ${nobodyYear} that belong to nobody`}
+          </p>
+          <Button type="button" variant="outline" onClick={showAll}>
+            Show all donations
+          </Button>
+        </div>
+      ) : null}
       <Panel>
         <form
           role="search"
@@ -496,7 +593,13 @@ function DonationList({
         {data !== null && rows.length === 0 ? (
           <div className="grid justify-items-center gap-2 py-4">
             <EmptyState
-              message={hasFilters ? "No donations match these filters" : "No donations yet"}
+              message={
+                hasFilters
+                  ? "No donations match these filters"
+                  : nobodyYear === null
+                    ? "No donations yet"
+                    : `No gifts of ${nobodyYear} belong to nobody`
+              }
             />
             {hasFilters ? (
               <Button

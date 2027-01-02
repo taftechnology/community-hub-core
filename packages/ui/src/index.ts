@@ -38,7 +38,7 @@ export { Input } from "./input.js";
 export { Logo, type LogoProps } from "./logo.js";
 export { Pagination, type PaginationProps } from "./pagination.js";
 export { Panel, type PanelProps } from "./panel.js";
-export { PrintSheet, type PrintSheetProps } from "./print-sheet.js";
+export { PrintPages, PrintSheet, type PrintSheetProps } from "./print-sheet.js";
 export { RadioCards, type RadioCardOption, type RadioCardsProps } from "./radio-cards.js";
 export { RestrictedValue, type RestrictedValueProps } from "./restricted-value.js";
 export {
