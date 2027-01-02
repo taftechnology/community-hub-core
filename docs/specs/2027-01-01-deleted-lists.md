@@ -13,6 +13,8 @@ A parish that deletes a contact, a family or a life event by mistake can bring i
 
 In: notices, bulletins, events, records, volunteers and forms. Deleting one hides it for 30 days, and staff can bring it back in that time.
 
+Also in: production database backups are kept for 30 days instead of 7 (project owner, 2027-01-02). They are for a fault of ours, not for a parish's mistakes.
+
 Out:
 
 - **Groups.** They aren't deleted. They are archived, and staff can restore them already.
@@ -113,7 +115,11 @@ For each of the six: `…/deleted/list`, `…/restore` and `…/delete-now`, all
 
 ## Out-of-band
 
-ADR 0056. No legal sign-off: nothing is kept longer than the 30 days already used for contacts. No new subprocessor.
+ADR 0056. No legal sign-off for the lists: nothing is hidden for longer than the 30 days already used for contacts. No new subprocessor.
+
+Backups: what is deleted for good, by Delete now, by the timer or by erasing a person, can stay in a production backup for up to 30 more days, where it was 7. Nobody reads a backup in the ordinary course of work, and it stays in Sydney. The privacy text for clients must say 30 days before production.
+
+Cost: backups up to the size of the database's own storage are free, 20 GB here. Beyond that AWS charges by the GB. Its published examples for other regions are USD 0.095 a GB each month, about USD 1 for each 10 GB. Sydney's price is not confirmed and has to be read before the production apply. Staging keeps no backups.
 
 Treated as sensitive: children's data, tenancy and deletion that can't be undone. It gets the full spec and plan and a second review.
 
@@ -121,7 +127,7 @@ Staging: the milestone proof after the next one is planned.
 
 ## Decisions for the project owner
 
-All five were approved as recommended on 2027-01-02.
+All five were approved as recommended on 2027-01-02. The same day the project owner chose 30 days for production backups, where 7 was recommended.
 
 - **D1. Groups stay as they are.** Recommended: archiving already does this job.
 - **D2. A child's attachments are deleted at once, also with a whole form.** Recommended: it keeps the rule we have for children. The form, its enquiries and adults' attachments come back; a child's enquiry comes back without its files. Until the 30 days are over, a child's answers stay stored, sealed under their own key, where today they go at once with the form. Nobody can read them from the Deleted list, and Delete now removes them.

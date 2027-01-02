@@ -48,8 +48,14 @@ One pull request. Each task is one commit, with its tests first. Sensitive: chil
 - "Deleted" in six status filters, Restore, Delete now, the new questions. One shared component.
 - Tests: focus after each action, empty and error states, a community switch, a read-only community, a role without the permission.
 
-### 8. Documents
+### 8. Production backups for 30 days
 
+- `infra/regions/au/env/prod.tfvars`: `backup_retention_days = 30`. The check that refuses a production plan below 7 days stays. No apply belongs to this chunk.
+- Test: an assert in `cell.tftest.hcl` that `prod.tfvars` says 30 and `staging.tfvars` says 0. Setting either to another value makes it fail.
+
+### 9. Documents
+
+- `architecture.md` §22: 30 days of point-in-time recovery in production, and §12.4: what is erased can stay in a backup that long.
 - `architecture.md` §6.3, §12.4 and §15, notes in ADR 0035, 0043 and 0054, the roadmap and `docs/work-split.md`. The `Restore one community` row stays, marked as wanted only if a backup restore is ever asked for.
 
 ## Settings and the tests that pin them
