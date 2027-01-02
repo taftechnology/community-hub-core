@@ -1,4 +1,15 @@
+import {
+  type GivingDonationDetail,
+  givingContactResponse,
+  givingDonationsAddResponse,
+  givingDonationsLinkResponse,
+  givingDonationsReceiptPrintResponse,
+  givingStatementResponse,
+  givingStatementSendResponse,
+} from "@community-hub/contracts/giving";
+
 import { post, postNoStore } from "../api";
+import { dayIn } from "../records-api";
 
 // Giving screens talk to the API through one call. Every route is a POST with the community slug in
 // the body: no id, name or amount is ever written to the address. An answer that is not a 200 is a
@@ -200,7 +211,28 @@ export type DonationStatus =
   | "review"
   | "expired";
 
-export type ReceiptStatus = "sent" | "not_sent" | "failed";
+export type DonationMethod = "card" | "cash" | "cheque" | "bank";
+
+export const METHOD_LABELS: Readonly<Record<DonationMethod, string>> = {
+  card: "Card",
+  cash: "Cash",
+  cheque: "Cheque",
+  bank: "Bank transfer",
+};
+
+export const STATUS_LABELS: Readonly<Record<DonationStatus, string>> = {
+  pending: "Pending",
+  paid: "Paid",
+  failed: "Failed",
+  refunded: "Refunded",
+  partly_refunded: "Partly refunded",
+  disputed: "Disputed",
+  review: "In review",
+  expired: "Expired",
+};
+
+/** `none` is a gift added by hand that was given no receipt. */
+export type ReceiptStatus = "sent" | "not_sent" | "failed" | "none";
 
 export interface DonationRow {
   readonly id: string;
@@ -216,6 +248,7 @@ export interface DonationRow {
   readonly createdAt: string;
   readonly receiptStatus: ReceiptStatus;
   readonly receiptNumber: string | null;
+  readonly method: DonationMethod;
 }
 
 export interface RefundRow {
@@ -248,6 +281,11 @@ export interface DonationDetail extends DonationRow {
       readonly createdAt: string;
     }[];
   } | null;
+  /** What staff wrote when they added the gift. */
+  readonly note: string | null;
+  /** Answered only to staff who may see contacts. */
+  readonly contact?: GivingDonationDetail["contact"];
+  readonly sameEmail?: GivingDonationDetail["sameEmail"];
 }
 
 export interface Finance {
@@ -312,6 +350,28 @@ export interface Fee {
   readonly gstInclusive: boolean;
 }
 
+// ---- Days and years --------------------------------------------------------------------------
+
+/** The zone Giving counts days in, whatever the browser's is. */
+export const GIVING_ZONE = "Australia/Sydney";
+
+export const givingToday = (): string => dayIn(new Date(), GIVING_ZONE);
+
+/** The earliest day a gift can have been received on: 7 years before `today`. */
+export function oldestGiftDay(today: string): string {
+  const day = `${String(Number(today.slice(0, 4)) - 7)}${today.slice(4)}`;
+  return day.endsWith("-02-29") ? `${day.slice(0, 5)}02-28` : day;
+}
+
+/** A financial year is named by the year it ends in: 2027 is "2026-27". */
+export function financialYearName(year: number): string {
+  return `${String(year - 1)}-${String(year % 100).padStart(2, "0")}`;
+}
+
+export function financialYearDates(year: number): string {
+  return `${financialYearName(year)} (1 July ${String(year - 1)} to 30 June ${String(year)})`;
+}
+
 // The guards read the shape a screen depends on. The service validates what it sends, so these
 // only keep a malformed answer from reaching a render.
 export const isCampaignList = (
@@ -352,6 +412,28 @@ export const isRefresh = (
   refreshed: boolean;
   fee: Fee | null;
 } => isRecord(v) && typeof v.accountStatus === "string" && typeof v.refreshed === "boolean";
+
+const parsedBy =
+  <T>(schema: { safeParse(value: unknown): { success: boolean } }) =>
+  (value: unknown): value is T =>
+    schema.safeParse(value).success;
+
+export const isContactGiving =
+  parsedBy<ReturnType<typeof givingContactResponse.parse>>(givingContactResponse);
+export const isAddedGift = parsedBy<ReturnType<typeof givingDonationsAddResponse.parse>>(
+  givingDonationsAddResponse,
+);
+export const isLinked = parsedBy<ReturnType<typeof givingDonationsLinkResponse.parse>>(
+  givingDonationsLinkResponse,
+);
+export const isPrintedReceipt = parsedBy<
+  ReturnType<typeof givingDonationsReceiptPrintResponse.parse>
+>(givingDonationsReceiptPrintResponse);
+export const isStatement =
+  parsedBy<ReturnType<typeof givingStatementResponse.parse>>(givingStatementResponse);
+export const isStatementSent = parsedBy<ReturnType<typeof givingStatementSendResponse.parse>>(
+  givingStatementSendResponse,
+);
 
 /** Where a page hands the person to another site (Stripe). A test replaces `to`. */
 export const redirect = {

@@ -24,6 +24,8 @@ import {
   type DonationsRepository,
   type FinanceRead,
   type FinanceRepository,
+  type GiftLink,
+  type GiftLinksRepository,
 } from "@community-hub/giving";
 
 import { storedZone } from "./community-zone.js";
@@ -56,6 +58,7 @@ export type GivingDonationPorts = {
     | "resendReceipt"
   >;
   finance: Pick<FinanceRepository, "read" | "week">;
+  links: Pick<GiftLinksRepository, "read">;
 };
 
 export type GivingDonationRouteDeps = GivingRouteDeps<GivingDonationPorts>;
@@ -75,10 +78,12 @@ function toRow(record: DonationRow): GivingDonationRow {
     createdAt: record.createdAt.toISOString(),
     receiptStatus: record.receiptStatus,
     receiptNumber: record.receiptNumber,
+    method: record.method,
   };
 }
 
-function toDetail(record: DonationDetail): GivingDonationDetail {
+/** `link` is null for a caller who may not see contacts: its fields are then left out. */
+function toDetail(record: DonationDetail, link: GiftLink | null): GivingDonationDetail {
   const refund = (r: { id: string; amountCents: number; status: string; createdAt: Date }) => ({
     id: r.id,
     amountCents: r.amountCents,
@@ -87,6 +92,13 @@ function toDetail(record: DonationDetail): GivingDonationDetail {
   });
   return {
     ...toRow(record),
+    note: record.note,
+    ...(link === null
+      ? {}
+      : {
+          contact: link.contact === null ? null : { ...link.contact },
+          sameEmail: { count: link.sameEmail.count, names: [...link.sameEmail.names] },
+        }),
     donorName: record.donorName,
     donorEmail: record.donorEmail,
     reference: record.reference,
@@ -177,9 +189,13 @@ export function givingDonationRoutes(deps: GivingDonationRouteDeps): GateRoute[]
     });
 
   const getOne: GateRoute["handle"] = (request, context) =>
-    handle(request, context, givingDonationsGetBody, VIEW, async ({ body, scope, ports }) =>
-      Response.json(toDetail(await ports.donations.get(scope, body.id))),
-    );
+    handle(request, context, givingDonationsGetBody, VIEW, async ({ body, scope, ports, may }) => {
+      const record = await ports.donations.get(scope, body.id);
+      const link = (await may("people.view")) ? await ports.links.read(scope, body.id) : null;
+      return Response.json(toDetail(record, link), {
+        headers: { "cache-control": "private, no-store" },
+      });
+    });
 
   const refund: GateRoute["handle"] = (request, context) =>
     handle(

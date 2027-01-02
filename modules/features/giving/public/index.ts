@@ -21,6 +21,20 @@ defineAuditAction("giving.recurring.cancelled");
 defineAuditPurpose("giving.recurring.cancelled");
 defineAuditAction("giving.receipt.resent");
 defineAuditPurpose("giving.receipt.resent");
+defineAuditAction("giving.donation.added");
+defineAuditPurpose("giving.donation.added");
+defineAuditAction("giving.receipt.printed");
+defineAuditPurpose("giving.receipt.printed");
+defineAuditAction("giving.donation.linked");
+defineAuditPurpose("giving.donation.linked");
+defineAuditAction("giving.donation.unlinked");
+defineAuditPurpose("giving.donation.unlinked");
+defineAuditAction("giving.contact.read");
+defineAuditPurpose("giving.contact.read");
+defineAuditAction("giving.statement.read");
+defineAuditPurpose("giving.statement.read");
+defineAuditAction("giving.statement.sent");
+defineAuditPurpose("giving.statement.sent");
 
 export { GivingError, PAYMENT_NOT_SUCCEEDED, type GivingErrorCode } from "../domain/error.js";
 export {
@@ -195,6 +209,8 @@ export {
   ReceiptMailUnavailable,
   createReceiptsRepository,
   writeReceipt,
+  type PrintHooks,
+  type PrintedReceipt,
   type ReceiptMail,
   type ReceiptsDeps,
   type ReceiptsRepository,
@@ -204,6 +220,7 @@ export {
   ANONYMOUS_LABEL,
   BULK_DELETE_MAX,
   CSV_COLUMNS,
+  DONATION_METHODS,
   DONATION_PAGE_SIZE,
   DONATION_STATUSES,
   EXPORT_MAX_ROWS,
@@ -213,6 +230,7 @@ export {
   donationStatus,
   receiptDisplayStatus,
   type DonationFrequencyFilter,
+  type DonationMethod,
   type DonationStatus,
   type ReceiptDisplayStatus,
 } from "../domain/donation.js";
@@ -252,3 +270,36 @@ export {
   type DonorHistory,
   type DonorHistoryInput,
 } from "../infrastructure/donor-history.js";
+export {
+  MANUAL_GIFT_METHODS,
+  MANUAL_GIFT_NAME_MAX,
+  MANUAL_GIFT_NOTE_MAX,
+  MANUAL_GIFTS_PER_DAY,
+  oldestReceivedOn,
+  type ManualGiftDonor,
+  type ManualGiftFields,
+  type ManualGiftMethod,
+} from "../domain/manual-gift.js";
+export {
+  DONATION_NOTE_LABEL,
+  createManualGiftsRepository,
+  type AddGiftHooks,
+  type AddedGift,
+  type GiftContacts,
+  type ManualGiftsDeps,
+  type ManualGiftsRepository,
+} from "../infrastructure/add-gift.js";
+export {
+  createGiftLinksRepository,
+  LINK_MAX,
+  type GiftLink,
+  type GiftLinksRepository,
+} from "../infrastructure/link-gift.js";
+export {
+  createStatementsRepository,
+  type ContactGiving,
+  type Statement,
+  type StatementSelector,
+  type StatementsRepository,
+} from "../infrastructure/statements.js";
+export { financialYearDays, financialYearOf } from "../domain/statement.js";

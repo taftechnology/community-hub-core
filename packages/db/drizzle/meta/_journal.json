@@ -568,6 +568,13 @@
       "when": 1798681192359,
       "tag": "0081_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1798737808395,
+      "tag": "0082_gifts_by_hand",
+      "breakpoints": true
     }
   ]
 }

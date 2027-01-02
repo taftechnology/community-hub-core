@@ -1132,6 +1132,16 @@ describe("the activity contracts", () => {
     expect(parse("membership_status_changed", { ...named, status: "inactive" })).toBe(true);
   });
 
+  it("the response accepts a statement line, with no amount", () => {
+    const parse = (detail: unknown) =>
+      personActivityResponse.safeParse({
+        items: [{ ...entry, kind: "giving_statement_sent", detail }],
+      }).success;
+    expect(parse({ financialYear: 2027 })).toBe(true);
+    expect(parse({ financialYear: 27 })).toBe(false);
+    expect(parse({ financialYear: 2027, amountCents: 100 })).toBe(false);
+  });
+
   it("the response accepts an order line, with no amount", () => {
     const parse = (detail: unknown) =>
       personActivityResponse.safeParse({ items: [{ ...entry, kind: "order_placed", detail }] })

@@ -924,6 +924,7 @@ describe("an order in the rest of Giving", () => {
     const history = await inScope(scope, (tx) =>
       readDonorHistoryIn(tx, scope, {
         emailBidx: new Uint8Array(32).fill(7),
+        personId: null,
         timeZone: "Australia/Sydney",
         now: NOW,
         limit: 10,

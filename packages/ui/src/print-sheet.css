@@ -35,4 +35,11 @@
     border: 0;
     box-shadow: none;
   }
+
+  /* Printers leave backgrounds off, so the dark theme's pale words would print on white paper. */
+  body [data-slot="print-sheet"],
+  body [data-slot="print-sheet"] * {
+    color: #000;
+    background: #fff;
+  }
 }

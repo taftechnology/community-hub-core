@@ -28,6 +28,7 @@ import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { readAccessToken } from "./directory";
 import { type OpenRequest, useOpenRequest } from "./open-request";
+import { useContactGiving } from "./giving/contact-giving";
 import { usePeopleAccess } from "./people-access";
 import {
   type ContactFormData,
@@ -850,6 +851,15 @@ function activityLabels(
         title: `Membership status changed${now}${planOf(detail)}`,
       };
     }
+    case "giving_statement_sent":
+      return {
+        type: "Giving",
+        action: "Sent",
+        title:
+          typeof detail?.financialYear === "number"
+            ? `Sent a yearly statement: ${String(detail.financialYear - 1)}-${String(detail.financialYear % 100).padStart(2, "0")}`
+            : "Sent a yearly statement",
+      };
     case "order_placed":
       return {
         type: "Order",
@@ -1127,6 +1137,12 @@ function AllContacts() {
       setPaymentRequired(true);
       void refreshBilling();
     },
+  });
+
+  const giving = useContactGiving({
+    slug,
+    personId: view === "detail" ? selectedPersonId : null,
+    canSend: !hideWrites,
   });
 
   const fetchContacts = useCallback(
@@ -2118,6 +2134,16 @@ function AllContacts() {
     );
   }
 
+  // A statement takes the page's place, so that it prints on its own.
+  if (view === "detail" && giving.statement !== null) {
+    return (
+      <>
+        <ScreenTitle>All Contacts</ScreenTitle>
+        {giving.statement}
+      </>
+    );
+  }
+
   if (view === "detail") {
     const detailLoaded = !detailLoading && !detailNotFound && !detailError && detailPerson !== null;
     const canShowAvatar = detailLoaded && detailPerson.isAdultConfirmed;
@@ -2264,6 +2290,7 @@ function AllContacts() {
                 refreshKey={activityVersion}
               />
             ) : null}
+            {giving.panel}
             {notes.panel}
           </>
         ) : null}

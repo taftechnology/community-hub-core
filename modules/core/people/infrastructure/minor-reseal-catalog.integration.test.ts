@@ -18,10 +18,11 @@ const RUNTIME = path.resolve(
 );
 
 // Every foreign key to app.persons, by the table that holds it. The purge handles each one: it
-// deletes the rows (or, for user_links, skips a linked contact). A new foreign key fails this
+// deletes or unlinks the rows (or, for user_links, skips a linked contact). A new foreign key fails this
 // test until the purge handles it and the list here names it (spec Data; ADR 0021 pattern).
 const PURGE_HANDLED_FOREIGN_KEY_TABLES = [
   "certificate_requests",
+  "donations",
   "event_rsvps",
   "form_submissions",
   "group_members",

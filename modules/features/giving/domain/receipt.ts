@@ -5,6 +5,8 @@
 
 export const BUILT_IN_WORDING = "Thank you for your generous support of our community.";
 
+import type { DonationMethod } from "./donation.js";
+
 export type ReceiptFrequency = "once" | "week" | "month" | "year";
 
 export interface ReceiptInput {
@@ -14,6 +16,8 @@ export interface ReceiptInput {
   readonly donorName: string | null;
   readonly amountCents: number;
   readonly frequency: ReceiptFrequency;
+  /** Said for cash, cheque and bank transfer only: an online gift's email is as it was. */
+  readonly method?: DonationMethod;
   readonly campaignTitle: string;
   readonly legalName: string | null;
   readonly abn: string | null;
@@ -48,6 +52,13 @@ const FREQUENCY_WORDS: Record<Exclude<ReceiptFrequency, "once">, string> = {
   year: "yearly gift",
 };
 
+export const PAID_BY: Record<DonationMethod, string | null> = {
+  card: null,
+  cash: "Cash",
+  cheque: "Cheque",
+  bank: "Bank transfer",
+};
+
 export function formatAud(cents: number): string {
   const dollars = Math.trunc(cents / 100);
   const rest = String(Math.abs(cents % 100)).padStart(2, "0");
@@ -63,13 +74,25 @@ export function formatSydneyDate(date: Date): string {
   }).format(date);
 }
 
-function formatAbn(abn: string): string {
+export function formatAbn(abn: string): string {
   return `${abn.slice(0, 2)} ${abn.slice(2, 5)} ${abn.slice(5, 8)} ${abn.slice(8)}`;
 }
 
 export interface RenderedReceipt {
   readonly subject: string;
   readonly text: string;
+}
+
+/** The closing sentence about tax, the same on a receipt and on a statement. */
+export function taxSentence(input: {
+  legalName: string | null;
+  abn: string | null;
+  isDgr: boolean;
+}): string {
+  const organisation = input.legalName ?? "Your parish";
+  return mayClaimTax(input)
+    ? `${organisation} is a deductible gift recipient (DGR). This gift is tax deductible in Australia.`
+    : "Thank you for your gift.";
 }
 
 export function renderReceipt(input: ReceiptInput): RenderedReceipt {
@@ -87,6 +110,10 @@ export function renderReceipt(input: ReceiptInput): RenderedReceipt {
   lines.push("");
   lines.push(`Date: ${formatSydneyDate(input.paidAt)}`);
   lines.push(`Amount: ${amount}`);
+  const paidBy = PAID_BY[input.method ?? "card"];
+  if (paidBy !== null) {
+    lines.push(`Paid by: ${paidBy}`);
+  }
   lines.push(`Campaign: ${input.campaignTitle}`);
   lines.push(`Received by: ${organisation}`);
   if (input.abn !== null) {
@@ -94,10 +121,6 @@ export function renderReceipt(input: ReceiptInput): RenderedReceipt {
   }
   lines.push(`Reference: ${input.reference}`);
   lines.push("");
-  lines.push(
-    mayClaimTax(input)
-      ? `${organisation} is a deductible gift recipient (DGR). This gift is tax deductible in Australia.`
-      : "Thank you for your gift.",
-  );
+  lines.push(taxSentence(input));
   return { subject: `Your receipt ${input.number} from ${organisation}`, text: lines.join("\n") };
 }

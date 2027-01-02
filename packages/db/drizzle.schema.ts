@@ -144,7 +144,7 @@ const supportRows = supportTables(appNamespace, { encryptedColumn });
 export const supportRequests = supportRows.supportRequests;
 export const supportRequestMessages = supportRows.supportRequestMessages;
 
-const givingRows = givingTables(appNamespace, { encryptedColumn, blindIndexColumn });
+const givingRows = givingTables(appNamespace, { persons, encryptedColumn, blindIndexColumn });
 
 export const givingCampaigns = givingRows.givingCampaigns;
 export const payments = givingRows.payments;

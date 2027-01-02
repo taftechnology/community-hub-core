@@ -29,6 +29,7 @@ import {
   createCampaignRepository,
   createDonationsRepository,
   createFinanceRepository,
+  createGiftLinksRepository,
   createLedgerRepository,
   createPaymentsRepository,
   createReceiptsRepository,
@@ -38,6 +39,7 @@ import {
   type LedgerPaymentRead,
   type ReceiptMail,
 } from "@community-hub/giving";
+import { plantManualGift } from "@community-hub/giving/testing";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import {
   claimSupportHandoff,
@@ -53,6 +55,7 @@ import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
+import { createGiftContacts } from "./giving-gift-contacts.js";
 import { startServer } from "./server.js";
 import { SUPPORT_SESSION_ROUTES } from "./support-actor.js";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
@@ -382,6 +385,11 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
         }),
       }),
       finance: createFinanceRepository({ sql: sql as typeof app, sealer }),
+      links: createGiftLinksRepository({
+        sql: sql as typeof app,
+        sealer,
+        contacts: createGiftContacts({ kms: () => kms, keyArn: KEY_ARN }),
+      }),
     };
   }
 
@@ -1438,6 +1446,62 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
     expect(
       (await post(`${BASE}/refund`, refundBody(a, removed, 100), refunder.accessToken)).status,
     ).toBe(404);
+  });
+
+  it("shows a gift added by hand with its method, filters and exports it, and never refunds it", async () => {
+    const { b } = world;
+    resetProvider();
+    const owner = b.owner;
+    const given = await plantManualGift(direct, b.scope, {
+      campaignId: b.campaignId,
+      method: "bank",
+      cents: 1200,
+    });
+    const listed = await post(
+      `${BASE}/list`,
+      { communitySlug: b.slug, method: "bank" },
+      owner.accessToken,
+    );
+    expect(listed.status, listed.text).toBe(200);
+    expect(givingDonationsListResponse.parse(json(listed)).donations).toMatchObject([
+      { id: given.donationId, method: "bank", receiptStatus: "none", receiptNumber: null },
+    ]);
+    const viewed = await post(
+      `${BASE}/get`,
+      { communitySlug: b.slug, id: given.donationId },
+      owner.accessToken,
+    );
+    expect(givingDonationDetail.parse(json(viewed))).toMatchObject({
+      method: "bank",
+      refundableCents: 0,
+    });
+    await fresh(owner);
+    const csv = await post(
+      `${BASE}/export`,
+      { communitySlug: b.slug, method: "bank" },
+      owner.accessToken,
+    );
+    expect(csv.text).toContain(",Bank transfer,12.00,");
+    expect(csv.text).toContain(",No receipt,");
+    await fresh(owner);
+    const refused = await post(
+      `${BASE}/refund`,
+      { communitySlug: b.slug, id: given.donationId, amountCents: 100 },
+      owner.accessToken,
+    );
+    expect([refused.status, json<{ error: string }>(refused).error]).toEqual([
+      409,
+      "not_refundable",
+    ]);
+    expect(seen).toEqual([]);
+    const finance = await post(
+      "/v1/giving/finance/get",
+      { communitySlug: b.slug },
+      owner.accessToken,
+    );
+    expect(givingFinanceResponse.safeParse(json(finance)).success).toBe(true);
+    await direct`delete from app.donations where id = ${given.donationId}::uuid`;
+    await direct`delete from app.payments where id = ${given.paymentId}::uuid`;
   });
 
   // ---- the fresh second factor -----------------------------------------------------------------

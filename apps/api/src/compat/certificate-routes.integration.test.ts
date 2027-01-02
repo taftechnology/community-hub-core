@@ -308,23 +308,35 @@ describe("compat certificate routes, real database", { timeout: 180_000 }, () =>
     }
   });
 
-  it("limits requests and cancels to 10 a minute per member, not per community", async () => {
-    const w = await h.world("ce-rate");
-    const m = await member(w);
-    const other = await member(w, ["Robin", "Other"]);
-    for (let n = 0; n < 10; n += 1) {
-      expect((await request(w, adultBody, m.auth)).status).toBe(200);
-    }
-    const over = await request(w, adultBody, m.auth);
-    expect(over.status).toBe(429);
-    expect(over.json).toEqual({ success: false, message: TOO_MANY_MESSAGE });
-    expect((await cancel(w, newId(), m.auth)).status).toBe(429);
-    // A second member in the same community is not limited, and a read never is.
-    expect((await request(w, { ...adultBody, person: "Robin Other" }, other.auth)).status).toBe(
-      200,
-    );
-    expect((await history(w, m.auth)).status).toBe(200);
-  });
+  it(
+    "limits requests and cancels to 10 a minute per member, not per community",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      const w = await h.world("ce-rate");
+      const m = await member(w);
+      const other = await member(w, ["Robin", "Other"]);
+      // The limiter counts in whole clock minutes. If the calls crossed into the next minute, the
+      // count would start again and the last one would pass, so start them early in a minute.
+      const leftInMinute = 60_000 - (Date.now() % 60_000);
+      if (leftInMinute < 20_000) {
+        await new Promise((resolve) => setTimeout(resolve, leftInMinute + 50));
+      }
+      for (let n = 0; n < 10; n += 1) {
+        expect((await request(w, adultBody, m.auth)).status).toBe(200);
+      }
+      const over = await request(w, adultBody, m.auth);
+      expect(over.status).toBe(429);
+      expect(over.json).toEqual({ success: false, message: TOO_MANY_MESSAGE });
+      expect((await cancel(w, newId(), m.auth)).status).toBe(429);
+      // A second member in the same community is not limited, and a read never is.
+      expect((await request(w, { ...adultBody, person: "Robin Other" }, other.auth)).status).toBe(
+        200,
+      );
+      expect((await history(w, m.auth)).status).toBe(200);
+    },
+  );
 
   it("cancels only the requester's own PENDING or PROCESSING request, and discards its PDF", async () => {
     const w = await h.world("ce-cancel");

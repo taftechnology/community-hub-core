@@ -24,7 +24,12 @@ type CampaignRow = Finance["campaigns"][number];
 type DonorRow = Finance["topDonors"][number];
 type ReceiptRow = Finance["receipts"]["recent"][number];
 
-const RECEIPT_LABELS = { sent: "Sent", not_sent: "Not sent", failed: "Failed" } as const;
+const RECEIPT_LABELS = {
+  sent: "Sent",
+  not_sent: "Not sent",
+  failed: "Failed",
+  none: "No receipt",
+} as const;
 
 function FinanceScreen({ slug }: { slug: string }) {
   const { state, reload } = useCall("/v1/giving/finance/get", { communitySlug: slug }, isFinance);

@@ -115,7 +115,13 @@ async function plantGift(scope: Scope, campaignId: string, gift: Gift = {}): Pro
   return donationId;
 }
 
-const base: DonorHistoryInput = { emailBidx: MINE, timeZone: SYDNEY, now: NOW, limit: 500 };
+const base: DonorHistoryInput = {
+  emailBidx: MINE,
+  personId: null,
+  timeZone: SYDNEY,
+  now: NOW,
+  limit: 500,
+};
 
 const read = (scope: Scope, input: Partial<DonorHistoryInput> = {}) =>
   withAppTransaction(appSql, scope, (tx) => readDonorHistoryIn(tx, scope, { ...base, ...input }));
