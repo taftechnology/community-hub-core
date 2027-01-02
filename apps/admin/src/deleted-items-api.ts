@@ -47,11 +47,11 @@ export const deletedMoment = (timeZone: string, iso: string) =>
 export const purgeDay = (timeZone: string, now: number = Date.now()) =>
   format(timeZone, now + PURGE_AFTER_HOURS * 3_600_000, false);
 
-/** What every delete question says about one item, or several. */
-export const keptUntil = (timeZone: string, count = 1) =>
-  count === 1
-    ? `It is hidden now and can be restored until ${purgeDay(timeZone)}. Then it is deleted for good.`
-    : `They are hidden now and can be restored until ${purgeDay(timeZone)}. Then they are deleted for good.`;
+/** What every delete question says. `they` is for several items, and for a person. */
+export const keptUntil = (timeZone: string, they = false) =>
+  they
+    ? `They are hidden now and can be restored until ${purgeDay(timeZone)}. Then they are deleted for good.`
+    : `It is hidden now and can be restored until ${purgeDay(timeZone)}. Then it is deleted for good.`;
 
 export interface DeletedFailure {
   readonly kind: "failed";

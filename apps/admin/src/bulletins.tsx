@@ -350,9 +350,7 @@ export function BulletinsPage() {
   const stats = load.kind === "ready" && !showDeleted ? load.data.stats : null;
   const zone = browserTimeZone();
   const deleting =
-    pending?.kind === "selected" && selected.size !== 1
-      ? keptUntil(zone, selected.size)
-      : keptUntil(zone);
+    pending?.kind === "selected" && selected.size !== 1 ? keptUntil(zone, true) : keptUntil(zone);
 
   // "Deleted" is a choice of the status filter that the bulletin list itself never sees. Leaving
   // it reads the list again, which a restore may have changed.

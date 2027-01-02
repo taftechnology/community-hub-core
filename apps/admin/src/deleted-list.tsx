@@ -18,6 +18,7 @@ import {
   type DeletedItem,
   type DeletedKind,
 } from "./deleted-items-api";
+import { wrap } from "./record-documents";
 import { refusalText, useWritesOff } from "./writes-off";
 
 // The Deleted list of a screen, chosen in its status filter (ADR 0056). Nothing here can be opened
@@ -58,8 +59,8 @@ const WORDS: Record<
     name: "Title",
   },
   volunteers: {
-    restored: "was restored as they were, with their checks and documents.",
-    goesWith: "Their checks and documents go with it. The contact stays in All Contacts.",
+    restored: "was restored, with their checks and documents.",
+    goesWith: "Their checks and documents go with them. The contact stays in All Contacts.",
     limit: full("1,000", "volunteers"),
     name: "Name",
   },
@@ -303,7 +304,14 @@ export function DeletedList({
       {load.kind === "error" ? (
         <div className="flex flex-col items-start gap-3">
           <Alert variant="warning">{load.text}</Alert>
-          <Button type="button" variant="outline" onClick={reread}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              reread();
+              moveToTitle();
+            }}
+          >
             Retry
           </Button>
         </div>
@@ -321,12 +329,15 @@ export function DeletedList({
               key: "title",
               header: words.name,
               primary: true,
-              render: (item) => <span className="min-w-0 break-words">{item.title}</span>,
+              // The title takes the squeeze on a narrow window, not the two buttons.
+              render: (item) => (
+                <span className="block min-w-28 [overflow-wrap:anywhere]">{item.title}</span>
+              ),
             },
             {
               key: "by",
               header: "Deleted by",
-              render: (item) => <span className="min-w-0 break-words">{item.deletedBy}</span>,
+              render: (item) => <span className={wrap}>{item.deletedBy}</span>,
             },
             {
               key: "at",
@@ -345,7 +356,7 @@ export function DeletedList({
                     key: "actions",
                     header: "Actions",
                     render: (item: DeletedItem) => (
-                      <div className="flex flex-wrap justify-end gap-2">
+                      <div className="flex justify-end gap-2 max-sm:flex-wrap">
                         <Button
                           type="button"
                           variant="outline"
@@ -388,6 +399,7 @@ export function DeletedList({
               variant="outline"
               onClick={() => {
                 setPlace({ ...place, cursors: place.cursors.slice(0, -1) });
+                moveToTitle();
               }}
             >
               Previous page
@@ -397,6 +409,7 @@ export function DeletedList({
             cursor={load.nextCursor}
             onNext={(next) => {
               setPlace({ ...place, cursors: [...place.cursors, next] });
+              moveToTitle();
             }}
           />
         </div>

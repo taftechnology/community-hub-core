@@ -1060,7 +1060,7 @@ export function NoticesPage() {
         }
         description={
           pendingDelete?.kind === "selected"
-            ? keptUntil(zone, selectedCount)
+            ? keptUntil(zone, selectedCount !== 1)
             : `Are you sure you want to delete this notice? ${keptUntil(zone)}`
         }
         confirmLabel="Delete"

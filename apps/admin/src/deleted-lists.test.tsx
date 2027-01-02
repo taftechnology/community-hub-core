@@ -135,7 +135,7 @@ const CASES: ScreenCase[] = [
       buttons: ["Add volunteer"],
     },
     empty: "No deleted volunteers.",
-    restored: (t) => `"${t}" was restored as they were, with their checks and documents.`,
+    restored: (t) => `"${t}" was restored, with their checks and documents.`,
   },
   {
     kind: "forms",
@@ -524,6 +524,43 @@ describe("the Deleted list itself", () => {
     expect(api.bodies(LIST)[2]).toEqual({ communitySlug: SLUG });
   });
 
+  it.each(["Next page", "Previous page"])(
+    "moves focus to the title after %s, whose button goes",
+    async (name) => {
+      installApi({
+        [LIST]: (body) =>
+          body.cursor === "c2"
+            ? page([deletedRow({ title: "Second" })])
+            : page([deletedRow({ title: "First" })], "c2"),
+      });
+      await open(list());
+      if (name === "Previous page") {
+        await press("Next page");
+        screen.getByRole("button", { name: /^Restore / }).focus();
+      }
+      button(name).focus();
+
+      await press(name);
+
+      await waitFor(() => {
+        expect(document.activeElement).toBe(heading());
+      });
+    },
+  );
+
+  it("moves focus to the title after Retry, whose button goes", async () => {
+    let calls = 0;
+    installApi({ [LIST]: () => (++calls === 1 ? json(500) : page([deletedRow()])) });
+    await open(list());
+    button("Retry").focus();
+
+    await press("Retry");
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading());
+    });
+  });
+
   it("goes back to the start when the last row of a later page is restored", async () => {
     const api = installApi({
       [LIST]: (body) =>
@@ -647,7 +684,7 @@ describe("the Deleted list itself", () => {
     ],
     [
       "volunteers",
-      '"Kept" is deleted for good now. This can\'t be undone. Their checks and documents go with it. The contact stays in All Contacts.',
+      '"Kept" is deleted for good now. This can\'t be undone. Their checks and documents go with them. The contact stays in All Contacts.',
     ],
     [
       "forms",
@@ -978,7 +1015,7 @@ describe("the delete questions", () => {
         json(200, { volunteer: volunteer.makeDetail({ ...row }), documents: [] }),
     });
     await open(<VolunteersPage />);
-    const words = `Delete Alex Sample? ${kept(UNTIL)} Their checks and documents go with it. The contact stays in All Contacts.`;
+    const words = `Delete Alex Sample? ${keptMany(UNTIL)} Their checks and documents go with them. The contact stays in All Contacts.`;
 
     await menu("Alex Sample");
     says(words);

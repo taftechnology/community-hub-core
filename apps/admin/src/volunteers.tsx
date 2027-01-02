@@ -562,7 +562,7 @@ function Volunteers({ slug }: { slug: string }) {
         description={
           doomed === null
             ? ""
-            : `Delete ${doomed.name}? ${keptUntil(spoken(zone))} Their checks and documents go with it. The contact stays in All Contacts.`
+            : `Delete ${doomed.name}? ${keptUntil(spoken(zone), true)} Their checks and documents go with them. The contact stays in All Contacts.`
         }
         confirmLabel="Delete"
         cancelLabel="Cancel"
