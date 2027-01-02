@@ -329,8 +329,6 @@ describe("the numbers and the list", () => {
         "1 address has gifts both linked to a contact and not linked. Link the other gifts first, or these donors get two statements.",
       ),
     ).toBeTruthy();
-    press("Open Donations");
-    expect(await screen.findByText("No donations yet")).toBeTruthy();
   });
 
   it("shows each donor with gifts, total and state, in words", async () => {
@@ -351,7 +349,7 @@ describe("the numbers and the list", () => {
     });
     expect(row("Donor 1").getByText("To email")).toBeTruthy();
     expect(row("Donor 1").getByText("$50.00")).toBeTruthy();
-    expect(row("No name").getByText("To print")).toBeTruthy();
+    expect(row("Not given").getByText("To print")).toBeTruthy();
     expect(row("Donor 3").getByText(`Sent ${formatPlainDay("2027-07-05")}`)).toBeTruthy();
     expect(row("Donor 3").getByText("$1,234.56")).toBeTruthy();
     expect(row("Donor 4").getByText("Changed since")).toBeTruthy();
@@ -464,6 +462,142 @@ describe("the numbers and the list", () => {
     press("Back to yearly statements");
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Donor 1" }));
+    });
+  });
+});
+
+describe("the gifts that belong to nobody", () => {
+  const WORDS = "Gifts of 2024-25 that belong to nobody";
+  const gift = {
+    id: ID(40),
+    donor: null,
+    anonymous: false,
+    campaignId: ID(41),
+    campaignTitle: "Roof fund",
+    campaignDeleted: false,
+    frequency: "once",
+    amountCents: 5000,
+    refundedCents: 0,
+    status: "paid",
+    createdAt: "2025-02-01T01:00:00.000Z",
+    receiptStatus: "none",
+    receiptNumber: null,
+    method: "cash",
+  };
+  const page = (donations: unknown[]) =>
+    json(200, { donations, page: 1, pageSize: 25, total: donations.length });
+  const lastBody = (api: Awaited<ReturnType<typeof open>>, path: string) => api.bodies(path).at(-1);
+  const owner = givingAccess({ view: true, manage: true, people: true, export: true });
+
+  /** Yearly statements of 2024-25, then its Open Donations. */
+  async function openNobody(donations: () => unknown[] = () => [gift]) {
+    const api = await open(
+      {
+        [DONATIONS]: () => page(donations()),
+        [LIST]: (request) =>
+          json(
+            200,
+            body(
+              ready({
+                financialYear: (request.financialYear as number | undefined) ?? 2027,
+                nobodyGifts: 1,
+              }),
+            ),
+          ),
+        "/v1/giving/donations/get": () => json(500),
+      },
+      owner,
+    );
+    fireEvent.change(screen.getByLabelText("Financial year"), { target: { value: "2025" } });
+    await waitFor(() => {
+      expect(screen.queryByText("Loading yearly statements")).toBeNull();
+    });
+    press("Open Donations");
+    await screen.findByText(WORDS);
+    return api;
+  }
+
+  it("lists them only, says so in words, and offers no export of them", async () => {
+    const api = await openNobody();
+    await screen.findByRole("button", { name: "Not given" });
+    expect(lastBody(api, DONATIONS)).toEqual({
+      communitySlug: SLUG,
+      nobodyInYear: 2025,
+      page: 1,
+    });
+    expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Yearly statements" })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Back to yearly statements" }),
+    );
+    await axeFindsNothing();
+  });
+
+  it("goes back to the year staff came from", async () => {
+    const api = await openNobody();
+    press("Back to yearly statements");
+    await screen.findByRole("button", { name: "Back to donations" });
+    await waitFor(() => {
+      expect(lastBody(api, LIST)).toEqual({ communitySlug: SLUG, financialYear: 2025 });
+    });
+    press("Back to donations");
+    await screen.findByRole("button", { name: "Export CSV" });
+    expect(screen.queryByText(WORDS)).toBeNull();
+    // Opened from Donations again, it starts on the latest year.
+    press("Yearly statements");
+    await waitFor(() => {
+      expect(lastBody(api, LIST)).toEqual({ communitySlug: SLUG });
+    });
+  });
+
+  it("shows all donations again, without the filters", async () => {
+    const api = await openNobody();
+    fireEvent.change(screen.getByLabelText("Method"), { target: { value: "cash" } });
+    press("Apply filters");
+    await waitFor(() => {
+      expect(lastBody(api, DONATIONS)).toEqual({
+        communitySlug: SLUG,
+        method: "cash",
+        nobodyInYear: 2025,
+        page: 1,
+      });
+    });
+    press("Show all donations");
+    await waitFor(() => {
+      expect(lastBody(api, DONATIONS)).toEqual({ communitySlug: SLUG, page: 1 });
+    });
+    expect(screen.queryByText(WORDS)).toBeNull();
+    expect(screen.getByLabelText<HTMLSelectElement>("Method").value).toBe("");
+    expect(screen.getByRole("button", { name: "Yearly statements" })).toBe(document.activeElement);
+  });
+
+  it("keeps to them after a filter is cleared, and when none is left", async () => {
+    const api = await openNobody(() => []);
+    await screen.findByText("No gifts of 2024-25 belong to nobody");
+    fireEvent.change(screen.getByLabelText("Method"), { target: { value: "cash" } });
+    press("Apply filters");
+    await screen.findByText("No donations match these filters");
+    press("Clear filters");
+    await screen.findByText("No gifts of 2024-25 belong to nobody");
+    expect(lastBody(api, DONATIONS)).toEqual({
+      communitySlug: SLUG,
+      nobodyInYear: 2025,
+      page: 1,
+    });
+  });
+
+  it("reads them again after a gift, so that a linked one has gone", async () => {
+    let listed: unknown[] = [gift];
+    const api = await openNobody(() => listed);
+    fireEvent.click(await screen.findByRole("button", { name: "Not given" }));
+    listed = [];
+    press("Back to donations");
+    await screen.findByText("No gifts of 2024-25 belong to nobody");
+    expect(screen.getByText(WORDS)).toBeTruthy();
+    expect(lastBody(api, DONATIONS)).toEqual({
+      communitySlug: SLUG,
+      nobodyInYear: 2025,
+      page: 1,
     });
   });
 });

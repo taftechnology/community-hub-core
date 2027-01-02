@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   givingCheckoutBody,
+  givingDonationsExportBody,
+  givingDonationsListBody,
   givingCheckoutReadQuery,
   givingCheckoutReadResponse,
   givingCheckoutSessionId,
@@ -368,5 +370,20 @@ describe("statements for all donors", () => {
     for (const code of ["year_not_ended", "run_going", "nobody_to_email", "statement_changed"]) {
       expect(GIVING_DONATION_ERROR_CODES).toContain(code);
     }
+  });
+});
+
+describe("the donations list on the gifts that belong to nobody", () => {
+  const body = { communitySlug: "parish", nobodyInYear: 2027 };
+
+  it("takes one financial year, as a whole number", () => {
+    expect(givingDonationsListBody.parse(body)).toEqual(body);
+    for (const nobodyInYear of [1999, 10_000, 2027.5, "2027", true, null]) {
+      expect(givingDonationsListBody.safeParse({ ...body, nobodyInYear }).success).toBe(false);
+    }
+  });
+
+  it("is not something an export takes", () => {
+    expect(givingDonationsExportBody.safeParse(body).success).toBe(false);
   });
 });

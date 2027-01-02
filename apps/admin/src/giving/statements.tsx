@@ -100,7 +100,7 @@ const CODE_TEXT: Readonly<Record<string, string>> = {
 
 const number = (n: number) => n.toLocaleString("en-AU");
 const many = (n: number, one: string, more = `${one}s`) => `${number(n)} ${n === 1 ? one : more}`;
-const nameOf = (donor: Donor) => donor.name ?? "No name";
+const nameOf = (donor: Donor) => donor.name ?? "Not given";
 const selectorOf = (donor: Donor) =>
   donor.personId !== null
     ? { personId: donor.personId }
@@ -138,12 +138,23 @@ type Printing =
 
 type FocusOn = "list" | "run" | { readonly row: string };
 
-export function Statements({ slug, onBack }: { slug: string; onBack: () => void }) {
+export function Statements({
+  slug,
+  initialYear,
+  onBack,
+  onOpenNobody,
+}: {
+  slug: string;
+  /** The year to start on. Without one, the latest that has ended. */
+  initialYear: number | undefined;
+  onBack: () => void;
+  onOpenNobody: (financialYear: number) => void;
+}) {
   const { access } = usePeopleAccess();
   const { writesOff, refused } = useWritesOff();
   const hidden = usePageHidden();
 
-  const [chosen, setChosen] = useState<number | undefined>(undefined);
+  const [chosen, setChosen] = useState<number | undefined>(initialYear);
   const [years, setYears] = useState<readonly number[]>([]);
   const [filter, setFilter] = useState<DonorState | "">("");
   // The cursor of each page after the first, so Previous page can go back.
@@ -745,14 +756,20 @@ export function Statements({ slug, onBack }: { slug: string; onBack: () => void 
           ))}
         </div>
       ) : null}
-      {counts !== null && counts.nobodyGifts > 0 ? (
+      {year !== null && counts !== null && counts.nobodyGifts > 0 ? (
         <div className="flex flex-col items-start gap-2 text-sm text-foreground">
           <p className="m-0">
             {counts.nobodyGifts === 1
               ? "1 gift belongs to nobody: it has only a name or nothing, or its donor was erased. Link it to a contact so it is on a statement."
               : `${number(counts.nobodyGifts)} gifts belong to nobody: they have only a name or nothing, or their donor was erased. Link them to a contact so they are on a statement.`}
           </p>
-          <Button type="button" variant="outline" onClick={onBack}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              onOpenNobody(year);
+            }}
+          >
             Open Donations
           </Button>
         </div>

@@ -449,6 +449,8 @@ export const givingDonationsListBody = z
   .object({
     communitySlug: slug,
     ...donationFilterFields,
+    /** Only the gifts that belong to nobody in this financial year. An export doesn't take it. */
+    nobodyInYear: z.number().int().min(2000).max(9999).optional(),
     page: z.number().int().min(1).max(GIVING_CAMPAIGN_PAGE_MAX).optional(),
   })
   .strict();

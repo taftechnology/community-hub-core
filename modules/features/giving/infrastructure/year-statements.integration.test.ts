@@ -11,6 +11,7 @@ import { createPlaintextAppSql, createPlaintextDirectSql } from "@community-hub/
 
 import { plantManualGift } from "../public/testing.js";
 import type { GiftContacts } from "./add-gift.js";
+import { createDonationsRepository } from "./donations.js";
 import type { DonorSealer } from "./ledger.js";
 import {
   createStatementsRepository,
@@ -387,6 +388,78 @@ describe("the donors of a year", () => {
     await restore(gone);
     expect((await donors(w)).map((d) => d.key)).toContain(gone);
     expect((await count(w)).deletedContacts).toBe(0);
+  });
+
+  it("lists in Donations exactly the gifts it counts as nobody's", async () => {
+    const w = await world();
+    const other = await world();
+    const me = await contact(w, { email: "me@example.test" });
+    const gone = await contact(w, { family: "Deleted" });
+    const erased = await contact(w, { family: "Erased" });
+    const nobody: string[] = [];
+    const bare = { email: null, name: null } as const;
+
+    // Counted: a name only, nothing at all, and an erased donor's.
+    for (let i = 0; i < 26; i += 1) {
+      nobody.push((await gift(w, { email: null })).donationId);
+    }
+    nobody.push((await gift(w, bare)).donationId);
+    nobody.push((await gift(w, { personId: erased, email: "was@example.test" })).donationId);
+    // Both edges of the year in Sydney.
+    nobody.push((await gift(w, { ...bare, at: "2026-06-30T14:00:00.000Z" })).donationId);
+    nobody.push((await gift(w, { ...bare, at: "2027-06-30T13:59:59.999Z" })).donationId);
+    // Refunded in part and in full are still paid gifts.
+    for (const refunded of [100, 5000]) {
+      const paid = await gift(w, bare);
+      await card(paid, { refunded });
+      nobody.push(paid.donationId);
+    }
+
+    // Not counted: other years, deleted, not paid, a contact's, an address's, another parish's.
+    await gift(w, { ...bare, at: "2026-06-30T13:59:59.999Z" });
+    await gift(w, { ...bare, at: "2027-06-30T14:00:00.000Z" });
+    await gift(w, { ...bare, deleted: true });
+    for (const status of ["pending", "failed", "disputed", "dispute_lost", "review", "expired"]) {
+      await card(await gift(w, bare), { status });
+    }
+    await gift(w, { ...bare, personId: me });
+    await gift(w, { ...bare, personId: gone });
+    await hide(gone);
+    await gift(w, { email: "address@example.test" });
+    await gift(other, bare);
+    await erase(w, erased);
+
+    const repo = createDonationsRepository({
+      sql: appSql as never,
+      now: () => NOW,
+      sealer,
+      provider: {} as never,
+    });
+    const listed: string[] = [];
+    for (let page = 1; page <= 2; page += 1) {
+      const result = await repo.list(w.scope, { nobodyInYear: YEAR, page });
+      expect(result.total).toBe(nobody.length);
+      listed.push(...result.donations.map((d) => d.id));
+    }
+    expect(listed.sort()).toEqual([...nobody].sort());
+    expect((await count(w)).nobodyGifts).toBe(listed.length);
+
+    // Another filter narrows within them.
+    expect(
+      (await repo.list(w.scope, { nobodyInYear: YEAR, status: "partly_refunded" })).total,
+    ).toBe(1);
+    expect((await repo.list(w.scope, { nobodyInYear: YEAR, frequency: "recurring" })).total).toBe(
+      0,
+    );
+
+    // A gift leaves once it is linked.
+    await link(nobody[0]!, me);
+    const after = await repo.list(w.scope, { nobodyInYear: YEAR });
+    expect(after.total).toBe(nobody.length - 1);
+    expect((await count(w)).nobodyGifts).toBe(nobody.length - 1);
+    await expect(repo.list(w.scope, { nobodyInYear: 2027.5 })).rejects.toMatchObject({
+      code: "invalid_input",
+    });
   });
 
   it("puts 30 June and 1 July in Sydney in their own years", async () => {

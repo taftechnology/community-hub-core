@@ -1030,6 +1030,25 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
     expect((await list({ email: DONOR_NAME })).total).toBe(0);
   });
 
+  it("lists only a year's gifts that belong to nobody when asked, and exports none so", async () => {
+    const a = await newOrg("nobody", { entitled: true });
+    const bare = await gift(a, { email: null });
+    await gift(a, { email: "known.donor" + "@example.test" });
+    const ask = (extra: Record<string, unknown>, route = "list") =>
+      post(`${BASE}/${route}`, { communitySlug: a.slug, ...extra }, a.owner.accessToken);
+
+    // The world's clock is in December 2026, in the year that ends in 2027.
+    const listed = givingDonationsListResponse.parse(json(await ask({ nobodyInYear: 2027 })));
+    expect(listed.donations.map((d) => d.id)).toEqual([bare.donationId]);
+    expect(listed.total).toBe(1);
+    expect(givingDonationsListResponse.parse(json(await ask({ nobodyInYear: 2026 }))).total).toBe(
+      0,
+    );
+    expect((await ask({ nobodyInYear: "2027" })).status).toBe(400);
+    expect((await ask({ nobody: true })).status).toBe(400);
+    expect((await ask({ nobodyInYear: 2027 }, "export")).status).toBe(400);
+  });
+
   it("pages 25 at a time, newest first, and caps the page number", async () => {
     const a = await newOrg("paging", { entitled: true });
     await bulkGifts(a, 30, "gv_page_");

@@ -737,7 +737,11 @@ async function openStatements(mode: Mode, run: unknown = null): Promise<void> {
         run,
       }),
   });
-  mount(<Statements slug={SLUG} onBack={() => {}} />, giving.everything, mode);
+  mount(
+    <Statements slug={SLUG} initialYear={undefined} onOpenNobody={() => {}} onBack={() => {}} />,
+    giving.everything,
+    mode,
+  );
   await screen.findByRole("button", { name: "Ada Example" });
   await settle();
 }

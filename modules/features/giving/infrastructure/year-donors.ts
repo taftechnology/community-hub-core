@@ -69,18 +69,28 @@ export const countedGift = (tx: AppTransaction) => tx`(d.deleted_at is null and 
 
 export const countedCents = (tx: AppTransaction) => tx`(p.amount_cents - p.refunded_cents)`;
 
+/** A counted gift received in one financial year. */
+export function giftOfYear(tx: AppTransaction, financialYear: number) {
+  const days = financialYearDays(financialYear);
+  return tx`(${countedGift(tx)}
+    and ${receivedDay(tx)} between ${days.from}::text::date and ${days.to}::text::date)`;
+}
+
+/** Not linked to a contact, and with no address or of an erased donor. */
+export const nobodysGift = (tx: AppTransaction) => tx`(d.person_id is null
+  and (d.donor_erased or d.donor_email_bidx is null or d.donor_email is null))`;
+
 /**
  * The CTEs `gifts` (the year's counted gifts), `statements` (the year's, with whose each is) and
  * `listed` (one row a donor, with its state). `who` is a contact's id or an address's index.
  */
 export function yearCtes(tx: AppTransaction, scope: LedgerScope, financialYear: number, now: Date) {
-  const days = financialYearDays(financialYear);
   // Text, so that it is read the same by a client whose date serialiser was replaced.
   const stale = new Date(now.getTime() - STATEMENT_SENDING_TIMEOUT_MS).toISOString();
   return tx`
     gifts as materialized (
       select d.id, d.person_id, d.donor_email_bidx as idx, d.donor_erased,
-             d.donor_email is not null as has_email,
+             d.donor_email is not null as has_email, ${nobodysGift(tx)} as nobody,
              coalesce(p.settled_at, p.created_at) as at, ${countedCents(tx)} as cents,
              case when d.person_id is not null then d.person_id::text
                   when not d.donor_erased then encode(d.donor_email_bidx, 'hex') end as who
@@ -88,8 +98,7 @@ export function yearCtes(tx: AppTransaction, scope: LedgerScope, financialYear: 
       join app.payments p
         on p.org_id = d.org_id and p.community_id = d.community_id and p.id = d.payment_id
       where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
-        and ${countedGift(tx)}
-        and ${receivedDay(tx)} between ${days.from}::text::date and ${days.to}::text::date
+        and ${giftOfYear(tx, financialYear)}
     ),
     contacts as (
       -- The clear columns of readMailableAddress's rule; a test holds the two together.
@@ -187,8 +196,7 @@ export async function countYearDonors(
     union all
     select 'changed_email', count(*)::int from listed where state = 'changed' and has_address
     union all
-    select 'nobody', count(*)::int from gifts
-    where person_id is null and (donor_erased or idx is null or not has_email)
+    select 'nobody', count(*)::int from gifts where nobody
     union all
     select 'deleted', count(*)::int from contacts where deleted and total > 0
     union all

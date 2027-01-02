@@ -26,6 +26,7 @@ import {
   type DonorSealer,
   type LedgerScope,
 } from "./ledger.js";
+import { giftOfYear, nobodysGift } from "./year-donors.js";
 import { DONATION_NOTE_LABEL } from "./add-gift.js";
 import type { SendOutcome } from "./receipts.js";
 import { refundedSoFar, refundRecords, runRefund, type RefundProvider } from "./refunds.js";
@@ -60,6 +61,8 @@ export interface DonationFilters {
   readonly to?: string;
   /** An exact donor email. */
   readonly email?: string;
+  /** Only the gifts that belong to nobody in this financial year. */
+  readonly nobodyInYear?: number;
   readonly page?: number;
 }
 
@@ -272,6 +275,10 @@ export function createDonationsRepository(deps: DonationsDeps) {
     if (filters.method !== undefined && !DONATION_METHODS.includes(filters.method)) {
       throw new GivingError("invalid_input");
     }
+    const year = filters.nobodyInYear;
+    if (year !== undefined && !(Number.isInteger(year) && year >= 2000 && year <= 9999)) {
+      throw new GivingError("invalid_input");
+    }
     const status = filters.status;
     const statusSql =
       status === undefined
@@ -302,6 +309,7 @@ export function createDonationsRepository(deps: DonationsDeps) {
           : tx`and p.created_at < ((${filters.to}::date) + 1)::timestamp at time zone ${GIVING_TIME_ZONE}`
       }
       ${emailIndex === null ? tx`` : tx`and d.donor_email_bidx = ${emailIndex}`}
+      ${year === undefined ? tx`` : tx`and ${giftOfYear(tx, year)} and ${nobodysGift(tx)}`}
     `;
   }
 

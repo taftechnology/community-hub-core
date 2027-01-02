@@ -177,6 +177,7 @@ export function givingDonationRoutes(deps: GivingDonationRouteDeps): GateRoute[]
     handle(request, context, givingDonationsListBody, VIEW, async ({ body, scope, ports }) => {
       const result = await ports.donations.list(scope, {
         ...filtersOf(body),
+        ...(body.nobodyInYear === undefined ? {} : { nobodyInYear: body.nobodyInYear }),
         ...(body.page === undefined ? {} : { page: body.page }),
       });
       const answer: GivingDonationsListResponse = {
