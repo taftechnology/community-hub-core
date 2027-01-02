@@ -1,7 +1,10 @@
+import { CHOOSE_A_PLAN } from "./billing.js";
 import type { Journey } from "../src/journey.js";
 import { signInAsOwner } from "./lib/invitee.js";
-import { setCommunity } from "./lib/community.js";
-import { waitForActiveSubscription } from "./lib/plan.js";
+import { greeting, openDashboardOfParish, setCommunity } from "./lib/community.js";
+import { expectMenuWithModules } from "./lib/menu.js";
+import { breathe } from "./lib/pace.js";
+import { waitForActiveSubscription, waitForPlan } from "./lib/plan.js";
 import { openSettingsScreen } from "./lib/sign-in.js";
 
 const STEP_MS = 30_000;
@@ -12,11 +15,12 @@ const CHECKOUT_MS = 120_000;
  * published test card. It refuses to continue, and the redirect is aborted, unless the session is
  * a test-mode one. It runs by default, after billing-readonly and before the People and Mass Times
  * journeys, because the plan those screens need is assigned only by Stripe's webhook after a
- * subscription starts. It then waits for the subscription to show as Active.
+ * subscription starts. It then waits for the subscription to show as Active, and sees the menu
+ * list the modules again and the Dashboard's panel for no plan gone.
  */
 export const billingCheckout: Journey = {
   name: "billing-checkout",
-  order: 5,
+  order: 6,
   identity: "owner-checkout",
   role: "owner",
   needsSelfServe: true,
@@ -44,6 +48,17 @@ export const billingCheckout: Journey = {
     const origin = new URL(ctx.adminUrl).origin;
     await page.waitForURL((url) => url.origin === origin, { timeout: CHECKOUT_MS });
     await setCommunity(page, ctx);
+    // The admin lands on the Dashboard, which reads from the service. Leaving it before the answers
+    // are in leaves them never taken in, and the page then never falls quiet for a later wait.
+    await breathe(page);
     await waitForActiveSubscription(page, ctx);
+    await waitForPlan(page, ctx, { label: "Records" });
+    const parish = await openDashboardOfParish(page, ctx);
+    await page.getByText(greeting(parish), { exact: true }).waitFor({ timeout: STEP_MS });
+    await expectMenuWithModules(page);
+    if ((await page.getByText(CHOOSE_A_PLAN, { exact: true }).count()) > 0) {
+      throw new Error("the Dashboard still says to choose a plan");
+    }
+    await ctx.checkScreens(page);
   },
 };

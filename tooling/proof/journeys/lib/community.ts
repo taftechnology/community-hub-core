@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import type { JourneyContext } from "../../src/journey.js";
+import { openAdmin } from "../../src/screens.js";
 import { breathe } from "./pace.js";
 
 const STEP_TIMEOUT_MS = 30_000;
@@ -37,6 +38,37 @@ export async function setCommunity(page: Page, ctx: JourneyContext): Promise<voi
     );
   }
   await chooseOwnCommunity(page, ctx);
+}
+
+/**
+ * Opens the Dashboard from a fresh load and returns the parish's name as the admin shows it, read
+ * from the admin's own list of communities. The name is never printed.
+ */
+export async function openDashboardOfParish(page: Page, ctx: JourneyContext): Promise<string> {
+  // A screen still reading is not left: that would abort its requests.
+  await breathe(page);
+  const answered = page.waitForResponse((response) => response.url().endsWith(LIST_PATH), {
+    timeout: STEP_TIMEOUT_MS,
+  });
+  answered.catch(() => undefined);
+  await openAdmin(page, ctx.adminUrl);
+  const response = await answered;
+  const list =
+    response.status() === 200
+      ? ((await response.json()) as { communities?: Listed[] }).communities
+      : undefined;
+  await setCommunity(page, ctx);
+  const own = list?.find((item) => item.slug === ctx.communitySlug);
+  if (own === undefined) {
+    throw new Error(UNCLEAR);
+  }
+  // As the admin does: a parish with no name yet goes by its short name.
+  return own.label === "" ? own.slug : own.label;
+}
+
+/** What the Dashboard says under its title. */
+export function greeting(parish: string): string {
+  return `Welcome back. Here's what's happening at ${parish}.`;
 }
 
 async function waitUntilReady(page: Page): Promise<void> {

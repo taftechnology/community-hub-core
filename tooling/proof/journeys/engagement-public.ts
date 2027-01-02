@@ -204,12 +204,12 @@ async function appHome(page: Page, ctx: JourneyContext): Promise<void> {
   }
 }
 
-/** Journey 12: what a parish publishes: a notice, a bulletin, an event and the app home. */
+/** Journey 18: what a parish publishes: a notice, a bulletin, an event and the app home. */
 export const engagementPublic: Journey = {
   name: "engagement-public",
-  order: 12,
+  order: 19,
   needs: "billing-checkout",
-  identity: "public",
+  identity: "pictures",
   role: "community_admin",
   emailCodeBudget: 1,
   allow: { console: [], requests: [] },

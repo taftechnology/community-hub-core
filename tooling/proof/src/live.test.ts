@@ -11,7 +11,7 @@ import {
 } from "./live.js";
 import { JOURNEYS } from "../journeys/index.js";
 import type { Journey } from "./journey.js";
-import { selectJourneys } from "./runner.js";
+import { selectFrom, selectJourneys } from "./runner.js";
 import { SecretStore } from "./secrets.js";
 
 const ZONE = "staging.example.invalid";
@@ -56,24 +56,54 @@ describe("planInvitees", () => {
     expect(invitees.map((i) => i.journey)).toEqual([
       "auth-invite-passkey",
       "auth-backup",
+      "auth-reset",
+      "office",
       "list-email",
+      "giving",
       "settings",
       "people-contacts",
       "people-family",
       "people-children",
-      "engagement-mass-times",
-      "engagement-public",
+      "pictures",
       "forms-public",
       "app-member",
-      "giving",
     ]);
     expect(invitees.map((i) => i.role)).toEqual([
       "staff",
       "staff",
+      "org_admin",
       ...Array.from({ length: 10 }, () => "community_admin"),
     ]);
-    expect(new Set(invitees.map((i) => i.email)).size).toBe(12);
+    expect(new Set(invitees.map((i) => i.email)).size).toBe(13);
     expect(invitees.every((i) => i.email.endsWith(`@inbox.${ZONE}`))).toBe(true);
+  });
+
+  it("sends one invitation to each identity, whichever journeys are selected", () => {
+    const names = JOURNEYS.map((journey) => journey.name);
+    const selections = [
+      selectJourneys(JOURNEYS),
+      ...names.map((name) => selectJourneys(JOURNEYS, name)),
+      // A resume runs from any journey on.
+      ...names.map((name) => selectFrom(JOURNEYS, name)),
+    ];
+    for (const selected of selections) {
+      const invitees = planInvitees(selected, "abcdefgh", `inbox.${ZONE}`);
+      const wanted = selected.filter((journey) => journey.role !== "owner");
+      expect(invitees.map((i) => i.identity)).toEqual([
+        ...new Set(wanted.map((journey) => journey.identity)),
+      ]);
+    }
+  });
+
+  it("invites the shared user when only a later journey of it is selected", () => {
+    const invitees = planInvitees(
+      selectJourneys(JOURNEYS, "engagement-public"),
+      "abcdefgh",
+      `inbox.${ZONE}`,
+    );
+    expect(invitees.map((i) => [i.journey, i.identity])).toEqual([
+      ["engagement-public", "pictures"],
+    ]);
   });
 
   it("with --only invites only for the named journey", () => {
@@ -185,6 +215,7 @@ describe("go --without", () => {
     expect(() => parseGoArgs(["--without", "forms-public"])).toThrow();
     expect(() => parseGoArgs(["--without"])).toThrow();
     expect(() => parseGoArgs(["--only", "giving", "--without", "giving"])).toThrow();
+    expect(() => parseGoArgs(["--only", "payments", "--without", "giving"])).toThrow();
   });
 
   it("is not an option of run or rehearse", () => {

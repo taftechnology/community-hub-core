@@ -18,7 +18,7 @@ export const MINOR_VIEW_PATH = "/v1/people/minors/view";
 
 const STEP_MS = 30_000;
 
-async function createHousehold(page: Page, label: string): Promise<void> {
+export async function createHousehold(page: Page, label: string): Promise<void> {
   await page.getByRole("button", { name: "Create household", exact: true }).click();
   await page.getByLabel("Household name (optional)", { exact: true }).fill(label);
   await page.getByRole("button", { name: "Save household", exact: true }).click();
@@ -110,14 +110,14 @@ async function hideAndRestoreFamily(page: Page, label: string): Promise<void> {
 }
 
 /**
- * Journey 9: Family Records. A family with one adult guardian and one minor, two emergency
+ * Journey 14: Family Records. A family with one adult guardian and one minor, two emergency
  * contacts, the minor's field View with a fresh second factor, then hide and restore a family.
  * The user is a Community Admin, because only a guardian or the Community Admin may view a
  * minor's details (ADR 0017).
  */
 export const peopleFamily: Journey = {
   name: "people-family",
-  order: 9,
+  order: 15,
   needs: "billing-checkout",
   identity: "family",
   role: "community_admin",

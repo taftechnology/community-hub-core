@@ -92,7 +92,7 @@ async function waitUntilPaid(ctx: JourneyContext, gift: Gift, session: string): 
   }
 }
 
-async function follow(page: Page, ctx: JourneyContext, url: string): Promise<void> {
+export async function follow(page: Page, ctx: JourneyContext, url: string): Promise<void> {
   assertGivingCheckoutUrl(ctx, url);
   try {
     await page.goto(url);
@@ -286,7 +286,7 @@ const REFUSED = [ONBOARDING_PATH, CANCEL_PATH, REFUND_PATH, EXPORT_PATH].map((pa
  */
 export const giving: Journey = {
   name: "giving",
-  order: 15,
+  order: 11,
   needs: "billing-checkout",
   identity: "giving",
   role: "community_admin",

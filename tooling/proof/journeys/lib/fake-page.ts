@@ -22,6 +22,38 @@ export interface FakeOptions {
   onClick?: Record<string, () => void>;
   /** Makes `waitForResponse` answer only once `release()` is called, as a request still in flight. */
   holdResponses?: boolean;
+  /**
+   * What `waitForResponse` answers, by API path, for a POST. A list is answered in turn, and its
+   * last answer stays.
+   */
+  answers?: Record<string, FakeAnswer | readonly FakeAnswer[]>;
+  /** The API paths a click on a target sends a request to, told to `page.on("request")`. */
+  requestsOnClick?: Record<string, readonly string[]>;
+  /** What a locator's `evaluate` answers, by target description. Default: a decoded stored picture. */
+  evaluations?: Record<string, unknown>;
+  /** What the page's `evaluate` answers, told what it was given. Default: undefined. */
+  pageEvaluation?: (argument: unknown) => unknown;
+}
+
+/** A picture the browser decoded, read from a store. */
+export const DECODED = { width: 640, src: "https://private.example.invalid/signed" };
+
+export interface FakeAnswer {
+  status?: number;
+  body?: unknown;
+  /** The headers of the request that was answered. */
+  headers?: Record<string, string>;
+}
+
+function apiResponse(path: string, answer: FakeAnswer) {
+  const status = answer.status ?? 200;
+  return {
+    url: () => `https://api.example.test${path}`,
+    ok: () => status >= 200 && status < 300,
+    status: () => status,
+    json: async () => answer.body ?? {},
+    request: () => ({ method: () => "POST", allHeaders: async () => answer.headers ?? {} }),
+  };
 }
 
 interface LocatorOptions {
@@ -50,6 +82,9 @@ function describeText(kind: string, value: string | RegExp, options?: LocatorOpt
 const ABSENT_BY_DEFAULT = new Set([
   'css([data-slot="switcher"])',
   'role(heading,"Your communities",exact)',
+  // An account waiting for a set-up code is offered no way to set up.
+  'role(button,"Use an authenticator app",exact)',
+  'role(heading,"Set up two-step sign-in",exact)',
 ]);
 
 // The code a working admin shows after an invitation is sent. Made of parts, so no whole code is
@@ -82,6 +117,13 @@ export function fakePage(options: FakeOptions = {}): FakePage {
   const log: string[] = [];
   let currentUrl = "about:blank";
   const waiting: Array<() => void> = [];
+  const listeners: Array<(request: unknown) => void> = [];
+  const given = new Map<string, FakeAnswer[]>(
+    Object.entries(options.answers ?? {}).map(([path, answer]) => [
+      path,
+      [answer].flat() as FakeAnswer[],
+    ]),
+  );
 
   function locator(target: string): Record<string, unknown> {
     const child = (suffix: string) => locator(target === "" ? suffix : `${target} > ${suffix}`);
@@ -90,6 +132,10 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       and: (other: { target?: string }) => child(`and(${other.target ?? "?"})`),
       click: async () => {
         log.push(`click ${target}`);
+        for (const path of options.requestsOnClick?.[target] ?? []) {
+          const sent = { url: () => `https://api.example.test${path}`, method: () => "POST" };
+          for (const listener of listeners) listener(sent);
+        }
         options.onClick?.[target]?.();
       },
       fill: async () => void log.push(`fill ${target}`),
@@ -97,6 +143,11 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       selectOption: async () => void log.push(`select ${target}`),
       press: async (key: string) => void log.push(`press ${key} ${target}`),
       setInputFiles: async () => void log.push(`setInputFiles ${target}`),
+      scrollIntoViewIfNeeded: async () => undefined,
+      evaluate: async () => {
+        log.push(`evaluate ${target}`);
+        return options.evaluations?.[target] ?? DECODED;
+      },
       waitFor: async () => {
         log.push(`waitFor ${target}`);
         if (options.rejectWaitFor?.(target) === true) {
@@ -134,9 +185,25 @@ export function fakePage(options: FakeOptions = {}): FakePage {
     url: () => currentUrl,
     reload: async () => void log.push("reload"),
     route: async (pattern: string) => void log.push(`route ${pattern}`),
-    evaluate: async () => void log.push("evaluate"),
-    // A wait for the accept request is answered with success, and is neither logged nor held.
+    evaluate: async (_run: unknown, argument: unknown) => {
+      log.push("evaluate");
+      return options.pageEvaluation?.(argument);
+    },
+    close: async () => void log.push("page closed"),
+    unroute: async (pattern: string) => void log.push(`unroute ${pattern}`),
+    emulateMedia: async (media: { media?: string | null }) =>
+      void log.push(`emulateMedia ${String(media.media)}`),
+    // A wait for a path in `answers`, or for the accept request, which is answered with success,
+    // is neither logged nor held.
     waitForResponse: async (matches?: (response: unknown) => boolean) => {
+      for (const [path, queue] of given) {
+        const answer = queue[0] ?? {};
+        const response = apiResponse(path, answer);
+        if (matches?.(response) === true) {
+          if (queue.length > 1) queue.shift();
+          return response;
+        }
+      }
       const accepted = acceptAnswer();
       if (matches?.(accepted) === true) {
         return accepted;
@@ -155,8 +222,12 @@ export function fakePage(options: FakeOptions = {}): FakePage {
         throw new Error("the page never reached the awaited address");
       }
     },
-    on: () => undefined,
+    on: (event: string, listener: (request: unknown) => void) => {
+      if (event === "request") listeners.push(listener);
+    },
+    off: () => undefined,
     context: () => ({
+      newPage: async () => options.second,
       browser: () => ({
         newContext: async () => ({
           newPage: async () => options.second,

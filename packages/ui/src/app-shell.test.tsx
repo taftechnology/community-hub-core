@@ -95,4 +95,18 @@ describe("AppShell", () => {
     );
     expect(screen.getByRole("main").className).toContain("lg:p-(--ch-space-6)");
   });
+
+  // An sr-only child is position:absolute. Without a positioned scroll area its containing block is
+  // the page, so it stretches the document and the wheel scrolls the whole shell away. Print turns
+  // the positioning off, so a PrintSheet inside main is still placed on the page.
+  it("makes the scroll area the containing block of its absolute children, on screen only", () => {
+    render(
+      <AppShell sidebar={<div>Sidebar</div>} topBar={<div>TopBar</div>}>
+        <div>Content</div>
+      </AppShell>,
+    );
+    const classes = screen.getByRole("main").className.split(" ");
+    expect(classes).toContain("relative");
+    expect(classes).toContain("print:static");
+  });
 });

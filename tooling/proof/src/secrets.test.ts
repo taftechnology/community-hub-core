@@ -75,6 +75,11 @@ describe("secret store tells the output filter", () => {
     expect(refusedKinds("typed half1half2")).toContain("secret-value");
   });
 
+  it("registers the set-up code without its hyphens too", () => {
+    new SecretStore().setSecret("owner", "setupCode", "half3-half4");
+    expect(refusedKinds("typed half3half4")).toContain("secret-value");
+  });
+
   it("does not print an invitation code it holds", () => {
     const store = new SecretStore();
     store.setSecret("invitee", "inviteCode", "invite-code-value");

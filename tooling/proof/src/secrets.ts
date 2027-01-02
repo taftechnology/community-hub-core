@@ -37,7 +37,8 @@ export class SecretStore {
     if (kind === "inviteLink") {
       registerSecretValue(value.replace(/^#invite=/, ""));
     }
-    if (kind === "inviteCode") {
+    // Both codes are shown in groups, and may be typed or echoed without the hyphens.
+    if (kind === "inviteCode" || kind === "setupCode") {
       registerSecretValue(value.replaceAll("-", ""));
     }
   }

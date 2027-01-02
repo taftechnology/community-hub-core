@@ -66,7 +66,7 @@ function named(name: string, order: number, events: string[]): Journey {
   };
 }
 
-function run(extra: Partial<LiveRun> = {}) {
+function run(extra: Partial<LiveRun> = {}, names = ["app-member", "giving"]) {
   const seen: { name: string; page: unknown; ctx: Record<string, unknown> }[] = [];
   const pages: unknown[] = [];
   let closed = 0;
@@ -105,7 +105,7 @@ function run(extra: Partial<LiveRun> = {}) {
       inboxBucket: "",
     },
     browser,
-    journeys: [journey("app-member", 12), journey("giving", 13)],
+    journeys: names.map((name, at) => journey(name, 12 + at)),
     ownerEmail: `proof-owner-abcdefgh@inbox.${ZONE}`,
     communitySlug: "proof-0a1b2c3d",
     only: undefined,
@@ -153,6 +153,46 @@ describe("go's pause, wired into a run", () => {
     expect(world.signIns).toBe(0);
     expect(w.lines.join("")).toContain("result giving: left out");
     expect(w.lines.join("")).not.toContain("result giving: passed");
+  });
+});
+
+describe("go and payments", () => {
+  it("signs payments in on the page it held, when giving is not run", async () => {
+    const w = run({}, ["payments"]);
+    expect(await w.done).toBe(0);
+    expect(w.seen[0]?.ctx.signedIn).toBe(true);
+    expect(w.seen[0]?.page).toBe(w.pages[0]);
+  });
+
+  it("leaves payments out with --without giving", async () => {
+    const w = run({ without: "giving" }, ["giving", "payments"]);
+    expect(await w.done).toBe(0);
+    expect(w.seen).toEqual([]);
+    expect(w.lines.join("")).toContain("result payments: left out");
+    expect(w.lines.join("")).not.toContain("result payments: passed");
+  });
+
+  it("prints the emails of the last 24 hours just before payments", async () => {
+    const w = run({ emailsSentInLastDay: async () => 37 }, ["giving", "payments"]);
+    expect(await w.done).toBe(0);
+    const text = w.lines.join("");
+    const at = text.indexOf("emails sent in the last 24 hours: 37");
+    expect(at).toBeGreaterThan(text.indexOf("journey giving: passed"));
+    expect(at).toBeLessThan(text.indexOf("journey payments: passed"));
+    expect(text.split("last 24 hours")).toHaveLength(2);
+  });
+
+  it("still runs payments when that figure can't be read", async () => {
+    const w = run(
+      {
+        emailsSentInLastDay: async () => {
+          throw new Error("quota");
+        },
+      },
+      ["payments"],
+    );
+    expect(await w.done).toBe(0);
+    expect(w.seen.map((item) => item.name)).toEqual(["payments"]);
   });
 });
 

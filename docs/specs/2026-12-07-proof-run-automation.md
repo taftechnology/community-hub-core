@@ -116,7 +116,7 @@ In:
      2. Seeds the billing settings, the starter plan and the test catalogue in-process, with the functions `billing-admin` uses.
      3. Provisions the owner in-process through `provision-owner`'s core, with the same proof checks. The core imports `issueSetupCodeForProvision` itself, so `tooling/` never imports it.
      4. Runs every journey. The harness reads codes and links from the mail sink's structured records (no MIME and no DKIM headers locally) and pays on the fake page.
-     5. As a self-check of resume, runs `--resume people-family` against the state it just wrote.
+     5. As a self-check of resume, runs `--resume engagement-public` against the state it just wrote.
      6. Stops the stack and drops its data.
 
      Its report is marked `target: local`.

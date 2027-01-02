@@ -2,6 +2,7 @@
 // only if it was sent by the product, signed by its domain, and passed SES's own checks. Values
 // it returns (a code, an invitation fragment) go to the caller, never to the log.
 
+import { registerSecretValue } from "./filter.js";
 import { accepted, decodeWords, parsePart, plainText, type Part } from "./mail-message.js";
 import type { InboxObject } from "./preflight.js";
 
@@ -110,6 +111,16 @@ export function readAccepted(
  * reads. Other messages are left where they are. Times out without naming any address.
  */
 export async function readMessage(
+  deps: InboxSource,
+  want: { recipient: string; kind: MessageKind },
+): Promise<string> {
+  const value = await nextMessage(deps, want);
+  // A code is told to the output filter as it is read, so a failure picture covers it too.
+  registerSecretValue(value);
+  return value;
+}
+
+async function nextMessage(
   deps: InboxSource,
   want: { recipient: string; kind: MessageKind },
 ): Promise<string> {

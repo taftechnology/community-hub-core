@@ -61,10 +61,11 @@ function resumedWithInvitation() {
  * A page whose accept request is answered when Accept is clicked, to a wait that began before the
  * click. On success it moves to Users & Roles, as the admin does; else only the nav moves it there.
  */
-function inviteePage(acceptStatus = 200) {
+function inviteePage(acceptStatus = 200, counts: Record<string, number> = {}) {
   let deliver: () => void = () => undefined;
   const fake: { setUrl?: (url: string) => void } = {};
   const result = fakePage({
+    counts,
     onClick: {
       [ACCEPT]: () => {
         deliver();
@@ -287,5 +288,50 @@ describe("inviteUsers", () => {
     const { page, ctx } = inviting({ [CODE_SHOWN]: "not a code" });
     await expect(inviteUsers(page, ctx)).rejects.toThrow(/^the invitation dialog showed no code$/);
     expect(ctx.store.getSecret(INVITED, "inviteCode")).toBeUndefined();
+  });
+});
+
+describe("one staff user shared by several journeys", () => {
+  const SEND = 'click role(button,"Send code",exact)';
+  const SET_UP = 'click role(button,"Use an authenticator app",exact)';
+  const SETUP_HEADING = 'role(heading,"Set up two-step sign-in",exact)';
+  const clicked = (log: readonly string[], entry: string) =>
+    log.filter((line) => line === entry).length;
+
+  it("accepts once; the next journey signs in with a code and the saved authenticator", async () => {
+    const first = inviteePage();
+    const ctx = contextWithInvitation();
+    await startAsInvitee(first.page, ctx);
+    expect(clicked(first.log, `click ${ACCEPT}`)).toBe(1);
+
+    const second = fakePage();
+    second.setUrl(USERS_URL);
+    await startAsInvitee(second.page, ctx);
+    expect(clicked(second.log, `click ${ACCEPT}`)).toBe(0);
+    expect(clicked(second.log, SEND)).toBe(1);
+    expect(second.log).toContain('fill label("Authenticator code")');
+    expect(clicked(second.log, SET_UP)).toBe(0);
+  });
+
+  it("accepts after a journey that stopped with the authenticator confirmed and no accept", async () => {
+    const next = inviteePage();
+    await startAsInvitee(next.page, resumedWithInvitation());
+    expect(clicked(next.log, SET_UP)).toBe(0);
+    expect(clicked(next.log, `click ${ACCEPT}`)).toBe(1);
+  });
+
+  it("sets up again after a journey that stopped before the authenticator was confirmed", async () => {
+    // The account has no second step, so the admin asks for the set-up, not for a code.
+    const next = inviteePage(200, { [SETUP_HEADING]: 1 });
+    await startAsInvitee(next.page, resumedWithInvitation());
+    expect(clicked(next.log, SET_UP)).toBe(1);
+    expect(clicked(next.log, `click ${ACCEPT}`)).toBe(1);
+  });
+
+  it("accepts after a journey that stopped before it signed in", async () => {
+    const next = inviteePage();
+    await startAsInvitee(next.page, contextWithInvitation());
+    expect(clicked(next.log, SET_UP)).toBe(1);
+    expect(clicked(next.log, `click ${ACCEPT}`)).toBe(1);
   });
 });

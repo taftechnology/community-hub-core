@@ -102,6 +102,12 @@ describe("go's AWS calls", () => {
     expect(calls[0]?.input.Prefix).toBe("ch-staging-proof-inbox-");
   });
 
+  it("reads how many emails AWS has sent in the last 24 hours", async () => {
+    const { client, calls } = recorder(() => ({ SentLast24Hours: 12 }));
+    expect(await realGoAws({ ses: client }).emailsSentInLastDay()).toBe(12);
+    expect(calls.map((call) => call.name)).toEqual(["GetSendQuotaCommand"]);
+  });
+
   it("finds the inbox domain in the service's current task definition, as a boolean", async () => {
     for (const [environment, expected] of [
       [[{ name: "PROOF_INBOX_DOMAIN", value: "inbox.x.invalid" }], true],

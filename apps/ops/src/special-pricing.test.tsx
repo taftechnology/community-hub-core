@@ -37,7 +37,10 @@ import {
   SPECIAL_END_LABEL,
   SPECIAL_FULL_TOO_LONG,
   SPECIAL_LABEL_INVALID,
+  PRICES_HEADING,
   SPECIAL_LABEL_LABEL,
+  SPECIAL_NEEDS_PRICE_AFTER,
+  SPECIAL_NEEDS_PRICE_BEFORE,
   SPECIAL_PERCENT_LABEL,
   SPECIAL_REVIEW_TITLE,
   SPECIAL_SET_LABEL,
@@ -314,6 +317,63 @@ describe("Special pricing controls follow the permission and the state", () => {
     const panel = within(await openPanel(deps));
     expect(panel.queryByRole("button", { name: SPECIAL_SET_LABEL })).toBeNull();
     expect(panel.queryByRole("button", { name: MOVE_START_LABEL })).toBeNull();
+  });
+});
+
+describe("Why Set special pricing is missing", () => {
+  const LINE = `${SPECIAL_NEEDS_PRICE_BEFORE}${PRICES_HEADING}${SPECIAL_NEEDS_PRICE_AFTER}`;
+  const lineIn = (panel: HTMLElement) =>
+    [...panel.querySelectorAll("p")].find((p) => p.textContent === LINE);
+  const noPlan = {
+    ...base,
+    state: "none",
+    planKey: null,
+    listPriceMinor: null,
+    planChoices: [{ planKey: "starter", listPriceMinor: null }],
+  };
+
+  it.each([
+    ["the client's plan has no recorded price", { ...base, listPriceMinor: null }],
+    ["no plan to choose has a recorded price", noPlan],
+  ])("says so, with a link to the prices, when %s", async (_name, answer) => {
+    const panel = await openPanel(stubDeps(routes(adminMe, answer)));
+    expect(within(panel).queryByRole("button", { name: SPECIAL_SET_LABEL })).toBeNull();
+    expect(lineIn(panel)).toBeDefined();
+    const link = within(panel).getByRole("link", { name: PRICES_HEADING });
+    expect(link.getAttribute("href")).toBe("#/billing/prices");
+  });
+
+  it.each([
+    ["the button is shown", adminMe, base],
+    [
+      "a plan to choose has a price",
+      adminMe,
+      {
+        ...noPlan,
+        planChoices: [{ planKey: "starter", listPriceMinor: 20_000 }],
+      },
+    ],
+    [
+      "the client pays by invoice",
+      adminMe,
+      {
+        ...base,
+        mode: "invoiced",
+        state: "invoiced",
+        listPriceMinor: null,
+      },
+    ],
+    [
+      "a special price is open",
+      adminMe,
+      { ...base, specialPricing: special, listPriceMinor: null },
+    ],
+    ["a price move is open", adminMe, { ...base, priceMove: move, listPriceMinor: null }],
+    ["the client has no plan but has started paying", adminMe, { ...noPlan, state: "ok" }],
+    ["the operator cannot edit billing", supportMe, { ...base, listPriceMinor: null }],
+  ])("says nothing when %s", async (_name, me, answer) => {
+    const panel = await openPanel(stubDeps(routes(me, answer)));
+    expect(lineIn(panel)).toBeUndefined();
   });
 });
 

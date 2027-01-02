@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+// What a contact's screen gathers afterwards is `people-contacts.test.ts`.
+vi.mock("./lib/contact-history.js", () => ({ contactHistory: async () => undefined }));
 vi.mock("../src/inbox.js", () => ({ readMessage: async () => "123456" }));
 vi.mock("../src/capture.js", () => ({
   captureTotpStart: async (
@@ -23,7 +25,7 @@ import { billingReadonly } from "./billing.js";
 import { engagementMassTimes } from "./engagement-mass-times.js";
 import { addChild, contactShowsGroupsAndActivity, createGroup } from "./lib/children.js";
 import { publishEvent } from "./lib/events.js";
-import { fakeContext } from "./lib/fake-context.js";
+import { fakeContext, FAKE_SLUG } from "./lib/fake-context.js";
 import { INVITATION_CODE, fakePage } from "./lib/fake-page.js";
 import {
   buildForm,
@@ -35,6 +37,7 @@ import {
   saveWebsiteAddress,
 } from "./lib/forms.js";
 import { formData } from "./lib/forms-data.js";
+import { MENU_MODULES } from "./lib/menu.js";
 import { peopleContacts } from "./people-contacts.js";
 import { MINOR_VIEW_PATH, peopleFamily } from "./people-family.js";
 import { eventDetails, minorBirthDate } from "./lib/synthetic.js";
@@ -130,16 +133,31 @@ describe("people-contacts, opened directly", () => {
 
 describe("billing-readonly", () => {
   const STATE = 'text("State",exact)';
-  const NO_WRITES = { 'role(button,"Send invitation",exact)': 0, "role(switch)": 0 };
+  // A client with no plan: no write control, and no module in the menu.
+  const NO_WRITES = {
+    'role(button,"Send invitation",exact)': 0,
+    ...Object.fromEntries(
+      [...MENU_MODULES, "Module Toggles", "Mobile app"].map((label) => [
+        `css(nav) > text(${JSON.stringify(label)},exact)`,
+        0,
+      ]),
+    ),
+  };
+  const answers = {
+    "/v1/access/communities/list": {
+      body: { communities: [{ slug: FAKE_SLUG, label: "St Proof" }] },
+    },
+  };
 
   it("checks the Billing heading, the State row and General Settings before the other screens", async () => {
-    const { page, log } = fakePage({ counts: NO_WRITES });
+    const { page, log } = fakePage({ counts: NO_WRITES, answers });
     const ctx = withInvitation();
     ctx.checkScreens = async () => void log.push("check screens");
     await billingReadonly.run(page, ctx);
     const heading = log.findIndex((entry) => entry.startsWith('waitFor role(heading,"Billing"'));
     const state = log.indexOf(`waitFor ${STATE} > first`);
-    const checked = log.indexOf("check screens");
+    // The Dashboard's own check comes before General Settings is opened.
+    const checked = log.indexOf("check screens", state);
     expect(heading).toBeGreaterThanOrEqual(0);
     expect(state).toBeGreaterThan(heading);
     expect(checked).toBeGreaterThan(state);
@@ -150,6 +168,7 @@ describe("billing-readonly", () => {
   it("fails when General Settings shows no State row", async () => {
     const { page } = fakePage({
       counts: NO_WRITES,
+      answers,
       rejectWaitFor: (target) => target.startsWith(STATE),
     });
     await expect(billingReadonly.run(page, withInvitation())).rejects.toThrow("timed out");

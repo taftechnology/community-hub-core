@@ -23,7 +23,11 @@ import {
   type _Object,
 } from "@aws-sdk/client-s3";
 import { ListHostedZonesByNameCommand, Route53Client } from "@aws-sdk/client-route-53";
-import { DescribeActiveReceiptRuleSetCommand, SESClient } from "@aws-sdk/client-ses";
+import {
+  DescribeActiveReceiptRuleSetCommand,
+  GetSendQuotaCommand,
+  SESClient,
+} from "@aws-sdk/client-ses";
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
 
 import type { GoAws, OneOff } from "./go.js";
@@ -203,6 +207,7 @@ export interface GoAwsOptions {
   ecs?: SendLike;
   secrets?: SendLike;
   logs?: SendLike;
+  ses?: SendLike;
   sleep?(ms: number): Promise<void>;
 }
 
@@ -232,6 +237,7 @@ export function realGoAws(options: GoAwsOptions = {}): GoAws {
     new SecretsManagerClient({ region: REGION })) as SecretsManagerClient;
   const logs = (options.logs ??
     new CloudWatchLogsClient({ region: REGION })) as CloudWatchLogsClient;
+  const ses = (options.ses ?? new SESClient({ region: REGION })) as SESClient;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 
   // The revision the staging check read. The one-offs run on exactly this revision, so the check
@@ -251,6 +257,13 @@ export function realGoAws(options: GoAwsOptions = {}): GoAws {
   return {
     async callerAccount() {
       return (await sts.send(new GetCallerIdentityCommand({}))).Account;
+    },
+    async emailsSentInLastDay() {
+      const sent = (await ses.send(new GetSendQuotaCommand({}))).SentLast24Hours;
+      if (sent === undefined) {
+        throw new Error("send-quota");
+      }
+      return sent;
     },
     async listInboxBuckets() {
       const names: string[] = [];

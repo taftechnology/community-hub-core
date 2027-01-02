@@ -19,6 +19,8 @@ import {
   summariseAxe,
   textMaskPatterns,
 } from "./screens.js";
+import { clearKnownValues, registerSecretValue } from "./filter.js";
+import { readMessage } from "./inbox.js";
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -412,6 +414,10 @@ describe("browser contexts", () => {
 });
 
 describe("failure screenshots", () => {
+  afterEach(() => {
+    clearKnownValues();
+  });
+
   function recordingPage() {
     let options: { mask?: { target: string }[]; path?: string } = {};
     const page = {
@@ -463,7 +469,60 @@ describe("failure screenshots", () => {
       "text:/staging\\.example\\.test/i",
       "text:/proof-0a1b2c3d/i",
       "text:/123456789012/i",
+      "text:/Proofchild/i",
     ]);
+  });
+});
+
+describe("secrets and the made-up child in text masks", () => {
+  afterEach(() => {
+    clearKnownValues();
+  });
+
+  const covers = (text: string) => textMaskPatterns({}).some((pattern) => pattern.test(text));
+
+  it("covers the made-up child's name before anything has registered it", () => {
+    expect(covers("Proofchild Proofabc")).toBe(true);
+    expect(covers("PROOFCHILD")).toBe(true);
+  });
+
+  it.each([
+    ["registered with hyphens", "wxyz-2345-kmnp"],
+    ["registered without them", "wxyz2345kmnp"],
+  ])("covers a code %s however it is grouped", (_name, value) => {
+    registerSecretValue(value);
+    for (const shown of ["WXYZ-2345-KMNP", "wxyz2345kmnp", "code: WXYZ 2345 KMNP."]) {
+      expect(covers(shown)).toBe(true);
+    }
+    expect(covers("WXYZ-2345-KMNQ")).toBe(false);
+  });
+
+  it("takes a value literally, whatever characters it holds", () => {
+    registerSecretValue("a.b+c(d)[e*f\\g/h");
+    expect(covers("saw a.b+c(d)[e*f\\g/h here")).toBe(true);
+    expect(covers("saw aXb+c(d)[e*f\\g/h here")).toBe(false);
+  });
+
+  it("leaves a value of under six characters showing, hyphens not counted", () => {
+    registerSecretValue("12345");
+    registerSecretValue("1-2-3-4-5");
+    expect(covers("row 12345")).toBe(false);
+    registerSecretValue("654321");
+    expect(covers("code 654321")).toBe(true);
+  });
+
+  it("covers an emailed code once it has been read from the inbox", async () => {
+    const at = new Date();
+    const inbox = {
+      sink: {
+        records: () => [{ kind: "otp" as const, to: "a@b.test", code: "40718265", at }],
+      },
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    };
+    expect(covers("40718265")).toBe(false);
+    await readMessage(inbox, { recipient: "a@b.test", kind: "sign-in" });
+    expect(covers("40718265")).toBe(true);
   });
 });
 
@@ -497,8 +556,9 @@ describe("text mask patterns", () => {
     expect(textMaskPatterns({ zone: "a.b" }).some((pattern) => pattern.test("axb"))).toBe(false);
   });
 
-  it("adds only the values it is given", () => {
-    expect(textMaskPatterns({})).toHaveLength(2);
-    expect(textMaskPatterns({ zone: "" })).toHaveLength(2);
+  it("adds only the values it is given, beside an address, a uuid and the child's name", () => {
+    clearKnownValues();
+    expect(textMaskPatterns({})).toHaveLength(3);
+    expect(textMaskPatterns({ zone: "" })).toHaveLength(3);
   });
 });

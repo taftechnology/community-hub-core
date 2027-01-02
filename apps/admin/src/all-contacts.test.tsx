@@ -3077,6 +3077,18 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
     expect(screen.queryByRole("button", { name: "View" })).toBeNull();
   });
 
+  it("focuses the screen title when the screen is the first one loaded", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    mockApi({ directoryEnabled: true, canView: true });
+
+    installCommunitiesList([SLUG]);
+    await showContacts();
+    await communitiesLoaded();
+
+    const heading = await screen.findByRole("heading", { name: "All Contacts", level: 1 });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
   it("gives the table an accessible name", async () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi(
