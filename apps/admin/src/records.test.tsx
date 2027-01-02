@@ -379,7 +379,9 @@ describe("Records screen", () => {
       await screen.findByRole("button", { name: "Old licence" });
       await menu("Old licence", "Delete");
       const asked = await dialog("Delete record?");
-      expect(asked.textContent).toContain("This action cannot be undone.");
+      expect(asked.textContent).toMatch(
+        /It is hidden now and can be restored until \d{1,2} \w+ \d{4}\. Then it is deleted for good\. Its documents go with it\./,
+      );
       expect(api.count(DELETE)).toBe(0);
       fireEvent.click(within(asked).getByRole("button", { name: "Delete" }));
       expect(await screen.findByText("No records yet")).toBeTruthy();

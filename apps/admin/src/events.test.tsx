@@ -241,7 +241,7 @@ describe("Events list", () => {
       expect(cell("Parish Fete", "RSVPs").textContent).toBe("12 of 120");
       await chooseItem("Parish Fete", "Delete");
       const dialog = await screen.findByRole("dialog");
-      expect(dialog.textContent).toContain("This also deletes its 14 RSVPs");
+      expect(dialog.textContent).toContain("Its 14 RSVPs go with it.");
     });
 
     it("pin 113: a manager with people.view and the entitlement gets a Report button on each row, which opens the report", async () => {
@@ -364,7 +364,13 @@ describe("Events list", () => {
         Array.from((screen.getByLabelText(label) as HTMLSelectElement).options).map(
           (o) => o.textContent,
         );
-      expect(options("Status")).toEqual(["All status", "Draft", "Scheduled", "Published"]);
+      expect(options("Status")).toEqual([
+        "All status",
+        "Draft",
+        "Scheduled",
+        "Published",
+        "Deleted",
+      ]);
       expect(options("Category")).toEqual(["All categories", "Liturgy", "Social"]);
     });
 
@@ -821,14 +827,18 @@ describe("Events list", () => {
     });
 
     it.each([
-      ["14 RSVPs", 14, "Delete this event? This also deletes its 14 RSVPs and cannot be undone."],
-      ["one RSVP", 1, "Delete this event? This also deletes its 1 RSVP and cannot be undone."],
-      ["no RSVPs", 0, "Delete this event? This cannot be undone."],
-    ])("pin 135: the delete confirmation names %s", async (_name, rsvpTotal, wording) => {
+      ["14 RSVPs", 14, " Its 14 RSVPs go with it."],
+      ["one RSVP", 1, " Its 1 RSVP goes with it."],
+      ["no RSVPs", 0, ""],
+    ])("pin 135: the delete confirmation names %s", async (_name, rsvpTotal, goes) => {
       const { api } = await loaded([makeEvent({ title: "Parish Fete", rsvpTotal })]);
       await chooseItem("Parish Fete", "Delete");
       const dialog = await screen.findByRole("dialog");
-      expect(within(dialog).getByText(wording)).toBeTruthy();
+      expect(dialog.textContent).toMatch(
+        /Delete this event\? It is hidden now and can be restored until \d{1,2} \w+ \d{4}\. Then it is deleted for good\./,
+      );
+      expect(dialog.textContent).toContain(`Then it is deleted for good.${goes}`);
+      expect(dialog.textContent).toContain(`for good.${goes}Cancel`);
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       await waitFor(() => expect(document.activeElement).toBe(actions("Parish Fete")));

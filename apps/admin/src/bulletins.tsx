@@ -20,6 +20,7 @@ import {
   type BulletinDetail,
   type BulletinRow,
   type BulletinsList,
+  browserTimeZone,
   deleteBulletins,
   downloadBulletinPdf,
   duplicateBulletin,
@@ -31,6 +32,9 @@ import { announcementRefusal, useSendConfirm } from "./announcement-confirm";
 import { isSupportSession } from "./support-session";
 import { bulletinsCsv, STATUS_LABELS } from "./bulletins-csv";
 import { useCommunity } from "./community";
+import { useDeletedChoice } from "./deleted-choice";
+import { keptUntil } from "./deleted-items-api";
+import { DeletedList } from "./deleted-list";
 import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
@@ -91,6 +95,9 @@ export function BulletinsPage() {
   const permitted = access.permissions["bulletins.manage"];
   const communityKey = slug === "" ? "" : `${slug}|${String(version)}`;
 
+  const [deletedChosen, setDeletedChosen] = useDeletedChoice(communityKey);
+  const mayDelete = permitted && !isSupportSession();
+  const showDeleted = deletedChosen && mayDelete;
   const generation = useRef(0);
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
@@ -340,14 +347,36 @@ export function BulletinsPage() {
     });
   }
 
-  const stats = load.kind === "ready" ? load.data.stats : null;
+  const stats = load.kind === "ready" && !showDeleted ? load.data.stats : null;
+  const zone = browserTimeZone();
+  const deleting =
+    pending?.kind === "selected" && selected.size !== 1
+      ? keptUntil(zone, selected.size)
+      : keptUntil(zone);
+
+  // "Deleted" is a choice of the status filter that the bulletin list itself never sees. Leaving
+  // it reads the list again, which a restore may have changed.
+  function changeStatus(status: string) {
+    if (status === "deleted") {
+      setDeletedChosen(true);
+      setSelected(new Set());
+      setMessage(null);
+      setProblem(null);
+      return;
+    }
+    if (showDeleted) {
+      setDeletedChosen(false);
+      void reload();
+    }
+    setStatusFilter(status);
+  }
 
   return (
     <div className="flex flex-col gap-4">
       <ScreenTitle>Bulletins</ScreenTitle>
 
       <div className="flex flex-wrap gap-2">
-        {writesOff ? null : (
+        {writesOff || showDeleted ? null : (
           <Button
             type="button"
             onClick={() => {
@@ -357,17 +386,19 @@ export function BulletinsPage() {
             Create bulletin
           </Button>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          disabled={load.kind !== "ready" || shown.length === 0}
-          onClick={() => {
-            downloadCsv(bulletinsCsv(shown));
-          }}
-        >
-          Export CSV
-        </Button>
-        {selected.size > 0 && !writesOff ? (
+        {showDeleted ? null : (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={load.kind !== "ready" || shown.length === 0}
+            onClick={() => {
+              downloadCsv(bulletinsCsv(shown));
+            }}
+          >
+            Export CSV
+          </Button>
+        )}
+        {selected.size > 0 && !writesOff && !showDeleted ? (
           <Button
             type="button"
             variant="destructive"
@@ -410,19 +441,21 @@ export function BulletinsPage() {
 
       <Panel>
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="Search by title" className="min-w-[200px] flex-1">
-            <Input
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-              }}
-            />
-          </Field>
+          {showDeleted ? null : (
+            <Field label="Search by title" className="min-w-[200px] flex-1">
+              <Input
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                }}
+              />
+            </Field>
+          )}
           <Field label="Status">
             <Select
-              value={statusFilter}
+              value={showDeleted ? "deleted" : statusFilter}
               onChange={(event) => {
-                setStatusFilter(event.target.value);
+                changeStatus(event.target.value);
               }}
             >
               <option value="all">All statuses</option>
@@ -430,34 +463,40 @@ export function BulletinsPage() {
               <option value="scheduled">Scheduled</option>
               <option value="published">Published</option>
               <option value="archived">Archived</option>
+              {mayDelete ? <option value="deleted">Deleted</option> : null}
             </Select>
           </Field>
-          <Field label="Publish date from">
-            <Input
-              type="date"
-              value={from}
-              onChange={(event) => {
-                setFrom(event.target.value);
-              }}
-            />
-          </Field>
-          <Field label="Publish date to">
-            <Input
-              type="date"
-              value={to}
-              onChange={(event) => {
-                setTo(event.target.value);
-              }}
-            />
-          </Field>
+          {showDeleted ? null : (
+            <>
+              <Field label="Publish date from">
+                <Input
+                  type="date"
+                  value={from}
+                  onChange={(event) => {
+                    setFrom(event.target.value);
+                  }}
+                />
+              </Field>
+              <Field label="Publish date to">
+                <Input
+                  type="date"
+                  value={to}
+                  onChange={(event) => {
+                    setTo(event.target.value);
+                  }}
+                />
+              </Field>
+            </>
+          )}
         </div>
 
-        {load.kind === "loading" ? (
+        {showDeleted ? <DeletedList kind="bulletins" slug={communitySlug} timeZone={zone} /> : null}
+        {!showDeleted && load.kind === "loading" ? (
           <div role="status" aria-live="polite" className="text-sm text-muted-foreground">
             Loading...
           </div>
         ) : null}
-        {load.kind === "error" ? (
+        {!showDeleted && load.kind === "error" ? (
           <div className="flex flex-col items-start gap-3">
             <Alert variant="warning">Bulletins could not be loaded</Alert>
             <Button
@@ -471,7 +510,7 @@ export function BulletinsPage() {
             </Button>
           </div>
         ) : null}
-        {load.kind === "ready" && rows.length === 0 ? (
+        {!showDeleted && load.kind === "ready" && rows.length === 0 ? (
           <div className="flex flex-col items-center gap-3">
             <EmptyState message="No bulletins yet" />
             {writesOff ? null : (
@@ -486,10 +525,10 @@ export function BulletinsPage() {
             )}
           </div>
         ) : null}
-        {load.kind === "ready" && rows.length > 0 && shown.length === 0 ? (
+        {!showDeleted && load.kind === "ready" && rows.length > 0 && shown.length === 0 ? (
           <EmptyState message="No bulletins match these filters" />
         ) : null}
-        {load.kind === "ready" && shown.length > 0 ? (
+        {!showDeleted && load.kind === "ready" && shown.length > 0 ? (
           <>
             {writesOff ? null : (
               <Checkbox
@@ -637,7 +676,7 @@ export function BulletinsPage() {
             ? `Delete ${String(selected.size)} bulletins?`
             : "Delete bulletin?"
         }
-        description="This cannot be undone. A PDF bulletin's file is removed from the public site."
+        description={`${deleting} A PDF bulletin's file is removed from the public site.`}
         confirmLabel="Delete"
         cancelLabel="Cancel"
         tone="danger"

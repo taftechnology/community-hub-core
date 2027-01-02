@@ -18,6 +18,9 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { useCommunity } from "./community";
+import { useDeletedChoice } from "./deleted-choice";
+import { keptUntil } from "./deleted-items-api";
+import { DeletedList } from "./deleted-list";
 import { usePeopleAccess } from "./people-access";
 import { focusSoon, wrap } from "./record-documents";
 import { dayIn, formatDueDate } from "./records-api";
@@ -103,6 +106,7 @@ function Volunteers({ slug }: { slug: string }) {
   const [revision, setRevision] = useState(0);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<VolunteerStatus | "">("");
+  const [showDeleted, setShowDeleted] = useDeletedChoice(slug);
   const [standing, setStanding] = useState<CheckStanding | "">("");
   const [added, setAdded] = useState<AddedFilter>("");
   const [open, setOpen] = useState<string | null>(null);
@@ -181,6 +185,21 @@ function Volunteers({ slug }: { slug: string }) {
     setProblem(gone ? MESSAGES.gone : null);
     reload();
     focusSoon(title);
+  }
+
+  // "Deleted" is a choice of the status filter. Leaving it reads the volunteers again, which a
+  // restore may have changed.
+  function changeStatus(next: string) {
+    if (next === "deleted") {
+      setShowDeleted(true);
+      quiet();
+      return;
+    }
+    if (showDeleted) {
+      setShowDeleted(false);
+      reload();
+    }
+    setStatus(next as VolunteerStatus | "");
   }
 
   const rows = load.kind === "ready" ? load.volunteers : [];
@@ -357,66 +376,72 @@ function Volunteers({ slug }: { slug: string }) {
           ) : (
             <div className="flex flex-col gap-4">
               <ZoneNote zone={zone} />
-              <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-                <StatCard
-                  label="Total volunteers"
-                  value={rows.length}
-                  hint={`${String(thisMonth)} added this month`}
-                  loading={loading}
-                />
-                <StatCard
-                  label="Approved"
-                  value={approved.length}
-                  hint={`${String(share)}% of volunteers`}
-                  loading={loading}
-                />
-                <StatCard
-                  label="Pending review"
-                  value={rows.filter((row) => row.status === "pending_review").length}
-                  loading={loading}
-                />
-                <StatCard
-                  label="Expiring soon"
-                  value={
-                    approved.filter(
-                      (row) => row.worksWithChildren && row.check?.status === "expiring",
-                    ).length
-                  }
-                  loading={loading}
-                />
-              </div>
-              <div>
-                <Button
-                  type="button"
-                  disabled={writes.writesOff}
-                  focusableWhenDisabled
-                  onClick={() => {
-                    quiet();
-                    if (rows.length >= VOLUNTEER_LIMIT) {
-                      setProblem(MESSAGES.volunteerLimit);
-                      return;
+              {showDeleted ? null : (
+                <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                  <StatCard
+                    label="Total volunteers"
+                    value={rows.length}
+                    hint={`${String(thisMonth)} added this month`}
+                    loading={loading}
+                  />
+                  <StatCard
+                    label="Approved"
+                    value={approved.length}
+                    hint={`${String(share)}% of volunteers`}
+                    loading={loading}
+                  />
+                  <StatCard
+                    label="Pending review"
+                    value={rows.filter((row) => row.status === "pending_review").length}
+                    loading={loading}
+                  />
+                  <StatCard
+                    label="Expiring soon"
+                    value={
+                      approved.filter(
+                        (row) => row.worksWithChildren && row.check?.status === "expiring",
+                      ).length
                     }
-                    setForm({ id: null });
-                  }}
-                >
-                  Add volunteer
-                </Button>
-              </div>
+                    loading={loading}
+                  />
+                </div>
+              )}
+              {showDeleted ? null : (
+                <div>
+                  <Button
+                    type="button"
+                    disabled={writes.writesOff}
+                    focusableWhenDisabled
+                    onClick={() => {
+                      quiet();
+                      if (rows.length >= VOLUNTEER_LIMIT) {
+                        setProblem(MESSAGES.volunteerLimit);
+                        return;
+                      }
+                      setForm({ id: null });
+                    }}
+                  >
+                    Add volunteer
+                  </Button>
+                </div>
+              )}
               <Panel>
-                <FilterBar
-                  label="Search by name or email"
-                  value={search}
-                  onValueChange={setSearch}
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                  }}
-                />
+                {showDeleted ? null : (
+                  <FilterBar
+                    label="Search by name or email"
+                    value={search}
+                    onValueChange={setSearch}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                    }}
+                  />
+                )}
                 <div className="flex flex-wrap gap-4">
                   <Field label="Status">
                     <Select
-                      value={status}
+                      value={showDeleted ? "deleted" : status}
                       onChange={(event) => {
-                        setStatus(event.target.value as VolunteerStatus | "");
+                        changeStatus(event.target.value);
                       }}
                     >
                       <option value="">All statuses</option>
@@ -425,46 +450,54 @@ function Volunteers({ slug }: { slug: string }) {
                           {label}
                         </option>
                       ))}
+                      <option value="deleted">Deleted</option>
                     </Select>
                   </Field>
-                  <Field label="Check">
-                    <Select
-                      value={standing}
-                      onChange={(event) => {
-                        setStanding(event.target.value as CheckStanding | "");
-                      }}
-                    >
-                      <option value="">All checks</option>
-                      {Object.entries(STANDING_LABELS).map(([value, label]) => (
-                        <option key={value} value={value}>
-                          {label}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Field label="Added">
-                    <Select
-                      value={added}
-                      onChange={(event) => {
-                        setAdded(event.target.value as AddedFilter);
-                      }}
-                    >
-                      <option value="">Any time</option>
-                      {ADDED_FILTERS.map((filter) => (
-                        <option key={filter.value} value={filter.value}>
-                          {filter.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
+                  {showDeleted ? null : (
+                    <>
+                      <Field label="Check">
+                        <Select
+                          value={standing}
+                          onChange={(event) => {
+                            setStanding(event.target.value as CheckStanding | "");
+                          }}
+                        >
+                          <option value="">All checks</option>
+                          {Object.entries(STANDING_LABELS).map(([value, label]) => (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      <Field label="Added">
+                        <Select
+                          value={added}
+                          onChange={(event) => {
+                            setAdded(event.target.value as AddedFilter);
+                          }}
+                        >
+                          <option value="">Any time</option>
+                          {ADDED_FILTERS.map((filter) => (
+                            <option key={filter.value} value={filter.value}>
+                              {filter.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    </>
+                  )}
                 </div>
-                {load.kind === "loading" ? (
+                {showDeleted ? (
+                  <DeletedList kind="volunteers" slug={slug} timeZone={spoken(zone)} />
+                ) : null}
+                {!showDeleted && load.kind === "loading" ? (
                   <div role="status" aria-live="polite">
                     <span className="sr-only">Loading volunteers</span>
                     <Skeleton />
                   </div>
                 ) : null}
-                {load.kind === "error" ? (
+                {!showDeleted && load.kind === "error" ? (
                   <div className="flex flex-col items-start gap-3">
                     <Alert variant="warning">{load.message}</Alert>
                     <Button
@@ -479,10 +512,10 @@ function Volunteers({ slug }: { slug: string }) {
                     </Button>
                   </div>
                 ) : null}
-                {load.kind === "ready" && shown.length === 0 ? (
+                {!showDeleted && load.kind === "ready" && shown.length === 0 ? (
                   <EmptyState message={rows.length === 0 ? TEXT.empty : TEXT.noMatch} />
                 ) : null}
-                {load.kind === "ready" && shown.length > 0 ? (
+                {!showDeleted && load.kind === "ready" && shown.length > 0 ? (
                   <DataTable
                     aria-label="Volunteers"
                     columns={columns}
@@ -529,7 +562,7 @@ function Volunteers({ slug }: { slug: string }) {
         description={
           doomed === null
             ? ""
-            : `Delete ${doomed.name}? Their checks and documents are deleted. The contact stays in All Contacts. This cannot be undone.`
+            : `Delete ${doomed.name}? ${keptUntil(spoken(zone))} Their checks and documents go with it. The contact stays in All Contacts.`
         }
         confirmLabel="Delete"
         cancelLabel="Cancel"

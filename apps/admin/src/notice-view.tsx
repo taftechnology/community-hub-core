@@ -33,8 +33,10 @@ import {
   STATUS_LABELS,
   STATUS_TONES,
   unpinNotice,
+  browserTimeZone,
 } from "./notices-api";
 import { announcementRefusal, type Held, held, useSendConfirm } from "./announcement-confirm";
+import { keptUntil } from "./deleted-items-api";
 import { usePeopleAccess } from "./people-access";
 import { isSupportSession } from "./support-session";
 import { useWritesOff } from "./writes-off";
@@ -139,6 +141,8 @@ export interface NoticeViewProps {
   readonly message?: string;
   readonly canManage: boolean;
   readonly canApprove: boolean;
+  /** The community's zone, for the date in the delete question. The browser's when not known. */
+  readonly timeZone?: string | null;
   readonly onBack: () => void;
   readonly onEdit: (id: string) => void;
   /** Duplicate answered: open the copy. */
@@ -157,6 +161,7 @@ export function NoticeView({
   message: openedWith,
   canManage,
   canApprove,
+  timeZone,
   onBack,
   onEdit,
   onOpen,
@@ -574,7 +579,7 @@ export function NoticeView({
           }
         }}
         title="Delete notice?"
-        description="Are you sure you want to delete this notice? This action cannot be undone."
+        description={`Are you sure you want to delete this notice? ${keptUntil(timeZone ?? browserTimeZone())}`}
         confirmLabel="Delete"
         cancelLabel="Cancel"
         tone="danger"

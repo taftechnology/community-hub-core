@@ -36,7 +36,8 @@ import {
 const GET = "/v1/engagement/notices/get";
 
 const STALE_TEXT = "This notice was changed by someone else. Reload to see the latest.";
-const DELETE_TEXT = "Are you sure you want to delete this notice? This action cannot be undone.";
+const DELETE_TEXT =
+  /^Are you sure you want to delete this notice\? It is hidden now and can be restored until \d{1,2} \w+ \d{4}\. Then it is deleted for good\.$/;
 
 const APPROVED_AT = "2026-01-05T06:00:00.000Z";
 const CREATED_AT = "2026-01-02T06:00:00.000Z";
