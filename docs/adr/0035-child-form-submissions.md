@@ -6,7 +6,7 @@
 - Plan: docs/plans/2026-12-15-forms-enquiries.md
 - Related: ADR 0005 (field envelope), ADR 0017 (children's data access), ADR 0020 (contact deletion), ADR 0021 (family deletion), ADR 0032 (support request text)
 - Amends: AGENTS.md section 1 rule 4 (one sentence); architecture 12.1, 12.3, 12.4
-- See also: [ADR 0054](0054-automatic-deletion.md) (point 5: the 24-month job is the hourly timer)
+- See also: [ADR 0054](0054-automatic-deletion.md) (point 5: the 24-month job is the hourly timer); [ADR 0056](0056-deleted-lists.md) (a deleted form keeps its submissions, a child's still sealed, for 720 hours; production backups are kept for 30 days)
 
 The spec named this ADR 0034. That number was taken by ADR 0034 (admin sessions) on `main` before this chunk merged, so it is 0035.
 

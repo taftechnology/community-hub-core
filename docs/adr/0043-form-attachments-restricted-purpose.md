@@ -5,6 +5,7 @@
 - Spec: docs/specs/2026-12-20-forms-uploads-conditional-logic.md
 - Plan: docs/plans/2026-12-20-forms-uploads-conditional-logic.md
 - Related: ADR 0017, 0025, 0035
+- Amended by: [ADR 0056](0056-deleted-lists.md) (point 8: when a form is deleted, a child's attachments and unused uploads go at once, and an adult's stay until the form is deleted for good)
 - Builds on: ADR 0025 items 6 and 12 (that ADR is not edited); architecture 7.3 and 12
 
 ## Context
