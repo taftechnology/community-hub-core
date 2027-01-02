@@ -890,6 +890,9 @@ describe("api boot wiring of the billing adapter and logger", () => {
         { method: "POST", pattern: "/v1/engagement/notices/update", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/notices/duplicate", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/notices/delete", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/notices/deleted/list", billing: "read" },
+        { method: "POST", pattern: "/v1/engagement/notices/restore", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/notices/delete-now", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/notices/approve", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/notices/reject", billing: "write" },
         { method: "POST", pattern: "/v1/engagement/notices/pin", billing: "write" },
@@ -1001,7 +1004,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(496);
+    expect(routes).toHaveLength(502);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1145,10 +1148,16 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/engagement/bulletins/set-status", "write"],
         ["POST /v1/engagement/bulletins/duplicate", "write"],
         ["POST /v1/engagement/bulletins/delete", "write"],
+        ["POST /v1/engagement/bulletins/deleted/list", "read"],
+        ["POST /v1/engagement/bulletins/restore", "write"],
+        ["POST /v1/engagement/bulletins/delete-now", "write"],
         ["POST /v1/engagement/notices/create", "write"],
         ["POST /v1/engagement/notices/update", "write"],
         ["POST /v1/engagement/notices/duplicate", "write"],
         ["POST /v1/engagement/notices/delete", "write"],
+        ["POST /v1/engagement/notices/deleted/list", "read"],
+        ["POST /v1/engagement/notices/restore", "write"],
+        ["POST /v1/engagement/notices/delete-now", "write"],
         ["POST /v1/engagement/notices/approve", "write"],
         ["POST /v1/engagement/notices/reject", "write"],
         ["POST /v1/engagement/notices/pin", "write"],

@@ -112,6 +112,9 @@ POST /v1/engagement/bulletins/save tenant write
 POST /v1/engagement/bulletins/set-status tenant write
 POST /v1/engagement/bulletins/duplicate tenant write
 POST /v1/engagement/bulletins/delete tenant write
+POST /v1/engagement/bulletins/deleted/list tenant read
+POST /v1/engagement/bulletins/restore tenant write
+POST /v1/engagement/bulletins/delete-now tenant write
 POST /v1/community-info/get tenant read
 POST /v1/community-info/save tenant write
 POST /v1/mobile-home/get tenant read
@@ -129,6 +132,9 @@ POST /v1/engagement/notices/create tenant write
 POST /v1/engagement/notices/update tenant write
 POST /v1/engagement/notices/duplicate tenant write
 POST /v1/engagement/notices/delete tenant write
+POST /v1/engagement/notices/deleted/list tenant read
+POST /v1/engagement/notices/restore tenant write
+POST /v1/engagement/notices/delete-now tenant write
 POST /v1/engagement/notices/approve tenant write
 POST /v1/engagement/notices/reject tenant write
 POST /v1/engagement/notices/pin tenant write

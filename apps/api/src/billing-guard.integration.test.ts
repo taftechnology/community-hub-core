@@ -12,7 +12,12 @@ import {
 } from "@community-hub/access";
 import { addMember } from "@community-hub/access/testing";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
-import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
+import {
+  applyProductMigrations,
+  newId,
+  withAppTransaction,
+  withDeletedItemsTransaction,
+} from "@community-hub/db";
 import {
   createPlaintextAppSql,
   createPlaintextDirectSql,
@@ -155,6 +160,8 @@ const BULLETIN_WRITE_ROUTE_KEYS = [
   "POST /v1/engagement/bulletins/set-status",
   "POST /v1/engagement/bulletins/duplicate",
   "POST /v1/engagement/bulletins/delete",
+  "POST /v1/engagement/bulletins/restore",
+  "POST /v1/engagement/bulletins/delete-now",
 ];
 
 // The certification write routes sweep the file store after the guard, so they are exercised up to
@@ -861,24 +868,23 @@ describe("billing guard against a real database", () => {
   // A number that changes when the named notice write lands.
   async function noticeMeasure(
     setup: OrgSetup,
-    measure: "notices" | "approved" | "rejected" | "pinned" | "edited",
+    measure: "notices" | "approved" | "rejected" | "pinned" | "edited" | "stored",
   ): Promise<number> {
-    return withAppTransaction(
-      app,
-      { orgId: setup.orgId, communityId: setup.communityId },
-      async (tx) => {
-        const rows = await tx<{ n: number }[]>`
+    // "stored" counts deleted notices too.
+    const within = measure === "stored" ? withDeletedItemsTransaction : withAppTransaction;
+    return within(app, { orgId: setup.orgId, communityId: setup.communityId }, async (tx) => {
+      const rows = await tx<{ n: number }[]>`
           select case ${measure}::text
             when 'notices' then (select count(*) from app.notices)
+            when 'stored' then (select count(*) from app.notices)
             when 'approved' then (select count(*) from app.notices where approval_status = 'approved')
             when 'rejected' then (select count(*) from app.notices where approval_status = 'rejected')
             when 'pinned' then (select count(*) from app.notices where pinned_at is not null)
             else (select count(*) from app.notices where title = ${NOTICE_EDITED_TITLE})
           end::int as n
         `;
-        return rows[0]!.n;
-      },
-    );
+      return rows[0]!.n;
+    });
   }
 
   // A synthetic notice written through the repository: Pending (as a user who cannot approve
@@ -1003,6 +1009,17 @@ describe("billing guard against a real database", () => {
       );
     }
     return { id: made.id, updatedAt: made.updatedAt.toISOString() };
+  }
+
+  async function seedDeletedNotice(setup: OrgSetup): Promise<string> {
+    const { id } = await seedNotice(setup);
+    const repo = createNoticesRepository({ sql: app, now: () => setup.now });
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.deleteMany({ orgId: setup.orgId, communityId: setup.communityId }, [id], undefined, {
+        actorUserId: setup.ownerUserId,
+      }),
+    );
+    return id;
   }
 
   // A number that changes when the named event or RSVP write lands.
@@ -2919,6 +2936,32 @@ describe("billing guard against a real database", () => {
       },
     ],
     [
+      "POST /v1/engagement/notices/restore",
+      {
+        path: "/v1/engagement/notices/restore",
+        prepare: async (setup) => {
+          const id = await seedDeletedNotice(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => noticeMeasure(setup, "notices"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/notices/delete-now",
+      {
+        path: "/v1/engagement/notices/delete-now",
+        prepare: async (setup) => {
+          const id = await seedDeletedNotice(setup);
+          return {
+            body: { communitySlug: setup.slug, id },
+            count: () => noticeMeasure(setup, "stored"),
+          };
+        },
+      },
+    ],
+    [
       "POST /v1/engagement/notices/approve",
       {
         path: "/v1/engagement/notices/approve",
@@ -3929,7 +3972,7 @@ describe("billing guard against a real database", () => {
     }
   }, 30_000);
 
-  it("refuses the four bulletin write routes with 402 and an empty body in the read_only state, before any S3 call", async () => {
+  it("refuses the six bulletin write routes with 402 and an empty body in the read_only state, before any S3 call", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
     const present = routes
       .filter((r) => (r as { billing?: string }).billing === "write")
@@ -3956,6 +3999,8 @@ describe("billing guard against a real database", () => {
       },
       "/v1/engagement/bulletins/duplicate": { communitySlug: setup.slug, id },
       "/v1/engagement/bulletins/delete": { communitySlug: setup.slug, ids: [id] },
+      "/v1/engagement/bulletins/restore": { communitySlug: setup.slug, id },
+      "/v1/engagement/bulletins/delete-now": { communitySlug: setup.slug, id },
     };
     for (const [route, body] of Object.entries(bodies)) {
       const response = await post(route, body, setup.token);

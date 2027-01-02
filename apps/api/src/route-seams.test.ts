@@ -66,7 +66,7 @@ describe("notice routes in the production table", () => {
       r.pattern.startsWith("/v1/engagement/notices/"),
     );
 
-  it("pin 71: the thirteen notice routes are POST tenant routes, five reads and eight writes, as listed", () => {
+  it("pin 71: the sixteen notice routes are POST tenant routes, six reads and ten writes, as listed", () => {
     expect(noticeRoutes().map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`)).toEqual(
       [
         "POST /v1/engagement/notices/list tenant read",
@@ -78,6 +78,9 @@ describe("notice routes in the production table", () => {
         "POST /v1/engagement/notices/update tenant write",
         "POST /v1/engagement/notices/duplicate tenant write",
         "POST /v1/engagement/notices/delete tenant write",
+        "POST /v1/engagement/notices/deleted/list tenant read",
+        "POST /v1/engagement/notices/restore tenant write",
+        "POST /v1/engagement/notices/delete-now tenant write",
         "POST /v1/engagement/notices/approve tenant write",
         "POST /v1/engagement/notices/reject tenant write",
         "POST /v1/engagement/notices/pin tenant write",
@@ -88,10 +91,12 @@ describe("notice routes in the production table", () => {
 
   it("pin 72: no notice path carries an id, a name or a path parameter", () => {
     const routes = noticeRoutes();
-    expect(routes).toHaveLength(13);
+    expect(routes).toHaveLength(16);
     for (const route of routes) {
       expect(route.method, route.pattern).toBe("POST");
-      expect(route.pattern, route.pattern).toMatch(/^\/v1\/engagement\/notices\/[a-z]+$/);
+      expect(route.pattern, route.pattern).toMatch(
+        /^\/v1\/engagement\/notices\/(?:deleted\/)?[a-z]+(?:-now)?$/,
+      );
       expect(route.pattern, route.pattern).not.toMatch(/[:{}]|[0-9a-f]{8}-/);
     }
   });

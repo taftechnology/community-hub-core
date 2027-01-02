@@ -55,6 +55,10 @@
       "types": "./dist/files.d.ts",
       "import": "./dist/files.js"
     },
+    "./deleted-items": {
+      "types": "./dist/deleted-items.d.ts",
+      "import": "./dist/deleted-items.js"
+    },
     "./bulletins": {
       "types": "./dist/bulletins.d.ts",
       "import": "./dist/bulletins.js"

@@ -17,6 +17,7 @@ import {
   type BulletinsListResponse,
   type BulletinsUrlResponse,
 } from "@community-hub/contracts/bulletins";
+import { deletedItemBody, deletedItemsListBody } from "@community-hub/contracts/deleted-items";
 import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 import {
   BulletinsError,
@@ -32,6 +33,7 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
 import { canWrite, guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
+import { deletedItemsRefusal, deletedListAnswer } from "./deleted-items.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
@@ -65,6 +67,8 @@ const SAVED = "engagement.bulletin.saved";
 const STATUS_CHANGED = "engagement.bulletin.status_changed";
 const DUPLICATED = "engagement.bulletin.duplicated";
 const DELETED = "engagement.bulletin.deleted";
+const RESTORED = "engagement.bulletin.restored";
+const DELETED_NOW = "engagement.bulletin.deleted_now";
 
 type Scope = { orgId: string; communityId: string };
 type Schema<T> = { safeParse(data: unknown): { success: true; data: T } | { success: false } };
@@ -83,6 +87,9 @@ export type BulletinPorts = {
     | "setStatus"
     | "duplicate"
     | "deleteMany"
+    | "listDeleted"
+    | "restore"
+    | "deleteNow"
     | "promoteDue"
   >;
   files: Pick<FilesService, "drainRemovals" | "sweepStale">;
@@ -258,6 +265,10 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
   }
 
   function mapError(request: Request, error: unknown): Response {
+    const refused = deletedItemsRefusal(error);
+    if (refused !== null) {
+      return finish(request, refused);
+    }
     if (error instanceof AnnouncementRefusal) {
       return finish(request, failure(409, error.code));
     }
@@ -611,6 +622,31 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       },
     );
 
+  const deletedList = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, deletedItemsListBody, async ({ body, userId, scope, sql, ports }) => {
+      const page = await ports.bulletins.listDeleted(scope, {
+        cursor: body.cursor,
+        limit: body.limit,
+      });
+      return deletedListAnswer(deps, sql, scope, userId, page);
+    });
+
+  const restore = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, deletedItemBody, async ({ body, scope, ports, audit }) => {
+      await ports.bulletins.restore(scope, body.id, {
+        onCommitting: (tx, id) => audit(tx, RESTORED, [id], false),
+      });
+      return empty(204);
+    });
+
+  const deleteNow = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, deletedItemBody, async ({ body, scope, ports, audit }) => {
+      await ports.bulletins.deleteNow(scope, body.id, {
+        onCommitting: (tx, id) => audit(tx, DELETED_NOW, [id], false),
+      });
+      return empty(204);
+    });
+
   return [
     { method: "POST", pattern: `${BASE}/list`, surface: "tenant", billing: "read", handle: list },
     {
@@ -670,6 +706,27 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       surface: "tenant",
       billing: "write",
       handle: remove,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/deleted/list`,
+      surface: "tenant",
+      billing: "read",
+      handle: deletedList,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/restore`,
+      surface: "tenant",
+      billing: "write",
+      handle: restore,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/delete-now`,
+      surface: "tenant",
+      billing: "write",
+      handle: deleteNow,
     },
   ];
 }

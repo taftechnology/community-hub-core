@@ -12,6 +12,10 @@ defineAuditAction("engagement.bulletin.duplicated");
 defineAuditPurpose("engagement.bulletin.duplicated");
 defineAuditAction("engagement.bulletin.deleted");
 defineAuditPurpose("engagement.bulletin.deleted");
+defineAuditAction("engagement.bulletin.restored");
+defineAuditPurpose("engagement.bulletin.restored");
+defineAuditAction("engagement.bulletin.deleted_now");
+defineAuditPurpose("engagement.bulletin.deleted_now");
 defineAuditAction("engagement.notice.saved");
 defineAuditPurpose("engagement.notice.saved");
 defineAuditAction("engagement.notice.approved");
@@ -26,6 +30,10 @@ defineAuditAction("engagement.notice.duplicated");
 defineAuditPurpose("engagement.notice.duplicated");
 defineAuditAction("engagement.notice.deleted");
 defineAuditPurpose("engagement.notice.deleted");
+defineAuditAction("engagement.notice.restored");
+defineAuditPurpose("engagement.notice.restored");
+defineAuditAction("engagement.notice.deleted_now");
+defineAuditPurpose("engagement.notice.deleted_now");
 defineAuditAction("engagement.event.saved");
 defineAuditPurpose("engagement.event.saved");
 defineAuditAction("engagement.event.unpublished");
@@ -92,6 +100,7 @@ export {
   BULK_DELETE_MAX,
   createBulletinsRepository,
   type BulletinDeleteHooks,
+  type DeletedBulletinHooks,
   type BulletinList,
   type BulletinRecentRow,
   type BulletinWriteHooks,
@@ -137,6 +146,7 @@ export {
 export {
   createNoticesRepository,
   type CreateNoticeInput,
+  type DeletedNoticeHooks,
   type NoticeDeleteHooks,
   type NoticeDetail,
   type NoticeFilters,

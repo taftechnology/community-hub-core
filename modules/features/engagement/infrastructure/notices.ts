@@ -1,6 +1,16 @@
 import type { Sql } from "postgres";
 
-import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import {
+  DeletedItemsError,
+  listDeletedItems,
+  newId,
+  stillRestorable,
+  withAppTransaction,
+  withDeletedItemsTransaction,
+  type AppTransaction,
+  type DeletedItemsPage,
+  type DeletedItemsQuery,
+} from "@community-hub/db";
 
 import {
   NOTICE_BULK_DELETE_MAX,
@@ -218,6 +228,11 @@ export interface NoticeReviewActor {
 export interface NoticeWriteHooks {
   readonly onCommitting?: (tx: AppTransaction, record: NoticeDetail) => Promise<void>;
   readonly afterRead?: (tx: AppTransaction) => Promise<void>;
+}
+
+/** For Restore and Delete now, in the same transaction as the change. */
+export interface DeletedNoticeHooks {
+  readonly onCommitting?: (tx: AppTransaction, id: string) => Promise<void>;
 }
 
 export interface NoticeDeleteHooks {
@@ -562,15 +577,6 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
       });
       throw error;
     }
-  }
-
-  /** Staff writes name their actor to the announcer: it has no write without one. */
-  function actorOf(actorUserId: string | undefined): string | null {
-    if (deps.announcer === undefined) {
-      return actorUserId ?? null;
-    }
-    assertId(actorUserId);
-    return actorUserId;
   }
 
   /**
@@ -1218,8 +1224,8 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
   }
 
   /**
-   * Deletes up to 100 notices of this community. Ids that are not in this scope are ignored. The
-   * answer is the number actually deleted.
+   * Hides up to 100 notices of this community for 30 days (ADR 0056). Ids that are not in this
+   * scope, or already deleted, are ignored. The answer is the number actually deleted.
    */
   function deleteMany(
     scope: NoticeScope,
@@ -1238,14 +1244,17 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
       for (const id of ids) {
         assertId(id);
       }
-      const actorUserId = actorOf(writer.actorUserId);
+      const actorUserId = writer.actorUserId;
+      assertId(actorUserId);
       const unique = [...new Set(ids.map((id) => id.toLowerCase()))];
-      return withAppTransaction(sql, scope, async (tx) => {
+      return withDeletedItemsTransaction(sql, scope, async (tx) => {
         const deleted = await tx<({ id: string } & LiveColumns)[]>`
-          delete from app.notices
+          update app.notices
+          set deleted_at = now(), deleted_by = ${actorUserId}::uuid
           where org_id = ${scope.orgId}::uuid
             and community_id = ${scope.communityId}::uuid
             and id = any(${unique}::uuid[])
+            and deleted_at is null
           returning id, approval_status, is_active, publish_date::text as publish_date,
                     expiry_date::text as expiry_date
         `;
@@ -1266,6 +1275,70 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
           deleted.map((r) => r.id),
         );
         return deleted.length;
+      });
+    });
+  }
+
+  /** The Deleted list: newest first. It reads titles only. */
+  function listDeleted(
+    scope: NoticeScope,
+    query: DeletedItemsQuery = {},
+  ): Promise<DeletedItemsPage> {
+    return run("notices.deleted", undefined, "read", async () => {
+      assertScope(scope);
+      return withDeletedItemsTransaction(sql, scope, (tx) =>
+        listDeletedItems(tx, "app.notices", scope, query),
+      );
+    });
+  }
+
+  /**
+   * Brings a deleted notice back switched off. Its approval stays. Nothing goes live, so the
+   * announcer is not told.
+   */
+  function restore(scope: NoticeScope, id: string, hooks?: DeletedNoticeHooks): Promise<void> {
+    return run("notices.restore", id, "write", async () => {
+      assertScope(scope);
+      assertId(id);
+      const at = now();
+      await withDeletedItemsTransaction(sql, scope, async (tx) => {
+        const rows = await tx<{ id: string }[]>`
+          update app.notices
+          set deleted_at = null, deleted_by = null, is_active = false, updated_at = ${at}
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${id}::uuid
+            and ${stillRestorable(tx)}
+          returning id
+        `;
+        const row = rows[0];
+        if (row === undefined) {
+          throw new DeletedItemsError("not_restorable");
+        }
+        await hooks?.onCommitting?.(tx, row.id);
+      });
+    });
+  }
+
+  /** The permanent delete of a notice that is in the Deleted list. */
+  function deleteNow(scope: NoticeScope, id: string, hooks?: DeletedNoticeHooks): Promise<void> {
+    return run("notices.delete_now", id, "write", async () => {
+      assertScope(scope);
+      assertId(id);
+      await withDeletedItemsTransaction(sql, scope, async (tx) => {
+        const rows = await tx<{ id: string }[]>`
+          delete from app.notices
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${id}::uuid
+            and ${stillRestorable(tx)}
+          returning id
+        `;
+        const row = rows[0];
+        if (row === undefined) {
+          throw new DeletedItemsError("not_restorable");
+        }
+        await hooks?.onCommitting?.(tx, row.id);
       });
     });
   }
@@ -1320,6 +1393,9 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
     unpin,
     duplicate,
     deleteMany,
+    listDeleted,
+    restore,
+    deleteNow,
     readPublic,
   };
 }

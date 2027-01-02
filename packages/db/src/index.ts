@@ -1,6 +1,18 @@
 export { withAppTransaction, withUnscopedAppTransaction } from "./app-transaction.js";
 export { appendAuditEvent } from "./audit-append.js";
 export { verifyAuditChain } from "./audit-verify.js";
+export {
+  DELETED_ITEMS_HOURS,
+  DELETED_ITEMS_PAGE_MAX,
+  DELETED_ITEMS_PAGE_SIZE,
+  DeletedItemsError,
+  listDeletedItems,
+  stillRestorable,
+  type DeletedItem,
+  type DeletedItemsErrorCode,
+  type DeletedItemsPage,
+  type DeletedItemsQuery,
+} from "./deleted-items.js";
 export { withDeletedItemsTransaction } from "./deleted-transaction.js";
 export { createOutbox } from "./outbox-adapter.js";
 export { withOrgTransaction } from "./tx.js";

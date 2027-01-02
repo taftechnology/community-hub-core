@@ -378,7 +378,9 @@ describe("save", () => {
     ).rejects.toThrow("audit down");
     expect((await repo.get(scope, saved.id)).status).toBe("published");
     expect(await removalCount()).toBe(0);
-    await expect(repo.deleteMany(scope, [saved.id], failing)).rejects.toThrow("audit down");
+    await expect(
+      repo.deleteMany(scope, [saved.id], failing, { actorUserId: AUTHOR }),
+    ).rejects.toThrow("audit down");
     expect((await repo.get(scope, saved.id)).id).toBe(saved.id);
     expect(await fileStatus(saved.fileId ?? "")).toBe("ready");
     expect(await removalCount()).toBe(0);
@@ -490,10 +492,12 @@ describe("unpublish, archive and the removal queue", () => {
 });
 
 describe("delete", () => {
-  it("deletes the bulletin, discards its file and queues its public copy", async () => {
+  it("hides the bulletin, keeps its file and queues its public copy", async () => {
     const published = await savePdf({ status: "publish" });
-    expect(await repo.deleteMany(scope, [published.id])).toBe(1);
-    expect(await fileStatus(published.fileId!)).toBe("discarded");
+    expect(await repo.deleteMany(scope, [published.id], undefined, { actorUserId: AUTHOR })).toBe(
+      1,
+    );
+    expect(await fileStatus(published.fileId!)).toBe("ready");
     expect(store.publicObjects.size).toBe(0);
     expect(cdn.invalidations).toHaveLength(1);
     await expect(repo.get(scope, published.id)).rejects.toMatchObject({ code: "not_found" });
@@ -502,21 +506,27 @@ describe("delete", () => {
   it("bulk delete sends one invalidation for all the paths", async () => {
     const a = await savePdf({ status: "publish", title: "A" });
     const b = await savePdf({ status: "publish", title: "B" });
-    expect(await repo.deleteMany(scope, [a.id, b.id])).toBe(2);
+    expect(await repo.deleteMany(scope, [a.id, b.id], undefined, { actorUserId: AUTHOR })).toBe(2);
     expect(cdn.invalidations).toHaveLength(1);
     expect(cdn.invalidations[0]).toHaveLength(2);
   });
 
   it("refuses 101 IDs, none, and a repeated or malformed ID", async () => {
     const ids = Array.from({ length: 101 }, () => randomUUID());
-    await expect(repo.deleteMany(scope, ids)).rejects.toMatchObject({ code: "too_many" });
-    await expect(repo.deleteMany(scope, [])).rejects.toMatchObject({ code: "invalid_input" });
-    await expect(repo.deleteMany(scope, ["../x"])).rejects.toBeInstanceOf(BulletinsError);
+    await expect(
+      repo.deleteMany(scope, ids, undefined, { actorUserId: AUTHOR }),
+    ).rejects.toMatchObject({ code: "too_many" });
+    await expect(
+      repo.deleteMany(scope, [], undefined, { actorUserId: AUTHOR }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      repo.deleteMany(scope, ["../x"], undefined, { actorUserId: AUTHOR }),
+    ).rejects.toBeInstanceOf(BulletinsError);
   });
 });
 
 describe("duplicate", () => {
-  it("copies the file, so deleting the copy leaves the original's object in place", async () => {
+  it("copies the file, so deleting the copy for good leaves the original's object in place", async () => {
     const original = await savePdf({ title: "Easter", status: "publish" });
     const copy = await repo.duplicate(scope, { id: original.id, actorUserId: AUTHOR });
     expect(copy).toMatchObject({
@@ -530,7 +540,8 @@ describe("duplicate", () => {
     expect(copy.fileId).not.toBe(original.fileId);
     expect(await fileStatus(copy.fileId!)).toBe("ready");
 
-    expect(await repo.deleteMany(scope, [copy.id])).toBe(1);
+    expect(await repo.deleteMany(scope, [copy.id], undefined, { actorUserId: AUTHOR })).toBe(1);
+    await repo.deleteNow(scope, copy.id);
     await files.sweepStale(scope);
     expect(store.objects.has(`files/${scope.orgId}/${scope.communityId}/${original.fileId}`)).toBe(
       true,
@@ -754,7 +765,7 @@ describe("tenant isolation", () => {
     await expect(
       repo.setStatus(scope, { id: theirs.id, status: "draft", timeZone: ZONE }),
     ).rejects.toMatchObject({ code: "not_found" });
-    expect(await repo.deleteMany(scope, [theirs.id])).toBe(0);
+    expect(await repo.deleteMany(scope, [theirs.id], undefined, { actorUserId: AUTHOR })).toBe(0);
     const still = await repo.get(other, theirs.id);
     expect(still).toMatchObject({ status: "published", views: 0, downloads: 0 });
   });

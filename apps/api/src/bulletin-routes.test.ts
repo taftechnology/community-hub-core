@@ -3,6 +3,7 @@ import type { EntitlementSnapshot } from "@community-hub/entitlements-eval";
 import { BulletinsError } from "@community-hub/engagement";
 import { withRequest } from "@community-hub/kernel";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DeletedItemsError } from "@community-hub/db";
 
 const identity = vi.hoisted(() => ({ readSession: vi.fn() }));
 const tenancy = vi.hoisted(() => ({
@@ -94,9 +95,12 @@ const BODIES: Record<string, unknown> = {
   "set-status": { communitySlug: SLUG, id: ID, status: "published", timeZone: "Australia/Sydney" },
   duplicate: { communitySlug: SLUG, id: ID },
   delete: { communitySlug: SLUG, ids: [ID] },
+  "deleted/list": { communitySlug: SLUG },
+  restore: { communitySlug: SLUG, id: ID },
+  "delete-now": { communitySlug: SLUG, id: ID },
 };
 const NAMES = Object.keys(BODIES);
-const WRITES = ["save", "set-status", "duplicate", "delete"];
+const WRITES = ["save", "set-status", "duplicate", "delete", "restore", "delete-now"];
 
 function snapshot(overrides: Partial<EntitlementSnapshot> = {}): EntitlementSnapshot {
   return {
@@ -168,6 +172,9 @@ describe("bulletin routes", () => {
     setStatus: vi.fn(),
     duplicate: vi.fn(),
     deleteMany: vi.fn(),
+    listDeleted: vi.fn(),
+    restore: vi.fn(),
+    deleteNow: vi.fn(),
     promoteDue: vi.fn(),
   };
   const files = { drainRemovals: vi.fn(), sweepStale: vi.fn() };
@@ -271,6 +278,18 @@ describe("bulletin routes", () => {
         return 1;
       },
     );
+    for (const write of [bulletins.restore, bulletins.deleteNow]) {
+      write.mockImplementation(
+        async (
+          _scope: unknown,
+          _id: unknown,
+          hooks?: { onCommitting?: (tx: unknown, id: string) => Promise<void> },
+        ) => {
+          await hooks?.onCommitting?.(TX, ID);
+        },
+      );
+    }
+    bulletins.listDeleted.mockResolvedValue({ items: [], nextCursor: null });
     bulletins.promoteDue.mockImplementation(async () => {
       order.push("promote");
       return 0;
@@ -285,7 +304,7 @@ describe("bulletin routes", () => {
     });
   });
 
-  it("registers the ten routes, reads and writes marked as such, with no ID or slug in a path", () => {
+  it("registers the thirteen routes, reads and writes marked as such, with no ID or slug in a path", () => {
     const routes = bulletinRoutes(makeDeps());
     expect(routes.map((r) => `${r.method} ${r.pattern}`).sort()).toEqual(
       NAMES.map((n) => `POST ${BASE}/${n}`).sort(),
@@ -383,6 +402,23 @@ describe("bulletin routes", () => {
     });
   });
 
+  it("the Deleted list routes answer 204, 409 not_restorable and 400 for a bad cursor", async () => {
+    for (const [name, method] of [
+      ["restore", bulletins.restore],
+      ["delete-now", bulletins.deleteNow],
+    ] as const) {
+      expect((await call(name)).status, name).toBe(204);
+      method.mockRejectedValueOnce(new DeletedItemsError("not_restorable"));
+      const response = await call(name);
+      expect(response.status, name).toBe(409);
+      expect(await response.json(), name).toEqual({ error: "not_restorable" });
+    }
+    bulletins.listDeleted.mockRejectedValueOnce(new DeletedItemsError("invalid_cursor"));
+    const response = await call("deleted/list");
+    expect(response.status).toBe(400);
+    expect(await response.text()).toBe("");
+  });
+
   describe.each(WRITES)("%s billing guard", (name) => {
     it("returns 402 when billing is read-only and does nothing", async () => {
       billing.assertWritable.mockRejectedValue(new BillingReadOnly("read_only"));
@@ -391,6 +427,8 @@ describe("bulletin routes", () => {
       expect(bulletins.setStatus).not.toHaveBeenCalled();
       expect(bulletins.duplicate).not.toHaveBeenCalled();
       expect(bulletins.deleteMany).not.toHaveBeenCalled();
+      expect(bulletins.restore).not.toHaveBeenCalled();
+      expect(bulletins.deleteNow).not.toHaveBeenCalled();
     });
   });
 

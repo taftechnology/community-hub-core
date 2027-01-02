@@ -27,8 +27,10 @@ const naming = (text: string): string[] =>
 describe("who may ask for deleted items", () => {
   // A file is added here only for deleting, a Deleted list, Restore, Delete now or the timer
   // (ADR 0056). The transaction it opens does nothing else.
-  it("is called by no file outside this package", () => {
+  it("is called by the named files only", () => {
     expect(naming("withDeletedItemsTransaction")).toEqual([
+      "modules/features/engagement/infrastructure/bulletins.ts",
+      "modules/features/engagement/infrastructure/notices.ts",
       "packages/db/src/deleted-transaction.ts",
       "packages/db/src/index.ts",
     ]);
