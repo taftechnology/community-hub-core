@@ -243,6 +243,47 @@ describe("the Deleted list of forms (ADR 0056)", { timeout: 600_000 }, () => {
     expect((await call(`${FORMS}/restore`, { id: empty.formId }, manager)).status).toBe(204);
   });
 
+  it("writes a refusal in the transaction that holds the form, needing no second connection", async () => {
+    const manager = await t.withRole(w.scope, owner, "manage-one-connection", {
+      permissions: ["forms.manage"],
+    });
+    const form = await t.h.addFileForm(w.scope, "One connection");
+    await submitFile(form);
+    const denials = async () =>
+      (await t.auditRows(w.scope.orgId, "forms.permission.denied")).filter(
+        (row) => row.actor_id === manager.userId,
+      ).length;
+
+    /** The call with all but one connection of the app pool (four) taken by somebody else. */
+    async function refusedWithOne(path: string, body: Record<string, unknown>) {
+      const before = await denials();
+      const taken = [await t.app.reserve(), await t.app.reserve(), await t.app.reserve()];
+      const release = () => {
+        for (const connection of taken.splice(0)) {
+          connection.release();
+        }
+      };
+      const answering = call(path, body, manager);
+      let timer: NodeJS.Timeout | undefined;
+      const first = await Promise.race([
+        answering.then((answer) => answer.status),
+        new Promise<string>((resolve) => {
+          timer = setTimeout(() => resolve("hung"), 3_000);
+        }),
+      ]);
+      clearTimeout(timer);
+      release();
+      await answering;
+      expect(first, path).toBe(403);
+      expect(await denials(), path).toBe(before + 1);
+    }
+
+    await refusedWithOne(`${FORMS}/delete`, { formId: form.formId });
+    expect((await call(`${FORMS}/delete`, { formId: form.formId })).status).toBe(200);
+    await refusedWithOne(`${FORMS}/restore`, { id: form.formId });
+    await refusedWithOne(`${FORMS}/delete-now`, { id: form.formId });
+  });
+
   it("refuses a restore whose address another form now uses", async () => {
     const first = await t.h.addFileForm(w.scope, "Same address");
     expect((await call(`${FORMS}/delete`, { formId: first.formId })).status).toBe(200);

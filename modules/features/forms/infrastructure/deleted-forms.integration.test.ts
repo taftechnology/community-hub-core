@@ -329,17 +329,43 @@ describe("restore", () => {
     expect(await listed(scope)).toEqual([]);
   });
 
-  it.each(["archive", "deactivate"] as const)(
-    "brings back inactive whatever it was (%s)",
+  it.each([undefined, "archive", "deactivate"] as const)(
+    "brings back inactive a published form, whatever it was (%s)",
     async (action) => {
       const scope = await makeScope(direct);
       const form = await made(scope, "Was something");
-      await forms().setStatus(scope, { formId: form.formId, action });
+      if (action !== undefined) {
+        const { rowVersion } = await forms().getForm(scope, form.formId);
+        await forms().setStatus(scope, {
+          formId: form.formId,
+          action,
+          expectedRowVersion: rowVersion,
+        });
+      }
       await remove(scope, form.formId);
       await restore(scope, form.formId);
       expect((await forms().getForm(scope, form.formId)).status).toBe("inactive");
     },
   );
+
+  it("brings back a form never published as the draft it was, which publishing makes active", async () => {
+    const scope = await makeScope(direct);
+    const draft = await forms().createForm(scope, {
+      actorUserId: ACTOR,
+      title: "Still a draft",
+      definition: sampleDefinition(),
+      settings: SETTINGS,
+    });
+    await remove(scope, draft.id);
+    await restore(scope, draft.id);
+    const back = await forms().getForm(scope, draft.id);
+    expect(back.status).toBe("draft");
+    const published = await forms().publish(scope, {
+      formId: draft.id,
+      expectedRowVersion: back.rowVersion,
+    });
+    expect(published.status).toBe("active");
+  });
 
   it("is not_restorable for a live, an unknown, an expired or another community's form", async () => {
     const scope = await makeScope(direct);

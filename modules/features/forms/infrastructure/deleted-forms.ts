@@ -97,7 +97,7 @@ async function lockDeleted(tx: AppTransaction, scope: FormScope, formId: string)
  * Hides a form, with its versions, recipients and enquiries, for 30 days. What does not wait goes
  * now (D2): every attachment of a child's enquiry, and every upload no enquiry holds, which could be
  * a child's. Their rows become released ones, so the release takes them if the purge fails. The
- * form keeps its status; Restore makes it inactive.
+ * form keeps its status, which Restore reads.
  */
 export async function softDeleteForm(
   sql: Sql,
@@ -196,8 +196,8 @@ function isSlugTaken(error: unknown): boolean {
 }
 
 /**
- * Brings a form back, inactive, with what it had, less a child's attachments. Refused in this order:
- * `not_restorable`, `slug_taken`, `limit_reached`.
+ * Brings a form back with what it had, less a child's attachments: a draft as the draft it was, every
+ * other one inactive. Refused in this order: `not_restorable`, `slug_taken`, `limit_reached`.
  */
 export async function restoreForm(
   sql: Sql,
@@ -235,7 +235,7 @@ export async function restoreForm(
       }
       await tx`
         update app.forms
-        set deleted_at = null, deleted_by = null, status = 'inactive',
+        set deleted_at = null, deleted_by = null, status = case when status = 'draft' then 'draft' else 'inactive' end,
             updated_at = ${input.now}, row_version = row_version + 1
         where org_id = ${scope.orgId}::uuid
           and community_id = ${scope.communityId}::uuid

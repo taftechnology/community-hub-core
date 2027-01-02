@@ -552,11 +552,14 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
    * The rule for a delete, and so for Restore and Delete now: a form with enquiries needs
    * `enquiries.view` as well. Asked in the write's transaction, with the form row locked.
    */
-  function enquiriesRule(sql: FormsSql, scope: FormScope, userId: string) {
+  function enquiriesRule(scope: FormScope, userId: string) {
     return {
       onLocked: async (tx: AppTransaction, { submissionCount }: { submissionCount: number }) =>
         submissionCount === 0 || (await holdsPermission(tx, userId, ENQUIRIES_VIEW)),
-      onRefused: () => deny(sql, scope, userId),
+      // In the transaction that holds the form's row: a second connection could wait on others
+      // that are each doing the same.
+      onRefused: (tx: AppTransaction) =>
+        record(tx, userId, DENIED, [scope.orgId, scope.communityId]),
     };
   }
 
@@ -579,7 +582,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
         scope,
         { formId: body.formId, actorUserId: userId },
         {
-          ...enquiriesRule(sql, scope, userId),
+          ...enquiriesRule(scope, userId),
           onDeleting: discarding(sql, scope),
           onCommitting: (tx) => record(tx, userId, DELETED, [body.formId]),
         },
@@ -601,12 +604,12 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
     });
 
   const restore = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, deletedItemBody, async ({ body, userId, scope, sql, ports }) => {
+    handle(request, context, deletedItemBody, async ({ body, userId, scope, ports }) => {
       const restored = await ports.forms.restoreForm(
         scope,
         { formId: body.id, actorUserId: userId },
         {
-          ...enquiriesRule(sql, scope, userId),
+          ...enquiriesRule(scope, userId),
           onCommitting: (tx) => record(tx, userId, RESTORED, [body.id]),
         },
       );
@@ -619,7 +622,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
         scope,
         { formId: body.id },
         {
-          ...enquiriesRule(sql, scope, userId),
+          ...enquiriesRule(scope, userId),
           onDeleting: discarding(sql, scope),
           onCommitting: (tx) => record(tx, userId, DELETED_NOW, [body.id]),
         },
