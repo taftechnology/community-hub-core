@@ -170,6 +170,10 @@ describe("the Deleted list of forms (ADR 0056)", { timeout: 600_000 }, () => {
       fieldKey: form.fileKey,
     });
     expect(opened.status, opened.text).toBe(200);
+    // The link is to an object that is still there.
+    const link = t.h.store.callsOf("presignGet").at(-1)!.args as { key: string };
+    expect(link.key).toBe(fileKey(w.scope, adult.fileId));
+    expect(t.h.store.objects.has(link.key)).toBe(true);
     // The child's attachment is gone, as after any removed attachment.
     const gone = await call(`${ENQUIRIES}/child-attachment/open`, {
       submissionId: child.id,

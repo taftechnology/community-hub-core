@@ -264,15 +264,19 @@ describe("the records routes", { timeout: 300_000 }, () => {
   it("hides a deleted record, restores it, and removes it for good with Delete now", async () => {
     const id = await newRecord("Fire safety");
     const fileId = await readyUpload();
-    await call("/documents/add", manager, {
+    const added = await call("/documents/add", manager, {
       recordId: id,
       files: [{ fileId, name: "a.pdf" }],
       noChildDetails: true,
     });
+    const documentId = (JSON.parse(added.text) as { ids: string[] }).ids[0]!;
     const removed = await call("/delete", manager, { id });
     expect(JSON.parse(removed.text)).toEqual({ deleted: true });
     expect((await call("/delete", manager, { id })).status).toBe(404);
     expect((await call("/read", manager, { id })).status).toBe(404);
+    const links = store.callsOf("presignGet").length;
+    expect((await call("/documents/open", manager, { id: documentId })).status).toBe(404);
+    expect(store.callsOf("presignGet")).toHaveLength(links);
     expect(await t.direct`select 1 from app.files where id = ${fileId}::uuid`).toHaveLength(1);
 
     const listed = await call("/deleted/list", manager, {});
@@ -287,7 +291,11 @@ describe("the records routes", { timeout: 300_000 }, () => {
     expect(restored.headers.get("cache-control")).toBe("private, no-store");
     const read = JSON.parse((await call("/read", manager, { id })).text);
     expect(read.documents).toHaveLength(1);
-    expect((await call("/documents/open", manager, { id: read.documents[0].id })).status).toBe(200);
+    await filesFor(t.app).sweepStale(w.scope);
+    const reopened = await call("/documents/open", manager, { id: read.documents[0].id });
+    expect(reopened.status, reopened.text).toBe(200);
+    expect(JSON.parse(reopened.text).url).toEqual(expect.stringMatching(/^https?:/));
+    expect(store.objects.has(`files/${w.scope.orgId}/${w.scope.communityId}/${fileId}`)).toBe(true);
     for (const route of ["/restore", "/delete-now"]) {
       const refused = await call(route, manager, { id });
       expect([refused.status, JSON.parse(refused.text)]).toEqual([

@@ -280,6 +280,103 @@ const outcomes = (results: PromiseSettledResult<unknown>[]) =>
 const refused = async (run: () => Promise<unknown>, code: string) =>
   expect(run()).rejects.toMatchObject({ code });
 
+/**
+ * `app` with its next transaction held open on a second connection: just after it began, so the
+ * database's `now()` is already fixed, or with its work done and not yet committed.
+ */
+function gatedSql(at: "begun" | "worked") {
+  let release!: () => void;
+  let reached!: () => void;
+  const open = new Promise<void>((resolve) => (release = resolve));
+  const inside = new Promise<void>((resolve) => (reached = resolve));
+  const pause = async () => {
+    reached();
+    await open;
+  };
+  const sql = {
+    begin: (work: (tx: unknown) => Promise<unknown>) =>
+      app.begin(async (tx) => {
+        if (at === "begun") {
+          await pause();
+        }
+        const result = await work(tx);
+        if (at === "worked") {
+          await pause();
+        }
+        return result;
+      }),
+  } as unknown as typeof app;
+  return { sql, inside, release };
+}
+
+/** Three seconds from now the item's 720 hours are over. */
+const NEARLY_OVER = "719 hours 59 minutes 57 seconds";
+const untilOver = () => new Promise((resolve) => setTimeout(resolve, 3500));
+const unlessItWaits = <T>(work: Promise<T>) =>
+  Promise.race([
+    work,
+    new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 3000)),
+  ]);
+
+describe("a restore of an event that meets the timer", () => {
+  const purge = () => inRequest(() => purgeDeletedEvents(app, files, a1, 50));
+
+  async function nearlyOver() {
+    const event = await published(2);
+    await addRsvp(event.id);
+    const pictures = await rows(event.id);
+    await remove(event.id);
+    await age(event.id, NEARLY_OVER);
+    return { id: event.id, pictures, fileIds: pictures.map((row) => row.file_id) };
+  }
+
+  it(
+    "is passed over by the timer while the restore holds it, and stays whole",
+    { timeout: 30_000 },
+    async () => {
+      const { id, pictures, fileIds } = await nearlyOver();
+      const gate = gatedSql("worked");
+      const restoring = createEventsRepository({ sql: gate.sql, people, now: () => clock }).restore(
+        a1,
+        id,
+      );
+      await gate.inside;
+      await untilOver();
+      const taking = purge();
+      const early = await unlessItWaits(taking);
+      gate.release();
+      await restoring;
+      await taking;
+      expect(early).toEqual({ ids: [], fileIds: [] });
+      expect(await stored(id)).toMatchObject({ status: "draft", deleted_at: null });
+      expect(await rsvpCount(id)).toBe(1);
+      expect(await rows(id)).toEqual(pictures.map((row) => ({ ...row, public_object_key: null })));
+      expect(await fileStatuses(fileIds)).toEqual(["ready"]);
+    },
+  );
+
+  it(
+    "is refused when the timer takes it first, and nothing of it is left",
+    { timeout: 30_000 },
+    async () => {
+      const { id, fileIds } = await nearlyOver();
+      const gate = gatedSql("begun");
+      const outcome = Promise.allSettled([
+        createEventsRepository({ sql: gate.sql, people, now: () => clock }).restore(a1, id),
+      ]);
+      await gate.inside;
+      await untilOver();
+      expect((await purge()).ids).toEqual([id]);
+      gate.release();
+      expect(outcomes(await outcome)).toEqual(["not_restorable"]);
+      expect(await stored(id)).toBeUndefined();
+      expect(await rsvpCount(id)).toBe(0);
+      expect(await rows(id)).toEqual([]);
+      expect(await fileStatuses(fileIds)).toEqual(["discarded"]);
+    },
+  );
+});
+
 describe("a deleted event", () => {
   it("is gone from every read, with its RSVPs, and comes back with a restore", async () => {
     const event = await published(2);
@@ -412,6 +509,26 @@ describe("a deleted event", () => {
     expect(publicKeys()).toHaveLength(3);
     for (const key of oldKeys) {
       expect(publicKeys()).not.toContain(key);
+    }
+  });
+
+  it("opens its pictures again after a restore, and not while it is deleted", async () => {
+    const event = await published(2);
+    const fileIds = (await rows(event.id)).map((row) => row.file_id);
+    await remove(event.id);
+    const linksBefore = store.callsOf("presignGet").length;
+    await refused(() => repo.get(a1, { id: event.id, timeZone: SYDNEY }), "not_found");
+    expect(store.callsOf("presignGet")).toHaveLength(linksBefore);
+
+    await repo.restore(a1, event.id);
+    await files.sweepStale(a1);
+
+    const opened = await repo.get(a1, { id: event.id, timeZone: SYDNEY });
+    expect([opened.banner, ...opened.gallery].map((picture) => picture?.url)).toEqual(
+      fileIds.map(() => expect.stringMatching(/^https:/)),
+    );
+    for (const fileId of fileIds) {
+      expect(store.objects.has(`files/${a1.orgId}/${a1.communityId}/${fileId}`)).toBe(true);
     }
   });
 

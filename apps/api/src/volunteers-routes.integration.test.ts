@@ -517,6 +517,28 @@ describe("the volunteers routes", { timeout: 300_000 }, () => {
     expect(await t.direct`select 1 from app.files where id = ${fileId}::uuid`).toHaveLength(0);
   });
 
+  it("opens a document again after a restore, and not while the volunteer is deleted", async () => {
+    const id = await newVolunteer();
+    const fileId = await readyUpload();
+    const added = await call("/documents/add", manager, {
+      volunteerId: id,
+      files: [{ fileId, name: "a.pdf" }],
+      noChildDetails: true,
+    });
+    const documentId = json(added).ids[0] as string;
+    expect((await call("/delete", manager, { id })).status).toBe(200);
+    const links = store.callsOf("presignGet").length;
+    expect((await call("/documents/open", manager, { id: documentId })).status).toBe(404);
+    expect(store.callsOf("presignGet")).toHaveLength(links);
+
+    expect((await call("/restore", manager, { id })).status).toBe(204);
+    await filesFor(t.app).sweepStale(w.scope);
+    const opened = await call("/documents/open", manager, { id: documentId });
+    expect(opened.status, opened.text).toBe(200);
+    expect(json(opened).url).toEqual(expect.stringMatching(/^https?:/));
+    expect(store.objects.has(`files/${w.scope.orgId}/${w.scope.communityId}/${fileId}`)).toBe(true);
+  });
+
   it("lists deleted volunteers, and restores one unless the contact stands in the way", async () => {
     const titleFor = async (session: Session, id: string) =>
       deletedItemsListResponse

@@ -580,6 +580,99 @@ describe("a delete that is under way", () => {
   });
 });
 
+/**
+ * `app` with its next transaction held open on a second connection: just after it began, so the
+ * database's `now()` is already fixed, or with its work done and not yet committed.
+ */
+function gatedSql(at: "begun" | "worked") {
+  let release!: () => void;
+  let reached!: () => void;
+  const open = new Promise<void>((resolve) => (release = resolve));
+  const inside = new Promise<void>((resolve) => (reached = resolve));
+  const hold = async () => {
+    reached();
+    await open;
+  };
+  const sql = {
+    begin: (work: (tx: unknown) => Promise<unknown>) =>
+      app.begin(async (tx) => {
+        if (at === "begun") {
+          await hold();
+        }
+        const result = await work(tx);
+        if (at === "worked") {
+          await hold();
+        }
+        return result;
+      }),
+  } as unknown as typeof app;
+  return { sql, inside, release };
+}
+
+/** Three seconds from now the item's 720 hours are over. */
+const NEARLY_OVER = "719 hours 59 minutes 57 seconds";
+const untilOver = () => pause(3500);
+const unlessItWaits = <T>(work: Promise<T>) =>
+  Promise.race([work, pause(3000).then(() => "waited" as const)]);
+
+describe("a restore of a volunteer that meets the timer", () => {
+  const purge = (scope: Scope) => asked(() => purgeDeletedVolunteers(app, files, scope, 50));
+  const restoreThrough = (sql: AppSql, scope: Scope, id: string) =>
+    asked(() => restoreVolunteer(sql, scope, { actorUserId: ACTOR, id }));
+
+  async function nearlyOver() {
+    const scope = await makeScope(direct);
+    const { id } = await checked(scope);
+    const fileId = await attach(scope, id);
+    await remove(scope, id);
+    await direct.begin(async (tx) => {
+      await tx.unsafe("ALTER TABLE app.volunteers DISABLE TRIGGER USER");
+      await tx`update app.volunteers set deleted_at = now() - ${NEARLY_OVER}::interval where id = ${id}`;
+      await tx.unsafe("ALTER TABLE app.volunteers ENABLE TRIGGER USER");
+    });
+    return { scope, id, fileId };
+  }
+
+  it(
+    "is passed over by the timer while the restore holds it, and stays whole",
+    { timeout: 30_000 },
+    async () => {
+      const { scope, id, fileId } = await nearlyOver();
+      const gate = gatedSql("worked");
+      const restoring = codeOf(restoreThrough(gate.sql, scope, id));
+      await gate.inside;
+      await untilOver();
+      const taking = purge(scope);
+      const early = await unlessItWaits(taking);
+      gate.release();
+      expect(await restoring).toBe("done");
+      await taking;
+      expect(early).toEqual({ ids: [], fileIds: [] });
+      expect((await stored(id))?.deleted_at).toBeNull();
+      expect(await partsOf(id)).toEqual({ checks: 1, documents: 1 });
+      expect(await fileStatus(direct, fileId)).toBe("ready");
+    },
+  );
+
+  it(
+    "is refused when the timer takes it first, and nothing of it is left",
+    { timeout: 30_000 },
+    async () => {
+      const { scope, id, fileId } = await nearlyOver();
+      const gate = gatedSql("begun");
+      const restoring = codeOf(restoreThrough(gate.sql, scope, id));
+      await gate.inside;
+      await untilOver();
+      expect((await purge(scope)).ids).toEqual([id]);
+      gate.release();
+      expect(await restoring).toBe("not_restorable");
+      expect(await stored(id)).toBeUndefined();
+      expect(await partsOf(id)).toEqual({ checks: 0, documents: 0 });
+      expect(await fileStatus(direct, fileId)).toBe("discarded");
+    },
+  );
+});
+
 describe("reminders", () => {
   it("leave a deleted volunteer's check out, and take it after a restore", async () => {
     const scope = await makeScope(direct);

@@ -422,17 +422,62 @@ describe("deleting a notice and restoring it", () => {
   });
 });
 
+/**
+ * `app` with its next transaction held open on a second connection: just after it began, so the
+ * database's `now()` is already fixed, or with its work done and not yet committed.
+ */
+function gatedSql(at: "begun" | "worked") {
+  let release!: () => void;
+  let reached!: () => void;
+  const open = new Promise<void>((resolve) => (release = resolve));
+  const inside = new Promise<void>((resolve) => (reached = resolve));
+  const pause = async () => {
+    reached();
+    await open;
+  };
+  const sql = {
+    begin: (work: (tx: unknown) => Promise<unknown>) =>
+      app.begin(async (tx) => {
+        if (at === "begun") {
+          await pause();
+        }
+        const result = await work(tx);
+        if (at === "worked") {
+          await pause();
+        }
+        return result;
+      }),
+  } as unknown as typeof app;
+  return { sql, inside, release };
+}
+
+/** Three seconds from now the item's 720 hours are over. */
+const NEARLY_OVER = "719 hours 59 minutes 57 seconds";
+const untilOver = () => new Promise((resolve) => setTimeout(resolve, 3500));
+const unlessItWaits = <T>(work: Promise<T>) =>
+  Promise.race([
+    work,
+    new Promise<"waited">((resolve) => setTimeout(() => resolve("waited"), 3000)),
+  ]);
+
 /** The two tables behave the same from here. */
 const kinds = [
   {
     table: "bulletins" as const,
     repo: () => bulletins,
     make: async (title: string) => (await savePdf({ title })).id,
+    through: (sql: typeof app) =>
+      createBulletinsRepository({ sql, files, publicBaseUrl: BASE_URL, now: () => clock }),
+    purge: () => inRequest(() => purgeDeletedBulletins(app, files, scope, 50)),
+    restored: { status: "draft", public_object_key: null },
   },
   {
     table: "notices" as const,
     repo: () => notices,
     make: async (title: string) => (await createNotice(title)).id,
+    through: (sql: typeof app) => createNoticesRepository({ sql, now: () => clock }),
+    purge: () => inRequest(() => purgeDeletedNotices(app, scope, 50)),
+    restored: { is_active: false },
   },
 ];
 
@@ -558,6 +603,61 @@ describe.each(kinds)("the Deleted list of $table", ({ table, repo, make }) => {
     expect((await stored(table, id)) === undefined).toBe(first === "deleteNow");
   });
 });
+
+describe.each(kinds)(
+  "a restore of $table that meets the timer",
+  ({ table, make, repo, through, purge, restored }) => {
+    async function nearlyOver() {
+      const id = await make("Nearly over");
+      await repo().deleteMany(scope, [id], undefined, by);
+      const fileId = (await stored(table, id))?.file_id as string | undefined;
+      await age(table, id, NEARLY_OVER);
+      return { id, fileId };
+    }
+
+    it(
+      "is passed over by the timer while the restore holds it, and stays whole",
+      { timeout: 30_000 },
+      async () => {
+        const { id, fileId } = await nearlyOver();
+        const gate = gatedSql("worked");
+        const restoring = through(gate.sql).restore(scope, id);
+        await gate.inside;
+        await untilOver();
+        const taking = purge();
+        const early = await unlessItWaits(taking);
+        gate.release();
+        await restoring;
+        await taking;
+        expect(early).toEqual([]);
+        expect(await stored(table, id)).toMatchObject({ ...restored, deleted_at: null });
+        if (fileId) {
+          expect(await fileStatus(fileId)).toBe("ready");
+        }
+      },
+    );
+
+    it(
+      "is refused when the timer takes it first, and nothing of it is left",
+      { timeout: 30_000 },
+      async () => {
+        const { id, fileId } = await nearlyOver();
+        const gate = gatedSql("begun");
+        const restoring = through(gate.sql).restore(scope, id);
+        const outcome = Promise.allSettled([restoring]);
+        await gate.inside;
+        await untilOver();
+        expect(await purge()).toEqual([id]);
+        gate.release();
+        expect(outcomes(await outcome)).toEqual(["not_restorable"]);
+        expect(await stored(table, id)).toBeUndefined();
+        if (fileId) {
+          expect(await fileStatus(fileId)).toBe("discarded");
+        }
+      },
+    );
+  },
+);
 
 describe("the file of a deleted bulletin", () => {
   it("goes with Delete now", async () => {
